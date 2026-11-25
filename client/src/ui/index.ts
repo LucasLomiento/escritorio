@@ -155,10 +155,11 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi)
   // continuar nesta janela (sem o de leitura, o interativo mostra o aviso de "em outro terminal").
   pty.onShow = () => terminal.close();
   // Tudo / Só prompts / Sem ferramentas no terminal interativo: a conversa do mesmo agente, no mesmo lugar.
-  pty.onVerConversa = (id, filtro) => {
+  // Sessões daqui: a conversa com o rodapé de verdade do terminal (a janela interativa é só a tela de abertura).
+  pty.onVerConversa = (id, ptyId, texto) => {
     pty.close();
     terminal.open(id);
-    terminal.filtrar(filtro);
+    if (texto) terminal.colarQuandoPronto(ptyId, texto);
   };
   const router: TerminalRouter = {
     get openAgentId() {

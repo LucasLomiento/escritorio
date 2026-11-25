@@ -1266,7 +1266,6 @@ export const EN: Readonly<Record<string, string>> = {
   "terminais abertos demais (máximo de {0}); feche algum e tente de novo": "too many open terminals (max {0}); close one and try again",
   "Terminal de {0}: não foi possível ler o transcript ({1}).": "Terminal for {0}: couldn't read the transcript ({1}).",
   "não foi possível ler o transcript": "couldn't read the transcript",
-  "transcript do agente não encontrado": "agent transcript not found",
   "Terminal de {0}: {1}": "Terminal for {0}: {1}",
 
   // server/http/timeline.ts
@@ -2136,11 +2135,7 @@ export const EN: Readonly<Record<string, string>> = {
   "Não deu para copiar o caminho.": "Couldn't copy the path.",
   "No navegador só dá para copiar o caminho; no app, copia o arquivo.": "In the browser only the path can be copied; in the app, the file itself.",
   "Para mandar um arquivo para outro programa (Slack, gerenciador de arquivos), arraste da árvore para lá, ou selecione e use Ctrl+C e cole no outro programa. Ctrl+clique e Shift+clique selecionam vários; o botão direito tem Copiar caminho e Mostrar na pasta.": "To send a file to another app (Slack, the file manager), drag it from the tree, or select it, press Ctrl+C and paste it there. Ctrl+click and Shift+click select several; right-click has Copy path and Show in folder.",
-  "Como ver a sessão": "How to view the session",
-  "O Claude Code de verdade, para digitar": "The real Claude Code, to type in",
-  "Voltar ao terminal interativo, para digitar": "Back to the interactive terminal, to type",
   "No terminal interativo, um caminho de arquivo ou pasta do projeto (relativo, completo ou com :linha) vira link: clique para abrir na IDE, já na linha.": "In the interactive terminal, a project file or folder path (relative, absolute or with :line) becomes a link: click to open it in the IDE, at that line.",
-  "A linha Terminal / Tudo / Só prompts / Sem ferramentas troca entre digitar no Claude e ler a conversa filtrada, no mesmo lugar.": "The Terminal / All / Prompts only / No tools row switches between typing to Claude and reading the filtered conversation, in the same place.",
   "Abra um arquivo para mandar um trecho.": "Open a file to send a snippet.",
   "Copiado: {0}": "Copied: {0}",
   "Copiar referência": "Copy reference",
@@ -2154,4 +2149,5 @@ export const EN: Readonly<Record<string, string>> = {
   "Reiniciar o servidor do Escritório não fecha os terminais abertos aqui: eles voltam sozinhos, com a tela.": "Restarting the Escritório server doesn't close the terminals open here: they come back on their own, with the screen.",
   "Mandar o trecho selecionado no editor para o terminal da sessão": "Send the selected editor snippet to the session terminal",
   "Terminal {0} retomado depois do reinício (em {1}).": "Terminal {0} resumed after the restart (in {1}).",
+  "Nas sessões abertas aqui, a conversa (Tudo / Só prompts / Sem ferramentas) tem embaixo a caixa de digitar do próprio Claude Code: o menu do / e do @, Shift+Tab para trocar o modo e os pedidos de permissão. Telas cheias do Claude (como /config) ocupam a janela enquanto estiverem abertas.": "In sessions opened here, the conversation (All / Prompts only / No tools) has Claude Code's own input box at the bottom: the / and @ menus, Shift+Tab to switch modes and permission requests. Claude's full screens (like /config) take over the window while open.",
 };

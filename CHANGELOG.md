@@ -6,6 +6,14 @@ O que mudou no Escritório. Começou como um fork do Habblaud 1.0.3 (o históric
 
 ### Novo
 
+- **Rodapé de verdade na conversa** (Tudo / Só prompts / Sem ferramentas), para sessões que rodam aqui: no lugar da
+  caixa de mensagem, a parte de baixo do terminal do Claude Code, com a caixa de digitar, o menu do `/` e do `@`, o
+  modo (Shift+Tab: manual, accept edits, plan, auto), o atalho do artefato e os pedidos de permissão. O terminal fica
+  com a altura cheia e só a parte de baixo aparece; a altura acompanha o que o Claude desenha (V23 em `visual.css`).
+  Sem caixa: fundo transparente como o da conversa, alinhado com ela, sem o status do app (o Claude mostra o dele)
+  e com o texto desenhado pelo navegador.
+- A conversa de uma sessão ainda sem nenhum prompt abre vazia e carrega quando o primeiro prompt criar o transcript
+  (antes dava "Não foi possível abrir o terminal").
 - **Terminais que sobrevivem ao servidor**: cada terminal interativo fica com um guardião (`server/pty/guardiao.ts`),
   um processo à parte que segura o Claude Code e a tela; reiniciar ou derrubar o servidor não fecha mais as sessões,
   que voltam com o mesmo id e a mesma tela (`server/pty/guardado.ts`, `PtyManager.adopt`). Sockets em
@@ -44,6 +52,11 @@ O que mudou no Escritório. Começou como um fork do Habblaud 1.0.3 (o históric
 
 ### Mudado
 
+- **Sem a aba Terminal**: sessões abertas aqui são vistas na conversa (Tudo / Só prompts / Sem ferramentas) com o
+  rodapé de verdade do terminal. A janela de terminal completa virou só a tela de abertura (pergunta de confiança da
+  pasta, login) e passa sozinha para a conversa assim que o agente aparece. Painéis de tela cheia do Claude (como
+  `/config`, reconhecidos por não terem as réguas da caixa de digitar) ocupam a janela enquanto estão abertos; pedidos
+  altos podem usar até 85% da altura.
 - **Visual minimalista no estilo do Zed em todo o app** (`client/src/ui/visual.css`, um bloco por item da revisão,
   V1 a V19): painéis encaixados e alinhados (barra de título de 40 px, cabeçalhos de 36 px, linhas de 1 px, sem
   cartões flutuando), uma barra de status só (Atividade à esquerda, arquivo aberto à direita), IBM Plex Sans em tudo

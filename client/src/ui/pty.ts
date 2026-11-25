@@ -14,7 +14,6 @@ import { closePty, continuePty, createPty, stopAgent, takeoverAgent } from './pt
 import type { PtyPane } from './ptypane';
 import { TermActions } from './termactions';
 import { TermTabs } from './termtabs';
-import { TERMINAL_FILTERS, type TerminalFilter } from './termtools';
 import { salaDe, type ContextoCaminhos } from './ptylinks';
 import { EVENTO_MENCIONAR, pedirAbertura, textoDaMencao, type PedidoMencao } from '../ide/abrir';
 import { createAccountChip, updateAccountChip } from './widgets';
@@ -64,10 +63,12 @@ export class PtyPanel implements UiComponent, PtyControl {
   private pendingSelect: string | null = null;
   /** Trecho esperando o terminal abrir para ser colado (Mandar para o terminal com a janela fechada). */
   private aColar: { pty: string; texto: string } | null = null;
-  /** Linha de visualização: Terminal (esta janela) ou a conversa com um dos filtros (janela da conversa). */
-  private tools: HTMLElement;
-  /** Abre a conversa deste agente com o filtro escolhido (ui/index.ts liga à janela da conversa). */
-  onVerConversa: ((agentId: string, filtro: TerminalFilter) => void) | null = null;
+  /**
+   * Sessões daqui são vistas na conversa (Tudo / Só prompts / Sem ferramentas), com o rodapé de verdade do terminal.
+   * Esta janela só aparece antes de o agente existir (a pergunta de confiança da pasta, o login): assim que ele
+   * aparece, ela passa para a conversa (ui/index.ts liga). `texto`: o que colar no rodapé quando ele abrir.
+   */
+  onVerConversa: ((agentId: string, ptyId: string, texto?: string) => void) | null = null;
 
   constructor(private ctx: UiContext) {
     const icon = h('span', { class: 'ui-term__icon', attrs: { 'aria-hidden': 'true' } });
@@ -102,18 +103,7 @@ export class PtyPanel implements UiComponent, PtyControl {
       this.awayTitle,
       h('p', { class: 'ui-muted', text: tr('Use "Assumir daqui" (no topo) para encerrar lá e continuar a mesma conversa nesta janela, podendo digitar.') }),
     );
-    const vista = h('div', { class: 'ui-seg ui-term__filter', role: 'radiogroup', attrs: { 'aria-label': tr('Como ver a sessão') } });
-    vista.append(h('button', { class: 'ui-seg__opt', type: 'button', role: 'radio', text: tr('Terminal'), title: tr('O Claude Code de verdade, para digitar'), attrs: { 'aria-checked': 'true' } }));
-    for (const [value, text, hint] of TERMINAL_FILTERS) {
-      const b = h('button', { class: 'ui-seg__opt', type: 'button', role: 'radio', text, title: hint, attrs: { 'aria-checked': 'false', tabindex: '-1' } });
-      b.addEventListener('click', () => {
-        const id = this.info?.agentId;
-        if (id && this.ctx.agent(id)) this.onVerConversa?.(id, value);
-      });
-      vista.append(b);
-    }
-    this.tools = h('div', { class: 'ui-term__tools' }, vista);
-    this.el = h('section', { class: 'ui-term ui-pty', role: 'dialog', hidden: true, attrs: { 'aria-label': tr('Terminal') } }, bar, this.tabs.el, this.tools, this.screen, this.away);
+    this.el = h('section', { class: 'ui-term ui-pty', role: 'dialog', hidden: true, attrs: { 'aria-label': tr('Terminal') } }, bar, this.tabs.el, this.screen, this.away);
     // Teclas digitadas no terminal são do Claude Code, não dos atalhos do escritório.
     this.el.addEventListener('keydown', (e) => e.stopPropagation());
     this.movable = new Movable(this.el, bar, { key: 'escritorio.move.term', enabled: () => !ctx.isNarrow(), onMove: () => this.pane?.refit(true) });
@@ -144,6 +134,9 @@ export class PtyPanel implements UiComponent, PtyControl {
       this.pane.colar(texto);
       return;
     }
+    // agente já no escritório: a conversa dele, colando no rodapé
+    const agente = this.ctx.agent(alvo.agentId);
+    if (agente && this.onVerConversa) return this.onVerConversa(agente.id, alvo.id, texto);
     this.aColar = { pty: alvo.id, texto };
     this.show(alvo);
   }
@@ -171,6 +164,8 @@ export class PtyPanel implements UiComponent, PtyControl {
 
   openAgent(agentId: string): void {
     const p = this.ptyOf(agentId);
+    // sessão daqui com o agente no escritório: a conversa, com o rodapé de verdade
+    if (p && this.ctx.agent(agentId) && this.onVerConversa) return this.onVerConversa(agentId, p.id);
     if (p) return this.show(p);
     this.pane?.detach();
     this.info = null;
@@ -230,9 +225,14 @@ export class PtyPanel implements UiComponent, PtyControl {
     this.actions.withTakeover = false;
     this.actions.render(ended ? null : (agent ?? null));
     this.tabs.render(agent ? agent.id : null);
-    // a conversa só existe quando o agente já apareceu no escritório
-    setHidden(this.tools, !agent);
     this.setMode(false);
+    // o agente apareceu: a sessão segue na conversa (com o que estava esperando para ser colado)
+    if (agent && !ended && this.onVerConversa) {
+      const texto = this.aColar?.pty === cur.id ? this.aColar.texto : undefined;
+      this.aColar = null;
+      const ptyId = cur.id;
+      queueMicrotask(() => this.onVerConversa?.(agent.id, ptyId, texto));
+    }
   }
 
   /** Sessão aberta noutro terminal: quem é, do que se trata e o "Assumir daqui". */
@@ -251,7 +251,6 @@ export class PtyPanel implements UiComponent, PtyControl {
     this.actions.withTakeover = true;
     this.actions.render(agent ?? null);
     this.tabs.render(agent ? id : null);
-    setHidden(this.tools, true);
     this.setMode(true);
   }
 

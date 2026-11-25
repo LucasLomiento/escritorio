@@ -14,6 +14,19 @@ import { textoDaMencao } from '../ide/abrir';
 import { tr } from '../../../shared/i18n';
 
 const RESIZE_DEBOUNCE_MS = 120;
+/** No rodapé da conversa, o terminal fica com esta altura (o Claude desenha normal) e só a parte de baixo aparece. */
+const LINHAS_RODAPE = 40;
+
+/** Parte de baixo da tela que o rodapé mostra (a caixa de digitar do Claude e o que vem com ela). */
+export interface Regiao {
+  /** Primeira linha (da tela visível) a mostrar. */
+  inicio: number;
+  linhas: number;
+  /** Altura de uma linha, em px. */
+  altura: number;
+  /** O Claude está numa tela cheia (tela alternativa: /config, seletores): mostrar o terminal inteiro. */
+  cheia: boolean;
+}
 
 // Visual integrado ao app (como o terminal do Zed): a fonte do editor (Lilex), o mesmo tamanho da conversa, fundo
 // transparente (aparece o da janela), cursor e seleção do tema do Zed. As cores do texto continuam as do foot (a paleta
@@ -52,7 +65,14 @@ export class PtyPane {
   /** Clique num caminho que existe na sala. */
   onAbrirCaminho: ((ctx: ContextoCaminhos, alvo: Alvo, tipo: 'file' | 'dir') => void) | null = null;
 
-  constructor(private onExit: () => void) {
+  /** Rodapé da conversa: avisado quando a parte de baixo muda de tamanho. */
+  onRegiao: ((r: Regiao) => void) | null = null;
+  private quadroRegiao = 0;
+
+  constructor(
+    private onExit: () => void,
+    private readonly rodape = false,
+  ) {
     this.el = document.createElement('div');
     this.el.className = 'ui-pty__screen';
     this.term = new Terminal({
@@ -81,7 +101,8 @@ export class PtyPane {
     // Caminho de arquivo ou pasta do projeto: abre na IDE do centro.
     this.term.registerLinkProvider(provedorDeCaminhos(this.term, () => this.contexto?.() ?? null, (ctx, alvo, tipo) => this.onAbrirCaminho?.(ctx, alvo, tipo)));
     this.term.open(this.el);
-    try {
+    // No rodapé da conversa, o texto é desenhado pelo navegador (como o resto da página), não pelo WebGL.
+    if (!rodape) try {
       const webgl = new WebglAddon();
       webgl.onContextLoss(() => webgl.dispose());
       this.term.loadAddon(webgl);
@@ -125,6 +146,7 @@ export class PtyPane {
       this.colar(caminhos.map((c) => this.paraOClaude(c)).join(' ') + ' ');
     });
     this.term.onData((d) => this.send(d));
+    if (rodape) this.term.onRender(() => this.agendarRegiao());
     this.term.onResize(({ cols, rows }) => this.scheduleResize(cols, rows));
     this.ro = new ResizeObserver(() => this.refit());
     this.ro.observe(this.el);
@@ -207,6 +229,7 @@ export class PtyPane {
 
   /** Reajusta colunas/linhas ao tamanho do elemento (`force` reenvia ao servidor mesmo sem mudança). */
   refit(force = false): void {
+    if (this.rodape) return this.refitRodape(force);
     if (!this.el.isConnected || this.el.clientWidth < 40 || this.el.clientHeight < 40) return;
     const before = `${this.term.cols}x${this.term.rows}`;
     try {
@@ -215,6 +238,59 @@ export class PtyPane {
       return;
     }
     if (force && before === `${this.term.cols}x${this.term.rows}`) this.scheduleResize(this.term.cols, this.term.rows);
+  }
+
+  /** Rodapé: a largura acompanha o espaço; a altura fica fixa (só a parte de baixo aparece). */
+  private refitRodape(force: boolean): void {
+    if (!this.el.isConnected || this.el.clientWidth < 40) return;
+    const d = this.fit.proposeDimensions();
+    if (!d || !Number.isFinite(d.cols) || d.cols < 20) return;
+    if (d.cols !== this.term.cols || this.term.rows !== LINHAS_RODAPE) this.term.resize(d.cols, LINHAS_RODAPE);
+    else if (force) this.scheduleResize(this.term.cols, this.term.rows);
+    this.agendarRegiao();
+  }
+
+  private agendarRegiao(): void {
+    if (!this.onRegiao || this.quadroRegiao) return;
+    this.quadroRegiao = requestAnimationFrame(() => {
+      this.quadroRegiao = 0;
+      this.onRegiao?.(this.regiao());
+    });
+  }
+
+  /**
+   * Onde começa a parte "viva" da tela do Claude Code: a caixa de digitar fica entre duas réguas (────), com o rodapé
+   * dele embaixo (modo, artefato) e os menus do / e do @ logo acima; um pedido de permissão começa numa régua. Sobe
+   * mais um pouco para pegar o "pensando…" que fica logo acima.
+   */
+  regiao(): Regiao {
+    const b = this.term.buffer.active;
+    const rows = this.term.rows;
+    const tela = this.el.querySelector<HTMLElement>('.xterm-screen');
+    const altura = tela && rows ? tela.clientHeight / rows : 16;
+    const linha = (y: number) => b.getLine(b.viewportY + y)?.translateToString(true) ?? '';
+    const vazia = (t: string) => t.trim() === '';
+    const regua = (t: string) => {
+      const s = t.trim();
+      return s.length >= Math.min(20, this.term.cols / 2) && /^[─━]+$/.test(s);
+    };
+    let fim = rows - 1;
+    while (fim > 0 && vazia(linha(fim))) fim--;
+    const reguas: number[] = [];
+    for (let y = fim; y >= 0 && reguas.length < 2; y--) if (regua(linha(y))) reguas.push(y);
+    // Sem nenhuma régua na tela: o Claude está num painel de tela cheia (/config, um seletor), sem a caixa de digitar.
+    // Mostra o terminal inteiro enquanto isso. (A tela normal dele, que também usa a tela alternativa, sempre tem as
+    // réguas da caixa.)
+    if (!reguas.length) return { inicio: 0, linhas: Math.max(3, fim + 1), altura, cheia: true };
+    let inicio = reguas[1] !== undefined && reguas[0] - reguas[1] <= 12 ? reguas[1] : reguas[0];
+    // Colado na caixa, sem linha em branco no meio: o menu do / ou do @ (abre em cima dela) ou o começo de um pedido.
+    // Com uma linha em branco antes: o "pensando…" (só uma ou duas linhas; o resto é a conversa, que já está em cima).
+    if (!vazia(linha(inicio - 1))) {
+      for (let n = 0; n < 16 && inicio > 0 && !vazia(linha(inicio - 1)); n++) inicio--;
+    } else if (!vazia(linha(inicio - 2)) && vazia(linha(inicio - 4))) inicio -= vazia(linha(inicio - 3)) ? 2 : 3;
+    // pedidos altos (o diff de uma edição) podem ocupar quase tudo; a conversa encolhe enquanto isso
+    inicio = Math.max(0, Math.max(inicio, fim - Math.floor(rows * 0.85) + 1));
+    return { inicio, linhas: Math.max(3, fim - inicio + 1), altura, cheia: false };
   }
 
   /** Teclas do foot.ini: Shift+Enter quebra linha no Claude, copiar e colar como no foot (e no Super+C/V do Omarchy). */

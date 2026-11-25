@@ -260,7 +260,7 @@ describe('terminal: rota', () => {
     }
   });
 
-  it('404 para agente ou transcript desconhecido; 405 para outros métodos', async () => {
+  it('404 para agente desconhecido; conversa vazia para sessão sem transcript; 405 para outros métodos', async () => {
     const env = await serve();
     try {
       for (const id of ['nao-existe', 'demo:nao-existe']) {
@@ -268,9 +268,10 @@ describe('terminal: rota', () => {
         expect(r.status).toBe(404);
         expect(JSON.parse(r.body)).toEqual({ error: 'agente não encontrado' });
       }
-      const noPath = await open(env.base, route(MAIN));
-      expect(noPath.status).toBe(404);
-      expect(JSON.parse(noPath.body)).toEqual({ error: 'transcript do agente não encontrado' });
+      // agente conhecido sem transcript ainda (sessão sem nenhum prompt): abre a conversa vazia, que carrega depois
+      const semConversa = await open(env.base, route(MAIN));
+      expect(semConversa.status).toBe(200);
+      semConversa.close?.();
       const post = await open(env.base, route(MAIN), { method: 'POST', headers: { 'Content-Type': 'application/json' } });
       expect(post.status).toBe(405);
       expect(post.headers.allow).toBe('GET');

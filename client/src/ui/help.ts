@@ -73,7 +73,7 @@ const TERMINAL_HELP: string[] = [
   tr('No editor, selecione linhas e use Ctrl+> (ou o botão direito, Mandar para o terminal) para escrever a menção do trecho no terminal da sessão do projeto.'),
   tr('Reiniciar o servidor do Escritório não fecha os terminais abertos aqui: eles voltam sozinhos, com a tela.'),
   tr('No terminal interativo, um caminho de arquivo ou pasta do projeto (relativo, completo ou com :linha) vira link: clique para abrir na IDE, já na linha.'),
-  tr('A linha Terminal / Tudo / Só prompts / Sem ferramentas troca entre digitar no Claude e ler a conversa filtrada, no mesmo lugar.'),
+  tr('Nas sessões abertas aqui, a conversa (Tudo / Só prompts / Sem ferramentas) tem embaixo a caixa de digitar do próprio Claude Code: o menu do / e do @, Shift+Tab para trocar o modo e os pedidos de permissão. Telas cheias do Claude (como /config) ocupam a janela enquanto estiverem abertas.'),
 ];
 
 const PRIVACY_HELP: string[] = [

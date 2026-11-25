@@ -1090,7 +1090,6 @@ export const FR: Readonly<Record<string, string>> = {
   "terminais abertos demais (máximo de {0}); feche algum e tente de novo": "trop de terminaux ouverts (maximum {0}) ; fermez-en un et réessayez",
   "Terminal de {0}: não foi possível ler o transcript ({1}).": "Terminal de {0} : impossible de lire le transcript ({1}).",
   "não foi possível ler o transcript": "impossible de lire le transcript",
-  "transcript do agente não encontrado": "transcript de l'agent introuvable",
   "Terminal de {0}: {1}": "Terminal de {0} : {1}",
 
   // server/http/timeline.ts
@@ -2150,11 +2149,7 @@ export const FR: Readonly<Record<string, string>> = {
   "Não deu para copiar o caminho.": "Impossible de copier le chemin.",
   "No navegador só dá para copiar o caminho; no app, copia o arquivo.": "Dans le navigateur, seul le chemin est copié ; dans l'app, le fichier.",
   "Para mandar um arquivo para outro programa (Slack, gerenciador de arquivos), arraste da árvore para lá, ou selecione e use Ctrl+C e cole no outro programa. Ctrl+clique e Shift+clique selecionam vários; o botão direito tem Copiar caminho e Mostrar na pasta.": "Pour envoyer un fichier vers une autre app (Slack, le gestionnaire de fichiers), faites-le glisser depuis l'arborescence, ou sélectionnez-le, faites Ctrl+C et collez-le là-bas. Ctrl+clic et Maj+clic en sélectionnent plusieurs ; le clic droit propose Copier le chemin et Afficher dans le dossier.",
-  "Como ver a sessão": "Comment voir la session",
-  "O Claude Code de verdade, para digitar": "Le vrai Claude Code, pour taper",
-  "Voltar ao terminal interativo, para digitar": "Revenir au terminal interactif, pour taper",
   "No terminal interativo, um caminho de arquivo ou pasta do projeto (relativo, completo ou com :linha) vira link: clique para abrir na IDE, já na linha.": "Dans le terminal interactif, un chemin de fichier ou de dossier du projet (relatif, absolu ou avec :ligne) devient un lien : cliquez pour l'ouvrir dans l'IDE, à la bonne ligne.",
-  "A linha Terminal / Tudo / Só prompts / Sem ferramentas troca entre digitar no Claude e ler a conversa filtrada, no mesmo lugar.": "La ligne Terminal / Tout / Prompts seuls / Sans outils bascule entre écrire à Claude et lire la conversation filtrée, au même endroit.",
   "Abra um arquivo para mandar um trecho.": "Ouvrez un fichier pour envoyer un extrait.",
   "Copiado: {0}": "Copié : {0}",
   "Copiar referência": "Copier la référence",
@@ -2168,4 +2163,5 @@ export const FR: Readonly<Record<string, string>> = {
   "Reiniciar o servidor do Escritório não fecha os terminais abertos aqui: eles voltam sozinhos, com a tela.": "Redémarrer le serveur de l'Escritório ne ferme pas les terminaux ouverts ici : ils reviennent seuls, avec l'écran.",
   "Mandar o trecho selecionado no editor para o terminal da sessão": "Envoyer l'extrait sélectionné dans l'éditeur au terminal de la session",
   "Terminal {0} retomado depois do reinício (em {1}).": "Terminal {0} repris après le redémarrage (dans {1}).",
+  "Nas sessões abertas aqui, a conversa (Tudo / Só prompts / Sem ferramentas) tem embaixo a caixa de digitar do próprio Claude Code: o menu do / e do @, Shift+Tab para trocar o modo e os pedidos de permissão. Telas cheias do Claude (como /config) ocupam a janela enquanto estiverem abertas.": "Dans les sessions ouvertes ici, la conversation (Tout / Prompts seuls / Sans outils) a en bas la zone de saisie de Claude Code lui-même : les menus / et @, Maj+Tab pour changer de mode et les demandes d'autorisation. Les écrans complets de Claude (comme /config) occupent la fenêtre tant qu'ils sont ouverts.",
 };

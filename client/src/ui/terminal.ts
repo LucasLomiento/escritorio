@@ -40,6 +40,7 @@ import { intlLocale, tr } from '../../../shared/i18n';
 import { ligarCaminhosNaConversa } from './caminhos-conversa';
 import { salaDe, type ContextoCaminhos } from './ptylinks';
 import { pedirAbertura } from '../ide/abrir';
+import type { PtyPane } from './ptypane';
 
 /** Máximo de itens no DOM: os mais antigos saem primeiro. */
 export const TERMINAL_DOM_LIMIT = 1500;
@@ -660,8 +661,16 @@ export class TerminalPanel implements UiComponent, TerminalControl {
   /** Caixa de mensagem do rodapé (só a sessão ao vivo de um agente principal). */
   private composer: MessageComposer;
 
-  /** "Terminal": volta ao interativo quando a sessão roda aqui (pty no app). */
-  private termBtn: HTMLButtonElement;
+  /**
+   * Rodapé de verdade do terminal (sessão que roda aqui): a parte de baixo do Claude Code, com a caixa de digitar, os
+   * menus do / e do @, o modo (Shift+Tab) e os pedidos, no lugar da caixa de mensagem.
+   */
+  private rodapeEl: HTMLElement;
+  private rodape: PtyPane | null = null;
+  private carregandoRodape: Promise<PtyPane> | null = null;
+  private rodapePty: string | null = null;
+  /** Texto esperando o rodapé deste terminal abrir (Mandar para o terminal, arquivo solto). */
+  private aColar: { pty: string; texto: string } | null = null;
 
   constructor(
     private ctx: UiContext,
@@ -699,11 +708,6 @@ export class TerminalPanel implements UiComponent, TerminalControl {
 
     // Barra de ferramentas: filtro (segmentado) e a busca, que aparece com Ctrl/⌘+F ou a lupa.
     const filters = h('div', { class: 'ui-seg ui-term__filter', role: 'radiogroup', attrs: { 'aria-label': tr('Filtrar a conversa') } });
-    this.termBtn = h('button', { class: 'ui-seg__opt', type: 'button', role: 'radio', text: tr('Terminal'), title: tr('Voltar ao terminal interativo, para digitar'), hidden: true, attrs: { 'aria-checked': 'false' } });
-    this.termBtn.addEventListener('click', () => {
-      if (this.id !== null && this.pty?.ptyOf(this.id)) this.pty.openAgent(this.id);
-    });
-    filters.append(this.termBtn);
     for (const [value, text, hint] of TERMINAL_FILTERS) {
       const b = h('button', { class: 'ui-seg__opt', type: 'button', role: 'radio', text, title: hint, attrs: { 'aria-checked': 'false' } });
       b.addEventListener('click', () => this.setFilter(value));
@@ -770,7 +774,7 @@ export class TerminalPanel implements UiComponent, TerminalControl {
       this.tabs.el,
       tools,
       h('div', { class: 'ui-term__body' }, this.alertEl, this.scroll, this.newBtn),
-      h('div', { class: 'ui-term__foot' }, this.status, this.composer.el),
+      h('div', { class: 'ui-term__foot' }, this.status, (this.rodapeEl = h('div', { class: 'ui-term__rodape', hidden: true })), this.composer.el),
     );
     this.el.addEventListener('keydown', (e) => this.onKey(e));
     // Arrastar pela barra solta a janela (ui/movable.ts).
@@ -807,6 +811,7 @@ export class TerminalPanel implements UiComponent, TerminalControl {
     this.id = null;
     this.session = null;
     this.last = null;
+    this.ligarRodape(null);
     this.el.hidden = true;
     this.clear();
     const opener = this.opener;
@@ -833,8 +838,9 @@ export class TerminalPanel implements UiComponent, TerminalControl {
     if (this.session) this.renderSessionHead(this.session);
     else this.renderAgentHead();
     const live = this.session ? null : (this.ctx.agent(this.id) ?? null);
-    const aqui = !!(live && this.pty?.ptyOf(live.id));
-    setHidden(this.termBtn, !aqui);
+    const ptyAqui = live ? this.pty?.ptyOf(live.id) : undefined;
+    const aqui = !!ptyAqui;
+    this.ligarRodape(ptyAqui?.id ?? null);
     // sessão que já roda no terminal interativo daqui: não há o que assumir
     if (this.actions) this.actions.withTakeover = !aqui;
     this.actions?.render(live);
@@ -1117,6 +1123,72 @@ export class TerminalPanel implements UiComponent, TerminalControl {
     const agente = this.id !== null ? this.ctx.agent(this.id) : undefined;
     const sala = agente ? this.ctx.store.room(agente.roomId) : undefined;
     return sala ? salaDe(rooms, sala.path, sala.id) : null;
+  }
+
+  /** Liga o rodapé de verdade ao terminal da sessão (ou desliga, voltando à caixa de mensagem). */
+  private ligarRodape(ptyId: string | null): void {
+    this.el.classList.toggle('tem-rodape', ptyId !== null);
+    setHidden(this.rodapeEl, ptyId === null);
+    setHidden(this.composer.el, ptyId !== null);
+    if (ptyId === null) {
+      if (this.rodapePty !== null) {
+        this.rodape?.detach();
+        this.rodapePty = null;
+      }
+      return;
+    }
+    if (this.rodapePty === ptyId) return;
+    this.rodapePty = ptyId;
+    this.carregandoRodape ??= import('./ptypane').then(({ PtyPane }) => {
+      const pane = new PtyPane(() => this.ctx.invalidate(), true);
+      pane.contexto = () => {
+        const c = this.contextoCaminhos();
+        const p = this.rodapePty ? this.ctx.store.snapshot?.ptys?.find((x) => x.id === this.rodapePty) : undefined;
+        return c && p ? { ...c, cwd: p.cwd } : c;
+      };
+      pane.onAbrirCaminho = (c, alvo, tipo) => pedirAbertura({ room: c.room, path: alvo.rel, tipo, linha: alvo.linha, coluna: alvo.coluna });
+      // o recorte é uma caixa dentro do rodapé: a margem do rodapé fica de fora (não mostra pedaço da linha de cima)
+      const recorte = h('div', { class: 'ui-term__rodape-recorte' });
+      pane.onRegiao = (r) => {
+        recorte.style.height = `${Math.round(r.linhas * r.altura)}px`;
+        pane.el.style.transform = `translateY(${-Math.round(r.inicio * r.altura)}px)`;
+        // tela cheia do Claude (/config, seletores): o rodapé ocupa a janela enquanto ela estiver aberta
+        this.el.classList.toggle('rodape-cheio', r.cheia);
+      };
+      // as teclas são do Claude (Esc interrompe, Shift+Tab troca o modo), não da janela nem dos atalhos do app
+      this.rodapeEl.addEventListener('keydown', (e) => e.stopPropagation());
+      this.rodapeEl.addEventListener('keyup', (e) => e.stopPropagation());
+      recorte.append(pane.el);
+      this.rodapeEl.append(recorte);
+      this.rodape = pane;
+      return pane;
+    });
+    void this.carregandoRodape.then((pane) => {
+      if (this.rodapePty !== ptyId) return;
+      pane.attach(ptyId);
+      requestAnimationFrame(() => {
+        pane.refit(true);
+        pane.focus();
+      });
+      // depois da tela voltar (o modo de colagem do Claude vem nela), cola o que esperava
+      const pendente = this.aColar;
+      if (pendente?.pty === ptyId) {
+        this.aColar = null;
+        setTimeout(() => this.rodapePty === ptyId && pane.colar(pendente.texto), 500);
+      }
+    });
+  }
+
+  /** Cola no rodapé deste terminal: agora, se ele já estiver ligado; senão, assim que abrir. */
+  colarQuandoPronto(ptyId: string, texto: string): void {
+    if (!this.colarNoRodape(ptyId, texto)) this.aColar = { pty: ptyId, texto };
+  }
+
+  /** Cola no rodapé, se ele estiver ligado a este terminal (Mandar para o terminal com a conversa aberta). */
+  colarNoRodape(ptyId: string, texto: string): boolean {
+    if (this.el.hidden || this.rodapePty !== ptyId || !this.rodape) return false;
+    this.rodape.colar(texto);
+    return true;
   }
 
   /** Escolhe o filtro de fora (a janela do terminal interativo abre a conversa já filtrada). */

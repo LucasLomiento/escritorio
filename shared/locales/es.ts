@@ -1266,7 +1266,6 @@ export const ES: Readonly<Record<string, string>> = {
   "terminais abertos demais (máximo de {0}); feche algum e tente de novo": "demasiadas terminales abiertas (máximo {0}); cierra alguna e inténtalo de nuevo",
   "Terminal de {0}: não foi possível ler o transcript ({1}).": "Terminal de {0}: no se pudo leer el transcript ({1}).",
   "não foi possível ler o transcript": "no se pudo leer el transcript",
-  "transcript do agente não encontrado": "transcript del agente no encontrado",
   "Terminal de {0}: {1}": "Terminal de {0}: {1}",
 
   // server/http/timeline.ts
@@ -2136,11 +2135,7 @@ export const ES: Readonly<Record<string, string>> = {
   "Não deu para copiar o caminho.": "No se pudo copiar la ruta.",
   "No navegador só dá para copiar o caminho; no app, copia o arquivo.": "En el navegador solo se copia la ruta; en la app, el archivo.",
   "Para mandar um arquivo para outro programa (Slack, gerenciador de arquivos), arraste da árvore para lá, ou selecione e use Ctrl+C e cole no outro programa. Ctrl+clique e Shift+clique selecionam vários; o botão direito tem Copiar caminho e Mostrar na pasta.": "Para mandar un archivo a otro programa (Slack, el gestor de archivos), arrástralo desde el árbol, o selecciónalo, usa Ctrl+C y pégalo allí. Ctrl+clic y Mayús+clic seleccionan varios; el botón derecho tiene Copiar ruta y Mostrar en la carpeta.",
-  "Como ver a sessão": "Cómo ver la sesión",
-  "O Claude Code de verdade, para digitar": "El Claude Code de verdad, para escribir",
-  "Voltar ao terminal interativo, para digitar": "Volver a la terminal interactiva, para escribir",
   "No terminal interativo, um caminho de arquivo ou pasta do projeto (relativo, completo ou com :linha) vira link: clique para abrir na IDE, já na linha.": "En la terminal interactiva, una ruta de archivo o carpeta del proyecto (relativa, completa o con :línea) se vuelve enlace: haz clic para abrirla en el IDE, ya en la línea.",
-  "A linha Terminal / Tudo / Só prompts / Sem ferramentas troca entre digitar no Claude e ler a conversa filtrada, no mesmo lugar.": "La fila Terminal / Todo / Solo prompts / Sin herramientas cambia entre escribirle a Claude y leer la conversación filtrada, en el mismo lugar.",
   "Abra um arquivo para mandar um trecho.": "Abre un archivo para mandar un fragmento.",
   "Copiado: {0}": "Copiado: {0}",
   "Copiar referência": "Copiar referencia",
@@ -2154,4 +2149,5 @@ export const ES: Readonly<Record<string, string>> = {
   "Reiniciar o servidor do Escritório não fecha os terminais abertos aqui: eles voltam sozinhos, com a tela.": "Reiniciar el servidor del Escritório no cierra las terminales abiertas aquí: vuelven solas, con la pantalla.",
   "Mandar o trecho selecionado no editor para o terminal da sessão": "Mandar el fragmento seleccionado en el editor a la terminal de la sesión",
   "Terminal {0} retomado depois do reinício (em {1}).": "Terminal {0} retomada después del reinicio (en {1}).",
+  "Nas sessões abertas aqui, a conversa (Tudo / Só prompts / Sem ferramentas) tem embaixo a caixa de digitar do próprio Claude Code: o menu do / e do @, Shift+Tab para trocar o modo e os pedidos de permissão. Telas cheias do Claude (como /config) ocupam a janela enquanto estiverem abertas.": "En las sesiones abiertas aquí, la conversación (Todo / Solo prompts / Sin herramientas) tiene abajo la caja de escribir del propio Claude Code: el menú de / y @, Mayús+Tab para cambiar el modo y los pedidos de permiso. Las pantallas completas de Claude (como /config) ocupan la ventana mientras están abiertas.",
 };

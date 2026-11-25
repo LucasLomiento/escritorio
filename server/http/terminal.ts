@@ -287,8 +287,9 @@ export class TerminalStreams {
   private sourceFor(agentId: string): ConversationSource | string {
     const office = this.opts.office;
     if (office.has(agentId)) {
-      const path = this.opts.transcriptPathOf(agentId);
-      if (!path) return tr('transcript do agente não encontrado');
+      // Sessão aberta sem nenhum prompt ainda: o Claude Code só cria o transcript na primeira mensagem. Abre a conversa
+      // vazia; o poll procura o arquivo a cada ciclo e carrega quando ele aparecer.
+      const path = this.opts.transcriptPathOf(agentId) ?? '';
       const parserFor = this.opts.parserFor;
       const createParser = parserFor ? () => parserFor(agentId) ?? this.createParser() : this.createParser;
       const o = { transcriptPathOf: this.opts.transcriptPathOf, createParser, initTailBytes: this.initTailBytes, initEntries: this.initEntries };

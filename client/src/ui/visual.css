@@ -1066,9 +1066,9 @@ html:not(.is-app) #ui.ui-root {
   background: transparent;
 }
 .ui-pty__screen,
-.ui-pty .xterm,
-.ui-pty .xterm-viewport,
-.ui-pty .xterm-screen {
+.ui-term .xterm,
+.ui-term .xterm-viewport,
+.ui-term .xterm-screen {
   background: transparent !important;
 }
 /* o xterm tem barra de rolagem própria: a nativa (que a regra de barras finas do V1 reativava) fica escondida */
@@ -1121,4 +1121,43 @@ html:not(.is-app) #ui.ui-root {
   color: var(--v-text);
   font: 500 13px/1.4 var(--font-ui);
   pointer-events: none;
+}
+
+/* ================================================================== V23 · rodapé de verdade na conversa */
+/* Sessão que roda aqui: no lugar da caixa de mensagem, a parte de baixo do terminal (ui/terminal.ts, ligarRodape). O
+   terminal tem a altura cheia; só a parte de baixo aparece, e a altura do rodapé acompanha o que o Claude desenha. */
+/* Sem caixa: o rodapé é a continuação da conversa. O status do app sai (o Claude mostra o dele, o "pensando…"), as
+   réguas do próprio Claude separam, e a borda esquerda alinha com a da conversa. */
+.ui-term.tem-rodape .ui-term__foot {
+  padding: 0;
+  border-top: 0;
+  background: none;
+}
+.ui-term.tem-rodape .ui-term__status {
+  display: none;
+}
+.ui-term__rodape {
+  padding: 2px 6px 10px 16px;
+}
+.ui-term__rodape-recorte {
+  position: relative;
+  overflow: hidden;
+  min-height: 32px;
+}
+.ui-term__rodape .ui-pty__screen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+/* tela cheia do Claude (/config, seletores): o rodapé ocupa o lugar da conversa enquanto ela estiver aberta */
+.ui-term.rodape-cheio .ui-term__body,
+.ui-term.rodape-cheio .ui-term__tools {
+  display: none;
+}
+.ui-term.rodape-cheio .ui-term__foot {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
