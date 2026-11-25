@@ -26,7 +26,7 @@ function isLoopbackAddress(addr: string | undefined): boolean {
 export function ptyRequestProblem(req: IncomingMessage): string | null {
   if (!isLoopbackAddress(req.socket.remoteAddress)) return tr('o terminal interativo só pode ser usado no próprio computador');
   const host = req.headers.host;
-  if (!isLoopbackHost(host)) return tr('abra o Habblaud por http://localhost para usar o terminal interativo');
+  if (!isLoopbackHost(host)) return tr('abra o Escritório por http://localhost para usar o terminal interativo');
   const origin = req.headers.origin;
   if (typeof origin === 'string') {
     let same = false;
@@ -86,6 +86,17 @@ export function createPtyRoutes(ptys: PtyManager): (req: IncomingMessage, res: S
       if (method !== 'POST') return notAllowed(res, 'GET, POST');
       const body = (await readJson(req)) as Record<string, unknown>;
       return sendJson(res, 201, ptys.create({ cwd: body?.cwd, account: body?.account, cols: body?.cols, rows: body?.rows }));
+    }
+    // "Continuar conversa" de uma sala: qual é a última (GET) e retomá-la (POST).
+    if (rawId === 'ultima' && !act) {
+      if (method !== 'GET') return notAllowed(res, 'GET');
+      const q = new URL(req.url ?? '/', 'http://x').searchParams;
+      return sendJson(res, 200, { last: ptys.lastConversation({ cwd: q.get('cwd') ?? undefined, account: q.get('account') ?? undefined }) });
+    }
+    if (rawId === 'continuar' && !act) {
+      if (method !== 'POST') return notAllowed(res, 'POST');
+      const body = (await readJson(req)) as Record<string, unknown>;
+      return sendJson(res, 201, ptys.continueLast({ cwd: body?.cwd, account: body?.account, cols: body?.cols, rows: body?.rows }));
     }
     const id = decode(rawId);
     if (act === 'stream') {

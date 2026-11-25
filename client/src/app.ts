@@ -1,11 +1,13 @@
-// O app do cliente: store (dados) -> mundo (canvas) -> UI (painéis). Carregado por main.ts depois do dicionário do
+// O app do cliente: store (dados) -> mundo sem desenho (só a seleção) -> UI (painéis) + IDE no centro. Carregado por main.ts depois do dicionário do
 // idioma ativo, porque vários módulos chamam tr() ao carregar.
 import { loadAccess } from './net/access';
 import { OfficeStore } from './net/store';
-import { createWorld, type WorldApi } from './world';
+import { createHeadlessWorld } from './world/headless';
 import { createUI } from './ui';
-import type { CitySceneHost } from './ui/world/scene-switch';
-import type { CityScene } from './world/city';
+import { Ide } from './ide/ide';
+import { aplicarZed, carregarZed, fundoDoApp } from './ide/zed';
+// Visual minimalista (estilo Zed) por cima dos estilos herdados: precisa vir depois de ui/ e ide/.
+import './ui/visual.css';
 import { migrateLegacyKeys, safeLocalStorage } from './ui/prefs';
 import { getLocale, tr } from '../../shared/i18n';
 
@@ -22,11 +24,35 @@ export function start(): void {
 
   const params = new URLSearchParams(location.search);
   const store = new OfficeStore({ mock: params.has('mock') });
-  const worldCanvas = document.getElementById('world') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui') as HTMLElement;
-  const world = createWorld(worldCanvas, store);
-  const city = cityHost({ world, worldCanvas, uiRoot, mock: store.mock, params, version: () => store.liveSnapshot?.meta.version ?? '' });
-  createUI(uiRoot, store, world, city);
+  // Sem a vista de cima do prédio: o centro é a IDE do projeto escolhido na barra lateral.
+  document.getElementById('world')?.remove();
+  const world = createHeadlessWorld();
+  const ide = new Ide(store, world, {
+    abrirNoEditor: (room) =>
+      void fetch('/api/ide/editor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room }) }),
+  });
+  createUI(uiRoot, store, world);
+  // Dentro da raiz da interface (herda as cores e a área livre) e por baixo dos painéis.
+  uiRoot.prepend(ide.el);
+  // Barra de status única, como no Zed: a Atividade (cabeçalho do feed) à esquerda e o arquivo aberto à direita.
+  const barra = document.createElement('footer');
+  barra.className = 'barra-status';
+  const cabFeed = uiRoot.querySelector('.ui-feed__head');
+  if (cabFeed) barra.append(cabFeed);
+  barra.append(ide.rodape);
+  uiRoot.append(barra);
+  // Com uma conta só, o selo da conta (a mesma letra em tudo) some das listas.
+  const contas = () => uiRoot.classList.toggle('is-uma-conta', (store.snapshot?.accounts.length ?? 0) <= 1);
+  store.on('snapshot', contas);
+  // O visual do Zed desta máquina (tema, fontes); relido ao voltar para a janela (o tema pode ter mudado).
+  const visual = (forcar = false) =>
+    void carregarZed(forcar).then((v) => {
+      fundoDoApp(v);
+      if (v) aplicarZed(v, uiRoot);
+    });
+  visual();
+  addEventListener('focus', () => visual(true));
   // O que esta página pode fazer (porta local ou remota com login) chega antes do primeiro snapshot (ou desiste em
   // poucos segundos e fica a regra de antes).
   if (store.mock) store.connect();
@@ -44,61 +70,5 @@ export function start(): void {
   }
 
   // Facilita a depuração pelo console do navegador.
-  Object.assign(window, { habblaud: { store, world, city } });
-}
-
-/**
- * A cena da cidade do Habblaud World (botão Mundo): um segundo canvas por cima do escritório, carregado só na
- * primeira vez que abre (quem não usa o World não baixa a cidade). Com a cidade na tela, o escritório para de
- * desenhar e o teclado é da cidade; Esc ou o botão Escritório voltam.
- */
-function cityHost(o: { world: WorldApi; worldCanvas: HTMLCanvasElement; uiRoot: HTMLElement; mock: boolean; params: URLSearchParams; version: () => string }): CitySceneHost & { scene(): CityScene | null } {
-  let scene: CityScene | null = null;
-  let loading: Promise<CityScene> | null = null;
-  let open = false;
-  const canvas = document.createElement('canvas');
-  canvas.id = 'city';
-  canvas.hidden = true;
-  o.worldCanvas.after(canvas);
-  const load = (): Promise<CityScene> =>
-    (loading ??= Promise.all([import('./world/city'), import('./net/world-stream')]).then(([m, ws]) => {
-      // Modo demonstração: a cidade de mentira (`?perf=N` enche N lotes, para medir). Ao vivo: o stream do servidor
-      // local (GET /api/world/stream e POST /api/world/cmd).
-      const perf = Number(o.params.get('perf'));
-      const buildings = o.mock && Number.isFinite(perf) && perf > 0 ? { buildings: perf } : {};
-      // a cidade falsa lembra onde eu estava entre um stream e o seguinte desta página (como o servidor, por conta)
-      const memory = {};
-      scene = m.createCityScene({
-        canvas,
-        uiRoot: o.uiRoot,
-        openStream: () => ws.createWorldStream({ mock: o.mock, ...buildings, memory }),
-        options: () => o.world.getOptions(),
-        topInset: () => o.uiRoot.querySelector('.ui-topbar')?.getBoundingClientRect().bottom ?? 64,
-        version: () => o.version(),
-      });
-      return scene;
-    }));
-  return {
-    get open() {
-      return open;
-    },
-    async show() {
-      const s = await load();
-      open = true;
-      o.world.setSuspended?.(true);
-      o.worldCanvas.hidden = true;
-      s.show();
-    },
-    hide() {
-      open = false;
-      scene?.hide();
-      o.worldCanvas.hidden = false;
-      o.world.setSuspended?.(false);
-    },
-    zoomBy: (f) => scene?.zoomBy(f),
-    recenter: () => scene?.recenter(),
-    escape: () => scene?.escape() ?? false,
-    visitOwn: () => scene?.visitOwn(),
-    scene: () => scene,
-  };
+  Object.assign(window, { escritorio: { store, world, ide } });
 }

@@ -1,0 +1,3 @@
+#!/bin/bash
+# Abre o app do Escritório (Electron 43 do sistema). Se já estiver aberto, traz a janela.
+exec electron43 "$(dirname "$(readlink -f "$0")")/../app" --enable-wayland-ime --wayland-text-input-version=3 "$@"

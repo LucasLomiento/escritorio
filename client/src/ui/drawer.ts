@@ -42,7 +42,7 @@ import { access } from '../net/access';
 import { PermissionCard } from './permission';
 import { canRenameRoom } from './roomrename';
 import { accountChipLabel, accountProvider, CODEX_LIVE_HINT, codexApprovalLabel, providerOf } from './provider';
-import { ptyControllable } from './ptyapi';
+import { lastConversation, ptyControllable } from './ptyapi';
 import { createAgentRow, updateAgentRow } from './rows';
 import { SocialSection } from './social';
 import { TERMINAL_UNAVAILABLE_HINT, type TerminalControl } from './terminal';
@@ -242,7 +242,7 @@ class AgentView {
   private actTime: HTMLElement;
   private actDetails: HTMLDetailsElement;
   private actDetail: HTMLElement;
-  /** Mandar mensagem ao agente principal pelo Habblaud (plugin habblaud-mensagens). */
+  /** Mandar mensagem ao agente principal pelo Escritório (plugin escritorio-mensagens). */
   private composer: MessageComposer;
   private msgSec: ReturnType<typeof section>;
   private tasksSec: ReturnType<typeof section>;
@@ -299,6 +299,9 @@ class AgentView {
     const centerBtn = h('button', { class: 'ui-btn', type: 'button', title: tr('Levar a câmera até o agente'), on: { click: () => ctx.focusSelection() } });
     centerBtn.innerHTML = ICONS.center;
     centerBtn.append(h('span', { text: tr('Centralizar') }));
+    // Sem a vista do prédio não há câmera para seguir nem centralizar.
+    this.followBtn.hidden = true;
+    centerBtn.hidden = true;
     const statusRow = h(
       'div',
       { class: 'ui-status' },
@@ -323,7 +326,7 @@ class AgentView {
 
     this.alertText = h('p', { class: 'ui-alert__text' });
     this.alertQuestions = h('div', { class: 'ui-ask', hidden: true });
-    this.alertAnswerHint = h('p', { class: 'ui-ask__answer-hint', hidden: true, text: tr('Com o plugin habblaud-permissoes (npm run mod:install), dá para responder as perguntas por aqui.') });
+    this.alertAnswerHint = h('p', { class: 'ui-ask__answer-hint', hidden: true, text: tr('Com o plugin escritorio-permissoes (npm run mod:install), dá para responder as perguntas por aqui.') });
     const alertIcon = h('span', { class: 'ui-alert__icon', attrs: { 'aria-hidden': 'true' } });
     alertIcon.innerHTML = ICONS.hand;
     this.alert = h(
@@ -714,7 +717,7 @@ class AgentView {
           ? this.ctx.store.replaying
             ? tr('Sem terminal no timelapse: a conversa é a de agora, não a do momento reproduzido.')
             : this.ctx.store.snapshot?.meta.terminal && access().remote
-              ? tr('O terminal não está liberado no acesso remoto (HABBLAUD_REMOTE_ALLOW).')
+              ? tr('O terminal não está liberado no acesso remoto (ESCRITORIO_REMOTE_ALLOW).')
               : TERMINAL_UNAVAILABLE_HINT
           : !live
             ? tr('O agente já saiu do escritório.')
@@ -724,7 +727,7 @@ class AgentView {
                   this.pty.enabled && ptyControllable(this.last) ? tr('; "Assumir daqui" continua nela aqui') : '',
                 ])
               : kind === 'interativo'
-                ? tr('Abrir o terminal desta sessão, que roda aqui no Habblaud (T)')
+                ? tr('Abrir o terminal desta sessão, que roda aqui no Escritório (T)')
                 : tr('Abrir o terminal: a sessão roda em outro terminal; dá para assumir daqui (T)'),
     );
   }
@@ -814,13 +817,18 @@ class RoomView {
   private feed: KeyedList<FeedItem>;
   private feedSec: ReturnType<typeof section>;
   private newBtn: HTMLButtonElement;
+  private contBtn: HTMLButtonElement;
   private newMsg: HTMLElement;
+  /** Última conversa da pasta (fora as abertas) e a chave de quando foi lida. */
+  private ultima: { sessionId: string; at: number } | null = null;
+  private ultimaChave = '';
 
   constructor(
     private ctx: UiContext,
     private pty: PtyControl,
   ) {
     this.newBtn = h('button', { class: 'ui-btn', type: 'button', text: tr('Nova sessão'), title: tr('Abre um Claude Code novo nesta pasta, num terminal interativo'), on: { click: () => this.newSession() } });
+    this.contBtn = h('button', { class: 'ui-btn', type: 'button', text: tr('Continuar conversa'), hidden: true, on: { click: () => this.continueSession() } });
     this.newMsg = h('p', { class: 'ui-actions__msg is-error', role: 'status', hidden: true });
     this.swatch = h('span', { class: 'ui-room-hero__swatch', attrs: { 'aria-hidden': 'true' } });
     this.name = h('h2', { class: 'ui-hero__name' });
@@ -838,6 +846,7 @@ class RoomView {
     const centerBtn = h('button', { class: 'ui-btn', type: 'button', title: tr('Levar a câmera até a sala'), on: { click: () => ctx.focusSelection() } });
     centerBtn.innerHTML = ICONS.center;
     centerBtn.append(h('span', { text: tr('Centralizar') }));
+    centerBtn.hidden = true; // sem câmera
     this.gone = h('p', { class: 'ui-gone', text: tr('Esta sala foi fechada: todos os agentes saíram.'), hidden: true });
 
     const accsEl = h('div', { class: 'ui-acc-list' });
@@ -881,7 +890,7 @@ class RoomView {
         h('div', { class: 'ui-hero__text' }, h('div', { class: 'ui-room-hero__title' }, this.name, this.renameBtn), h('span', { class: 'ui-copy-row' }, this.path, copyButton(() => this.last?.path ?? '', tr('Copiar caminho')))),
       ),
       this.gone,
-      h('div', { class: 'ui-status' }, accsEl, h('span', { class: 'ui-status__actions' }, this.newBtn, centerBtn)),
+      h('div', { class: 'ui-status' }, accsEl, h('span', { class: 'ui-status__actions' }, this.contBtn, this.newBtn, centerBtn)),
       this.newMsg,
       this.agentsSec.el,
       this.tasksSec.el,
@@ -893,12 +902,41 @@ class RoomView {
     return this.id;
   }
 
-  /** Sessão nova na pasta da sala, na conta de quem estiver nela (ou na padrão). */
+  /** Conta da sala: a de quem estiver nela (só Claude Code), senão a da sala fixa, senão a padrão (undefined). */
+  private contaDaSala(r: RoomInfo): string | undefined {
+    return (this.ctx.store.snapshot?.agents ?? []).find((a) => a.roomId === r.id && ptyControllable(a))?.account ?? r.account;
+  }
+
+  /** Retoma a última conversa da pasta num terminal interativo. */
+  private continueSession(): void {
+    const r = this.last;
+    if (!r) return;
+    setHidden(this.newMsg, true);
+    this.pty.continueLast(r.path, this.contaDaSala(r)).catch((err: Error) => {
+      setText(this.newMsg, tr('Não deu: {0}', [err.message]));
+      setHidden(this.newMsg, false);
+    });
+  }
+
+  /** Relê qual é a última conversa quando muda a sala ou quem está nela. */
+  private atualizarUltima(r: RoomInfo): void {
+    const conta = this.contaDaSala(r);
+    const abertas = (this.ctx.store.snapshot?.agents ?? []).filter((a) => a.roomId === r.id && a.kind === 'main').map((a) => `${a.sessionId}:${a.status}`).join(',');
+    const chave = `${r.id}|${conta ?? ''}|${abertas}`;
+    if (chave === this.ultimaChave) return;
+    this.ultimaChave = chave;
+    void lastConversation(r.path, conta).then((u) => {
+      if (this.ultimaChave !== chave) return;
+      this.ultima = u;
+      this.ctx.invalidate();
+    });
+  }
+
+  /** Sessão nova na pasta da sala, na conta de quem estiver nela (ou na da sala fixa, ou na padrão). */
   private newSession(): void {
     const r = this.last;
     if (!r) return;
-    // Só conta do Claude Code (nem Codex nem demo); sem nenhuma na sala, o servidor usa a padrão.
-    const account = (this.ctx.store.snapshot?.agents ?? []).find((a) => a.roomId === r.id && ptyControllable(a))?.account;
+    const account = this.contaDaSala(r);
     setHidden(this.newMsg, true);
     this.pty.newSession(r.path, account).catch((err: Error) => {
       setText(this.newMsg, tr('Não deu: {0}', [err.message]));
@@ -910,6 +948,8 @@ class RoomView {
     if (this.id === id) return;
     this.id = id;
     this.last = null;
+    this.ultima = null;
+    this.ultimaChave = '';
     this.agents.clear();
     this.tasks.clear();
     this.feed.clear();
@@ -931,6 +971,9 @@ class RoomView {
     setHidden(this.gone, !!live);
     setHidden(this.renameBtn, !live || !canRenameRoom(this.ctx, r.id));
     setHidden(this.newBtn, !this.pty.enabled);
+    if (this.pty.enabled && live) this.atualizarUltima(r);
+    setHidden(this.contBtn, !this.pty.enabled || !this.ultima);
+    if (this.ultima) setTitle(this.contBtn, tr('Retoma a última conversa desta pasta (de {0}), num terminal interativo', [relativeTime(this.ultima.at, this.ctx.now())]));
 
     const snap = this.ctx.store.snapshot;
     const agents = (snap?.agents ?? []).filter((a) => a.roomId === r.id);
@@ -983,7 +1026,7 @@ export class Drawer implements UiComponent {
       this.body,
     );
     // Arrastar pela barra solta a gaveta: flutuante, ela não cobre mais a lateral do escritório.
-    this.movable = new Movable(this.el, bar, { key: 'habblaud.move.drawer', enabled: () => !ctx.isNarrow(), onChange: () => this.onLayoutChange?.() });
+    this.movable = new Movable(this.el, bar, { key: 'escritorio.move.drawer', enabled: () => !ctx.isNarrow(), onChange: () => this.onLayoutChange?.() });
     this.el.inert = true;
   }
 

@@ -1,4 +1,4 @@
-// Terminal interativo: o Habblaud abre o Claude Code num pseudo-terminal (node-pty) e o navegador mostra e
+// Terminal interativo: o Escritório abre o Claude Code num pseudo-terminal (node-pty) e o navegador mostra e
 // controla esse terminal (xterm.js). Saída via SSE em GET /api/pty/:id/stream; entrada, redimensionamento e
 // encerramento via POST (rotas em http/pty.ts).
 //
@@ -7,10 +7,11 @@
 // ou noutro terminal (só processos que o registro de sessões do Claude Code confirma como sessão e cujo início
 // e executável batem com o registro: pty/procinfo.ts).
 //
-// Segurança: quem controla um terminal destes executa comandos na máquina. O recurso é opt-in (HABBLAUD_PTY=1),
+// Segurança: quem controla um terminal destes executa comandos na máquina. O recurso é opt-in (ESCRITORIO_PTY=1),
 // as rotas só aceitam conexões do próprio computador (ver http/pty.ts) e ele fica desligado no Docker.
 import { chmodSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ultimaConversa } from './ultima';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { PtyInfo, PtyStatus } from '../../shared/types';
@@ -91,6 +92,8 @@ export interface PtyManagerOptions {
   createScreen?: ScreenFactory;
   isAlive?: (pid: number) => boolean;
   sleep?: (ms: number) => Promise<void>;
+  /** Sessões abertas agora no escritório (ficam de fora do "continuar conversa"). */
+  liveSessions?: () => ReadonlySet<string>;
 }
 
 /** Saída bruta guardada por terminal quando não há o @xterm/headless (ver rawScreen). */
@@ -107,7 +110,7 @@ const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const MAIN_ID = /^(.+):(\d+)$/;
 
 /**
- * Variáveis que o Claude Code põe no ambiente das próprias ferramentas. Se o Habblaud foi iniciado de dentro
+ * Variáveis que o Claude Code põe no ambiente das próprias ferramentas. Se o Escritório foi iniciado de dentro
  * de uma sessão, o Claude aberto aqui se acharia uma sessão-filha (e desligaria o transcript).
  */
 const INHERITED_SESSION_VARS = [
@@ -224,6 +227,20 @@ export class PtyManager {
   /** Abre uma sessão nova do Claude Code na pasta (`cwd` absoluto), na conta pedida (ou na padrão). */
   create(p: { cwd: unknown; account?: unknown; cols?: unknown; rows?: unknown }): PtyInfo {
     return this.spawn(this.plan(p, this.takeovers.size));
+  }
+
+  /** A conversa mais recente da pasta na conta (fora as abertas agora), para o "continuar conversa". */
+  lastConversation(p: { cwd: unknown; account?: unknown }): { sessionId: string; at: number } | null {
+    const plan = this.plan(p);
+    return ultimaConversa(plan.account.dir, plan.cwd, this.opts.liveSessions?.() ?? new Set());
+  }
+
+  /** Retoma a conversa mais recente da pasta (`claude --resume <sessão>`), na conta pedida. */
+  continueLast(p: { cwd: unknown; account?: unknown; cols?: unknown; rows?: unknown }): PtyInfo {
+    const plan = this.plan(p, this.takeovers.size);
+    const ultima = ultimaConversa(plan.account.dir, plan.cwd, this.opts.liveSessions?.() ?? new Set());
+    if (!ultima) throw new PtyError(404, tr('nenhuma conversa anterior nesta pasta'));
+    return this.spawn(plan, { resume: ultima.sessionId });
   }
 
   /**
@@ -360,7 +377,10 @@ export class PtyManager {
       t.screen.dispose();
       if (t.info.exitedAt === undefined) {
         try {
-          t.proc.kill();
+          // guardado: só larga (a sessão continua no guardião e volta quando o servidor subir); senão, encerra
+          const p = t.proc as { soltar?: () => void };
+          if (p.soltar) p.soltar();
+          else t.proc.kill();
         } catch {
           // encerrando o servidor: nada a fazer
         }
@@ -374,7 +394,7 @@ export class PtyManager {
     if (!this.opts.spawn) throw new PtyError(503, tr('terminal desligado: {0}', [this.opts.disabledReason ?? tr('indisponível')]));
     // Antes de tudo (o "assumir" encerra a sessão de lá depois daqui): um claude que não roda abriria um terminal que
     // sai na hora.
-    if (!isExecutableFile(this.opts.claudeBin)) throw new PtyError(503, tr('o executável do Claude Code não roda: {0} (confira o HABBLAUD_CLAUDE_BIN)', [this.opts.claudeBin]));
+    if (!isExecutableFile(this.opts.claudeBin)) throw new PtyError(503, tr('o executável do Claude Code não roda: {0} (confira o ESCRITORIO_CLAUDE_BIN)', [this.opts.claudeBin]));
     if (typeof p.cwd !== 'string' || !isAbsolute(p.cwd)) throw new PtyError(400, tr('informe a pasta do projeto (caminho absoluto)'));
     const cwd = resolve(p.cwd);
     let isDir = false;
@@ -414,20 +434,47 @@ export class PtyManager {
     if (p.from) info.fromAgent = p.from;
     const pty: Pty = { info, proc, screen: this.createScreen(cols, rows), clients: new Set(), pending: new Map() };
     this.ptys.set(id, pty);
-    proc.onData((data) => {
+    // terminal guardado (pty/guardado.ts): o guardião guarda o PtyInfo para reconectar com o mesmo id
+    (proc as { registrar?: (i: PtyInfo) => void }).registrar?.({ ...info });
+    this.ligar(pty);
+    log.info(p.resume ? tr('Terminal {0} aberto em {1} (conta {2}, retomando {3}).', [id, cwd, account.id, p.resume]) : tr('Terminal {0} aberto em {1} (conta {2}).', [id, cwd, account.id]));
+    this.opts.onChange();
+    return { ...info };
+  }
+
+  /** Saída para a tela e para quem está vendo; fim do processo. */
+  private ligar(pty: Pty): void {
+    pty.proc.onData((data) => {
       pty.screen.write(data);
       for (const queue of pty.pending.values()) queue.push(data);
       this.broadcast(pty, 'data', data);
     });
-    proc.onExit(({ exitCode }) => {
+    pty.proc.onExit(({ exitCode }) => {
       pty.info.exitedAt = this.now();
       pty.info.exitCode = exitCode;
       this.broadcast(pty, 'exit', { code: exitCode });
       this.opts.onChange();
     });
-    log.info(p.resume ? tr('Terminal {0} aberto em {1} (conta {2}, retomando {3}).', [id, cwd, account.id, p.resume]) : tr('Terminal {0} aberto em {1} (conta {2}).', [id, cwd, account.id]));
-    this.opts.onChange();
-    return { ...info };
+  }
+
+  /**
+   * Terminais que sobreviveram a um reinício do servidor (guardados: pty/guardado.ts) voltam para a lista com o
+   * mesmo id; a tela chega do guardião como a primeira saída.
+   */
+  adopt(list: { info: PtyInfo; proc: PtyProcess; cols: number; rows: number }[]): number {
+    let n = 0;
+    for (const { info, proc, cols, rows } of list) {
+      if (this.ptys.has(info.id)) continue;
+      const pty: Pty = { info: { ...info, exitedAt: undefined, exitCode: undefined }, proc, screen: this.createScreen(cols, rows), clients: new Set(), pending: new Map() };
+      this.ptys.set(info.id, pty);
+      this.ligar(pty);
+      const seq = /^p(\d+)-/.exec(info.id);
+      if (seq) this.seq = Math.max(this.seq, Number(seq[1]));
+      log.info(tr('Terminal {0} retomado depois do reinício (em {1}).', [info.id, info.cwd]));
+      n++;
+    }
+    if (n) this.opts.onChange();
+    return n;
   }
 
   private byAgent(agentId: string): Pty | undefined {
@@ -443,7 +490,7 @@ export class PtyManager {
   }
 
   /**
-   * Agente principal aberto fora do Habblaud, confirmado pelo registro de sessões da conta (mesma sessão) e pelo
+   * Agente principal aberto fora do Escritório, confirmado pelo registro de sessões da conta (mesma sessão) e pelo
    * sistema (o processo com esse PID começou quando o registro diz e é o Claude Code).
    */
   private async external(agentId: string): Promise<ExternalProc> {

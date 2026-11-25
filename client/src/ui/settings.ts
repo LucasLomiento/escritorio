@@ -1,5 +1,4 @@
-// Configurações (popover): opções do escritório, avisos, modo demonstração e Sobre (versão). O Habblaud World tem a
-// janela própria (ui/world/world-dialog.ts); daqui só sai a dica do tema em Aparência, que também vai para o prédio.
+// Configurações (popover): barra de cima, editor, avisos, sons, idioma e Sobre (versão).
 import { access, remoteLogout } from '../net/access';
 import type { UiComponent, UiContext } from './context';
 import { h, iconButton, setAttr, setHidden, setText } from './dom';
@@ -9,7 +8,7 @@ import type { UiPrefs } from './prefs';
 import { SoundSettingsGroup } from './settings-sound';
 import type { SoundControl } from './sound';
 import { AboutGroup } from './version';
-import type { WorldThemeLink } from './world/world-dialog';
+import { quebraDeLinha } from '../ide/quebra';
 import { LOCALE_STORAGE_KEY, LOCALES, normalizeLocale, tr, type Locale } from '../../../shared/i18n';
 
 type LanguageChoice = 'auto' | Locale;
@@ -85,26 +84,16 @@ export function segmented<T extends string>(label: string, options: readonly [T,
 export class SettingsPopover implements UiComponent {
   readonly el: HTMLElement;
   private switches = new Map<BoolPref | 'demo', SwitchRefs>();
-  private bubbles: ReturnType<typeof segmented<UiPrefs['bubbles']>>;
-  private liveliness: ReturnType<typeof segmented<UiPrefs['liveliness']>>;
-  private daylight: ReturnType<typeof segmented<UiPrefs['daylight']>>;
-  private theme: ReturnType<typeof segmented<UiPrefs['theme']>>;
   private language: ReturnType<typeof segmented<LanguageChoice>>;
   private soundGroup: SoundSettingsGroup;
-  private demoGroup: HTMLElement;
-  /** Só na página do celular (porta remota com login): sair deste aparelho. */
-  private remoteGroup: HTMLElement;
-  private logoutBtn: HTMLButtonElement;
   private about: AboutGroup;
-  private demoBusy = false;
+  private quebra: SwitchRefs & { row: HTMLElement };
   private anchor: HTMLElement | null = null;
 
   constructor(
     private ctx: UiContext,
     private notifier: Notifier,
     sound: SoundControl,
-    /** A janela do Habblaud World: a dica do tema em Aparência e o envio do tema ao prédio. */
-    private readonly world: WorldThemeLink,
   ) {
     const sw = (key: BoolPref | 'demo', label: string, hint: string, onToggle: () => void) => {
       const r = switchRow(label, hint, onToggle);
@@ -113,44 +102,6 @@ export class SettingsPopover implements UiComponent {
     };
     const flip = (key: BoolPref) => () => ctx.updatePrefs({ [key]: !ctx.prefs[key] } as Partial<UiPrefs>);
 
-    this.bubbles = segmented<UiPrefs['bubbles']>(
-      tr('Balões de atividade'),
-      [
-        ['all', tr('Todos')],
-        ['important', tr('Importantes')],
-        ['none', tr('Nenhum')],
-      ],
-      (v) => ctx.updatePrefs({ bubbles: v }),
-    );
-    this.liveliness = segmented<UiPrefs['liveliness']>(
-      tr('Movimento pelo escritório'),
-      [
-        ['calm', tr('Calmo')],
-        ['normal', tr('Normal')],
-        ['lively', tr('Agitado')],
-      ],
-      (v) => ctx.updatePrefs({ liveliness: v }),
-    );
-    this.daylight = segmented<UiPrefs['daylight']>(
-      tr('Ciclo dia/noite'),
-      [
-        ['auto', tr('Automático')],
-        ['day', tr('Sempre dia')],
-        ['night', tr('Sempre noite')],
-      ],
-      (v) => ctx.updatePrefs({ daylight: v }),
-    );
-    this.daylight.row.append(h('span', { class: 'ui-set__hint', text: tr('Automático: céu, luzes e sol nas janelas seguem a hora local.') }));
-    this.theme = segmented<UiPrefs['theme']>(
-      tr('Tema do escritório'),
-      [['auto', tr('Automático')], ['none', tr('Nenhum')], ['christmas', tr('Natal')], ['halloween', tr('Halloween')]],
-      (v) => {
-        ctx.updatePrefs({ theme: v });
-        // Com o World ligado e a conta aprovada, o tema também vai para o prédio (clicar de novo reenvia).
-        void this.world.onThemePicked(v);
-      },
-    );
-    this.theme.row.append(h('span', { class: 'ui-set__hint', text: tr('Automático: Halloween em outubro e Natal de 1º de novembro a 26 de dezembro; no resto do ano, o visual original. Nenhum: sempre o original.') }));
     this.soundGroup = new SoundSettingsGroup(ctx, sound);
 
     // Nomes dos idiomas sempre na própria língua, para quem não entende o idioma atual achar o seu.
@@ -160,52 +111,28 @@ export class SettingsPopover implements UiComponent {
       (v) => pickLanguage(v),
     );
     this.language.row.append(
-      h('span', { class: 'ui-set__hint', text: tr('Os textos das atividades vêm do servidor: seguem HABBLAUD_LANG ou o idioma do sistema onde o Habblaud roda (o inglês, só com HABBLAUD_LANG=en).') }),
+      h('span', { class: 'ui-set__hint', text: tr('Vale para os menus e botões. As atividades dos agentes (como “Lendo app.ts”) vêm do servidor e seguem o idioma dele, definido em ~/.escritorio/iniciar.sh.') }),
     );
 
-    this.demoGroup = h(
-      'div',
-      { class: 'ui-set-group' },
-      h('h3', { text: tr('Dados') }),
-      sw('demo', tr('Modo demonstração'), tr('Coloca agentes fictícios no escritório, junto com os reais.'), () => void this.toggleDemo()),
-    );
 
-    this.logoutBtn = h('button', { class: 'ui-btn', type: 'button', text: tr('Sair'), on: { click: () => void this.logout() } }) as HTMLButtonElement;
-    this.remoteGroup = h(
-      'div',
-      { class: 'ui-set-group', hidden: true },
-      h('h3', { text: tr('Acesso pelo celular') }),
-      h(
-        'div',
-        { class: 'ui-set' },
-        h(
-          'div',
-          { class: 'ui-set__text' },
-          h('span', { class: 'ui-set__label', text: tr('Sair deste aparelho') }),
-          h('span', { class: 'ui-set__hint', text: tr('Encerra o login aqui (uma cópia do cookie também deixa de valer). Para voltar, entre com usuário e senha.') }),
-        ),
-        this.logoutBtn,
-      ),
-    );
-
-    this.theme.row.append(world.themeNote);
     this.about = new AboutGroup(ctx);
+    this.quebra = switchRow(tr('Quebra de linha automática'), tr('Linhas compridas continuam embaixo, no mesmo recuo, em vez de rolar para o lado. Alt+Z liga e desliga.'), () =>
+      quebraDeLinha.alternar(),
+    );
+    quebraDeLinha.aoMudar(() => this.render());
 
     const close = iconButton(ICONS.close, tr('Fechar configurações'), () => this.hide(), 'ui-icon-btn--sm');
     this.el = h(
       'div',
       { class: 'ui-popover ui-settings', role: 'dialog', tabIndex: -1, attrs: { 'aria-label': tr('Configurações'), id: 'ui-settings', popover: 'auto' } },
       h('div', { class: 'ui-popover__head' }, h('h2', { text: tr('Configurações') }), close),
-      h('div', { class: 'ui-set-group' }, h('h3', { text: tr('Aparência') }), this.theme.row),
       h(
         'div',
         { class: 'ui-set-group' },
-        h('h3', { text: tr('Escritório') }),
-        sw('showNames', tr('Mostrar nomes'), tr('Etiqueta com o nome acima de cada personagem.'), flip('showNames')),
-        this.bubbles.row,
-        this.liveliness.row,
-        this.daylight.row,
+        h('h3', { text: tr('Barra de cima') }),
+        sw('showUsage', tr('Mostrar uso das contas'), tr('Cartões com o uso de 5 horas e da semana de cada conta, na barra de cima.'), flip('showUsage')),
       ),
+      h('div', { class: 'ui-set-group' }, h('h3', { text: tr('Editor') }), this.quebra.row),
       h(
         'div',
         { class: 'ui-set-group' },
@@ -214,8 +141,6 @@ export class SettingsPopover implements UiComponent {
       ),
       this.soundGroup.el,
       h('div', { class: 'ui-set-group' }, h('h3', { text: tr('Idioma') }), this.language.row),
-      this.demoGroup,
-      this.remoteGroup,
       this.about.el,
     );
     this.el.addEventListener('toggle', () => {
@@ -266,29 +191,15 @@ export class SettingsPopover implements UiComponent {
     this.ctx.root.classList.toggle('has-popover', this.isOpen);
   }
 
-  private async logout(): Promise<void> {
-    this.logoutBtn.disabled = true;
-    if (!(await remoteLogout())) {
-      this.logoutBtn.disabled = false;
-      this.ctx.announce(tr('Não foi possível sair: sem resposta do servidor.'));
-    }
-  }
-
   render(): void {
     const p = this.ctx.prefs;
     for (const [key, r] of this.switches) {
-      const on = key === 'demo' ? !!this.ctx.store.liveSnapshot?.meta.demo : p[key];
+      const on = p[key as BoolPref];
       setAttr(r.btn, 'aria-checked', String(on));
-      r.btn.disabled = key === 'demo' && this.demoBusy;
     }
-    this.bubbles.set(p.bubbles);
-    this.liveliness.set(p.liveliness);
-    this.daylight.set(p.daylight);
-    this.theme.set(p.theme);
+    setAttr(this.quebra.btn, 'aria-checked', String(quebraDeLinha.ligada));
     this.language.set(savedLanguage());
     this.soundGroup.render();
-    setHidden(this.demoGroup, this.ctx.store.mock || access().remote);
-    setHidden(this.remoteGroup, !access().remote);
     this.about.render();
 
     const notif = this.switches.get('browserNotifications')!;
@@ -311,21 +222,5 @@ export class SettingsPopover implements UiComponent {
     const state = await this.notifier.enableBrowserNotifications();
     this.ctx.updatePrefs({ browserNotifications: state === 'granted' });
     if (state === 'denied') this.ctx.announce(tr('Notificações bloqueadas pelo navegador.'));
-  }
-
-  private async toggleDemo(): Promise<void> {
-    if (this.demoBusy) return;
-    this.demoBusy = true;
-    this.render();
-    const enable = !this.ctx.store.snapshot?.meta.demo;
-    try {
-      const ok = await this.ctx.store.setDemo(enable);
-      this.ctx.announce(ok ? (enable ? tr('Modo demonstração ligado.') : tr('Modo demonstração desligado.')) : tr('Não foi possível mudar o modo demonstração.'));
-    } catch {
-      this.ctx.announce(tr('Não foi possível falar com o servidor.'));
-    } finally {
-      this.demoBusy = false;
-      this.ctx.invalidate();
-    }
   }
 }

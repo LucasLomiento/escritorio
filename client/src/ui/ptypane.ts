@@ -2,12 +2,38 @@
 // GET /api/pty/:id/stream (reset | data | exit) e teclas/tamanho por POST. Carregado sob demanda (import
 // dinâmico em ui/pty.ts): o xterm só entra quando alguém abre um terminal interativo.
 import { FitAddon } from '@xterm/addon-fit';
-import { Terminal } from '@xterm/xterm';
+import { Unicode11Addon } from '@xterm/addon-unicode11';
+import { WebglAddon } from '@xterm/addon-webgl';
+import { WebLinksAddon } from '@xterm/addon-web-links';
+import { Terminal, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { postPty } from './ptyapi';
+import { provedorDeCaminhos, type Alvo, type ContextoCaminhos } from './ptylinks';
+import { ponte } from '../ide/fora';
+import { textoDaMencao } from '../ide/abrir';
 import { tr } from '../../../shared/i18n';
 
 const RESIZE_DEBOUNCE_MS = 120;
+
+// Visual integrado ao app (como o terminal do Zed): a fonte do editor (Lilex), o mesmo tamanho da conversa, fundo
+// transparente (aparece o da janela), cursor e seleção do tema do Zed. As cores do texto continuam as do foot (a paleta
+// do Omarchy, a mesma do terminal do Zed) e as teclas também (foot.ini). A Nerd Font fica de reserva para os símbolos.
+const TAMANHO = 13;
+const ALTURA_LINHA = 1.2;
+const RESERVA = "'JetBrainsMono Nerd Font', 'JetBrainsMono NF', 'JetBrains Mono', ui-monospace, Menlo, monospace";
+const FONTE = `'Lilex', ${RESERVA}`;
+const SHIFT_ENTER = '\x1b[13;2u';
+const ALT_SHIFT_ENTER = '\x1b[13;4u';
+const TEMA_PADRAO: ITheme = { background: '#0a0c12', foreground: '#d5dceb', cursor: '#ffb547', selectionBackground: '#3a4a6b' };
+let temaOmarchy: Promise<ITheme | null> | null = null;
+/** Cores do foot (GET /api/tema), lidas uma vez por página. */
+function temaDoFoot(): Promise<ITheme | null> {
+  temaOmarchy ??= fetch('/api/tema', { cache: 'no-store' })
+    .then((r) => r.json() as Promise<{ terminal?: ITheme | null }>)
+    .then((j) => j.terminal ?? null)
+    .catch(() => null);
+  return temaOmarchy;
+}
 
 export class PtyPane {
   readonly el: HTMLElement;
@@ -21,24 +47,119 @@ export class PtyPane {
   private sending: Promise<void> = Promise.resolve();
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private ro: ResizeObserver;
+  /** Sala e pasta da sessão aberta, para os caminhos clicáveis (ui/ptylinks.ts). */
+  contexto: (() => ContextoCaminhos | null) | null = null;
+  /** Clique num caminho que existe na sala. */
+  onAbrirCaminho: ((ctx: ContextoCaminhos, alvo: Alvo, tipo: 'file' | 'dir') => void) | null = null;
 
   constructor(private onExit: () => void) {
     this.el = document.createElement('div');
     this.el.className = 'ui-pty__screen';
     this.term = new Terminal({
-      cursorBlink: true,
-      fontFamily: "'Cascadia Mono', Consolas, Menlo, monospace",
-      fontSize: 13,
-      scrollback: 5000,
-      theme: { background: '#0a0c12', foreground: '#d5dceb', cursor: '#ffb547', selectionBackground: '#3a4a6b' },
+      cursorBlink: false,
+      cursorStyle: 'block',
+      fontFamily: FONTE,
+      fontSize: TAMANHO,
+      lineHeight: ALTURA_LINHA,
+      allowTransparency: true,
+      scrollback: 10000,
+      scrollSensitivity: 2.3, // foot: multiplier=7.0
+      drawBoldTextInBrightColors: false,
+      minimumContrastRatio: 1,
+      allowProposedApi: true,
+      customGlyphs: true,
+      rescaleOverlappingGlyphs: true,
+      theme: TEMA_PADRAO,
     });
     this.fit = new FitAddon();
     this.term.loadAddon(this.fit);
+    const unicode = new Unicode11Addon();
+    this.term.loadAddon(unicode);
+    this.term.unicode.activeVersion = '11';
+    // Link clicável abre fora (no app, o Electron manda para o navegador).
+    this.term.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri, '_blank', 'noopener')));
+    // Caminho de arquivo ou pasta do projeto: abre na IDE do centro.
+    this.term.registerLinkProvider(provedorDeCaminhos(this.term, () => this.contexto?.() ?? null, (ctx, alvo, tipo) => this.onAbrirCaminho?.(ctx, alvo, tipo)));
     this.term.open(this.el);
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      this.term.loadAddon(webgl);
+    } catch {
+      // sem WebGL: fica o desenho comum do xterm
+    }
+    void temaDoFoot().then((t) => this.aplicarTema(t));
+    // A Lilex vem do pacote do app; o xterm mede as células na abertura, então mede de novo quando ela carrega.
+    void document.fonts?.load(`${TAMANHO}px Lilex`).then(() => {
+      this.term.options.fontFamily = FONTE;
+      this.refit(true);
+    });
+    this.term.attachCustomKeyEventHandler((e) => this.tecla(e));
+    // Botão do meio não cola (foot: primary-paste=none).
+    for (const ev of ['mousedown', 'mouseup', 'auxclick'] as const) {
+      this.el.addEventListener(ev, (e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }, true);
+    }
+    // Arquivo solto no terminal (do Nautilus ou da árvore da IDE): escreve o caminho, como o foot; dentro do projeto
+    // vira menção (@caminho) e imagem vai com o caminho completo, que o Claude Code anexa como imagem.
+    this.el.dataset.dica = tr('Solte para mandar o caminho ao Claude');
+    this.el.addEventListener('dragover', (e) => {
+      if (!temArquivos(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      this.el.classList.add('is-soltando');
+    });
+    this.el.addEventListener('dragleave', (e) => {
+      if (!this.el.contains(e.relatedTarget as Node | null)) this.el.classList.remove('is-soltando');
+    });
+    this.el.addEventListener('drop', (e) => {
+      this.el.classList.remove('is-soltando');
+      if (!temArquivos(e)) return;
+      e.preventDefault();
+      const caminhos = caminhosSoltos(e);
+      if (!caminhos.length) return;
+      this.colar(caminhos.map((c) => this.paraOClaude(c)).join(' ') + ' ');
+    });
     this.term.onData((d) => this.send(d));
     this.term.onResize(({ cols, rows }) => this.scheduleResize(cols, rows));
     this.ro = new ResizeObserver(() => this.refit());
     this.ro.observe(this.el);
+  }
+
+  /** Cores do foot com o fundo, o texto, o cursor e a seleção do tema do Zed (variáveis --z-*, ide/zed.ts). */
+  private aplicarTema(foot: ITheme | null): void {
+    const raiz = this.el.closest('.ui-root') ?? document.querySelector('.ui-root');
+    const v = (nome: string) => (raiz ? getComputedStyle(raiz).getPropertyValue(nome).trim() : '') || undefined;
+    this.term.options.theme = {
+      ...TEMA_PADRAO,
+      ...(foot ?? {}),
+      background: '#00000000',
+      foreground: v('--z-text') ?? foot?.foreground ?? TEMA_PADRAO.foreground,
+      cursor: v('--z-cursor') ?? foot?.cursor ?? TEMA_PADRAO.cursor,
+      selectionBackground: v('--z-selection') ?? foot?.selectionBackground ?? TEMA_PADRAO.selectionBackground,
+      scrollbarSliderBackground: v('--z-scroll-thumb'),
+      scrollbarSliderHoverBackground: v('--z-scroll-thumb-hover'),
+      scrollbarSliderActiveBackground: v('--z-scroll-thumb-hover'),
+    };
+  }
+
+  /** Cola como se fosse colado no terminal (com a colagem "entre colchetes" que o Claude Code usa). */
+  colar(texto: string): void {
+    if (this.exited || !this.id) return;
+    this.term.paste(texto);
+    this.term.focus();
+  }
+
+  /** Caminho de um arquivo como o Claude entende melhor: imagem pelo caminho; dentro da sessão, @relativo. */
+  private paraOClaude(abs: string): string {
+    if (/\.(png|jpe?g|gif|webp|bmp)$/i.test(abs)) return abs.replace(/([\s'"\\])/g, '\\$1');
+    const cwd = this.contexto?.()?.cwd?.replace(/\/+$/, '');
+    if (cwd && abs.startsWith(cwd + '/')) return textoDaMencao(abs.slice(cwd.length + 1));
+    return textoDaMencao(abs);
   }
 
   get ptyId(): string | null {
@@ -96,6 +217,33 @@ export class PtyPane {
     if (force && before === `${this.term.cols}x${this.term.rows}`) this.scheduleResize(this.term.cols, this.term.rows);
   }
 
+  /** Teclas do foot.ini: Shift+Enter quebra linha no Claude, copiar e colar como no foot (e no Super+C/V do Omarchy). */
+  private tecla(e: KeyboardEvent): boolean {
+    if (e.type !== 'keydown') return !(e.key === 'Enter' && e.shiftKey);
+    const ctrl = e.ctrlKey, shift = e.shiftKey, alt = e.altKey;
+    if (e.key === 'Enter' && shift && !ctrl) {
+      e.preventDefault();
+      this.send(alt ? ALT_SHIFT_ENTER : SHIFT_ENTER);
+      return false;
+    }
+    if ((ctrl && shift && e.code === 'KeyC') || (ctrl && !shift && e.key === 'Insert') || e.key === 'Copy') {
+      e.preventDefault();
+      if (this.term.hasSelection()) void navigator.clipboard?.writeText(this.term.getSelection()).catch(() => undefined);
+      return false;
+    }
+    if ((ctrl && shift && e.code === 'KeyV') || (shift && !ctrl && e.key === 'Insert') || e.key === 'Paste') {
+      e.preventDefault();
+      void navigator.clipboard
+        ?.readText()
+        .then((t) => {
+          if (t) this.term.paste(t);
+        })
+        .catch(() => undefined);
+      return false;
+    }
+    return true;
+  }
+
   private send(data: string): void {
     if (!this.id || this.exited) return;
     this.pending += data;
@@ -124,4 +272,29 @@ function parse(e: Event): string {
   } catch {
     return '';
   }
+}
+
+function temArquivos(e: DragEvent): boolean {
+  const tipos = e.dataTransfer?.types ?? [];
+  return tipos.includes('Files') || tipos.includes('text/uri-list');
+}
+
+/** Caminhos no disco do que foi solto: pela ponte do app (arquivos) ou pela lista de URIs file://. */
+function caminhosSoltos(e: DragEvent): string[] {
+  const dt = e.dataTransfer;
+  if (!dt) return [];
+  const pelaPonte = [...dt.files].map((f) => ponte?.caminhoDoArquivo?.(f) ?? '').filter(Boolean);
+  if (pelaPonte.length) return pelaPonte;
+  return dt
+    .getData('text/uri-list')
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith('file://'))
+    .map((l) => {
+      try {
+        return decodeURIComponent(new URL(l).pathname);
+      } catch {
+        return '';
+      }
+    })
+    .filter(Boolean);
 }

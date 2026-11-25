@@ -15,5 +15,18 @@ await build({
   logLevel: 'info',
 });
 
+// O guardião de cada terminal interativo (server/pty/guardiao.ts): programa à parte, que sobrevive ao servidor.
+await build({
+  entryPoints: ['server/pty/guardiao.ts'],
+  outfile: 'dist/server/guardiao.js',
+  bundle: true,
+  platform: 'node',
+  target: 'node20',
+  format: 'esm',
+  packages: 'external',
+  sourcemap: true,
+  logLevel: 'info',
+});
+
 const info = writeBuildInfo('dist/build.json');
 console.log(`  dist/build.json  ${info.commit === 'unknown' ? 'unknown' : info.commit.slice(0, 12)}${info.dirty ? ' (dirty)' : ''}`);

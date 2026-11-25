@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
-// Cliente do Habblaud. Em `npm run dev` o servidor usa este config em middleware mode;
+// Cliente do Escritório. Em `npm run dev` o servidor usa este config em middleware mode;
 // `npm run dev:client` sobe só o Vite (use ?mock=1 para dados simulados no navegador).
 export default defineConfig({
   root: r('./client'),
@@ -22,7 +22,7 @@ export default defineConfig({
   server: {
     port: Number(process.env.VITE_PORT ?? 5173),
     proxy: {
-      '/api': { target: `http://127.0.0.1:${process.env.HABBLAUD_PORT ?? 4747}` },
+      '/api': { target: `http://127.0.0.1:${process.env.ESCRITORIO_PORT ?? 4747}` },
     },
   },
 });

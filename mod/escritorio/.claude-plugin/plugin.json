@@ -1,0 +1,20 @@
+{
+  "name": "escritorio",
+  "displayName": "Escritório",
+  "version": "0.1.0",
+  "description": "Liga a sessão ao Escritório: grava o uso do plano (5h e semanal) para o escritório, avisa embaixo do prompt quando outra sessão precisa de você e adiciona o comando /escritorio.",
+  "author": {
+    "name": "Márcio Junior",
+    "url": "https://github.com/marmottajr"
+  },
+  "homepage": "https://github.com/marmottajr/habblaud#readme",
+  "repository": "https://github.com/marmottajr/habblaud",
+  "license": "MIT",
+  "keywords": [
+    "escritorio",
+    "escritorio",
+    "uso",
+    "rate-limits",
+    "status"
+  ]
+}

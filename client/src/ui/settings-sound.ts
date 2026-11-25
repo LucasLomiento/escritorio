@@ -28,7 +28,8 @@ export class SoundSettingsGroup {
     this.master = h('button', { class: 'ui-switch', type: 'button', role: 'switch', attrs: { 'aria-checked': 'false', 'aria-labelledby': id } }, h('span', { class: 'ui-switch__knob' }));
     this.master.addEventListener('click', () => {
       const on = !ctx.prefs.sound;
-      ctx.updatePrefs({ sound: on });
+      // Só sobrou a categoria dos avisos: ligar os sons liga ela junto.
+      ctx.updatePrefs(on ? { sound: on, sounds: { ...ctx.prefs.sounds, alerts: true } } : { sound: on });
       if (on) this.sound.preview('pop');
     });
 
@@ -41,24 +42,13 @@ export class SoundSettingsGroup {
     this.volume.addEventListener('change', () => this.sound.preview('pop'));
     this.volumeOut = h('span', { class: 'ui-snd__value', attrs: { 'aria-hidden': 'true' } });
 
-    const chipRow = h('div', { class: 'ui-snd__chips', role: 'group', attrs: { 'aria-label': tr('Categorias de som') } });
-    for (const cat of SOUND_CATEGORIES) {
-      const ui = CATEGORY_UI[cat];
-      const b = h('button', { class: 'ui-snd__chip', type: 'button', text: ui.label, title: ui.hint, attrs: { 'aria-pressed': 'true' } });
-      b.addEventListener('click', () => {
-        const on = !ctx.prefs.sounds[cat];
-        ctx.updatePrefs({ sounds: { ...ctx.prefs.sounds, [cat]: on } });
-        if (on) this.sound.preview(ui.sample);
-      });
-      this.chips.set(cat, b);
-      chipRow.append(b);
-    }
+    // As outras categorias (teclado, elevador, rodas) eram sons da vista do prédio, que não existe mais; os avisos
+    // seguem o interruptor geral, então a escolha por categoria saiu da tela.
 
     this.details = h(
       'div',
       { class: 'ui-snd__details' },
       h('div', { class: 'ui-set ui-snd__vol' }, h('span', { class: 'ui-set__label', text: tr('Volume') }), this.volume, this.volumeOut),
-      h('div', { class: 'ui-set ui-set--stack' }, h('span', { class: 'ui-set__label', text: tr('Tocar') }), chipRow, h('span', { class: 'ui-set__hint', text: tr('Avisos: sino e estalo · Teclado: quem digita nas salas à vista · Elevador: chegadas e saídas · Rodas: pingue-pongue e fliperama.') })),
     );
 
     this.el = h(
@@ -71,8 +61,8 @@ export class SoundSettingsGroup {
         h(
           'div',
           { class: 'ui-set__text' },
-          h('span', { class: 'ui-set__label', text: tr('Sons do escritório'), attrs: { id } }),
-          h('span', { class: 'ui-set__hint', text: tr('Sintetizados no navegador e baixinhos. Com a aba oculta, só o sino de "precisa de você".') }),
+          h('span', { class: 'ui-set__label', text: tr('Sons de aviso'), attrs: { id } }),
+          h('span', { class: 'ui-set__hint', text: tr('Um sino quando alguém precisa de você e um estalo quando uma tarefa termina.') }),
         ),
         this.master,
       ),

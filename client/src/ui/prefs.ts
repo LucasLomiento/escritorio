@@ -1,10 +1,10 @@
-// Preferências da interface, persistidas em localStorage ('habblaud:prefs').
+// Preferências da interface, persistidas em localStorage ('escritorio:prefs').
 // Puro: o armazenamento é injetado (testável em node).
 import { DEFAULT_SOUND_SETTINGS, sanitizeSoundSettings, type SoundSettings } from '../audio/scheduler';
 import type { DaylightMode, WorldOptions } from '../world/api';
 import { DEFAULT_WORLD_OPTIONS } from '../world/api';
 
-export const PREFS_KEY = 'habblaud:prefs';
+export const PREFS_KEY = 'escritorio:prefs';
 
 export interface UiPrefs {
   showNames: boolean;
@@ -23,7 +23,9 @@ export interface UiPrefs {
   feedOpen: boolean;
   /** Contas ocultas na barra lateral (AccountInfo.id). */
   hiddenAccounts: string[];
-  /** Habblaud World: aviso quando o primeiro visitante entra no seu prédio (a cada conexão). Ligado por padrão. */
+  /** Cartões de uso por conta (5 horas e semanal) na barra de cima. Fork pessoal: escondidos por padrão. */
+  showUsage: boolean;
+  /** Escritório World: aviso quando o primeiro visitante entra no seu prédio (a cada conexão). Ligado por padrão. */
   worldVisitNotify: boolean;
 }
 
@@ -37,8 +39,10 @@ export const DEFAULT_PREFS: UiPrefs = {
   sounds: DEFAULT_SOUND_SETTINGS,
   browserNotifications: false,
   sidebarOpen: true,
-  feedOpen: true,
+  // Fork pessoal: o feed começa fechado para a IDE do centro ter altura (abre pelo botão da barra de cima).
+  feedOpen: false,
   hiddenAccounts: [],
+  showUsage: false,
   worldVisitNotify: true,
 };
 
@@ -65,6 +69,7 @@ export function sanitizePrefs(raw: unknown): UiPrefs {
     sidebarOpen: bool(o.sidebarOpen, d.sidebarOpen),
     feedOpen: bool(o.feedOpen, d.feedOpen),
     hiddenAccounts: Array.isArray(o.hiddenAccounts) ? o.hiddenAccounts.filter((x): x is string => typeof x === 'string').slice(0, 20) : [],
+    showUsage: bool(o.showUsage, d.showUsage),
     worldVisitNotify: bool(o.worldVisitNotify, d.worldVisitNotify),
   };
 }
@@ -104,11 +109,11 @@ export function safeLocalStorage(): Storage | null {
 
 /**
  * Migração do nome antigo (CodeTown, até a 0.3.2): as chaves eram `codetown:prefs`,
- * `codetown:update-seen`, `codetown.wallets.v1`... e passaram a começar com `habblaud`.
+ * `codetown:update-seen`, `codetown.wallets.v1`... e passaram a começar com `escritorio`.
  */
 const LEGACY_NAME = 'codetown';
 const LEGACY_PREFIXES = [`${LEGACY_NAME}:`, `${LEGACY_NAME}.`];
-const NAME = 'habblaud';
+const NAME = 'escritorio';
 
 type ListableStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 

@@ -30,9 +30,9 @@ import { describeGitHubEvent, githubEventKey, RoomEffects, type GitHubEvent } fr
 import { hash32 } from '../../shared/hash';
 import { applyPermission } from '../permissions/registry';
 import type { NameStore, StoredCharacter } from './names';
+import type { PinnedRoom } from './pinned-rooms';
 import { normalizeCwd, roomDisplayNames, SlotAllocator } from './rooms';
 import { tr } from '../../shared/i18n';
-import type { WorldMeta } from '../../shared/world/api';
 
 export const OFFLINE_GRACE_MS = 20_000;
 export const DONE_GRACE_MS = 25_000;
@@ -78,8 +78,8 @@ export interface OfficeDeps {
   updates?: () => UpdateStatus;
   /** Terminais interativos (PtyManager): estado do recurso e os abertos. */
   ptys?: () => { status: PtyStatus; list: PtyInfo[] };
-  /** Habblaud World (WorldService.meta; ver OfficeSnapshot.meta.world). */
-  world?: () => WorldMeta;
+  /** Salas fixas (model/pinned-rooms.ts): ficam no prédio mesmo vazias, nas primeiras vagas, na ordem dada. */
+  pinnedRooms?: readonly PinnedRoom[];
   now?: () => number;
 }
 
@@ -197,6 +197,8 @@ const byStart = (a: ShellJob, b: ShellJob) => a.startedAt - b.startedAt || a.id.
 export class Office {
   private agents = new Map<string, AgentRecord>();
   private rooms = new Map<string, { path: string; createdAt: number }>();
+  /** Salas fixas por id (cwd normalizado): nunca são desmontadas. */
+  private readonly pinned = new Map<string, PinnedRoom>();
   private slots = new SlotAllocator(SLOT_COOLDOWN_MS);
   private roomNames = new Map<string, string>();
   private feed: FeedItem[] = [];
@@ -220,6 +222,14 @@ export class Office {
 
   constructor(private readonly deps: OfficeDeps) {
     this.now = deps.now ?? Date.now;
+    // Salas fixas entram antes de qualquer sessão: ficam com as primeiras vagas, na ordem do arquivo.
+    const now = this.now();
+    for (const r of deps.pinnedRooms ?? []) {
+      const id = normalizeCwd(r.path);
+      this.pinned.set(id, r);
+      this.rooms.set(id, { path: id, createdAt: now });
+    }
+    if (this.pinned.size) this.recomputeRoomNames();
   }
 
   /** Avisado (síncrono) sempre que algo muda; o hub decide quando fazer commit(). */
@@ -930,7 +940,7 @@ export class Office {
     if (this.effects.prune(now)) this.markDirty();
     if (removed) {
       const occupied = new Set([...this.agents.values()].map((r) => r.info.roomId));
-      for (const id of [...this.rooms.keys()]) if (!occupied.has(id)) this.rooms.delete(id);
+      for (const id of [...this.rooms.keys()]) if (!occupied.has(id) && !this.pinned.has(id)) this.rooms.delete(id);
       this.recomputeRoomNames();
       this.markDirty();
     }
@@ -957,14 +967,22 @@ export class Office {
     for (const r of this.demoSnap?.rooms ?? []) entries.set(r.id, { path: r.path, createdAt: r.createdAt });
     this.slots.sync(entries.keys(), now);
     const rooms: RoomInfo[] = [...entries]
-      .map(([id, r]) => ({
-        id,
-        name: this.roomName(id),
-        path: r.path,
-        slot: this.slots.slotOf(id) ?? 0,
-        seed: hash32(id),
-        createdAt: r.createdAt,
-      }))
+      .map(([id, r]) => {
+        const room: RoomInfo = {
+          id,
+          name: this.roomName(id),
+          path: r.path,
+          slot: this.slots.slotOf(id) ?? 0,
+          seed: hash32(id),
+          createdAt: r.createdAt,
+        };
+        const pin = this.pinned.get(id);
+        if (pin) {
+          room.pinned = true;
+          if (pin.account) room.account = pin.account;
+        }
+        return room;
+      })
       .sort((a, b) => a.slot - b.slot);
     // festa/alarme (eventos do GitHub): das salas reais ou do demo
     for (const room of rooms) {
@@ -1003,7 +1021,6 @@ export class Office {
         messages: this.deps.messages !== undefined,
         ...(ptys ? { pty: ptys.status } : {}),
         updates: this.deps.updates?.(),
-        ...(this.deps.world ? { world: this.deps.world() } : {}),
       },
     };
   }

@@ -10,10 +10,13 @@ import type { UiComponent, UiContext } from './context';
 import { h, iconButton, setHidden, setText } from './dom';
 import { ICONS } from './icons';
 import { maximizeButton, Movable } from './movable';
-import { closePty, createPty, stopAgent, takeoverAgent } from './ptyapi';
+import { closePty, continuePty, createPty, stopAgent, takeoverAgent } from './ptyapi';
 import type { PtyPane } from './ptypane';
 import { TermActions } from './termactions';
 import { TermTabs } from './termtabs';
+import { TERMINAL_FILTERS, type TerminalFilter } from './termtools';
+import { salaDe, type ContextoCaminhos } from './ptylinks';
+import { EVENTO_MENCIONAR, pedirAbertura, textoDaMencao, type PedidoMencao } from '../ide/abrir';
 import { createAccountChip, updateAccountChip } from './widgets';
 import { tr } from '../../../shared/i18n';
 
@@ -33,6 +36,8 @@ export interface PtyControl {
   close(): void;
   takeover(agentId: string): Promise<void>;
   newSession(cwd: string, account?: string): Promise<void>;
+  /** Retoma a última conversa da pasta (Continuar conversa). */
+  continueLast(cwd: string, account?: string): Promise<void>;
   stop(agentId: string): Promise<void>;
 }
 
@@ -57,6 +62,12 @@ export class PtyPanel implements UiComponent, PtyControl {
   onShow: (() => void) | null = null;
   /** Agente a selecionar quando aparecer no snapshot (sessão recém-aberta ou assumida). */
   private pendingSelect: string | null = null;
+  /** Trecho esperando o terminal abrir para ser colado (Mandar para o terminal com a janela fechada). */
+  private aColar: { pty: string; texto: string } | null = null;
+  /** Linha de visualização: Terminal (esta janela) ou a conversa com um dos filtros (janela da conversa). */
+  private tools: HTMLElement;
+  /** Abre a conversa deste agente com o filtro escolhido (ui/index.ts liga à janela da conversa). */
+  onVerConversa: ((agentId: string, filtro: TerminalFilter) => void) | null = null;
 
   constructor(private ctx: UiContext) {
     const icon = h('span', { class: 'ui-term__icon', attrs: { 'aria-hidden': 'true' } });
@@ -91,11 +102,50 @@ export class PtyPanel implements UiComponent, PtyControl {
       this.awayTitle,
       h('p', { class: 'ui-muted', text: tr('Use "Assumir daqui" (no topo) para encerrar lá e continuar a mesma conversa nesta janela, podendo digitar.') }),
     );
-    this.el = h('section', { class: 'ui-term ui-pty', role: 'dialog', hidden: true, attrs: { 'aria-label': tr('Terminal') } }, bar, this.tabs.el, this.screen, this.away);
+    const vista = h('div', { class: 'ui-seg ui-term__filter', role: 'radiogroup', attrs: { 'aria-label': tr('Como ver a sessão') } });
+    vista.append(h('button', { class: 'ui-seg__opt', type: 'button', role: 'radio', text: tr('Terminal'), title: tr('O Claude Code de verdade, para digitar'), attrs: { 'aria-checked': 'true' } }));
+    for (const [value, text, hint] of TERMINAL_FILTERS) {
+      const b = h('button', { class: 'ui-seg__opt', type: 'button', role: 'radio', text, title: hint, attrs: { 'aria-checked': 'false', tabindex: '-1' } });
+      b.addEventListener('click', () => {
+        const id = this.info?.agentId;
+        if (id && this.ctx.agent(id)) this.onVerConversa?.(id, value);
+      });
+      vista.append(b);
+    }
+    this.tools = h('div', { class: 'ui-term__tools' }, vista);
+    this.el = h('section', { class: 'ui-term ui-pty', role: 'dialog', hidden: true, attrs: { 'aria-label': tr('Terminal') } }, bar, this.tabs.el, this.tools, this.screen, this.away);
     // Teclas digitadas no terminal são do Claude Code, não dos atalhos do escritório.
     this.el.addEventListener('keydown', (e) => e.stopPropagation());
-    this.movable = new Movable(this.el, bar, { key: 'habblaud.move.term', enabled: () => !ctx.isNarrow(), onMove: () => this.pane?.refit(true) });
+    this.movable = new Movable(this.el, bar, { key: 'escritorio.move.term', enabled: () => !ctx.isNarrow(), onMove: () => this.pane?.refit(true) });
     this.el.addEventListener('keyup', (e) => e.stopPropagation());
+    document.addEventListener(EVENTO_MENCIONAR, (e) => this.mencao((e as CustomEvent<PedidoMencao>).detail));
+  }
+
+  /**
+   * Trecho mandado pela IDE: vai para o terminal aberto, se for do mesmo projeto, ou para o mais recente do projeto
+   * (que abre). Sem terminal interativo no projeto, não atende (a IDE avisa).
+   */
+  private mencao(d: PedidoMencao): void {
+    const rooms = this.ctx.store.snapshot?.rooms ?? [];
+    const doProjeto = (p: PtyInfo) => p.exitedAt === undefined && salaDe(rooms, p.cwd, this.ctx.agent(p.agentId)?.roomId)?.room === d.room;
+    const alvo =
+      this.info && doProjeto(this.info)
+        ? this.info
+        : (this.ctx.store.snapshot?.ptys ?? []).filter(doProjeto).sort((a, b) => b.startedAt - a.startedAt)[0];
+    const sala = rooms.find((r) => r.id === d.room);
+    if (!alvo || !sala) return;
+    d.atendido = true;
+    const abs = `${sala.path.replace(/\/+$/, '')}/${d.path}`;
+    const cwd = alvo.cwd.replace(/\/+$/, '');
+    const caminho = abs.startsWith(cwd + '/') ? abs.slice(cwd.length + 1) : abs;
+    const texto = textoDaMencao(caminho, d.linhaIni, d.linhaFim) + ' ';
+    if (this.info?.id === alvo.id && this.pane?.ptyId === alvo.id) {
+      this.reveal();
+      this.pane.colar(texto);
+      return;
+    }
+    this.aColar = { pty: alvo.id, texto };
+    this.show(alvo);
   }
 
   get enabled(): boolean {
@@ -149,6 +199,11 @@ export class PtyPanel implements UiComponent, PtyControl {
     if (p) this.show(p, true);
   }
 
+  async continueLast(cwd: string, account?: string): Promise<void> {
+    const p = await continuePty(cwd, account);
+    if (p) this.show(p, true);
+  }
+
   async stop(agentId: string): Promise<void> {
     await stopAgent(agentId);
     this.ctx.announce(tr('Sessão encerrada.'));
@@ -175,6 +230,8 @@ export class PtyPanel implements UiComponent, PtyControl {
     this.actions.withTakeover = false;
     this.actions.render(ended ? null : (agent ?? null));
     this.tabs.render(agent ? agent.id : null);
+    // a conversa só existe quando o agente já apareceu no escritório
+    setHidden(this.tools, !agent);
     this.setMode(false);
   }
 
@@ -194,6 +251,7 @@ export class PtyPanel implements UiComponent, PtyControl {
     this.actions.withTakeover = true;
     this.actions.render(agent ?? null);
     this.tabs.render(agent ? id : null);
+    setHidden(this.tools, true);
     this.setMode(true);
   }
 
@@ -222,14 +280,29 @@ export class PtyPanel implements UiComponent, PtyControl {
         pane.refit(true);
         pane.focus();
       });
+      // depois da tela voltar (o modo de colagem do Claude Code vem nela), cola o trecho que esperava
+      const pendente = this.aColar;
+      if (pendente?.pty === p.id) {
+        this.aColar = null;
+        setTimeout(() => this.pane?.ptyId === p.id && this.pane.colar(pendente.texto), 500);
+      }
     });
     this.ctx.invalidate();
+  }
+
+  /** Sala da sessão aberta: a do agente ou, enquanto ele não aparece, a que contém a pasta da sessão. */
+  private contextoCaminhos(): ContextoCaminhos | null {
+    const info = this.info;
+    if (!info) return null;
+    return salaDe(this.ctx.store.snapshot?.rooms ?? [], info.cwd, this.ctx.agent(info.agentId)?.roomId);
   }
 
   private ensurePane(): Promise<PtyPane> {
     if (this.pane) return Promise.resolve(this.pane);
     this.loading ??= import('./ptypane').then(({ PtyPane }) => {
       this.pane = new PtyPane(() => this.ctx.invalidate());
+      this.pane.contexto = () => this.contextoCaminhos();
+      this.pane.onAbrirCaminho = (c, alvo, tipo) => pedirAbertura({ room: c.room, path: alvo.rel, tipo, linha: alvo.linha, coluna: alvo.coluna });
       this.screen.append(this.pane.el);
       return this.pane;
     });

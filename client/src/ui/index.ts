@@ -1,4 +1,4 @@
-// Interface do Habblaud (painéis DOM sobre o canvas do escritório).
+// Interface do Escritório (painéis DOM sobre o canvas do escritório).
 // Recebe o OfficeStore (dados) e o WorldApi (canvas) e monta: barra superior com uso por conta,
 // barra lateral, gaveta de detalhes, feed, avisos, configurações, ajuda e estados de carregamento/vazio.
 // DOM incremental: os snapshots (até ~5/s) só marcam a UI como "suja"; tudo é reconciliado uma vez por quadro.
@@ -32,19 +32,9 @@ import { Sidebar } from './sidebar';
 import { SoundControl } from './sound';
 import { TERMINAL_UNAVAILABLE_HINT, TerminalPanel } from './terminal';
 import { PtyPanel } from './pty';
-import { TimelapsePlayer } from './timelapse';
 import { Toasts } from './toasts';
-import { UpdateToaster } from './version';
 import { TopBar } from './topbar';
 import { UpdateBanner } from './update';
-import { WorldPopups } from './world/world-popups';
-import { WorldChip } from './world/world-chip';
-import { WorldDialog } from './world/world-dialog';
-import { WorldSocialNotifier } from './world/away-summary';
-import { worldGate } from './world/settings-world';
-import { worldSectionMode } from './world/world-model';
-import { SceneSwitch, type CitySceneHost } from './world/scene-switch';
-import { worldSource } from '../net/world';
 import { FreeArea } from './viewport';
 import { tr } from '../../../shared/i18n';
 
@@ -59,7 +49,7 @@ function isTypingTarget(t: EventTarget | null): boolean {
   return t.isContentEditable || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
 }
 
-export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi, city?: CitySceneHost): void {
+export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi): void {
   const storage = safeLocalStorage();
   let prefs: UiPrefs = loadPrefs(storage);
   let selection: Selection = world.getSelection();
@@ -76,15 +66,10 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
   let sidebar: Sidebar;
   let drawer: Drawer;
   let settings: SettingsPopover;
-  let worldDialog: WorldDialog;
   let help: HelpDialog;
   let area: FreeArea;
-  let timelapse: TimelapsePlayer;
   /** A seleção em curso partiu da UI (lista, feed, aviso...), não de um clique no canvas. */
   let uiSelecting = false;
-  /** Botão Mundo e a ida e volta da cidade (só quando app.ts monta a cena). */
-  let scene: SceneSwitch | null = null;
-  const inCity = () => !!scene?.inCity;
 
   const ctx: UiContext = {
     store,
@@ -99,14 +84,11 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
       world.setOptions(worldOptionsFrom(prefs));
       invalidate();
     },
-    now: () => timelapse?.replayTime ?? Date.now() + skew,
+    now: () => Date.now() + skew,
     account: (id) => store.snapshot?.accounts.find((a) => a.id === id),
     agent: (id) => store.agent(id),
     selection: () => selection,
     select(sel, opts) {
-      // Na cidade o escritório (gaveta, terminal) fica escondido: escolher um agente ou sala volta para ele. Antes de
-      // tudo: a área livre só mede a gaveta e a barra lateral sem a classe `is-city`.
-      scene?.leaveFor(sel);
       if (sel && opts?.focus) area.setIntent(sel);
       else area.clearIntent();
       // A gaveta passa a contar na área livre ANTES do foco: o mundo centraliza já na parte visível.
@@ -129,11 +111,7 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
       if (selection) ctx.select(selection, { focus: true });
     },
     camera(action) {
-      if (inCity() && city) {
-        if (action === 'overview') city.recenter();
-        else city.zoomBy(action === 'zoomIn' ? 1.25 : 1 / 1.25);
-        return;
-      }
+      // Sem a vista do prédio, o mundo não tem câmera: fica só para quem ainda chama (sem efeito).
       area.clearIntent();
       if (action === 'overview') world.overview();
       else world.zoomBy(action === 'zoomIn' ? 1.25 : 1 / 1.25);
@@ -159,14 +137,7 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
     },
     openHelp: (section) => help.open(section),
     toggleSettings: () => settings.toggle(topbar.settingsBtn),
-    toggleWorld: () => worldDialog.toggle(topbar.worldBtn),
     openAbout: () => settings.showAbout(topbar.settingsBtn),
-    toggleTimelapse() {
-      // O terminal mostra a conversa de agora: não combina com o dia reproduzido.
-      if (!timelapse.isOpen && terminal.isOpen) terminal.close();
-      timelapse.toggle();
-    },
-    isTimelapseOpen: () => timelapse.isOpen,
   };
 
   // ---------------------------------------------------------------- componentes
@@ -183,6 +154,12 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
   // Terminal do agente: o interativo se a sessão roda aqui; senão o de leitura, com "Assumir daqui" para
   // continuar nesta janela (sem o de leitura, o interativo mostra o aviso de "em outro terminal").
   pty.onShow = () => terminal.close();
+  // Tudo / Só prompts / Sem ferramentas no terminal interativo: a conversa do mesmo agente, no mesmo lugar.
+  pty.onVerConversa = (id, filtro) => {
+    pty.close();
+    terminal.open(id);
+    terminal.filtrar(filtro);
+  };
   const router: TerminalRouter = {
     get openAgentId() {
       return pty.isOpen ? pty.agentId : terminal.agentId;
@@ -236,42 +213,7 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
   drawer = new Drawer(ctx, terminal, pty);
   const feed = new FeedPanel(ctx);
   const toasts = new Toasts(ctx);
-  const updateToaster = new UpdateToaster(ctx, (n) => toasts.push(n));
-  // Habblaud World (em desenvolvimento): a janela própria (botão na barra do topo) e os popups de lançamento, só com
-  // meta.world ligado. As Configurações só recebem dela a dica do tema em Aparência.
-  const hw = worldSource(store);
-  worldDialog = new WorldDialog(ctx, hw, topbar.worldBtn);
-  settings = new SettingsPopover(ctx, notifier, sound, worldDialog);
-  const popups = new WorldPopups(ctx, hw, { openWorld: (screen) => worldDialog.show(screen, topbar.worldBtn), panelOpen: () => settings.isOpen || worldDialog.isOpen });
-  // Chip "🏙️ no mundo" / "⏸ pausado" na barra do topo (conta aprovada; nunca pela porta do celular).
-  const worldChip = new WorldChip(ctx, hw, () => worldDialog.show('home'), (n) => toasts.push(n));
-  topbar.addStatus(worldChip.el);
-  // "Enquanto você estava fora" ao conectar e o aviso de quem bateu na porta (Fase 5; só pelo próprio computador).
-  const worldSocial = new WorldSocialNotifier(ctx, hw, {
-    active: () => worldSectionMode(hw.meta(), worldGate(ctx, hw)) === 'active',
-    toast: (n) => toasts.push(n),
-    openWorld: () => worldDialog.show('home'),
-  });
-  // Botão Mundo: troca o escritório pela cidade (a cena vem de app.ts, carregada sob demanda).
-  if (city) {
-    scene = new SceneSwitch(ctx, hw, city, () => {
-      const on = inCity();
-      root.classList.toggle('is-city', on);
-      if (on) {
-        if (terminal.isOpen) terminal.close();
-        if (pty.isOpen) pty.close();
-        if (ctx.isNarrow() && panels.sidebar) ctx.togglePanel('sidebar', false);
-      }
-      invalidate();
-    });
-    topbar.addSceneButton(scene.button);
-    const sw = scene;
-    ctx.visitOwnBuilding = () => {
-      if (worldDialog.isOpen) worldDialog.close();
-      if (settings.isOpen) settings.hide();
-      void sw.visitOwn();
-    };
-  }
+  settings = new SettingsPopover(ctx, notifier, sound);
   help = new HelpDialog();
   const day = new DayLauncher(ctx, (el) => root.append(el));
   topbar.addPanelButton(day.button);
@@ -284,11 +226,10 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
   const update = new UpdateBanner(store);
   const tip = new HoverTip(ctx);
   const splash = new Splash(ctx);
-  timelapse = new TimelapsePlayer(ctx);
   const scrim = h('div', { class: 'ui-scrim', attrs: { 'aria-hidden': 'true' }, on: { click: () => ctx.togglePanel('sidebar', false) } });
 
   root.classList.add('ui-root');
-  root.append(timelapse.vignette, topbar.el, sidebar.el, scrim, feed.el, drawer.el, terminal.el, pty.el, timelapse.el, timelapse.badge, toasts.el, banner.el, update.el, empty.el, popups.el, tip.el, settings.el, worldDialog.el, history.el, deliveries.el, help.el, renamer.el, live, splash.el);
+  root.append(topbar.el, sidebar.el, scrim, feed.el, drawer.el, terminal.el, pty.el, toasts.el, banner.el, update.el, empty.el, tip.el, settings.el, history.el, deliveries.el, help.el, renamer.el, live, splash.el);
   area = new FreeArea(world, { root, topbar: topbar.el, sidebar: sidebar.el, drawer: drawer.el, feed: feed.el }, () => ({
     sidebar: panels.sidebar,
     feed: panels.feed,
@@ -297,10 +238,7 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
   }));
   drawer.onLayoutChange = () => applyLayout();
 
-  const components: UiComponent[] = [topbar, sidebar, drawer, terminal, pty, history, deliveries, feed, toasts, settings, empty, banner, tip, notifier, splash, timelapse, sound, day, updateToaster, worldDialog, popups, worldChip];
-  if (scene) components.push(scene);
-  root.append(worldSocial.el);
-  components.push(worldSocial);
+  const components: UiComponent[] = [topbar, sidebar, drawer, terminal, pty, history, deliveries, feed, toasts, settings, empty, banner, tip, notifier, splash, sound, day];
 
   // ---------------------------------------------------------------- renderização agrupada por quadro
   let rafId = 0;
@@ -382,20 +320,8 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
 
   function onKey(e: KeyboardEvent): void {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-    // Na cidade os atalhos do escritório ficam desligados: Esc fecha o cartão aberto ou volta ao escritório.
-    if (inCity()) {
-      if (e.key === 'Escape') {
-        if (help.isOpen || settings.isOpen || worldDialog.isOpen || history.isOpen || document.querySelector('dialog[open], :not(dialog)[aria-modal="true"]')) return;
-        e.preventDefault();
-        if (!city?.escape()) scene?.close();
-      } else if (e.key === '?' && !isTypingTarget(e.target) && !help.isOpen) {
-        e.preventDefault();
-        help.open();
-      }
-      return;
-    }
     if (e.key === 'Escape') {
-      if (help.isOpen || settings.isOpen || worldDialog.isOpen || history.isOpen) return; // diálogo/popover tratam o próprio Esc
+      if (help.isOpen || settings.isOpen || history.isOpen) return; // diálogo/popover tratam o próprio Esc
       // O terminal flutua sobre tudo: fecha primeiro (a busca dele, depois ele; a gaveta continua aberta).
       if (terminal.isOpen) {
         terminal.escape();
@@ -409,7 +335,7 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
       }
       return;
     }
-    if (isTypingTarget(e.target) || help.isOpen || worldDialog.isOpen) return;
+    if (isTypingTarget(e.target) || help.isOpen) return;
     switch (e.key) {
       case '/':
         e.preventDefault();
@@ -419,22 +345,10 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
         e.preventDefault();
         help.open();
         break;
-      case 'f':
-      case 'F':
-        e.preventDefault();
-        if (selection?.type === 'agent') drawer.toggleFollow();
-        else ctx.announce(tr('Selecione um agente para seguir.'));
-        break;
       case 't':
       case 'T':
         e.preventDefault();
         toggleTerminal();
-        break;
-      case 'l':
-      case 'L':
-        if (store.mock) break;
-        e.preventDefault();
-        ctx.toggleTimelapse();
         break;
       case 'p':
       case 'P': {
@@ -445,11 +359,6 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
         else ctx.announce(tr('Nenhum pedido de permissão ou pergunta para responder agora.'));
         break;
       }
-      case 'o':
-      case 'O':
-        e.preventDefault();
-        ctx.camera('overview');
-        break;
       case 'm':
       case 'M':
         e.preventDefault();

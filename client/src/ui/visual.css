@@ -1,0 +1,1124 @@
+/* Visual minimalista no estilo do Zed, por cima de styles.css (herdado do Habblaud) e de ide/ide.css.
+   Carregado por último (app.ts). Cada bloco tem o código do item na página de revisão do design (V1, V2...): para
+   desfazer um item, apaga o bloco dele (V16 não tem CSS: é texto, em settings-sound.ts e settings.ts). As cores vêm do tema do Zed (--z-*, ide/zed.ts), com reserva própria.
+
+   Layout: barra de título em cima, barra de status embaixo e, entre as duas, os painéis encaixados (lateral |
+   centro | detalhes), separados por uma linha de 1 px, sem vãos, cantos arredondados nem sombras. */
+
+/* ================================================================== V1 · painéis encaixados e alinhados (tokens de layout) */
+.ui-root {
+  --top-h: 40px;
+  --cab-h: 36px;
+  --status-h: 28px;
+  --gap: 0px;
+  --side-w: 300px;
+  --drawer-w: 380px;
+  --feed-h: 220px;
+  --feed-head: var(--status-h);
+  --radius: 8px;
+  --radius-sm: 6px;
+
+  --v-line: var(--z-border-variant, rgba(160, 176, 210, 0.16));
+  --v-line-strong: var(--z-border, rgba(160, 176, 210, 0.28));
+  --v-focus: var(--z-border-focused, #7cc8ff);
+  --v-text: var(--z-text, #e8ecf5);
+  --v-muted: var(--z-muted, #9aa4b8);
+  --v-hover: var(--z-hover, rgba(255, 255, 255, 0.06));
+  --v-selected: var(--z-selected, rgba(124, 200, 255, 0.14));
+  --v-el: var(--z-element-bg, rgba(255, 255, 255, 0.06));
+  --v-el-hover: var(--z-element-hover, rgba(255, 255, 255, 0.1));
+  --v-accent: var(--z-accent, #7cc8ff);
+  --v-elev: var(--z-elevated, #171a22);
+  --v-title: var(--z-title, rgba(18, 21, 29, 0.9));
+  --v-statusbar: var(--z-status, rgba(18, 21, 29, 0.9));
+  --v-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+/* Painéis: sem fundo próprio (o da janela aparece, como no Zed), sem desfoque, sombra nem borda arredondada. */
+.ui-root .ui-panel {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* Fora do app (navegador, sem transparência), os painéis ficam sobre o fundo opaco da página. */
+html:not(.is-app) #ui.ui-root {
+  background: var(--z-elevated, #12151d);
+}
+
+.ui-sidebar {
+  top: var(--top-h);
+  left: 0;
+  bottom: var(--status-h);
+  border-right: 1px solid var(--v-line) !important;
+}
+.ui-drawer {
+  top: var(--top-h);
+  right: 0;
+  bottom: var(--status-h);
+  border-left: 1px solid var(--v-line) !important;
+}
+.ui-drawer__bar {
+  height: var(--cab-h);
+  padding: 0 4px 0 14px;
+  border-bottom: 1px solid var(--v-line);
+}
+.ui-drawer__kind {
+  font: 600 13px/1 var(--font-ui);
+  letter-spacing: 0;
+  color: var(--v-text);
+}
+
+/* IDE: preenche o espaço entre os painéis (em vez da "área livre" com folgas do antigo mundo). */
+.ide {
+  top: var(--top-h);
+  left: 0;
+  right: 0;
+  bottom: var(--status-h);
+  border: 0;
+  border-radius: 0;
+}
+.has-sidebar > .ide {
+  left: var(--side-w);
+}
+.has-drawer > .ide {
+  right: var(--drawer-w);
+}
+.has-feed > .ide {
+  bottom: calc(var(--status-h) + var(--feed-h));
+}
+.ide-cab {
+  height: var(--cab-h);
+  min-height: var(--cab-h);
+}
+.ide-abas {
+  min-height: var(--cab-h);
+}
+.ide-lado {
+  background: transparent;
+  border-right: 1px solid var(--v-line);
+}
+.ide-divisor {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  /* Tela estreita: lateral e detalhes passam por cima do centro, com fundo opaco e sombra. */
+  .has-sidebar > .ide,
+  .has-drawer > .ide {
+    left: 0;
+    right: 0;
+  }
+  .ui-root .ui-sidebar.ui-panel,
+  .ui-root .ui-drawer.ui-panel {
+    background: var(--v-elev);
+    box-shadow: var(--v-shadow);
+  }
+}
+
+/* Barras de rolagem finas como as do Zed. */
+.ui-root * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--z-scroll-thumb, rgba(160, 176, 210, 0.25)) transparent;
+}
+
+/* ================================================================== V2 · barra de status única (Atividade + arquivo aberto) */
+.barra-status {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--status-h);
+  padding: 0 4px 0 6px;
+  border-top: 1px solid var(--v-line);
+  background: var(--v-statusbar);
+  color: var(--v-muted);
+  font: 12.5px/1 var(--font-ui);
+}
+.barra-status .ui-feed__head {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+}
+.barra-status .ui-feed__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+}
+.barra-status .ui-feed__title:hover {
+  background: var(--v-hover);
+}
+.barra-status .ui-feed__title h2 {
+  flex: none;
+  font: 600 12.5px/1 var(--font-ui);
+  letter-spacing: 0;
+  color: var(--v-text);
+}
+.barra-status .ui-feed__ticker {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--v-muted);
+}
+.barra-status .ui-icon-btn {
+  width: 22px;
+  height: 22px;
+}
+/* Informações do arquivo aberto (vinham do rodapé da IDE): à direita, como no Zed. */
+.barra-status .ide-rodape {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  gap: 14px;
+  padding: 0 4px 0 0;
+  border: 0;
+  background: none;
+  font-size: 12.5px;
+}
+.barra-status .ide-rodape:empty {
+  display: none;
+}
+.barra-status .ide-rodape__ro {
+  margin-left: 0;
+}
+/* O feed aberto vira um painel embaixo do centro, encaixado entre a lateral e os detalhes. */
+.ui-feed {
+  left: 0;
+  right: 0;
+  bottom: var(--status-h);
+  width: auto !important;
+  height: 0;
+  border-top: 1px solid transparent !important;
+}
+.has-sidebar .ui-feed {
+  left: var(--side-w);
+}
+.has-drawer .ui-feed {
+  right: var(--drawer-w);
+}
+.has-feed .ui-feed {
+  height: var(--feed-h);
+  border-top-color: var(--v-line) !important;
+}
+@media (max-width: 900px) {
+  .has-sidebar .ui-feed {
+    left: 0;
+  }
+  .has-drawer .ui-feed {
+    right: 0;
+  }
+}
+/* Barra de status: clicar em "Atividade" já abre o feed; a setinha no meio da barra sobrava. */
+.barra-status .ui-feed__head > .ui-icon-btn {
+  display: none;
+}
+
+/* ================================================================== V3 · uma fonte só (a da interface do Zed) */
+.ui-root {
+  --font-ui: var(--z-font-ui, 'IBM Plex Sans', system-ui, sans-serif);
+  --font-px: var(--font-ui);
+  font: 13px/1.45 var(--font-ui);
+}
+/* A regra que desligava as ligaduras existia por causa da fonte pixelada; o editor volta a ter as do Lilex. */
+.ui-root,
+.ui-root * {
+  font-variant-ligatures: normal !important;
+}
+.ide-vazio__titulo {
+  font: 600 20px/1.2 var(--font-ui);
+}
+
+/* ================================================================== V4 · cores de estado do tema */
+.ui-root {
+  --st-working: var(--z-success, #4fd18b);
+  --st-waiting: var(--z-warning, #ffb547);
+  --st-shell: var(--z-info, #3cd8d2);
+  --st-done: var(--z-accent, #6aa8ff);
+  --st-idle: var(--z-muted, #8b98b3);
+  --st-offline: var(--z-muted, #6b7280);
+  --lv-ok: var(--z-success, #4fd18b);
+  --lv-warn: var(--z-warning, #ffb547);
+  --lv-crit: var(--z-error, #ff6b6b);
+}
+.ui-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: none !important;
+}
+.ui-status-dot.is-waiting {
+  animation: v-pisca 1.4s ease-in-out infinite;
+}
+@keyframes v-pisca {
+  50% {
+    opacity: 0.35;
+  }
+}
+.ui-agent.is-waiting .ui-activity__text {
+  color: var(--st-waiting);
+}
+.ui-activity.is-error .ui-activity__text,
+.ui-activity.is-shell-fail .ui-activity__text {
+  color: var(--z-error, #ff9b8f);
+}
+
+/* ================================================================== V5 · barra de título: marca, conexão e versão */
+.ui-topbar {
+  height: var(--top-h);
+  gap: 14px;
+  padding: 0 6px;
+  background: var(--v-title);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-bottom: 1px solid var(--v-line);
+  box-shadow: none;
+}
+.ui-topbar__left {
+  gap: 6px;
+}
+.ui-brand {
+  gap: 8px;
+}
+.ui-brand__mark,
+.ui-brand__mark img {
+  width: 22px;
+  height: 22px;
+}
+.ui-brand__text {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.ui-brand__texto {
+  font: 600 13.5px/1 var(--font-ui);
+  color: var(--v-text);
+  white-space: nowrap;
+}
+/* Conexão: só um ponto; o texto aparece quando não está conectado. */
+.ui-pill {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 500 12px/1 var(--font-ui);
+  color: var(--pill);
+}
+.ui-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: none;
+}
+.ui-pill.is-open .ui-pill__text {
+  display: none;
+}
+.ui-version {
+  display: none !important;
+}
+.ui-demo-badge {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--v-muted);
+  font: 500 12px/1 var(--font-ui);
+}
+.ui-topbar__right {
+  margin-left: auto;
+}
+
+/* ================================================================== V6 · barra de título: contadores sem caixas */
+/* Contadores: texto corrido, sem caixas. Os que levam a algum lugar (shells, precisa de você) são botões discretos. */
+.ui-counters {
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.ui-counter {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+}
+.ui-counter + .ui-counter {
+  box-shadow: none;
+}
+.ui-counter__value {
+  font: 600 13px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  color: var(--v-text);
+}
+.ui-counter__label {
+  font-size: 12.5px;
+  line-height: 1;
+  color: var(--v-muted);
+}
+.ui-counter--working .ui-counter__value,
+.ui-counter--subagents .ui-counter__value {
+  color: var(--v-text);
+}
+.ui-counter.ui-counter--shells,
+.ui-counter--waiting.is-active {
+  background: none;
+  box-shadow: none;
+  animation: none;
+}
+.ui-counter.ui-counter--shells {
+  align-items: center;
+  gap: 5px;
+  color: var(--st-shell);
+}
+.ui-counter--shells .ui-counter__stack {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.ui-counter.ui-counter--shells:hover,
+.ui-counter--waiting.is-active:hover {
+  background: var(--v-hover);
+}
+.ui-counter--shells .ui-counter__value,
+.ui-counter--shells .ui-counter__label {
+  color: var(--st-shell);
+}
+.ui-counter--waiting.is-active .ui-counter__value,
+.ui-counter--waiting.is-active .ui-counter__label {
+  color: var(--st-waiting);
+}
+.ui-counter--waiting.is-active .ui-counter__label::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--st-waiting);
+  vertical-align: 1px;
+  animation: v-pisca 1.4s ease-in-out infinite;
+}
+.ui-counter__icon .ui-px-icon {
+  width: 14px;
+  height: 14px;
+}
+.ui-counter--shells .ui-counter__stack {
+  flex-direction: row;
+}
+/* "Precisam de você": o cadeado em emoji sai (a dica do botão já diz que dá para responder por aqui). */
+.ui-counter--waiting.has-answer .ui-counter__label::after {
+  content: none;
+}
+
+/* ================================================================== V7 · ícones de traço e botões fantasmas (o traço vem de ICONES_DE_LINHA em icons.ts) */
+/* Botões de ícone: fantasmas, sem a caixa em volta do grupo. */
+.ui-btn-group {
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.ui-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--z-icon-muted, var(--v-muted));
+}
+.ui-icon-btn:hover {
+  background: var(--v-hover);
+  color: var(--v-text);
+}
+.ui-icon-btn[aria-pressed='true'],
+.ui-icon-btn[aria-expanded='true'] {
+  background: var(--v-selected);
+  color: var(--v-text);
+}
+.ui-icon-btn .ui-ico-linha {
+  width: 16px;
+  height: 16px;
+}
+.ui-icon-btn--sm {
+  width: 24px;
+  height: 24px;
+}
+.ui-icon-btn--sm .ui-ico-linha {
+  width: 14px;
+  height: 14px;
+}
+
+/* ================================================================== V8 · barra lateral: cabeçalho vira a busca */
+.ui-side__head {
+  gap: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--v-line);
+}
+.ui-side__title {
+  display: none;
+}
+@media (max-width: 900px) {
+  .ui-side__title {
+    display: flex;
+    height: var(--cab-h);
+    padding: 0 4px 0 12px;
+    border-bottom: 1px solid var(--v-line);
+  }
+  .ui-side__title h2 {
+    font: 600 13px/1 var(--font-ui);
+  }
+}
+.ui-search {
+  height: var(--cab-h);
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--v-muted);
+}
+.ui-search:focus-within {
+  border: 0;
+  background: var(--v-hover);
+  color: var(--v-text);
+}
+.ui-search__input {
+  font: 13px var(--font-ui);
+}
+.ui-acc-filters {
+  padding: 8px 10px;
+  border-top: 1px solid var(--v-line);
+}
+.ui-acc-filter {
+  border: 0;
+  background: var(--v-el);
+}
+.ui-kbd {
+  height: 18px;
+  min-width: 18px;
+  border: 1px solid var(--v-line);
+  border-bottom-width: 1px;
+  border-radius: 4px;
+  background: none;
+  font: 500 11px/1 var(--z-font-editor, var(--font-mono));
+  color: var(--v-muted);
+}
+
+/* ================================================================== V9 · barra lateral: salas como grupos simples */
+.ui-side__scroll {
+  padding: 6px 6px 12px;
+}
+.ui-rooms {
+  gap: 6px;
+}
+.ui-room {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.ui-room__head {
+  gap: 2px;
+  padding: 6px 8px 6px 24px;
+  border-radius: var(--radius-sm);
+}
+.ui-room__head::before {
+  left: 10px;
+  top: 12px;
+  bottom: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+.ui-room__head:hover {
+  background: var(--v-hover);
+}
+.ui-room__head.is-selected {
+  background: var(--v-selected);
+}
+.ui-room__name {
+  font: 600 13.5px/1.3 var(--font-ui);
+}
+.ui-room__count {
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  background: none;
+  color: var(--v-muted);
+  font: 400 12px/1 var(--font-ui);
+}
+.ui-room__path {
+  display: none;
+}
+.ui-room__tasks {
+  margin-top: 4px;
+}
+.ui-room__tasks-text {
+  font-size: 11.5px;
+}
+.ui-progress {
+  height: 2px;
+  border-radius: 1px;
+  background: var(--v-line);
+}
+.ui-progress::before,
+.ui-progress__fill {
+  border-radius: 1px;
+}
+.ui-room.is-empty {
+  opacity: 1;
+}
+.ui-room.is-empty .ui-room__name {
+  font-weight: 500;
+  color: var(--v-muted);
+}
+.ui-nodes {
+  gap: 0;
+  padding: 0 0 2px 0;
+}
+
+/* ================================================================== V10 · barra lateral: agentes como linhas lisas */
+.ui-agent {
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+}
+.ui-agent:hover {
+  background: var(--v-hover);
+}
+.ui-agent.is-selected,
+.ui-agent.is-shell.is-selected {
+  background: var(--v-selected);
+  box-shadow: none;
+}
+.ui-agent.is-shell {
+  background: none;
+}
+.ui-agent.is-shell:hover {
+  background: var(--v-hover);
+}
+.ui-agent__name {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.ui-agent__task {
+  font-size: 12.5px;
+}
+.ui-sidebar .ui-role--main {
+  display: none;
+}
+.ui-role,
+.ui-role--sub {
+  height: auto;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--v-muted);
+  font: 400 12px/1.3 var(--font-ui);
+}
+.ui-sidebar .ui-agent .ui-role {
+  margin-left: 0;
+}
+.ui-avatar {
+  border-radius: var(--radius-sm);
+  background: var(--v-el);
+  box-shadow: none;
+}
+.ui-avatar--lg {
+  border-radius: 10px;
+}
+.ui-node__term {
+  background: var(--v-elev);
+  color: var(--v-muted);
+}
+.ui-node__term:hover {
+  background: var(--v-el-hover);
+  color: var(--v-text);
+}
+.ui-subs__caption {
+  font-size: 11.5px;
+  color: var(--v-muted);
+}
+.ui-subs__caption::before,
+.ui-subs__item::before,
+.ui-subs__item::after {
+  border-color: var(--v-line) !important;
+}
+/* Selo da conta só quando há mais de uma conta (com uma só, ele repete a mesma letra em tudo). */
+.is-uma-conta .ui-sidebar .ui-acc-chip,
+.is-uma-conta .ui-room__accs,
+.is-uma-conta .ui-feed .ui-acc-chip,
+.is-uma-conta .ui-term__who .ui-acc-chip {
+  display: none !important;
+}
+.ui-acc-chip {
+  box-shadow: none;
+  border-radius: 4px;
+}
+
+/* ================================================================== V11 · barra lateral: "precisa de você" com traço amarelo */
+.ui-agent.is-waiting,
+.ui-agent.is-waiting.is-selected {
+  box-shadow: none;
+}
+.ui-agent.is-waiting {
+  background: none;
+}
+.ui-agent.is-waiting:hover {
+  background: var(--v-hover);
+}
+.ui-agent.is-waiting.is-selected {
+  background: var(--v-selected);
+}
+.ui-agent.is-waiting::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--st-waiting);
+}
+
+/* ================================================================== V12 · painel de detalhes sem cartões coloridos */
+.ui-sec {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--v-line);
+}
+.ui-sec__title {
+  font: 600 12.5px/1 var(--font-ui);
+  letter-spacing: 0;
+  color: var(--v-muted);
+}
+.ui-alert,
+.ui-perm,
+.ui-shell,
+.ui-shells,
+.ui-now__icon {
+  border: 1px solid var(--v-line);
+  border-radius: var(--radius);
+  background: var(--v-el);
+  box-shadow: none;
+}
+.ui-alert__title,
+.ui-perm__title {
+  color: var(--st-waiting);
+}
+.ui-alert__title,
+.ui-perm__title {
+  font-family: var(--font-ui);
+}
+.ui-now__icon {
+  border-radius: var(--radius-sm);
+}
+.ui-shell-mood {
+  border: 0;
+  background: none;
+}
+.ui-shell__badge,
+.ui-shell__badge--bg,
+.ui-shell__badge--fg {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--v-muted);
+  font: 400 12px/1.3 var(--font-ui);
+}
+
+/* ================================================================== V13 · botões e campos como os do Zed */
+.ui-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--v-el);
+  color: var(--v-text);
+  font: 500 12.5px/1 var(--font-ui);
+}
+.ui-btn:hover:not(:disabled) {
+  background: var(--v-el-hover);
+  border-color: transparent;
+}
+.ui-btn--primary {
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  background: var(--v-accent);
+  color: var(--z-elevated, #12151d);
+  font: 600 13px/1 var(--font-ui);
+  box-shadow: none;
+}
+.ui-btn--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--v-accent) 85%, white);
+}
+.ui-term-cta {
+  height: 32px;
+  border: 0 !important;
+  border-radius: var(--radius-sm);
+  background: var(--v-el);
+}
+.ui-term-cta:hover {
+  background: var(--v-el-hover);
+}
+.ui-term-cta__label {
+  font: 500 13px/1 var(--font-ui);
+}
+.ui-msg__input,
+.ui-root input[type='text'],
+.ui-root input[type='search'],
+.ui-root textarea {
+  border-color: var(--v-line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+.ui-msg__input:focus,
+.ui-root textarea:focus,
+.ui-root input[type='text']:focus {
+  border-color: var(--v-focus);
+  outline: none;
+}
+.ui-search .ui-search__input {
+  border: 0;
+  background: transparent;
+}
+:where(.ui-root) :focus-visible {
+  outline: 1px solid var(--v-focus);
+  outline-offset: 1px;
+  border-radius: var(--radius-sm);
+}
+
+/* ================================================================== V14 · janela do terminal */
+.ui-term {
+  border: 1px solid var(--v-line-strong);
+  border-radius: var(--radius);
+  background: var(--v-elev);
+  box-shadow: var(--v-shadow);
+}
+.ui-term__bar {
+  height: 34px;
+  padding: 0 4px 0 12px;
+  background: none;
+  border-bottom: 1px solid var(--v-line);
+}
+.ui-term__kind {
+  font: 600 12.5px/1 var(--font-ui);
+  letter-spacing: 0;
+}
+.ui-term__name {
+  font: 600 12.5px/1 var(--font-ui);
+}
+.ui-term__room {
+  font-size: 12px;
+  color: var(--v-muted);
+}
+.ui-pty__live {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--st-working);
+  font: 500 12px/1 var(--font-ui);
+}
+
+/* ================================================================== V15 · avisos, menus e janelas (Configurações, Ajuda, Novo agente...) */
+.ui-toast {
+  border: 1px solid var(--v-line-strong);
+  border-radius: var(--radius);
+  background: var(--v-elev);
+  box-shadow: var(--v-shadow);
+}
+.ui-toast--warn,
+.ui-toast--alert,
+.ui-toast--success {
+  border-color: var(--v-line-strong);
+  background: var(--v-elev);
+}
+.ui-popover,
+.ui-dialog {
+  border: 1px solid var(--v-line-strong);
+  border-radius: var(--radius);
+  background: var(--v-elev);
+  box-shadow: var(--v-shadow);
+  font-family: var(--font-ui);
+}
+.ui-popover__head h2,
+.ui-dialog h2 {
+  font: 600 14px/1.2 var(--font-ui);
+  letter-spacing: 0;
+}
+.ui-popover h3,
+.ui-dialog h3,
+.ui-set-group h3 {
+  font: 600 12.5px/1.2 var(--font-ui);
+  letter-spacing: 0;
+  color: var(--v-muted);
+}
+.ui-switch[aria-checked='true'] {
+  background: var(--v-accent);
+}
+.ui-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--radius-sm);
+  background: none;
+}
+.ui-seg__opt {
+  flex: 1 1 auto;
+  height: 24px;
+  padding: 0 6px;
+  text-align: center;
+  border-radius: 4px;
+  font: 500 12.5px/1.2 var(--font-ui);
+  color: var(--v-muted);
+}
+.ui-seg__opt[aria-checked='true'] {
+  background: var(--v-selected);
+  color: var(--v-text);
+  box-shadow: none;
+}
+
+/* ================================================================== V17 · tela inicial do centro */
+.ide-vazio__salas {
+  gap: 2px;
+  width: min(560px, 100%);
+  grid-template-columns: 1fr;
+}
+.ide-vazio__sala {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+}
+.ide-vazio__sala:hover {
+  background: var(--v-hover);
+}
+.ide-vazio__sala strong {
+  flex: none;
+  white-space: nowrap;
+}
+.ide-vazio__sala span {
+  min-width: 0;
+}
+
+/* ================================================================== V18 · Meu dia sem cartões com borda */
+.ui-root {
+  --day-waiting: var(--st-waiting);
+  --day-working: var(--st-working);
+  --day-idle: var(--z-muted, #5e6a83);
+  --day-shell: var(--st-shell);
+}
+.ui-day__kpi,
+.ui-day__card {
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--v-el);
+  box-shadow: none;
+}
+.ui-day__hero {
+  border: 0;
+  background: var(--v-el);
+  box-shadow: none;
+}
+.ui-day__account {
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--v-el);
+  box-shadow: none;
+}
+.ui-day__legend {
+  border: 0;
+  background: none;
+}
+.ui-day__badge,
+.ui-day__title {
+  background: none;
+  color: var(--v-muted);
+  padding: 0;
+}
+.ui-day__card-head {
+  font: 600 13px/1.2 var(--font-ui);
+}
+
+/* ================================================================== V19 · janelas menores (barra de título e árvore de arquivos) */
+/* Regras antigas escondiam os botões do 1º grupo da direita (era o da câmera, que saiu): agora esse grupo é o dos
+   painéis, então eles continuam visíveis. */
+.ui-root .ui-topbar__right .ui-btn-group .ui-icon-btn:not([hidden]) {
+  display: inline-grid;
+}
+.ui-root .ui-topbar__right .ui-btn-group:first-child {
+  display: inline-flex;
+}
+@media (max-width: 1200px) {
+  .ui-counter--agents,
+  .ui-counter--working {
+    display: flex;
+  }
+}
+@media (max-width: 1040px) {
+  /* O nome e o ponto de conexão continuam ao lado do logo (antes o ponto virava um selo sobre ele). */
+  .ui-brand__text {
+    position: static;
+  }
+  .ui-pill {
+    width: auto;
+    height: auto;
+    border: 0;
+    background: none;
+  }
+  .ui-pill__dot {
+    width: 7px;
+    height: 7px;
+  }
+  .ui-counter--rooms,
+  .ui-counter--subagents {
+    display: none;
+  }
+  .ui-counter--waiting {
+    padding: 3px 7px;
+  }
+}
+@media (max-width: 900px) {
+  .ui-counter--working {
+    display: flex;
+  }
+  .ui-counter--agents {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .ui-brand__texto {
+    display: none;
+  }
+}
+/* A árvore de arquivos encolhe em janelas menores, para sobrar espaço para o código. */
+.ide-lado {
+  width: clamp(190px, 24%, 280px);
+}
+
+/* ================================================================== V20 · sem faixas coloridas nem bordas de um lado só */
+/* O que sobrou do visual antigo: fios de 2 a 3 px num lado só (às vezes com canto arredondado, virando um "parêntese"),
+   faixas por sombra interna e halos piscando. A cor de estado fica no texto e nos ícones. */
+.ui-hero__title {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 13.5px;
+  color: var(--v-text);
+}
+.ui-toast,
+.ui-toast--success,
+.ui-toast--warn,
+.ui-toast--alert {
+  box-shadow: var(--v-shadow);
+  animation: ui-toast-in 0.34s var(--ease) both;
+}
+.ui-deliv-card.is-new {
+  border-color: var(--v-line-strong);
+  box-shadow: none;
+}
+.ui-room-hero__swatch {
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+/* citações e o "pensando" da conversa: fio reto e cinza, sem canto arredondado */
+.ui-term__think-text,
+.ui-md__quote {
+  border-left: 2px solid var(--v-line-strong);
+  border-radius: 0;
+}
+.ui-term__new {
+  border: 0;
+  background: var(--v-el-hover);
+  color: var(--v-text);
+  box-shadow: var(--v-shadow);
+}
+
+/* ================================================================== V21 · terminal integrado ao app */
+/* Terminal interativo e conversa (Tudo / Só prompts / Sem ferramentas) na mesma superfície: fundo da janela do
+   terminal (o xterm é transparente, como o terminal do Zed), a fonte do editor no mesmo tamanho e o mesmo respiro. */
+.ui-pty__body {
+  padding: 10px 6px 6px 16px;
+  background: transparent;
+}
+.ui-pty__screen,
+.ui-pty .xterm,
+.ui-pty .xterm-viewport,
+.ui-pty .xterm-screen {
+  background: transparent !important;
+}
+/* o xterm tem barra de rolagem própria: a nativa (que a regra de barras finas do V1 reativava) fica escondida */
+.ui-root .xterm-viewport {
+  scrollbar-width: none;
+}
+/* a barra de rolagem do xterm usa as cores do tema do Zed (ui/ptypane.ts) e só aparece quando dá para rolar */
+.ui-pty .xterm .slider {
+  border-radius: 4px;
+}
+.ui-term__scroll {
+  font: 13px/1.55 var(--z-font-editor, var(--font-mono));
+}
+/* sem o fio segmentado "em pixels" sob o cabeçalho (a borda de 1 px do V14 basta) e sem os tracejados do aviso */
+.ui-term__bar::after {
+  content: none;
+}
+.ui-term__note::before,
+.ui-term__note::after {
+  height: 1px;
+  background: var(--v-line);
+}
+/* a conversa recebe o foco para as setas e a busca; o contorno em volta dela toda sobrava */
+.ui-term__scroll:focus-visible {
+  outline: none;
+}
+/* caminho de arquivo na conversa (ui/caminhos-conversa.ts) */
+::highlight(escritorio-caminho) {
+  color: var(--z-accent, #7cc8ff);
+  text-decoration: underline;
+}
+.ui-term__scroll.tem-caminho {
+  cursor: pointer;
+}
+
+/* ================================================================== V22 · soltar arquivo no terminal */
+.ui-pty__screen {
+  position: relative;
+}
+.ui-pty__screen.is-soltando::after {
+  content: attr(data-dica);
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--v-focus);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--v-elev) 82%, transparent);
+  color: var(--v-text);
+  font: 500 13px/1.4 var(--font-ui);
+  pointer-events: none;
+}

@@ -1,7 +1,7 @@
 // Terminal: janela flutuante sobre o escritório com a conversa de uma sessão (prompts, respostas, ferramentas e
 // resultados) no formato em que o Claude Code a mostra, ao vivo pelo stream SSE GET /api/agents/:id/terminal (`init`
 // substitui tudo; `append` acrescenta). O rodapé tem a caixa de mensagem (ui/composer.ts): com o plugin
-// habblaud-mensagens, o que você digita ali entra na sessão do agente principal como se fosse digitado no terminal.
+// escritorio-mensagens, o que você digita ali entra na sessão do agente principal como se fosse digitado no terminal.
 // Também mostra as sessões do histórico (ui/history.ts), pelo mesmo protocolo em
 // GET /api/sessions/:conta/:sessionId/terminal: o cabeçalho traz projeto, título e data, e o rodapé, "Sessão encerrada às …".
 // Busca (Ctrl/⌘+F ou a lupa), filtro e o botão de copiar de cada entrada vêm de ui/termtools.ts.
@@ -37,6 +37,9 @@ import {
 } from './termtools';
 import { createAccountChip, createProviderTag, updateAccountChip, updateProviderTag } from './widgets';
 import { intlLocale, tr } from '../../../shared/i18n';
+import { ligarCaminhosNaConversa } from './caminhos-conversa';
+import { salaDe, type ContextoCaminhos } from './ptylinks';
+import { pedirAbertura } from '../ide/abrir';
 
 /** Máximo de itens no DOM: os mais antigos saem primeiro. */
 export const TERMINAL_DOM_LIMIT = 1500;
@@ -47,7 +50,7 @@ export const INPUT_PREVIEW_LINES = 10;
 /** Prompt do usuário muito longo (texto colado): recolhido. */
 export const PROMPT_PREVIEW_LINES = 24;
 
-export const TERMINAL_UNAVAILABLE_HINT = tr('O terminal só fica disponível quando o Habblaud roda com acesso local (bind 127.0.0.1)');
+export const TERMINAL_UNAVAILABLE_HINT = tr('O terminal só fica disponível quando o Escritório roda com acesso local (bind 127.0.0.1)');
 const OPEN_ERROR = tr('Não foi possível abrir o terminal. O recurso só funciona no acesso local, com o agente ainda aberto.');
 const SESSION_OPEN_ERROR = tr('Não foi possível abrir a sessão. O histórico só funciona no acesso local, com o transcript ainda no disco.');
 /** Espera depois da última tecla antes de buscar (a busca percorre toda a conversa na tela). */
@@ -373,12 +376,12 @@ export function terminalFooter(agent: AgentInfo | undefined, agents: readonly Ag
     case 'waiting': {
       const text = agent.waitingFor ? tr('Esperando você: {0}', [agent.waitingFor]) : tr('Esperando você');
       if (agent.permission) return { kind: 'waiting', text, since: agent.statusSince };
-      // Sem o pedido no Habblaud (o hook já devolveu à sessão, a sessão abriu sem o plugin ou não havia página aberta
+      // Sem o pedido no Escritório (o hook já devolveu à sessão, a sessão abriu sem o plugin ou não havia página aberta
       // quando ele chegou): os botões não vêm, então diz onde responder.
       const hint =
         agent.provider === 'codex'
-          ? tr('{0} · responda no Codex: este pedido não chegou ao Habblaud ou passou do tempo de espera', [text])
-          : tr('{0} · responda no Claude Code: este pedido não chegou ao Habblaud ou passou do tempo de espera', [text]);
+          ? tr('{0} · responda no Codex: este pedido não chegou ao Escritório ou passou do tempo de espera', [text])
+          : tr('{0} · responda no Claude Code: este pedido não chegou ao Escritório ou passou do tempo de espera', [text]);
       return { kind: 'waiting', text: hint, since: agent.statusSince };
     }
     default:
@@ -657,9 +660,12 @@ export class TerminalPanel implements UiComponent, TerminalControl {
   /** Caixa de mensagem do rodapé (só a sessão ao vivo de um agente principal). */
   private composer: MessageComposer;
 
+  /** "Terminal": volta ao interativo quando a sessão roda aqui (pty no app). */
+  private termBtn: HTMLButtonElement;
+
   constructor(
     private ctx: UiContext,
-    pty?: PtyControl,
+    private pty?: PtyControl,
   ) {
     this.actions = pty ? new TermActions(ctx, pty, true) : null;
     this.tabs = new TermTabs(ctx);
@@ -693,6 +699,11 @@ export class TerminalPanel implements UiComponent, TerminalControl {
 
     // Barra de ferramentas: filtro (segmentado) e a busca, que aparece com Ctrl/⌘+F ou a lupa.
     const filters = h('div', { class: 'ui-seg ui-term__filter', role: 'radiogroup', attrs: { 'aria-label': tr('Filtrar a conversa') } });
+    this.termBtn = h('button', { class: 'ui-seg__opt', type: 'button', role: 'radio', text: tr('Terminal'), title: tr('Voltar ao terminal interativo, para digitar'), hidden: true, attrs: { 'aria-checked': 'false' } });
+    this.termBtn.addEventListener('click', () => {
+      if (this.id !== null && this.pty?.ptyOf(this.id)) this.pty.openAgent(this.id);
+    });
+    filters.append(this.termBtn);
     for (const [value, text, hint] of TERMINAL_FILTERS) {
       const b = h('button', { class: 'ui-seg__opt', type: 'button', role: 'radio', text, title: hint, attrs: { 'aria-checked': 'false' } });
       b.addEventListener('click', () => this.setFilter(value));
@@ -739,6 +750,10 @@ export class TerminalPanel implements UiComponent, TerminalControl {
     this.placeholder = h('p', { class: 'ui-term__placeholder' });
     this.scroll = h('div', { class: 'ui-term__scroll', tabIndex: 0, attrs: { 'aria-label': tr('Conversa da sessão') } }, this.note, this.list, this.placeholder);
     this.scroll.addEventListener('scroll', () => this.onScroll(), { passive: true });
+    // Caminho de arquivo ou pasta do projeto na conversa: abre na IDE do centro (como no terminal interativo).
+    ligarCaminhosNaConversa(this.scroll, () => this.contextoCaminhos(), (c, alvo, tipo) =>
+      pedirAbertura({ room: c.room, path: alvo.rel, tipo, linha: alvo.linha, coluna: alvo.coluna }),
+    );
     this.newBtn = h('button', { class: 'ui-term__new', type: 'button', hidden: true, on: { click: () => this.jumpToEnd() } });
 
     this.glyph = h('span', { class: 'ui-term__glyph', attrs: { 'aria-hidden': 'true' } });
@@ -759,7 +774,7 @@ export class TerminalPanel implements UiComponent, TerminalControl {
     );
     this.el.addEventListener('keydown', (e) => this.onKey(e));
     // Arrastar pela barra solta a janela (ui/movable.ts).
-    this.movable = new Movable(this.el, bar, { key: 'habblaud.move.term', enabled: () => !ctx.isNarrow() });
+    this.movable = new Movable(this.el, bar, { key: 'escritorio.move.term', enabled: () => !ctx.isNarrow() });
     this.renderFilter();
     // Janela redimensionada: quem está no fim continua vendo o fim.
     if (typeof ResizeObserver === 'function') new ResizeObserver(() => this.follow && this.scrollToEnd()).observe(this.scroll);
@@ -818,6 +833,10 @@ export class TerminalPanel implements UiComponent, TerminalControl {
     if (this.session) this.renderSessionHead(this.session);
     else this.renderAgentHead();
     const live = this.session ? null : (this.ctx.agent(this.id) ?? null);
+    const aqui = !!(live && this.pty?.ptyOf(live.id));
+    setHidden(this.termBtn, !aqui);
+    // sessão que já roda no terminal interativo daqui: não há o que assumir
+    if (this.actions) this.actions.withTakeover = !aqui;
     this.actions?.render(live);
     this.tabs.render(live ? live.id : null);
     this.renderFooter();
@@ -863,13 +882,16 @@ export class TerminalPanel implements UiComponent, TerminalControl {
     setText(this.nameEl, name);
     setTitle(this.nameEl, '');
     updateProviderTag(this.provEl, providerOf(a));
+    // O mesmo cabeçalho do terminal interativo: o nome e o assunto da conversa (a sala quando ainda não há título).
+    // O papel só aparece para subagente (todo terminal de agente principal seria "Agente principal").
     setText(this.roleEl, a ? roleLabel(a) : '');
-    setHidden(this.roleEl, !a);
+    setHidden(this.roleEl, !a || a.kind === 'main');
     if (a) setVariant(this.roleEl, 'ui-role--', a.kind);
     const room = a ? this.ctx.store.room(a.roomId) : undefined;
-    setText(this.roomEl, room ? tr('sala {0}', [room.name]) : '');
-    setTitle(this.roomEl, room?.path ?? '');
-    setHidden(this.roomEl, !room);
+    const assunto = a?.title?.trim();
+    setText(this.roomEl, assunto || (room ? tr('sala {0}', [room.name]) : ''));
+    setTitle(this.roomEl, room ? `${room.name} · ${room.path}` : '');
+    setHidden(this.roomEl, !assunto && !room);
     setAttr(this.el, 'aria-label', tr('Terminal de {0}', [name]));
     this.el.classList.toggle('is-gone', !live);
   }
@@ -1087,6 +1109,20 @@ export class TerminalPanel implements UiComponent, TerminalControl {
   };
 
   // ---------------------------------------------------------------- filtro
+
+  /** Projeto da conversa aberta: a sala do agente ao vivo ou, no histórico, a que contém a pasta da sessão. */
+  private contextoCaminhos(): ContextoCaminhos | null {
+    const rooms = this.ctx.store.snapshot?.rooms ?? [];
+    if (this.session) return this.session.project ? salaDe(rooms, this.session.project) : null;
+    const agente = this.id !== null ? this.ctx.agent(this.id) : undefined;
+    const sala = agente ? this.ctx.store.room(agente.roomId) : undefined;
+    return sala ? salaDe(rooms, sala.path, sala.id) : null;
+  }
+
+  /** Escolhe o filtro de fora (a janela do terminal interativo abre a conversa já filtrada). */
+  filtrar(f: TerminalFilter): void {
+    this.setFilter(f);
+  }
 
   private setFilter(f: TerminalFilter): void {
     if (f === this.filter) return;

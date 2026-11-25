@@ -17,7 +17,7 @@ export async function postPty<T = unknown>(url: string, body: unknown): Promise<
   try {
     res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
   } catch {
-    throw new Error(tr('o Habblaud não respondeu'));
+    throw new Error(tr('o Escritório não respondeu'));
   }
   if (res.status === 204) return undefined;
   const j = (await res.json().catch(() => ({}))) as { error?: string };
@@ -30,6 +30,24 @@ const SIZE = { cols: 120, rows: 32 };
 /** Sessão nova do Claude Code na pasta (e conta) indicada. */
 export function createPty(cwd: string, account?: string): Promise<PtyInfo | undefined> {
   return postPty<PtyInfo>('/api/pty', { cwd, account, ...SIZE });
+}
+
+/** A última conversa da pasta (fora as abertas agora), para o "Continuar conversa"; null se não há. */
+export async function lastConversation(cwd: string, account?: string): Promise<{ sessionId: string; at: number } | null> {
+  const q = new URLSearchParams({ cwd });
+  if (account) q.set('account', account);
+  try {
+    const res = await fetch(`/api/pty/ultima?${q}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return ((await res.json()) as { last?: { sessionId: string; at: number } | null }).last ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Retoma a última conversa da pasta num terminal interativo (`claude --resume`). */
+export function continuePty(cwd: string, account?: string): Promise<PtyInfo | undefined> {
+  return postPty<PtyInfo>('/api/pty/continuar', { cwd, account, ...SIZE });
 }
 
 /** Encerra a sessão noutro terminal e continua a mesma conversa aqui. */

@@ -1,25 +1,28 @@
 {
-  "name": "habblaud",
-  "owner": { "name": "Márcio Junior", "url": "https://github.com/marmottajr" },
-  "description": "Plugins do Habblaud, o escritório virtual em pixel art das suas sessões do Claude Code.",
-  "version": "1.0.3",
+  "name": "escritorio",
+  "owner": {
+    "name": "Márcio Junior",
+    "url": "https://github.com/marmottajr"
+  },
+  "description": "Plugins do Escritório, o escritório virtual em pixel art das suas sessões do Claude Code.",
+  "version": "0.1.0",
   "plugins": [
     {
-      "name": "habblaud",
-      "source": "./mod/habblaud",
-      "description": "Mod do Habblaud: uso do plano (5h e semanal) para o escritório, aviso embaixo do prompt quando outra sessão precisa de você e o comando /habblaud.",
+      "name": "escritorio",
+      "source": "./mod/escritorio",
+      "description": "Mod do Escritório: uso do plano (5h e semanal) para o escritório, aviso embaixo do prompt quando outra sessão precisa de você e o comando /escritorio.",
       "category": "productivity"
     },
     {
-      "name": "habblaud-permissoes",
-      "source": "./mod/habblaud-permissoes",
-      "description": "Aprovar ou recusar pelo Habblaud os pedidos de permissão do Claude Code e responder as perguntas do agente (hook PermissionRequest).",
+      "name": "escritorio-permissoes",
+      "source": "./mod/escritorio-permissoes",
+      "description": "Aprovar ou recusar pelo Escritório os pedidos de permissão do Claude Code e responder as perguntas do agente (hook PermissionRequest).",
       "category": "productivity"
     },
     {
-      "name": "habblaud-mensagens",
-      "source": "./mod/habblaud-mensagens",
-      "description": "Mandar mensagens pelo Habblaud: o que você digita no escritório entra na sessão como se você tivesse digitado no terminal.",
+      "name": "escritorio-mensagens",
+      "source": "./mod/escritorio-mensagens",
+      "description": "Mandar mensagens pelo Escritório: o que você digita no escritório entra na sessão como se você tivesse digitado no terminal.",
       "category": "productivity"
     }
   ]

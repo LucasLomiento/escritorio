@@ -1,0 +1,249 @@
+/* IDE do centro com o visual do Zed desta máquina: todas as cores vêm das variáveis --z-* (ide/zed.ts), lidas do
+   tema do Zed; os valores depois da vírgula são a reserva (One Dark) para quando não há tema. */
+
+/* Janela do app: fundo do tema do Zed, com a transparência dele (o Hyprland desfoca o que está atrás). */
+html.is-app,
+html.is-app body {
+  background: transparent !important;
+}
+html.is-app #ui.ui-root {
+  background: var(--z-window, #12151d);
+}
+
+.ide {
+  position: fixed;
+  top: var(--free-top);
+  right: var(--free-right);
+  bottom: var(--free-bottom);
+  left: var(--free-left);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--z-background, #282c34);
+  border: 1px solid var(--z-border-variant, #181a1f);
+  border-radius: 8px;
+  overflow: hidden;
+  color: var(--z-text, #abb2bf);
+  font-family: var(--z-font-ui, 'IBM Plex Sans', system-ui, sans-serif);
+  font-size: var(--z-font-ui-size, 16px);
+  transition: top 0.2s var(--ease), right 0.2s var(--ease), bottom 0.2s var(--ease), left 0.2s var(--ease);
+}
+/* No app, o fundo já é o da janela (como no Zed, os painéis são transparentes por cima dele). */
+html.is-app .ide {
+  background: transparent;
+}
+
+.ide button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: left; }
+.ide kbd { font: 11px var(--z-font-editor, monospace); padding: 0 5px; border: 1px solid var(--z-border-variant, #3e4451); border-radius: 4px; color: var(--z-muted, #7f848e); }
+.ide-ico { display: inline-flex; flex: none; color: var(--z-icon-muted, #7f848e); }
+.ide-ico svg { display: block; }
+
+/* ---------- barra de título ---------- */
+.ide-cab {
+  display: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+  padding: 0 8px 0 6px;
+  border-bottom: 1px solid var(--z-border-variant, #181a1f);
+  background: var(--z-title, #21252b);
+  font-size: calc(var(--z-font-ui-size, 16px) * 0.875);
+}
+.ide.com-projeto .ide-cab { display: flex; }
+.ide-cab__paineis { display: flex; gap: 2px; }
+.ide-tab-lado { display: flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 6px; color: var(--z-muted, #7f848e); }
+.ide-tab-lado:hover { background: var(--z-hover, #2c313a); color: var(--z-text, #abb2bf); }
+.ide-tab-lado.is-on { background: var(--z-selected, #3e4451); color: var(--z-text, #abb2bf); }
+.ide-contador { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--z-vc-modified-bg, #e5c07b26); color: var(--z-modified, #e5c07b); font-size: 11px; text-align: center; }
+.ide-cab__projeto { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.ide-cab__projeto strong { font-weight: 600; color: var(--z-text, #abb2bf); }
+.ide-cab__pasta { color: var(--z-muted, #7f848e); overflow: hidden; text-overflow: ellipsis; }
+.ide-branch { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; color: var(--z-text, #abb2bf); white-space: nowrap; }
+.ide-branch:hover { background: var(--z-hover, #2c313a); }
+.ide-branch__icone { display: inline-flex; color: var(--z-muted, #7f848e); }
+.ide-cab__acoes { display: flex; gap: 2px; margin-left: auto; }
+.ide-btn { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; color: var(--z-muted, #7f848e); white-space: nowrap; }
+.ide-btn:hover { color: var(--z-text, #abb2bf); background: var(--z-hover, #2c313a); }
+
+/* ---------- miolo ---------- */
+.ide-meio { display: none; flex: 1; min-height: 0; }
+.ide.com-projeto .ide-meio { display: flex; }
+.ide-lado { width: 280px; flex: none; overflow-x: hidden; overflow-y: auto; padding: 4px 0 24px; background: var(--z-panel, #21252b); }
+.ide-divisor { width: 1px; background: var(--z-border-variant, #181a1f); flex: none; }
+.ide-principal { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--z-editor-bg, transparent); }
+
+/* árvore, como o project panel do Zed: ícone de pasta aberta/fechada, guias de indentação, cor do git no nome */
+.ide-arv { display: flex; flex-direction: column; }
+.ide-arv__item {
+  --indent: 20px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 10px 0 calc(10px + var(--n) * var(--indent));
+  color: var(--z-text, #abb2bf);
+  white-space: nowrap;
+  background-image: repeating-linear-gradient(90deg, var(--z-indent-guide, #3b4048) 0 1px, transparent 1px var(--indent));
+  background-size: calc(var(--n) * var(--indent)) 100%;
+  background-position: 17px 0;
+  background-repeat: no-repeat;
+}
+.ide-arv__item:hover { background-color: var(--z-hover, #2c313a); }
+.ide-arv__item.is-ativa { background-color: var(--z-selected, #3e4451); }
+.ide-arv__nome { overflow: hidden; text-overflow: ellipsis; }
+.ide-arv__item.is-pesada, .ide-arv__item.is-ignorado { color: var(--z-ignored, #5c6370); }
+.ide-arv__item.is-pesada .ide-ico, .ide-arv__item.is-ignorado .ide-ico { opacity: 0.7; }
+.ide-arv__item.is-link { color: var(--z-ignored, #5c6370); cursor: default; font-style: italic; }
+.ide-arv__letra { margin-left: auto; padding-left: 8px; font-size: 12px; font-weight: 600; }
+.ide-arv__item.is-modified, .ide-arv__item.is-renamed, .ide-arv__item.is-typechange { color: var(--z-modified, #e5c07b); }
+.ide-arv__item.is-added, .ide-arv__item.is-untracked { color: var(--z-created, #98c379); }
+.ide-arv__item.is-deleted { color: var(--z-deleted, #e06c75); }
+.ide-arv__item.is-deleted .ide-arv__nome { text-decoration: line-through; }
+.ide-arv__item.is-conflict { color: var(--z-conflict, #e5c07b); }
+.ide-arv__item.is-mudou > .ide-arv__nome { color: var(--z-modified, #e5c07b); }
+.ide-arv__carregando { padding: 2px 0 2px calc(34px + var(--n) * 20px); color: var(--z-muted, #7f848e); }
+.ide-arv__secao { margin: 12px 12px 4px; color: var(--z-muted, #7f848e); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+
+/* alterações e commits (o git panel do Zed) */
+.ide-lado__vazio { padding: 16px; color: var(--z-muted, #7f848e); line-height: 1.5; }
+.ide-lado__resumo { display: flex; gap: 8px; padding: 6px 12px 8px; color: var(--z-muted, #7f848e); font-size: calc(var(--z-font-ui-size, 16px) * 0.8125); }
+.ide-mais { color: var(--z-created, #98c379); font: 12px var(--z-font-editor, monospace); }
+.ide-menos { color: var(--z-deleted, #e06c75); font: 12px var(--z-font-editor, monospace); }
+.ide-lista { display: flex; flex-direction: column; }
+.ide-mud { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 26px; padding: 0 12px; white-space: nowrap; overflow: hidden; }
+.ide-mud:hover { background: var(--z-hover, #2c313a); }
+.ide-mud.is-ativa { background: var(--z-selected, #3e4451); }
+.ide-mud__letra { width: 12px; flex: none; font-size: 12px; font-weight: 600; text-align: center; }
+.ide-mud.is-modified .ide-mud__letra, .ide-mud.is-renamed .ide-mud__letra, .ide-mud.is-modified .ide-mud__nome { color: var(--z-modified, #e5c07b); }
+.ide-mud.is-added .ide-mud__letra, .ide-mud.is-untracked .ide-mud__letra, .ide-mud.is-added .ide-mud__nome, .ide-mud.is-untracked .ide-mud__nome { color: var(--z-created, #98c379); }
+.ide-mud.is-deleted .ide-mud__letra, .ide-mud.is-conflict .ide-mud__letra, .ide-mud.is-deleted .ide-mud__nome { color: var(--z-deleted, #e06c75); }
+.ide-mud__nome { color: var(--z-text, #abb2bf); overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+.ide-mud__pasta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--z-muted, #7f848e); font-size: calc(var(--z-font-ui-size, 16px) * 0.8125); }
+
+.ide-hist { display: flex; flex-direction: column; }
+.ide-branches { margin: 4px 8px 8px; border: 1px solid var(--z-border-variant, #3e4451); border-radius: 6px; }
+.ide-branches summary { padding: 6px 10px; cursor: pointer; color: var(--z-muted, #7f848e); }
+.ide-branches__item { display: flex; justify-content: space-between; gap: 8px; padding: 3px 10px; font-size: calc(var(--z-font-ui-size, 16px) * 0.875); }
+.ide-branches__item.is-atual { color: var(--z-accent, #61afef); }
+.ide-branches__item.is-atual .ide-branches__nome::before { content: '● '; }
+.ide-branches__quando { color: var(--z-muted, #7f848e); white-space: nowrap; }
+.ide-commit__linha { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 6px 12px; }
+.ide-commit__linha:hover { background: var(--z-hover, #2c313a); }
+.ide-commit.is-aberto > .ide-commit__linha { background: var(--z-selected, #3e4451); }
+.ide-commit__msg { color: var(--z-text, #abb2bf); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; }
+.ide-commit__meta { color: var(--z-muted, #7f848e); font-size: calc(var(--z-font-ui-size, 16px) * 0.75); }
+.ide-commit .ide-lista { padding: 2px 0 6px 10px; }
+
+/* abas (tab bar do Zed) */
+.ide-abas { display: flex; align-items: stretch; min-height: 34px; overflow-x: auto; border-bottom: 1px solid var(--z-border-variant, #181a1f); background: var(--z-tabbar, #21252b); scrollbar-width: none; }
+.ide-aba {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 6px 0 12px;
+  border-right: 1px solid var(--z-border-variant, #181a1f);
+  background: var(--z-tab-inactive, transparent);
+  color: var(--z-muted, #7f848e);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ide-aba:hover { color: var(--z-text, #abb2bf); }
+.ide-aba.is-ativa { background: var(--z-tab-active, #282c34); color: var(--z-text, #abb2bf); }
+.ide-aba.is-ativa .ide-ico { color: var(--z-icon, #abb2bf); }
+.ide-aba.is-diff .ide-aba__nome { color: var(--z-modified, #e5c07b); }
+.ide-aba__x { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 4px; color: var(--z-muted, #7f848e); visibility: hidden; text-align: center !important; }
+.ide-aba:hover .ide-aba__x, .ide-aba.is-ativa .ide-aba__x { visibility: visible; }
+.ide-aba__x:hover { background: var(--z-hover, #2c313a); color: var(--z-text, #abb2bf); }
+.ide-abas__modo { margin: 4px 8px 4px auto; }
+
+.ide-corpo { position: relative; flex: 1; min-height: 0; }
+.ide-corpo.is-vazio::after {
+  content: attr(data-dica);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--z-muted, #7f848e);
+}
+.ide-vista { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.ide-vista[hidden] { display: none; }
+.ide-vista > .cm-editor { flex: 1; min-height: 0; }
+.ide-diff { flex: 1; min-height: 0; overflow: auto; }
+.ide-diff .cm-mergeView { height: 100%; }
+.ide-diff .cm-mergeViewEditors { min-height: 100%; }
+.ide-diff--coluna > .cm-editor { height: 100%; }
+.ide-diff__rotulos { display: grid; grid-template-columns: 1fr 1fr; padding: 4px 12px; border-bottom: 1px solid var(--z-border-variant, #181a1f); color: var(--z-muted, #7f848e); font: 12px var(--z-font-editor, monospace); }
+.ide-aviso { margin: auto; padding: 40px; color: var(--z-muted, #7f848e); text-align: center; }
+.ide-imagem { flex: 1; display: grid; place-items: center; overflow: auto; padding: 24px; background: repeating-conic-gradient(#ffffff08 0 25%, transparent 0 50%) 0 0 / 20px 20px; }
+.ide-imagem img { max-width: 100%; max-height: 100%; box-shadow: 0 4px 24px rgb(0 0 0 / 0.4); }
+
+/* Lilex com ligaduras (como no Zed), mesmo com a regra geral da interface que as desliga. */
+.ui-root .ide .cm-content,
+.ui-root .ide .cm-content * {
+  font-variant-ligatures: normal !important;
+}
+
+/* barra de status */
+.ide-rodape { display: flex; gap: 16px; min-height: 28px; align-items: center; padding: 0 12px; border-top: 1px solid var(--z-border-variant, #181a1f); background: var(--z-status, #21252b); color: var(--z-muted, #7f848e); font-size: calc(var(--z-font-ui-size, 16px) * 0.8125); white-space: nowrap; overflow: hidden; }
+.ide-rodape__caminho { color: var(--z-text, #abb2bf); overflow: hidden; text-overflow: ellipsis; }
+.ide-rodape__ro { margin-left: auto; }
+.ide-rodape__quebra { padding: 2px 6px; margin-right: -6px; }
+.ide-rodape__quebra.is-ligado { color: var(--z-accent, #61afef); }
+
+/* sem projeto escolhido */
+.ide-vazio { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 32px; text-align: center; }
+.ide.com-projeto .ide-vazio { display: none; }
+.ide-vazio__titulo { font: 600 22px var(--font-px); color: var(--z-text, #abb2bf); }
+.ide-vazio__texto { max-width: 460px; margin: 0 0 12px; color: var(--z-muted, #7f848e); line-height: 1.5; }
+.ide-vazio__salas { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; width: min(760px, 100%); }
+.ide-vazio__sala { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border: 1px solid var(--z-border-variant, #3e4451); border-radius: 8px; background: var(--z-hover, #2c313a); }
+.ide-vazio__sala:hover { border-color: var(--z-border-focused, #61afef); }
+.ide-vazio__sala strong { font-weight: 600; }
+.ide-vazio__sala span { color: var(--z-muted, #7f848e); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* busca rápida (file finder do Zed) */
+.ide-busca__fundo { position: absolute; inset: 0; z-index: 5; display: flex; justify-content: center; padding-top: 56px; background: rgb(0 0 0 / 0.2); }
+.ide-busca { width: min(620px, 92%); max-height: 70%; display: flex; flex-direction: column; border: 1px solid var(--z-border, #3e4451); border-radius: 10px; background: var(--z-elevated, #21252b); box-shadow: 0 20px 60px rgb(0 0 0 / 0.5); overflow: hidden; }
+.ide-busca__campo { padding: 11px 14px; border: 0; border-bottom: 1px solid var(--z-border-variant, #181a1f); background: transparent; color: var(--z-text, #abb2bf); font: inherit; outline: none; }
+.ide-busca__campo::placeholder { color: var(--z-placeholder, #5c6370); }
+.ide-busca__lista { overflow: auto; padding: 4px; }
+.ide-busca__item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 10px; border-radius: 6px; white-space: nowrap; }
+.ide-busca__item.is-sel { background: var(--z-selected, #3e4451); }
+.ide-busca__item.is-modified .ide-busca__nome { color: var(--z-modified, #e5c07b); }
+.ide-busca__item.is-added .ide-busca__nome, .ide-busca__item.is-untracked .ide-busca__nome { color: var(--z-created, #98c379); }
+.ide-busca__nome { color: var(--z-text, #abb2bf); }
+.ide-busca__pasta { color: var(--z-muted, #7f848e); font-size: calc(var(--z-font-ui-size, 16px) * 0.8125); overflow: hidden; text-overflow: ellipsis; }
+.ide-busca__vazio { padding: 12px 14px; color: var(--z-muted, #7f848e); }
+
+.ide-toast { position: absolute; right: 12px; bottom: 34px; z-index: 6; max-width: 60%; padding: 8px 12px; border-radius: 8px; background: var(--z-elevated, #3a2226); border: 1px solid var(--z-deleted, #6b3138); color: var(--z-text, #ffd6d6); font-size: 13px; }
+
+/* barras de rolagem do Zed */
+.ide ::-webkit-scrollbar { width: 12px; height: 12px; }
+.ide ::-webkit-scrollbar-track { background: transparent; }
+.ide ::-webkit-scrollbar-thumb { background: var(--z-scroll-thumb, #ffffff1a); border-radius: 6px; border: 3px solid transparent; background-clip: padding-box; }
+.ide ::-webkit-scrollbar-thumb:hover { background: var(--z-scroll-thumb-hover, #ffffff2e); background-clip: padding-box; }
+.ide ::-webkit-scrollbar-corner { background: transparent; }
+
+/* ---------- seleção na árvore e menu de contexto (ide/fora.ts) */
+.ide-arv__item.is-selecionado { background-color: var(--z-selected, #3e4451); }
+.ide-arv__item.is-selecionado:not(.is-ativa) { box-shadow: inset 1px 0 0 var(--z-border-focused, #61afef); }
+.ide-arv__item[draggable='true'] { -webkit-user-drag: element; }
+.ide-menu {
+  position: fixed; z-index: 70; min-width: 220px; padding: 4px;
+  display: flex; flex-direction: column;
+  border: 1px solid var(--z-border, #3e4451); border-radius: 8px;
+  background: var(--z-elevated, #21252b);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.3);
+  font-size: calc(var(--z-font-ui-size, 16px) * 0.8125);
+}
+.ide-menu__item {
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  height: 28px; padding: 0 8px; border-radius: 5px;
+  color: var(--z-text, #abb2bf); white-space: nowrap;
+}
+.ide-menu__item:hover:not(:disabled), .ide-menu__item:focus-visible { background: var(--z-hover, #2c313a); outline: none; }
+.ide-menu__item:disabled { color: var(--z-muted, #7f848e); cursor: default; }
+.ide-menu__item kbd { border: 0; padding: 0; color: var(--z-muted, #7f848e); font: inherit; font-size: 0.92em; }
+.ide-menu__sep { height: 1px; margin: 4px 2px; background: var(--z-border-variant, #3e4451); }
+.ide-toast.is-nota { border-color: var(--z-border, #3e4451); color: var(--z-text, #abb2bf); }
