@@ -1,3 +1,15 @@
 #!/bin/bash
-# Abre o app do Escritório (Electron 43 do sistema). Se já estiver aberto, traz a janela.
-exec electron43 "$(dirname "$(readlink -f "$0")")/../app" --enable-wayland-ime --wayland-text-input-version=3 "$@"
+# Abre o app do Escritório. Se já estiver aberto, traz a janela. Usa o Electron 43 do sistema (pacote electron43 no
+# Arch e derivados); sem ele, o `electron` do sistema; ESCRITORIO_ELECTRON escolhe outro.
+APP="$(dirname "$(readlink -f "$0")")/../app"
+ELECTRON="${ESCRITORIO_ELECTRON:-}"
+if [ -z "$ELECTRON" ]; then
+  for e in electron43 electron; do
+    if command -v "$e" >/dev/null 2>&1; then ELECTRON="$e"; break; fi
+  done
+fi
+if [ -z "$ELECTRON" ]; then
+  echo "Escritório: não achei o Electron. No Arch/CachyOS: sudo pacman -S electron43" >&2
+  exit 1
+fi
+exec "$ELECTRON" "$APP" --enable-wayland-ime --wayland-text-input-version=3 "$@"

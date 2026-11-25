@@ -6,6 +6,12 @@ O que mudou no Escritório. Começou como um fork do Habblaud 1.0.3 (o históric
 
 ### Novo
 
+- **Instalar em outro computador**: `./instalar.sh` confere as dependências (sem sudo), compila, cria os scripts de
+  subida em `~/.escritorio` sem sobrescrever os que existem, põe o app no menu e pergunta pelo serviço e pelos plugins.
+  O app sobe o servidor sozinho mesmo sem os scripts e sem o serviço, e o lançador acha o `electron43` ou o `electron`
+  do sistema (`ESCRITORIO_ELECTRON` escolhe outro).
+- **Cores do terminal de quem usa**: além do tema do Omarchy, lê ghostty, kitty, alacritty, foot e konsole (`$TERMINAL`
+  primeiro; `ESCRITORIO_TERMINAL_TEMA` escolhe).
 - **Rodapé de verdade na conversa** (Tudo / Só prompts / Sem ferramentas), para sessões que rodam aqui: no lugar da
   caixa de mensagem, a parte de baixo do terminal do Claude Code, com a caixa de digitar, o menu do `/` e do `@`, o
   modo (Shift+Tab: manual, accept edits, plan, auto), o atalho do artefato e os pedidos de permissão. O terminal fica

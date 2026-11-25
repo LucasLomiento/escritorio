@@ -1,9 +1,11 @@
 // Janela do Escritório (Electron 43 do sistema): abre http://127.0.0.1:4747 como app, sem menu (todas as teclas vão
 // para a página e para o terminal), com o teclado japonês (fcitx5) e uma segunda trava de rede: qualquer requisição da
 // janela que não seja para este computador é cancelada. Se o servidor não estiver de pé, sobe com ~/.escritorio/iniciar.sh
-// (separado da janela: fechar o app não derruba o servidor nem os terminais).
+// (ou pelo serviço do sistema, ou direto daqui com o padrão; separado da janela: fechar o app não derruba o servidor nem
+// os terminais).
 const { app, BrowserWindow, Menu, session, shell, dialog, ipcMain, clipboard, nativeImage } = require('electron');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const http = require('node:http');
 const path = require('node:path');
@@ -53,9 +55,32 @@ function servidorNoAr() {
   });
 }
 
+/**
+ * Como subir o servidor: o ~/.escritorio/iniciar.sh de quem configurou (contas, idioma...); senão o serviço do
+ * sistema, se estiver instalado; senão direto daqui, com o padrão (terminal interativo ligado, contas do Claude achadas
+ * sozinhas) e o log em ~/.escritorio/servidor.log.
+ */
+function subirServidor() {
+  const solto = { detached: true, stdio: 'ignore' };
+  if (fs.existsSync(INICIAR)) return spawn(INICIAR, [], solto);
+  const servico = spawnSync('systemctl', ['--user', 'cat', 'escritorio.service'], { stdio: 'ignore' });
+  if (servico.status === 0) return spawn('systemctl', ['--user', 'start', 'escritorio.service'], solto);
+  const raiz = path.join(__dirname, '..');
+  const pasta = path.join(os.homedir(), '.escritorio');
+  fs.mkdirSync(pasta, { recursive: true });
+  const log = fs.openSync(path.join(pasta, 'servidor.log'), 'a');
+  return spawn('node', [path.join(raiz, 'dist/server/index.js')], {
+    cwd: raiz,
+    detached: true,
+    stdio: ['ignore', log, log],
+    env: { ...process.env, ESCRITORIO_PTY: process.env.ESCRITORIO_PTY ?? '1', ESCRITORIO_LANG: process.env.ESCRITORIO_LANG ?? 'pt' },
+  });
+}
+
 async function garantirServidor() {
   if (await servidorNoAr()) return true;
-  const filho = spawn(INICIAR, [], { detached: true, stdio: 'ignore' });
+  if (!fs.existsSync(path.join(__dirname, '../dist/server/index.js'))) return false;
+  const filho = subirServidor();
   filho.on('error', () => {});
   filho.unref();
   for (let i = 0; i < 75; i++) {
@@ -213,7 +238,13 @@ app.whenReady().then(async () => {
 
   if (await garantirServidor()) janela.loadURL(`${BASE}/?app=1`);
   else {
-    await dialog.showMessageBox({ type: 'error', title: 'Escritório', message: 'O servidor do Escritório não subiu.', detail: `Veja ${path.join(os.homedir(), '.escritorio/servidor.log')}.` });
+    const compilado = fs.existsSync(path.join(__dirname, '../dist/server/index.js'));
+    await dialog.showMessageBox({
+      type: 'error',
+      title: 'Escritório',
+      message: 'O servidor do Escritório não subiu.',
+      detail: compilado ? `Veja ${path.join(os.homedir(), '.escritorio/servidor.log')}.` : `O Escritório ainda não foi compilado: rode ./instalar.sh na pasta ${path.join(__dirname, '..')}.`,
+    });
     app.quit();
   }
 });
