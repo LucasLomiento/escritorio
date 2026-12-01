@@ -44,7 +44,7 @@ const IDE: [&str; 11] = [
     "O arquivo aberto é editável: Ctrl+S salva (a aba com ● tem mudança sem salvar). Se um agente mexer no arquivo enquanto você edita, a aba avisa e você escolhe com qual ficar. Sem mudança sua, ela acompanha o disco sozinha.",
     "Na árvore, o botão direito cria arquivos e pastas, renomeia (F2), recorta e cola para mover (Ctrl+X, Ctrl+V) e manda para a lixeira (Delete). Nada é apagado de vez.",
     "Num .md, o botão Prévia, no canto das abas, mostra o texto formatado ao lado enquanto você escreve.",
-    "Tarefas: cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). Escreva e aperte Enter; #seção agrupa por área, @sexta (ou @05/12, @amanhã, @+3) põe prazo e !semana repete (também !dia e !mes). Clique duplo edita, o + junta checkpoints, o botão direito tem o resto. O botão de lista na barra de cima mostra as de todos os projetos por prazo.",
+    "Tarefas: cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). Escreva e aperte Enter; #seção agrupa por área, @sexta (ou @05/12, @amanhã, @+3) põe prazo e !semana repete (também !dia e !mes). Clique duplo edita, o + junta checkpoints, o botão direito tem o resto. O botão de lista na barra de cima mostra as de todos os projetos por prazo; em Feitas (lá e na aba), o que foi feito em cada dia: hoje, ontem e antes.",
     "O Claude das sessões abertas pelo Escritório recebe a lista do projeto: lê o que falta, anota quando você pedir (“anota como tarefa…”) e marca o que terminar (aparece com o ícone de robô). A lista é um Markdown em ~/.local/share/escritorio-rs/tarefas, fora do repositório.",
 ];
 

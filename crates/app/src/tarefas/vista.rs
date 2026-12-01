@@ -48,7 +48,8 @@ pub struct VistaTarefas {
     nova: Option<Entity<InputState>>,
     /// O campo aberto numa tarefa e o estado dele.
     campo: Option<(Campo, Entity<InputState>)>,
-    mostrar_feitas: bool,
+    /// A lista das feitas, separadas por dia, no lugar das abertas.
+    vendo_feitas: bool,
     menu: Option<Menu>,
     erro: Option<String>,
     foco: FocusHandle,
@@ -97,7 +98,7 @@ pub fn caixa(id: SharedString, feita: bool, pequena: bool, t: &Tema) -> gpui::St
 impl VistaTarefas {
     pub fn nova(sala: PathBuf, nome: String, cx: &mut Context<Self>) -> Self {
         let arquivo = super::arquivo_da_sala(&sala);
-        let mut v = VistaTarefas { sala, nome, arquivo, lista: Lista::default(), lido: None, nova: None, campo: None, mostrar_feitas: false, menu: None, erro: None, foco: cx.focus_handle(), _subs: Vec::new() };
+        let mut v = VistaTarefas { sala, nome, arquivo, lista: Lista::default(), lido: None, nova: None, campo: None, vendo_feitas: false, menu: None, erro: None, foco: cx.focus_handle(), _subs: Vec::new() };
         v.reler(cx);
         // o Claude (ou outro editor) mexe no arquivo: relê quando ele muda
         cx.spawn(async move |this, cx| loop {
@@ -516,7 +517,7 @@ impl VistaTarefas {
                         this.abrir_campo(Campo::Texto(a), v, "Texto da tarefa", w, cx);
                     }
                 }))
-                .child(div().text_color(if tarefa.feita { t.apagado } else { t.texto }).when(tarefa.feita, |d| d.line_through()).child(tarefa.texto().to_string()))
+                .child(div().max_w_full().text_color(if tarefa.feita { t.apagado } else { t.texto }).when(tarefa.feita, |d| d.line_through()).child(tarefa.texto().to_string()))
                 .child(div().flex().items_center().gap(px(8.)).text_size(px(ui * 0.8)).children(meta))
                 .into_any_element(),
         };
@@ -563,7 +564,7 @@ impl VistaTarefas {
         for (_, e) in embaixo {
             match e {
                 Ok(k) => {
-                    if self.mostrar_feitas || !self.lista.tarefas[k].feita || self.lista.tarefas[i].feita {
+                    if !self.lista.tarefas[k].feita || self.lista.tarefas[i].feita {
                         col = col.child(self.linha_tarefa(k, t, ui, cx));
                     }
                 }
@@ -593,13 +594,150 @@ impl VistaTarefas {
     }
 }
 
+impl VistaTarefas {
+    /// As feitas do projeto, por dia (o mais novo em cima), e dentro do dia por seção.
+    fn feitas_por_dia(&self, t: &Tema, ui: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let hoje = super::hoje();
+        let mut out = Vec::new();
+        let caixa_de = |i: usize| caixa(SharedString::from(format!("feita-caixa:{}", self.lista.tarefas[i].linha)), true, false, t).on_click(cx.listener(move |this, _, _, cx| this.alternar(i, cx))).into_any_element();
+        for (dia, itens) in super::feitas_por_dia(self.lista.tarefas.iter().enumerate()) {
+            let claude = itens.iter().filter(|i| self.lista.tarefas[**i].campos.feita_pelo_claude).count();
+            out.push(cabecalho_dia(dia, hoje, itens.len(), claude, None, t, ui));
+            out.extend(feitas_do_dia(&self.lista, &itens, "p", &caixa_de, t, ui));
+        }
+        out
+    }
+}
+
+/// A troca de duas (ou mais) listas no alto: o rótulo, o número e se está escolhida.
+pub fn troca<const N: usize>(opcoes: [(&'static str, usize, bool); N], t: &Tema, ao_escolher: impl Fn(&usize, &mut Window, &mut gpui::App) + 'static) -> AnyElement {
+    let ao_escolher = std::rc::Rc::new(ao_escolher);
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(2.))
+        .p(px(2.))
+        .rounded(px(7.))
+        .bg(t.el_fundo)
+        .children(opcoes.into_iter().enumerate().map(|(i, (rotulo, n, on))| {
+            let f = ao_escolher.clone();
+            div()
+                .id(SharedString::from(format!("troca:{rotulo}")))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(10.))
+                .py(px(2.))
+                .rounded(px(5.))
+                .text_color(if on { t.texto } else { t.apagado })
+                .when(on, |d| d.bg(t.selecionado))
+                .when(!on, |d| d.hover(|d| d.text_color(t.texto)))
+                .on_click(move |_, w, cx| f(&i, w, cx))
+                .child(rotulo)
+                .when(n > 0, |d| d.child(div().text_color(t.fraco).child(n.to_string())))
+        }))
+        .into_any_element()
+}
+
+/// O título de um dia nas feitas: "ONTEM  28 feitas · 23 pelo Claude", com um texto a mais no fim (os projetos).
+pub fn cabecalho_dia(dia: Option<NaiveDate>, hoje: NaiveDate, n: usize, claude: usize, extra: Option<String>, t: &Tema, ui: f32) -> AnyElement {
+    let rotulo = dia.map(|d| super::rotulo_dia(d, hoje)).unwrap_or_else(|| "Sem data".into());
+    let mut conta = if n == 1 { "1 feita".to_string() } else { format!("{n} feitas") };
+    if claude > 0 {
+        conta += &format!(" · {claude} pelo Claude");
+    }
+    div()
+        .flex()
+        .items_baseline()
+        .gap(px(10.))
+        .mt(px(18.))
+        .mb(px(4.))
+        .px(px(6.))
+        .child(div().text_size(px(ui * 0.8)).font_weight(FontWeight::SEMIBOLD).text_color(if dia == Some(hoje) { t.texto } else { t.apagado }).child(rotulo.to_uppercase()))
+        .child(div().text_size(px(ui * 0.75)).text_color(t.fraco).child(conta))
+        .children(extra.map(|e| div().ml_auto().text_size(px(ui * 0.75)).text_color(t.fraco).child(e)))
+        .into_any_element()
+}
+
+/// Uma feita: a caixa marcada (o clique desmarca), o texto e o robô quando foi o Claude; recuada quando é checkpoint;
+/// `direita`, o que vem no fim da linha.
+pub fn linha_feita(id: SharedString, lista: &Lista, i: usize, caixa: impl IntoElement, direita: Option<AnyElement>, t: &Tema) -> AnyElement {
+    let tarefa = &lista.tarefas[i];
+    let recuo = tarefa.pai.is_some();
+    div()
+        .id(id)
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .pl(px(if recuo { 32. } else { 6. }))
+        .pr(px(6.))
+        .py(px(3.))
+        .rounded(px(6.))
+        .hover(|d| d.bg(t.hover))
+        .child(caixa)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().max_w_full().text_color(t.texto).child(tarefa.texto().to_string()))
+                .when(tarefa.campos.feita_pelo_claude, |d| d.child(ico("bot").size(px(13.)).flex_none().text_color(t.apagado))),
+        )
+        .children(direita)
+        .into_any_element()
+}
+
+/// O nome de uma seção dentro de um dia das feitas.
+pub fn titulo_secao(nome: &str, t: &Tema, ui: f32) -> AnyElement {
+    div().mt(px(8.)).mb(px(2.)).px(px(6.)).text_size(px(ui * 0.72)).font_weight(FontWeight::SEMIBOLD).text_color(t.fraco).child(nome.to_uppercase()).into_any_element()
+}
+
+/// A tarefa (ainda aberta) que agrupa checkpoints feitos no dia.
+pub fn linha_pai(texto: &str, t: &Tema) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(6.))
+        .py(px(3.))
+        .child(div().flex_none().size(px(16.)).flex().items_center().justify_center().child(div().size(px(6.)).rounded_full().bg(t.fraco)))
+        .child(div().max_w_full().text_color(t.apagado).child(texto.to_string()))
+        .into_any_element()
+}
+
+/// As feitas de um projeto num dia: por seção, cada checkpoint embaixo da tarefa dele. `caixa` faz a caixa marcada de
+/// uma tarefa (com o clique que desmarca); `id` diferencia os projetos na visão de todos.
+pub fn feitas_do_dia(lista: &Lista, itens: &[usize], id: &str, caixa: &dyn Fn(usize) -> AnyElement, t: &Tema, ui: f32) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    for (secao, blocos) in super::por_secao(lista, itens) {
+        if let Some(s) = secao {
+            out.push(titulo_secao(&s, t, ui));
+        }
+        for b in blocos {
+            if b.no_dia {
+                out.push(linha_feita(SharedString::from(format!("feita:{id}:{}", b.tarefa)), lista, b.tarefa, caixa(b.tarefa), None, t));
+            } else {
+                out.push(linha_pai(lista.tarefas[b.tarefa].texto(), t));
+            }
+            for f in b.filhos {
+                out.push(linha_feita(SharedString::from(format!("feita:{id}:{f}")), lista, f, caixa(f), None, t));
+            }
+        }
+    }
+    out
+}
+
 impl Render for VistaTarefas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.garantir_caixa(window, cx);
         let t = Tema::global(cx).clone();
         let ui = t.fontes.ui_tamanho;
         let resumo = self.resumo();
-        let feitas = self.lista.tarefas.iter().filter(|t| t.feita && t.pai.is_none()).count();
+        let feitas = self.lista.tarefas.iter().filter(|t| t.feita).count();
+        let abertas = self.abertas();
+        let vendo_feitas = self.vendo_feitas;
         // as seções na ordem do arquivo; as tarefas soltas (sem seção) primeiro
         let mut grupos: Vec<(Option<String>, Vec<usize>)> = vec![(None, Vec::new())];
         for s in &self.lista.secoes {
@@ -608,7 +746,7 @@ impl Render for VistaTarefas {
             }
         }
         for (i, tarefa) in self.lista.tarefas.iter().enumerate().filter(|(_, x)| x.pai.is_none()) {
-            if tarefa.feita && !self.mostrar_feitas {
+            if tarefa.feita {
                 continue;
             }
             if let Some(g) = grupos.iter_mut().find(|(g, _)| *g == tarefa.secao) {
@@ -616,6 +754,10 @@ impl Render for VistaTarefas {
             }
         }
         let mut corpo: Vec<AnyElement> = Vec::new();
+        if vendo_feitas {
+            grupos.clear();
+            corpo = self.feitas_por_dia(&t, ui, cx);
+        }
         for (secao, itens) in grupos {
             let total_abertas = self.lista.tarefas.iter().filter(|x| x.pai.is_none() && !x.feita && x.secao == secao).count();
             if secao.is_none() && itens.is_empty() {
@@ -661,6 +803,7 @@ impl Render for VistaTarefas {
             }
         }
         let vazio = self.lista.tarefas.is_empty();
+        let sem_feitas = vendo_feitas && feitas == 0 && !vazio;
         let v = window.viewport_size();
         let menu = self.menu.as_ref().map(|m| {
             let fraca = cx.entity().downgrade();
@@ -696,22 +839,14 @@ impl Render for VistaTarefas {
                     .child(div().text_size(px(ui * 1.1)).font_weight(FontWeight::BOLD).child("Tarefas"))
                     .child(div().text_color(t.apagado).child(resumo))
                     .child(div().flex_1())
-                    .when(feitas > 0, |d| {
-                        d.child(
-                            div()
-                                .id("tarefas-feitas")
-                                .px(px(8.))
-                                .py(px(3.))
-                                .rounded(px(6.))
-                                .text_color(t.apagado)
-                                .hover(|d| d.bg(t.hover).text_color(t.texto))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mostrar_feitas = !this.mostrar_feitas;
-                                    cx.notify();
-                                }))
-                                .child(if self.mostrar_feitas { format!("Esconder as feitas ({feitas})") } else { format!("Mostrar as feitas ({feitas})") }),
-                        )
-                    })
+                    .child(troca(
+                        [("Abertas", abertas, !vendo_feitas), ("Feitas", feitas, vendo_feitas)],
+                        &t,
+                        cx.listener(|this, i: &usize, _, cx| {
+                            this.vendo_feitas = *i == 1;
+                            cx.notify();
+                        }),
+                    ))
                     .child(
                         div()
                             .id("tarefas-arquivo")
@@ -735,7 +870,7 @@ impl Render for VistaTarefas {
                             .child("Abrir o .md"),
                     ),
             )
-            .child(
+            .when(!vendo_feitas, |d| d.child(
                 div()
                     .flex()
                     .flex_none()
@@ -749,7 +884,7 @@ impl Render for VistaTarefas {
                     .hover(|d| d.bg(t.hover))
                     .child(ico("plus").size(px(16.)).text_color(t.apagado).ml(px(6.)))
                     .children(caixa_nova.map(|c| div().flex_1().child(Input::new(&c).appearance(false).bordered(false).with_size(Size::Size(px(ui)))))),
-            )
+            ))
             .children(self.erro.clone().map(|e| {
                 div()
                     .id("tarefas-erro")
@@ -772,6 +907,7 @@ impl Render for VistaTarefas {
                     .px(px(22.))
                     .pt(px(8.))
                     .pb(px(40.))
+                    .when(sem_feitas, |d| d.child(div().mt(px(40.)).flex().justify_center().text_color(t.apagado).child("Nada marcado como feito ainda.")))
                     .when(vazio, |d| {
                         d.child(
                             div()

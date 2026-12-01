@@ -12,14 +12,14 @@ impl Principal {
         let escondida = !window.is_window_active();
         let agora = Instant::now();
         for n in avisos {
-            // o sino toca mesmo com a janela em segundo plano (é ele que chama você de volta); o estalo, só à vista
+            // o sino (alguém precisa de você) e o estalo (respondeu, concluiu) tocam mesmo sem a janela em foco
             let som = match n.level {
                 NoticeLevel::Alert => Some(Som::Sino),
                 NoticeLevel::Success => Some(Som::Estalo),
                 _ => None,
             };
             if let Some(som) = som {
-                if let Some(g) = self.agendador.decidir(som, prefs.sons, prefs.volume, escondida, agora) {
+                if let Some(g) = self.agendador.decidir(prefs.sons, prefs.volume, agora) {
                     crate::avisos::tocar(som, g);
                 }
             }

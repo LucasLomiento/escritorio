@@ -1,0 +1,3 @@
+#!/bin/sh
+# notify-send falso do mundo de demonstração: não mostra nada na sua tela, só anota (AVISOS_FALSOS=1 no rodar.sh)
+echo "$(date +%T) notificação $*" >> /mnt/repo/target/demo/avisos.log

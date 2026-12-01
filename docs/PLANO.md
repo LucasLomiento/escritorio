@@ -71,5 +71,7 @@ permissões (que, nas sessões abertas pelo app, devolve `skip`: o pedido fica n
 - **01/12/2026 (0.1.1):** tarefas por projeto (aba Tarefas na IDE, Markdown fora do repositório no formato do Tasks do
   Obsidian, o Claude das sessões abertas aqui sabe da lista), abas dos terminais da sala na janela, seleção e cópia da
   conversa filtrada, e o mouse com filtro ligado mandando ao Claude a linha certa.
+- **01/12/2026 (0.1.2):** sons e notificações ligados de saída (o sino e a notificação de "precisa de você", o estalo
+  quando um agente responde), tocando também com a janela sem foco; nas Tarefas, as Feitas agrupadas por dia.
 
 O que falta está em `docs/INVENTARIO.md` (`[ ]` e `[~]`).

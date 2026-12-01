@@ -2,7 +2,8 @@
 // A tela do Claude Code, falsa, para testar o terminal do Escritório sem conta nem modelo: o que o Claude Code de
 // verdade 2.1 usa no terminal (tela alternativa redesenhada inteira, ● ⎿ ✻, ferramentas resumidas, cores de 24 bits, links OSC 8, colagem entre colchetes, título OSC 0,
 // atualização sincronizada, Shift+Tab, Esc, Ctrl+V de imagem, pedido de permissão com opções) e o mesmo registro de
-// sessão e transcript do claude-falso.mjs. "permissão" no pedido abre a pergunta; "longo" escreve 60 linhas.
+// sessão e transcript do claude-falso.mjs. "permissão" no pedido abre a pergunta; "longo" escreve 60 linhas;
+// "demorado" faz o turno durar 4 s.
 import { appendFileSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -126,7 +127,8 @@ async function turno(texto) {
   titulo(`Tarefa: ${texto.slice(0, 40)}`);
   w(`\x1b]0;✳ ${texto.slice(0, 30)}\x07`);
   escrever(`${fundo(55, 55, 55)}❯ ${texto}${' '.repeat(Math.max(0, cols() - 2 - texto.length))}${R}`, '');
-  await girar('Pensando', 900, [`${CINZA}●${R} Running 1 shell command…`, `  ${CINZA}⎿  $ npm test${R}`]);
+  // "demorado" no pedido: um turno de 4 s, como uma resposta de verdade (o app amostra o estado a cada ~1 s)
+  await girar('Pensando', texto.includes('demorado') ? 4000 : 900, [`${CINZA}●${R} Running 1 shell command…`, `  ${CINZA}⎿  $ npm test${R}`]);
   if (!ocupado) {
     escrever(`  ${CINZA}⎿  Interrupted · What should Claude do instead?${R}`, '');
     registro('idle');

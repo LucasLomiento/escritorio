@@ -35,8 +35,9 @@ contas sem trocar de janela, e sabe na hora quem está parado esperando uma resp
 - **Salas e agentes** lidos direto do `~/.claude`: o nome de cada agente é o título da conversa, e o estado vem em
   palavras ("trabalhando · Rodando testes", "precisa de você · aprovar uma permissão", "esperando o shell 0:47").
 - **Subagentes em árvore**, embaixo de quem os chamou, com o que cada um está fazendo.
-- **Quem precisa de você** fica destacado, sobe na contagem da barra de cima, toca um sino e (se você quiser) vira
-  notificação do sistema. `P` leva direto ao próximo pedido.
+- **Quem precisa de você** fica destacado, sobe na contagem da barra de cima, toca um sino e vira notificação do
+  sistema; quando um agente responde, um estalo (os dois se desligam nas Configurações). `P` leva direto ao próximo
+  pedido.
 - **Várias contas** do Claude Code (`~/.claude`, `~/.claude-trabalho`…), cada uma com a sua cor e os cartões de uso do
   plano (limite de 5 horas e da semana) na barra de cima.
 - **Projetos dentro da sala**, para separar conversas de trabalhos diferentes na mesma pasta, e busca por agente,
@@ -75,7 +76,7 @@ digitar do Claude.
 - **Tarefas** de cada projeto, numa aba da IDE: seções, checkpoints, prazos em palavras ("amanhã", "sexta") e
   repetição. Ficam num Markdown fora do repositório, no formato do Tasks do Obsidian, e o Claude das sessões abertas
   pelo Escritório sabe onde está a lista e marca o que fez. Um botão na barra de cima junta as de todos os projetos, por
-  prazo.
+  prazo, e as Feitas mostram o que foi feito em cada dia.
 - **Bifurcar**, **Assumir daqui** e **Encerrar** uma conversa; **Continuar** a última sessão da sala. Com mais de um
   terminal na sala (uma bifurcação, por exemplo), cada um ganha uma aba na janela.
 

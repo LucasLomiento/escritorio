@@ -99,16 +99,17 @@ pub enum Som {
     Estalo,
 }
 
-/// Decide se o som toca agora (o agendador do app original): sino e estalo dividem o canal (1,2 s entre eles); com a
-/// janela em segundo plano só o sino toca. Devolve o ganho (curva do volume: v²).
+/// Decide se o som toca agora (o agendador do app original): sino e estalo dividem o canal (1,2 s entre eles). Os dois
+/// tocam com a janela em segundo plano: no app original o estalo só calava com a janela minimizada, e aqui ficar sem foco
+/// (você trabalhando no outro monitor) calava a resposta do chat. Devolve o ganho (curva do volume: v²).
 #[derive(Default)]
 pub struct Agendador {
     ultimo: Option<Instant>,
 }
 
 impl Agendador {
-    pub fn decidir(&mut self, som: Som, ligado: bool, volume: u8, escondida: bool, agora: Instant) -> Option<f32> {
-        if !ligado || volume == 0 || (escondida && som != Som::Sino) {
+    pub fn decidir(&mut self, ligado: bool, volume: u8, agora: Instant) -> Option<f32> {
+        if !ligado || volume == 0 {
             return None;
         }
         if self.ultimo.is_some_and(|u| agora.duration_since(u) < Duration::from_millis(1_200)) {
@@ -263,13 +264,15 @@ mod testes {
     }
 
     #[test]
-    fn so_o_sino_toca_em_segundo_plano_e_espera_o_intervalo() {
+    fn toca_ligado_e_espera_o_intervalo_entre_dois_sons() {
         let mut a = Agendador::default();
         let t0 = Instant::now();
-        assert!(a.decidir(Som::Estalo, true, 60, true, t0).is_none());
-        assert!(a.decidir(Som::Sino, true, 60, true, t0).is_some());
-        assert!(a.decidir(Som::Sino, true, 60, false, t0 + Duration::from_millis(500)).is_none());
-        assert!(a.decidir(Som::Estalo, false, 60, false, t0 + Duration::from_secs(5)).is_none());
+        assert!(a.decidir(true, 60, t0).is_some());
+        // o sino e o estalo dividem o canal: 1,2 s entre um e outro
+        assert!(a.decidir(true, 60, t0 + Duration::from_millis(500)).is_none());
+        assert!(a.decidir(true, 60, t0 + Duration::from_millis(1_300)).is_some());
+        assert!(a.decidir(false, 60, t0 + Duration::from_secs(5)).is_none());
+        assert!(a.decidir(true, 0, t0 + Duration::from_secs(10)).is_none());
     }
 
     #[test]

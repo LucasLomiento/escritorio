@@ -1,0 +1,3 @@
+#!/bin/sh
+# pw-play falso do mundo de demonstração: não toca nada, só anota (AVISOS_FALSOS=1 no rodar.sh)
+echo "$(date +%T) som $*" >> /mnt/repo/target/demo/avisos.log

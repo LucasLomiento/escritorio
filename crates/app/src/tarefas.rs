@@ -149,6 +149,80 @@ pub fn rotulo_dia_passado(d: NaiveDate, hoje: NaiveDate) -> String {
     }
 }
 
+/// O título de um dia na lista das feitas: "Hoje", "Ontem", "sexta, 28/11" (com o ano, se for outro).
+pub fn rotulo_dia(d: NaiveDate, hoje: NaiveDate) -> String {
+    match (hoje - d).num_days() {
+        0 => "Hoje".into(),
+        1 => "Ontem".into(),
+        _ => {
+            let semana = NOMES_DOS_DIAS[d.weekday().num_days_from_monday() as usize];
+            if d.year() == hoje.year() { format!("{semana}, {}", d.format("%d/%m")) } else { format!("{semana}, {}", d.format("%d/%m/%Y")) }
+        }
+    }
+}
+
+/// As feitas agrupadas pelo dia em que foram feitas (✅), do dia mais novo para o mais velho, na ordem do arquivo dentro
+/// do dia; as marcadas sem data ficam num grupo `None` no fim.
+pub fn feitas_por_dia<'a, K>(itens: impl IntoIterator<Item = (K, &'a Tarefa)>) -> Vec<(Option<NaiveDate>, Vec<K>)> {
+    let mut grupos: Vec<(Option<NaiveDate>, Vec<K>)> = Vec::new();
+    for (k, t) in itens.into_iter().filter(|(_, t)| t.feita) {
+        let d = t.campos.concluida;
+        match grupos.iter_mut().find(|(g, _)| *g == d) {
+            Some(g) => g.1.push(k),
+            None => grupos.push((d, vec![k])),
+        }
+    }
+    grupos.sort_by_key(|(d, _)| (d.is_none(), std::cmp::Reverse(*d)));
+    grupos
+}
+
+/// Uma tarefa de primeiro nível na lista das feitas de um dia, com os checkpoints dela feitos no mesmo dia.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bloco {
+    pub tarefa: usize,
+    /// A própria tarefa foi feita no dia (senão ela só agrupa os checkpoints).
+    pub no_dia: bool,
+    pub filhos: Vec<usize>,
+}
+
+/// As feitas de um dia separadas por seção (na ordem do arquivo, as soltas primeiro), cada checkpoint embaixo da
+/// tarefa dele.
+pub fn por_secao(lista: &Lista, itens: &[usize]) -> Vec<(Option<String>, Vec<Bloco>)> {
+    let mut ordem: Vec<usize> = itens.to_vec();
+    ordem.sort_by_key(|i| lista.tarefas[*i].linha);
+    let mut grupos: Vec<(Option<String>, Vec<Bloco>)> = Vec::new();
+    for i in ordem {
+        let mut topo = i;
+        while let Some(p) = lista.tarefas[topo].pai {
+            topo = p;
+        }
+        let secao = lista.tarefas[topo].secao.clone();
+        let g = match grupos.iter().position(|(s, _)| *s == secao) {
+            Some(k) => k,
+            None => {
+                grupos.push((secao, Vec::new()));
+                grupos.len() - 1
+            }
+        };
+        let blocos = &mut grupos[g].1;
+        let b = match blocos.iter().position(|b| b.tarefa == topo) {
+            Some(k) => k,
+            None => {
+                blocos.push(Bloco { tarefa: topo, no_dia: false, filhos: Vec::new() });
+                blocos.len() - 1
+            }
+        };
+        if i == topo {
+            blocos[b].no_dia = true;
+        } else {
+            blocos[b].filhos.push(i);
+        }
+    }
+    // as seções na ordem do arquivo (as soltas antes de todas)
+    grupos.sort_by_key(|(s, _)| s.as_ref().map(|s| lista.secoes.iter().position(|x| x == s).map(|p| p + 1).unwrap_or(usize::MAX)).unwrap_or(0));
+    grupos
+}
+
 // ------------------------------------------------------------------ repetição
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,6 +447,13 @@ impl Lista {
 
     fn reler(&mut self) {
         *self = Lista::de_linhas(std::mem::take(&mut self.linhas));
+    }
+
+    /// O nome no título da lista (`# Tarefas · Sales System` → "Sales System").
+    pub fn titulo(&self) -> Option<String> {
+        let (_, t) = self.linhas.iter().find_map(|l| titulo_de(l).filter(|(n, _)| *n == 1))?;
+        let nome = t.strip_prefix("Tarefas").map(|r| r.trim_start_matches([' ', '·', '-', '—', ':']).trim()).unwrap_or(t);
+        (!nome.is_empty()).then(|| nome.to_string())
     }
 
     pub fn texto(&self) -> String {
@@ -746,6 +827,9 @@ mod testes {
     fn le_tarefas_secoes_checkpoints_e_notas() {
         let l = Lista::ler(EXEMPLO);
         assert_eq!(l.secoes, ["Semanal", "Documentação"]);
+        assert_eq!(l.titulo().as_deref(), Some("gitbook"));
+        assert_eq!(Lista::ler("# Tarefas\n").titulo(), None);
+        assert_eq!(Lista::ler("# Sales System\n").titulo().as_deref(), Some("Sales System"));
         assert_eq!(l.tarefas.len(), 6);
         let rel = &l.tarefas[1];
         assert_eq!(rel.texto(), "Entregar o relatório");
@@ -858,6 +942,29 @@ mod testes {
         assert_eq!(rotulo_prazo(d("2026-12-04"), h), ("sexta".into(), Urgencia::Semana));
         assert_eq!(rotulo_prazo(d("2026-11-28"), h).1, Urgencia::Atrasada);
         assert_eq!(rotulo_prazo(d("2026-12-20"), h), ("20/12".into(), Urgencia::Depois));
+    }
+
+    #[test]
+    fn feitas_separadas_por_dia() {
+        let h = d("2026-12-01");
+        assert_eq!(rotulo_dia(h, h), "Hoje");
+        assert_eq!(rotulo_dia(d("2026-11-30"), h), "Ontem");
+        assert_eq!(rotulo_dia(d("2026-11-27"), h), "sexta, 27/11");
+        assert_eq!(rotulo_dia(d("2025-12-31"), h), "quarta, 31/12/2025");
+        let l = Lista::ler("- [x] a ✅ 2026-11-30\n- [ ] b\n- [x] c ✅ 2026-12-01 🤖\n  - [x] c1 ✅ 2026-11-30\n- [x] sem data\n");
+        let g = feitas_por_dia(l.tarefas.iter().enumerate());
+        assert_eq!(g, vec![(Some(h), vec![2]), (Some(d("2026-11-30")), vec![0, 3]), (None, vec![4])]);
+    }
+
+    #[test]
+    fn feitas_do_dia_por_secao_com_os_checkpoints_embaixo() {
+        let l = Lista::ler("- [x] solta ✅ 2026-11-30\n## B\n- [ ] pai\n  - [x] c1 ✅ 2026-11-30\n  - [x] c2 ✅ 2026-11-30\n## A\n- [x] feita ✅ 2026-11-30\n  - [x] dela ✅ 2026-11-30\n");
+        let feitas: Vec<usize> = (0..l.tarefas.len()).filter(|i| l.tarefas[*i].feita).collect();
+        let g = por_secao(&l, &feitas);
+        assert_eq!(g.len(), 3);
+        assert_eq!(g[0], (None, vec![Bloco { tarefa: 0, no_dia: true, filhos: vec![] }]));
+        assert_eq!(g[1], (Some("B".into()), vec![Bloco { tarefa: 1, no_dia: false, filhos: vec![2, 3] }]));
+        assert_eq!(g[2], (Some("A".into()), vec![Bloco { tarefa: 4, no_dia: true, filhos: vec![5] }]));
     }
 
     #[test]

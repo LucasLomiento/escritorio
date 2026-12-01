@@ -14,7 +14,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Configurações (barra de cima, barra lateral, editor, avisos, sons, idioma, sobre)
 - [x] Ajuda (`?`)
 - [x] Uso das contas (cartões, opção nas configurações; cache do .claude.json + tap de statusline)
-- [x] Avisos (toasts) e notificações do sistema (notify-send em segundo plano); sons (sino e estalo, pw-play); título "(N) Escritório"
+- [x] Avisos (toasts) e notificações do sistema (notify-send em segundo plano); sons (sino e estalo, pw-play), ligados de saída e tocando também com a janela sem foco; título "(N) Escritório"
 - [x] Atalhos globais: `/` busca, `T` terminal, `P` próximo pedido, `D` meu dia, Esc em cascata
 
 ## Barra lateral
@@ -82,6 +82,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Um Markdown por projeto em `~/.local/share/escritorio-rs/tarefas` (fora do repositório), no formato do plugin Tasks do Obsidian (📅 ➕ ✅ 🔁, 🤖 = feito pelo Claude); relido a cada 1 s (o Claude edita) e regravado linha a linha
 - [x] O Claude das sessões abertas pelo app recebe `--add-dir` da pasta das tarefas e `--append-system-prompt` com o arquivo, o formato, como marcar/anotar e as abertas (sem hook, nada instalado no Claude Code)
 - [x] Tarefas de todos os projetos (botão de lista na barra de cima, com o número de atrasadas e de hoje): por prazo, marcar direto, o projeto leva à aba dele
+- [x] Abertas | Feitas (na aba e na visão de todos): as feitas separadas por dia (Hoje, Ontem, "sexta, 27/11"), com quantas foram pelo Claude; dentro do dia, por projeto (na visão de todos) e por seção, cada checkpoint embaixo da tarefa dele; o clique na caixa desmarca
 
 ## Outros
 - [x] Entregas: não se aplica (no app original só aparece na página do celular, com o acesso remoto)

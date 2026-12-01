@@ -22,7 +22,8 @@ pub struct Preferencias {
 
 impl Default for Preferencias {
     fn default() -> Self {
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: false, sons: false, volume: 60, idioma: "auto".into() }
+        // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into() }
     }
 }
 
