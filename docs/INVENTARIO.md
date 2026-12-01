@@ -1,0 +1,80 @@
+# Inventário: o que o app original tem e o estado no Rust
+
+Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do app original em TypeScript + Electron). `[x]` feito e conferido por foto; `[~]` parcial; `[ ]` falta.
+
+## Janela principal e barra de cima
+- [x] Marca, ponto de conexão, contadores (somem conforme a largura), "precisa de você"
+- [x] Painel lateral (botão e `[`)
+- [x] Meu dia (estatísticas do dia) — botão de gráfico, tecla `D`, importa o histórico do app original (só leitura)
+- [x] Histórico de sessões — botão de relógio, busca, conversa só leitura
+- [x] Sessões de fora (importar, não importar, importar todas, mostrar sempre)
+- [x] Novo agente (pasta, outra pasta, pedido, Começar)
+- [x] Anexos (Anexar, soltar arquivos; até 8, de até 15 MB, copiados para `~/.local/share/escritorio-rs/anexos`) e ditado no Novo agente (Whisper local; o botão só aparece com o whisper-cli instalado, como no app original)
+- [x] Feed de atividade (botão e `]`)
+- [x] Configurações (barra de cima, barra lateral, editor, avisos, sons, idioma, sobre)
+- [x] Ajuda (`?`)
+- [x] Uso das contas (cartões, opção nas configurações; cache do .claude.json + tap de statusline)
+- [x] Avisos (toasts) e notificações do sistema (notify-send em segundo plano); sons (sino e estalo, pw-play); título "(N) Escritório"
+- [x] Atalhos globais: `/` busca, `T` terminal, `P` próximo pedido, `D` meu dia, Esc em cascata
+
+## Barra lateral
+- [x] Busca (agente, projeto, conta)
+- [x] Salas, agentes, subagentes em árvore, estado em palavras, espera de shell, avatares
+- [x] Projetos dentro da sala (cabeçalho, recolher)
+- [x] Recolher sala (seta), guardado entre aberturas
+- [x] Ícone de terminal vivo na linha do agente (aparece com o mouse; aceso com o terminal aberto; pisca esperando você)
+- [x] Menu da sala: Recolher, Renomear sala, Novo projeto…, Remover sala… (+ botão de novo projeto no cabeçalho)
+- [x] Menu do agente: Renomear…, Bifurcar conversa, Abrir em outra janela, Novo projeto com esta conversa…, mover para projeto
+- [x] Projetos: criar, renomear/subpasta, apagar, "+" nova sessão, "⋯", arrastar conversa para o projeto, nome leva a IDE à subpasta
+- [x] Ponto piscando na sala recolhida com alguém esperando você
+
+## Conversa (janela do terminal)
+- [x] Conversa do transcript, filtros, Markdown, ferramentas, perguntas marcadas, recolher longos
+- [x] Conversa nativa: caixa, fila, interromper, modo (Shift+Tab), permissões, perguntas, plano, ditado
+- [x] Terminal comum (aba), Claude no modo terminal (rodapé)
+- [x] Bifurcar, Assumir daqui, Encerrar (confirmação), Continuar conversa
+- [x] Menus de modo e de modelo (clique no chip)
+- [x] "/" comandos e "@" arquivos (↑ ↓ Tab Enter Esc); colar imagem (Ctrl+V) e soltar arquivos (imagem vira anexo, o resto @caminho), com miniaturas
+- [x] "Abrir no terminal" / "Abrir na conversa nativa"
+- [x] Busca na conversa (lupa, Ctrl+F) com contador (refaz ao trocar o filtro)
+- [x] Copiar (prompt, resposta, comando, resultado)
+- [x] Maximizar, mover pela barra, redimensionar pelas bordas, clique duplo devolve, janela separada (voltar para dentro), várias janelas; no Hyprland flutua e volta ao lugar
+- [x] Sino (outro terminal precisa de você), com lista quando são vários
+- [x] Links (web e caminhos de arquivo) na conversa e no terminal: sublinhado com o mouse em cima, caminho abre na IDE na linha certa
+
+## IDE
+- [x] Árvore, abas, editor com cores do Zed, salvar, prévia do Markdown, barra de status, dica sem arquivo
+- [x] Cores do git na árvore (mudou, novo, apagado riscado no fim, pasta com mudança, ignorados esmaecidos)
+- [x] Alterações (diff lado a lado / coluna, linhas iguais recolhidas) e Histórico (branches, commits, arquivos do commit)
+- [x] Ctrl+P buscar arquivo; Ctrl+F no arquivo
+- [x] Menu da árvore: novo arquivo/pasta, renomear (F2), recortar/colar, lixeira (com confirmação), copiar arquivo/caminho, mandar para o terminal, mostrar na pasta; seleção com Ctrl/Shift
+- [x] Arquivo mudou no disco: sem mudança aqui acompanha; com mudança, aviso (salvar o meu / ficar com o do disco); salvar confere a versão
+- [x] Zed (abrir no Zed), atualizar, branch no cabeçalho
+- [x] Mandar trecho para o terminal (Ctrl+> e menu do editor: @arquivo#L1-5 na caixa da sessão do projeto)
+- [x] Arrastar da árvore (e das Alterações) para outro programa: saindo da janela vira arrasto do sistema (Wayland, `external_drag_payload` do GPUI); com seleção, vão todos (não dá para conferir no Xvfb)
+
+## Painéis à direita
+- [x] Painel do agente (boneco, conta, sala, estado, Abrir terminal, Agora, subagentes, linha do tempo, números)
+- [x] Painel da sala (Continuar conversa, Nova sessão, agentes, atividade recente)
+- [x] Demitir (confirmação; trabalhando encerra a sessão)
+- [x] Renomear (clique duplo no nome) e editor de personagem (lápis: peças, prévia, sortear, salvar, voltar ao sorteio)
+- [x] Mandar mensagem: a portinha dos plugins (127.0.0.1:4747, ou a seguinte livre), `ESCRITORIO_PORT` nas sessões abertas aqui, fila com presença, entrega e confirmação, atividade "Mensagem pelo Escritório"; `/api/mod/summary` para o aviso embaixo do prompt
+
+## Sessões só no terminal (decisão de 30/11/2026)
+- [x] Todas as sessões (Novo agente, Nova sessão, Continuar, Bifurcar, Assumir, "+" do projeto) abrem no Claude Code de verdade, num terminal daqui; a conversa nativa não abre mais (as que já rodavam seguem, com "Abrir no terminal")
+- [x] A tela do Claude ocupa a janela e recebe o foco sozinha. Filtros: "Tudo" = a tela inteira do Claude; "Só prompts" e "Sem ferramentas" = a conversa filtrada (do transcript) em cima e, embaixo, só a parte viva da tela do Claude (`terminal/src/claude.rs`: "trabalhando…", ferramenta rodando, caixa de digitar, perguntas); o Claude Code 2.1 roda na tela alternativa, então o terminal não tem o histórico para filtrar. Painel de tela cheia (/config) aparece inteiro
+- [x] Teclas: Tab e Shift+Tab chegam ao Claude (a interface não pula de campo), Shift+Enter, Esc, Ctrl+V (imagem pelo próprio Claude), colagem entre colchetes, roda do mouse
+- [x] Símbolos do Claude (⏺ ⎿ ✻ ⏵ ❯) em fonte de texto; emoji colorido (✅ 🔐) na fonte de emoji
+- [x] Links OSC 8 (file:// abre na IDE, http(s) no navegador) além dos caminhos e endereços achados no texto
+- [x] Soltar arquivo na tela do Claude (do gerenciador de arquivos ou arrastando da árvore da IDE): o caminho vai colado
+- [~] Pedido de permissão das sessões no terminal: fica na tela do Claude (o hook do plugin escritorio-permissoes recebe `skip`); o cartão na gaveta é só das conversas nativas antigas
+
+## Terminal do Claude (01/12/2026)
+- [x] Com o Claude pedindo o mouse: arrastar seleciona aqui (Ctrl+Shift+C copia), clique duplo/triplo seleciona palavra/linha, clique num link abre o link, clique simples no resto vai ao Claude; roda e botão direito vão ao Claude
+- [x] Caminhos clicáveis em qualquer lugar do sistema: dentro de uma sala, na IDE dela; fora, numa aba avulsa da IDE (só a aba sai da sala; criar/renomear/apagar/mover continuam presos a ela); pasta de fora, no gerenciador de arquivos
+- [ ] Texto da conversa filtrada (lista) selecionável: com filtro ligado, para selecionar, voltar a "Tudo"
+
+## Outros
+- [x] Entregas: não se aplica (no app original só aparece na página do celular, com o acesso remoto)
+- [ ] Codex
+- [ ] Traduções (en/es/fr): ficam para depois, (o app original também nasceu em português)

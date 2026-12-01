@@ -1,0 +1,1491 @@
+//! A vista da IDE (port de `client/src/ide/ide.ts`): à esquerda Arquivos (a árvore com as cores do git), Alterações (git
+//! status com +/−) e Histórico (branches e commits); no meio, abas com o código (editável: Ctrl+S salva) ou o diff
+//! (lado a lado ou numa coluna), e a prévia nos .md. Na árvore, o botão direito cria, renomeia (F2), recorta e cola
+//! (move) e manda para a lixeira (Delete). Ctrl+P abre a busca rápida de arquivos. O git é relido a cada 4 s: quando um
+//! agente mexe nos arquivos, a árvore, as alterações e a aba aberta se atualizam sozinhas (com mudança sem salvar aqui,
+//! a aba avisa em vez de trocar o texto).
+
+mod desenho;
+
+use super::escrita::{self, Salvar};
+use super::git::{self, Mudanca, Tipo as TipoGit};
+use super::*;
+use crate::menu::{ItemMenu, Menu};
+use gpui::{anchored, deferred, img, point, App, ClipboardItem, MouseButton};
+use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{Sizable, Size};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+const RELER_MS: u64 = 4_000;
+const MAX_ABAS: usize = 14;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Painel {
+    Arquivos,
+    Alteracoes,
+    Historico,
+}
+
+pub enum Vista {
+    Editor(Entity<EditorState>),
+    Diff(Entity<DiffState>, String, String),
+    Imagem(PathBuf),
+    Aviso(String),
+}
+
+pub struct Aba {
+    /// "arquivo:caminho" ou "diff:ref:caminho".
+    pub id: String,
+    pub caminho: String,
+    pub diff: Option<(Option<String>, Option<String>)>,
+    pub vista: Vista,
+    pub texto_salvo: String,
+    /// A versão do disco que o editor abriu ou salvou por último.
+    pub versao: Option<String>,
+    pub previa: bool,
+    pub sujo: bool,
+    /// O arquivo mudou no disco enquanto havia mudança sem salvar aqui.
+    pub conflito: bool,
+    pub tamanho: u64,
+    /// Linha e coluna para onde ir assim que o editor nascer.
+    pub ir_para: Option<(u32, u32)>,
+    _sub: Option<Subscription>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TipoEdicao {
+    Arquivo,
+    Pasta,
+    Renomear,
+}
+
+/// Nome sendo digitado na árvore: arquivo ou pasta novos dentro de `dir`, ou o nome novo de `caminho`.
+struct Edicao {
+    tipo: TipoEdicao,
+    dir: String,
+    caminho: Option<String>,
+    campo: Entity<InputState>,
+    ocupado: bool,
+    _sub: Subscription,
+}
+
+/// A busca rápida (Ctrl+P).
+struct Busca {
+    campo: Entity<InputState>,
+    sel: usize,
+    _sub: Subscription,
+}
+
+/// Pergunta antes de algo que não dá para desfazer daqui.
+struct Confirmacao {
+    titulo: String,
+    texto: String,
+    botao: String,
+    acao: Rc<dyn Fn(&mut Ide, &mut Context<Ide>)>,
+}
+
+pub struct Ide {
+    pub raiz: PathBuf,
+    pub nome: String,
+    pub caminho_curto: String,
+    painel: Painel,
+    abertas: HashSet<String>,
+    listas: HashMap<String, Vec<Entrada>>,
+    abas: Vec<Aba>,
+    ativa: Option<usize>,
+    foco: FocusHandle,
+    /// Arquivo para abrir no próximo desenho (o editor precisa da janela para nascer).
+    pendente: Option<(String, Option<(u32, u32)>)>,
+    /// A quebra de linha aplicada nos editores abertos (segue as preferências).
+    quebra: Option<bool>,
+    /// O projeto em foco (subpasta da sala e o nome dele): a árvore, as alterações e a busca ficam nela.
+    foco_proj: Option<(String, String)>,
+    /// O git da pasta (None: não é repositório ou ainda não leu).
+    git: Option<git::Status>,
+    git_lido: bool,
+    ignorados: HashSet<String>,
+    historico: Option<(Vec<git::Branch>, Vec<git::Commit>)>,
+    branches_abertos: bool,
+    commit_aberto: Option<(String, Vec<Mudanca>)>,
+    /// Itens selecionados na árvore (Ctrl+clique e Shift+clique juntam vários) e a ordem em que aparecem.
+    selecao: HashSet<String>,
+    ancora: Option<String>,
+    ordem: Vec<String>,
+    edicao: Option<Edicao>,
+    recortados: Option<Vec<String>>,
+    busca: Option<Busca>,
+    arquivos: Option<Vec<String>>,
+    modo_diff: DiffMode,
+    menu: Option<Menu>,
+    confirmacao: Option<Confirmacao>,
+    /// Aviso curto no canto (texto, é erro, até quando).
+    nota: Option<(String, bool, Instant)>,
+    /// Manda a menção (@arquivo#L1-5) para o terminal interativo de uma sessão deste projeto; `false` se não havia.
+    pub ao_mencionar: Option<Rc<dyn Fn(String, &mut Window, &mut App) -> bool>>,
+    /// O git está sendo relido (não começa outra leitura).
+    lendo_git: bool,
+    /// Abas que mudaram no disco sem nada digitado aqui: recarregam no próximo desenho (precisa da janela).
+    pendente_recarga: Vec<String>,
+}
+
+fn pai(c: &str) -> String {
+    c.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default()
+}
+
+fn nome_de(c: &str) -> String {
+    c.rsplit('/').next().unwrap_or(c).to_string()
+}
+
+fn eh_markdown(c: &str) -> bool {
+    let l = c.to_lowercase();
+    [".md", ".markdown", ".mdx", ".mdown"].iter().any(|e| l.ends_with(e))
+}
+
+fn eh_imagem(c: &str) -> bool {
+    let l = c.to_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"].iter().any(|e| l.ends_with(e))
+}
+
+/// Está dentro da subpasta em foco ('' = tudo).
+fn na_pasta(foco: &str, c: &str) -> bool {
+    foco.is_empty() || c == foco || c.starts_with(&format!("{foco}/"))
+}
+
+fn quando(em: i64) -> String {
+    let s = ((crate::escritorio::agora_ms() - em) / 1000).max(0);
+    if s < 60 {
+        "agora".into()
+    } else if s < 3600 {
+        format!("há {} min", s / 60)
+    } else if s < 86_400 {
+        format!("há {} h", s / 3600)
+    } else if s < 86_400 * 30 {
+        format!("há {} d", s / 86_400)
+    } else {
+        chrono::DateTime::from_timestamp_millis(em).map(|d| d.with_timezone(&chrono::Local).format("%d/%m/%Y").to_string()).unwrap_or_default()
+    }
+}
+
+/// Busca aproximada (o `pontuar` do app original): as letras na ordem; pontua sequência, começo de palavra e nome.
+pub fn pontuar(alvo: &str, q: &str) -> f64 {
+    if q.is_empty() {
+        return 1.;
+    }
+    let a: Vec<char> = alvo.to_lowercase().chars().collect();
+    let nome_ini = a.iter().rposition(|c| *c == '/').map(|i| i + 1).unwrap_or(0);
+    let (mut i, mut pontos, mut seguida) = (0usize, 0f64, 0f64);
+    for ch in q.to_lowercase().chars() {
+        if ch == ' ' {
+            continue;
+        }
+        let Some(j) = (i..a.len()).find(|&k| a[k] == ch) else { return 0. };
+        seguida = if j == i { seguida + 1. } else { 0. };
+        let comeco = j == 0 || "/._-".contains(a[j - 1]);
+        pontos += 1. + seguida * 2. + if comeco { 3. } else { 0. } + if j >= nome_ini { 1. } else { 0. };
+        i = j + 1;
+    }
+    let nome: String = a[nome_ini..].iter().collect();
+    if nome.contains(&q.to_lowercase()) {
+        pontos += 10.;
+    }
+    pontos - a.len() as f64 * 0.01
+}
+
+/// A menção que o Claude Code entende (o mesmo formato da extensão do VS Code): @caminho#L12-20.
+pub fn texto_da_mencao(caminho: &str, linhas: Option<(usize, usize)>) -> String {
+    let c = if caminho.chars().any(char::is_whitespace) { format!("\"{caminho}\"") } else { caminho.to_string() };
+    match linhas {
+        None => format!("@{c}"),
+        Some((a, b)) if a == b => format!("@{c}#L{a}"),
+        Some((a, b)) => format!("@{c}#L{a}-{b}"),
+    }
+}
+
+/// O patch com o arquivo inteiro de contexto (o componente de diff recolhe o que não mudou).
+fn patch(caminho: &str, antes: &str, depois: &str) -> String {
+    let a: Vec<&str> = antes.split_inclusive('\n').collect();
+    let b: Vec<&str> = depois.split_inclusive('\n').collect();
+    let diff = similar::TextDiff::from_slices(&a, &b);
+    let (de, para) = (if a.is_empty() { "/dev/null".to_string() } else { format!("a/{caminho}") }, if b.is_empty() { "/dev/null".to_string() } else { format!("b/{caminho}") });
+    let mut p = format!("diff --git a/{caminho} b/{caminho}\n");
+    if a.is_empty() {
+        p.push_str("new file mode 100644\n");
+    } else if b.is_empty() {
+        p.push_str("deleted file mode 100644\n");
+    }
+    p.push_str(&format!("--- {de}\n+++ {para}\n"));
+    if !a.is_empty() || !b.is_empty() {
+        p.push_str(&format!("@@ -{},{} +{},{} @@\n", usize::from(!a.is_empty()), a.len(), usize::from(!b.is_empty()), b.len()));
+        for op in diff.ops() {
+            for ch in diff.iter_changes(op) {
+                p.push(match ch.tag() {
+                    similar::ChangeTag::Equal => ' ',
+                    similar::ChangeTag::Delete => '-',
+                    similar::ChangeTag::Insert => '+',
+                });
+                p.push_str(ch.value());
+                if !ch.value().ends_with('\n') {
+                    p.push_str("\n\\ No newline at end of file\n");
+                }
+            }
+        }
+    }
+    p
+}
+
+impl Ide {
+    pub fn nova(raiz: PathBuf, nome: String, caminho_curto: String, cx: &mut Context<Self>) -> Self {
+        // desenvolvimento: ESCRITORIO_RS_ARQUIVO abre um arquivo ao iniciar (para as fotos de comparação)
+        let pendente = std::env::var("ESCRITORIO_RS_ARQUIVO").ok().map(|a| (a, None));
+        let mut ide = Ide {
+            raiz,
+            nome,
+            caminho_curto,
+            painel: Painel::Arquivos,
+            abertas: HashSet::new(),
+            listas: HashMap::new(),
+            abas: Vec::new(),
+            ativa: None,
+            foco: cx.focus_handle(),
+            pendente,
+            quebra: None,
+            foco_proj: None,
+            git: None,
+            git_lido: false,
+            ignorados: HashSet::new(),
+            historico: None,
+            branches_abertos: false,
+            commit_aberto: None,
+            selecao: HashSet::new(),
+            ancora: None,
+            ordem: Vec::new(),
+            edicao: None,
+            recortados: None,
+            busca: None,
+            arquivos: None,
+            modo_diff: DiffMode::Split,
+            menu: None,
+            confirmacao: None,
+            nota: None,
+            ao_mencionar: None,
+            lendo_git: false,
+            pendente_recarga: Vec::new(),
+        };
+        ide.carregar_pasta("", cx);
+        ide.reler_git(cx);
+        // o git e os arquivos abertos são relidos a cada 4 s (um agente pode estar mexendo neles)
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(RELER_MS)).await;
+            if this.update(cx, |ide: &mut Ide, cx| ide.reler_git(cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
+        ide
+    }
+
+    // ------------------------------------------------------------ projeto em foco
+
+    /// Põe a IDE na subpasta de um projeto (None: a sala inteira).
+    pub fn focar(&mut self, foco: Option<(String, String)>) {
+        let foco = foco.filter(|(p, _)| !p.is_empty() && relativo_seguro(p).is_some());
+        if foco == self.foco_proj {
+            return;
+        }
+        if let Some((pasta, _)) = &foco {
+            let partes: Vec<&str> = pasta.split('/').collect();
+            for i in 1..=partes.len() {
+                self.abertas.insert(partes[..i].join("/"));
+            }
+            if let Some((lista, _)) = listar(&self.raiz, pasta) {
+                self.listas.insert(pasta.clone(), lista);
+            }
+        }
+        self.selecao.clear();
+        self.foco_proj = foco;
+    }
+
+    pub fn foco_atual(&self) -> Option<&(String, String)> {
+        self.foco_proj.as_ref()
+    }
+
+    fn pasta_foco(&self) -> String {
+        self.foco_proj.as_ref().map(|(p, _)| p.clone()).unwrap_or_default()
+    }
+
+    // ------------------------------------------------------------ árvore e git
+
+    fn carregar_pasta(&mut self, rel: &str, cx: &mut Context<Self>) {
+        let Some((lista, _)) = listar(&self.raiz, rel) else {
+            self.listas.insert(rel.to_string(), Vec::new());
+            return;
+        };
+        // os ignorados pelo .gitignore aparecem esmaecidos (o git responde numa thread)
+        let caminhos: Vec<String> = lista.iter().map(|e| e.caminho.clone()).collect();
+        self.listas.insert(rel.to_string(), lista);
+        let raiz = self.raiz.clone();
+        cx.spawn(async move |this, cx| {
+            let ign = cx.background_executor().spawn(async move { git::ignorados(&raiz, &caminhos) }).await;
+            if !ign.is_empty() {
+                let _ = this.update(cx, |ide: &mut Ide, cx| {
+                    ide.ignorados.extend(ign);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn alternar_pasta(&mut self, rel: &str, cx: &mut Context<Self>) {
+        if !self.abertas.remove(rel) {
+            self.abertas.insert(rel.to_string());
+            if !self.listas.contains_key(rel) {
+                self.carregar_pasta(rel, cx);
+            }
+        }
+    }
+
+    /// Relê as pastas abertas (a raiz e as expandidas).
+    pub fn recarregar(&mut self, cx: &mut Context<Self>) {
+        let mut pastas: Vec<String> = std::iter::once(String::new()).chain(self.abertas.iter().cloned()).collect();
+        if let Some((p, _)) = &self.foco_proj {
+            pastas.push(p.clone());
+        }
+        for p in pastas {
+            if p.is_empty() || self.listas.contains_key(&p) || self.abertas.contains(&p) {
+                self.carregar_pasta(&p, cx);
+            }
+        }
+    }
+
+    fn mudancas(&self) -> HashMap<String, Mudanca> {
+        self.git.as_ref().map(|g| g.mudancas.iter().map(|m| (m.caminho.clone(), m.clone())).collect()).unwrap_or_default()
+    }
+
+    /// Relê o git numa thread; se mudou (depois da primeira leitura), relê as pastas, o histórico e as abas.
+    fn reler_git(&mut self, cx: &mut Context<Self>) {
+        if self.lendo_git {
+            return;
+        }
+        self.lendo_git = true;
+        let raiz = self.raiz.clone();
+        // as versões no disco das abas de arquivo (para ver se um agente mexeu nelas)
+        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none()).map(|a| a.caminho.clone()).collect();
+        cx.spawn(async move |this, cx| {
+            let raiz2 = raiz.clone();
+            let (st, versoes) = cx
+                .background_executor()
+                .spawn(async move {
+                    let st = git::status(&raiz2);
+                    let v: Vec<(String, Option<String>)> = abas.into_iter().map(|c| (c.clone(), escrita::versao_no_disco(&raiz2, &c))).collect();
+                    (st, v)
+                })
+                .await;
+            let _ = this.update(cx, |ide: &mut Ide, cx| {
+                ide.lendo_git = false;
+                let mudou_git = ide.git != st;
+                let primeira = !ide.git_lido;
+                ide.git_lido = true;
+                if mudou_git {
+                    ide.git = st;
+                    if !primeira {
+                        ide.historico = None;
+                        ide.arquivos = None;
+                        ide.recarregar(cx);
+                        if ide.painel == Painel::Historico {
+                            ide.carregar_historico(cx);
+                        }
+                        // as abas de diff do disco são refeitas
+                        let diffs: Vec<usize> = ide.abas.iter().enumerate().filter(|(_, a)| matches!(&a.diff, Some((None, _)))).map(|(i, _)| i).collect();
+                        for i in diffs {
+                            ide.preencher_diff(i, cx);
+                        }
+                    }
+                }
+                // arquivo mudou no disco: sem nada digitado aqui, acompanha; com mudança sem salvar, avisa
+                let mut recarregar = Vec::new();
+                for (c, v) in versoes {
+                    if let Some(a) = ide.abas.iter_mut().find(|a| a.diff.is_none() && a.caminho == c) {
+                        if v.is_some() && v != a.versao {
+                            if a.sujo {
+                                a.conflito = true;
+                            } else {
+                                recarregar.push(c);
+                            }
+                        }
+                    }
+                }
+                if !recarregar.is_empty() {
+                    ide.pendente_recarga = recarregar;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn carregar_historico(&mut self, cx: &mut Context<Self>) {
+        let raiz = self.raiz.clone();
+        cx.spawn(async move |this, cx| {
+            let h = cx.background_executor().spawn(async move { git::historico(&raiz) }).await;
+            let _ = this.update(cx, |ide: &mut Ide, cx| {
+                ide.historico = Some(h);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn alternar_commit(&mut self, sha: String, cx: &mut Context<Self>) {
+        if self.commit_aberto.as_ref().is_some_and(|(s, _)| *s == sha) {
+            self.commit_aberto = None;
+            cx.notify();
+            return;
+        }
+        let raiz = self.raiz.clone();
+        cx.spawn(async move |this, cx| {
+            let s2 = sha.clone();
+            let f = cx.background_executor().spawn(async move { git::arquivos_do_commit(&raiz, &s2) }).await;
+            let _ = this.update(cx, |ide: &mut Ide, cx| {
+                match f {
+                    Some(f) => ide.commit_aberto = Some((sha, f)),
+                    None => ide.aviso("Não deu para ler o commit.".into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn trocar_painel(&mut self, p: Painel, cx: &mut Context<Self>) {
+        self.painel = p;
+        if p == Painel::Historico && self.historico.is_none() {
+            self.carregar_historico(cx);
+        }
+        cx.notify();
+    }
+
+    /// O botão de reler: as pastas, o git e as abas.
+    fn recarregar_tudo(&mut self, cx: &mut Context<Self>) {
+        self.listas.clear();
+        self.recarregar(cx);
+        self.git_lido = false;
+        self.git = None;
+        self.historico = None;
+        self.arquivos = None;
+        self.reler_git(cx);
+        if self.painel == Painel::Historico {
+            self.carregar_historico(cx);
+        }
+    }
+
+    // ------------------------------------------------------------ abas
+
+    /// Abre um arquivo (e vai para a linha, se pedido). Usado também pelos caminhos clicados na conversa.
+    pub fn abrir_caminho(&mut self, rel: &str, ir_para: Option<(u32, u32)>, cx: &mut Context<Self>) {
+        // arquivo avulso, de fora da sala (um link do terminal ou da conversa): abre numa aba, sem mexer na árvore
+        if rel.starts_with('/') {
+            if crate::ide::resolver_aba(&self.raiz, rel).is_some() {
+                self.pendente = Some((rel.to_string(), ir_para));
+                cx.notify();
+            }
+            return;
+        }
+        let Some(rel) = relativo_seguro(rel) else { return };
+        // abre as pastas até ele na árvore (selecionado, como o "revelar" do Zed)
+        let partes: Vec<&str> = rel.split('/').collect();
+        for i in 1..partes.len() {
+            let d = partes[..i].join("/");
+            if self.abertas.insert(d.clone()) {
+                self.carregar_pasta(&d, cx);
+            }
+        }
+        self.selecao = HashSet::from([rel.clone()]);
+        self.ancora = Some(rel.clone());
+        if resolver_dentro(&self.raiz, &rel).is_some_and(|p| p.is_dir()) {
+            self.abertas.insert(rel.clone());
+            self.carregar_pasta(&rel, cx);
+            self.painel = Painel::Arquivos;
+        } else {
+            self.pendente = Some((rel, ir_para));
+        }
+        cx.notify();
+    }
+
+    fn abrir_arquivo(&mut self, rel: &str, ir_para: Option<(u32, u32)>, window: &mut Window, cx: &mut Context<Self>) {
+        let id = format!("arquivo:{rel}");
+        if let Some(i) = self.abas.iter().position(|a| a.id == id) {
+            self.ativa = Some(i);
+            if let (Some((l, c)), Vista::Editor(ed)) = (ir_para, &self.abas[i].vista) {
+                ed.update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(l.saturating_sub(1), c.saturating_sub(1)), window, cx));
+            }
+            return;
+        }
+        let tam = crate::ide::resolver_aba(&self.raiz, rel).and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
+        let mut aba = Aba { id, caminho: rel.to_string(), diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, sujo: false, conflito: false, tamanho: tam, ir_para, _sub: None };
+        self.encher_arquivo(&mut aba, window, cx);
+        self.empurrar_aba(aba);
+    }
+
+    fn empurrar_aba(&mut self, aba: Aba) {
+        // no máximo 14 abas: sai a mais antiga que não tem mudança sem salvar
+        if self.abas.len() >= MAX_ABAS {
+            if let Some(i) = self.abas.iter().position(|a| !a.sujo) {
+                self.abas.remove(i);
+            }
+        }
+        self.abas.push(aba);
+        self.ativa = Some(self.abas.len() - 1);
+    }
+
+    /// Lê o arquivo para a aba (texto no editor, imagem ou o aviso).
+    fn encher_arquivo(&mut self, aba: &mut Aba, window: &mut Window, cx: &mut Context<Self>) {
+        let rel = aba.caminho.clone();
+        if eh_imagem(&rel) {
+            if let Some(p) = crate::ide::resolver_aba(&self.raiz, &rel) {
+                aba.vista = Vista::Imagem(p);
+                return;
+            }
+        }
+        match ler(&self.raiz, &rel) {
+            Some(Conteudo::Texto(t)) => {
+                let lang = linguagem(&rel);
+                let texto = t.clone();
+                let quebra = crate::preferencias::Preferencias::global(cx).quebra_de_linha;
+                let ed = cx.new(|cx| EditorState::new(window, cx).language(lang).line_number(true).folding(true).soft_wrap(quebra).indent_guides(true).default_value(texto));
+                if let Some((l, c)) = aba.ir_para.take() {
+                    ed.update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(l.saturating_sub(1), c.saturating_sub(1)), window, cx));
+                }
+                let id = aba.id.clone();
+                aba._sub = Some(cx.subscribe(&ed, move |this: &mut Ide, ed, ev: &InputEvent, cx| {
+                    if let InputEvent::Change = ev {
+                        if let Some(a) = this.abas.iter_mut().find(|a| a.id == id) {
+                            a.sujo = ed.read(cx).value().as_ref() != a.texto_salvo.as_str();
+                        }
+                        cx.notify();
+                    }
+                }));
+                aba.versao = Some(escrita::versao_de(t.as_bytes()));
+                aba.texto_salvo = t;
+                aba.previa = eh_markdown(&rel) && aba.previa;
+                aba.vista = Vista::Editor(ed);
+            }
+            Some(Conteudo::Grande(n)) => aba.vista = Vista::Aviso(format!("Arquivo grande demais para mostrar ({}).", tamanho(n))),
+            Some(Conteudo::Binario(n)) => aba.vista = Vista::Aviso(format!("Arquivo binário ({}).", tamanho(n))),
+            None => aba.vista = Vista::Aviso("Não foi possível abrir o arquivo.".into()),
+        }
+    }
+
+    /// O arquivo mudou no disco e a aba não tinha nada digitado: acompanha.
+    fn recarregar_aba(&mut self, caminho: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(i) = self.abas.iter().position(|a| a.diff.is_none() && a.caminho == caminho) else { return };
+        match ler(&self.raiz, caminho) {
+            Some(Conteudo::Texto(t)) => {
+                let a = &mut self.abas[i];
+                if let Vista::Editor(ed) = &a.vista {
+                    let pos = ed.read(cx).cursor_position();
+                    let t2 = t.clone();
+                    ed.update(cx, |e, cx| {
+                        e.set_value(t2, window, cx);
+                        e.set_cursor_position(pos, window, cx);
+                    });
+                }
+                a.versao = Some(escrita::versao_de(t.as_bytes()));
+                a.tamanho = t.len() as u64;
+                a.texto_salvo = t;
+                a.sujo = false;
+                a.conflito = false;
+            }
+            _ => {
+                let mut a = std::mem::replace(&mut self.abas[i], Aba { id: String::new(), caminho: String::new(), diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, _sub: None });
+                self.encher_arquivo(&mut a, window, cx);
+                self.abas[i] = a;
+            }
+        }
+    }
+
+    /// Abre o diff de uma mudança: sem `ref`, o último commit x o disco; com `ref`, o pai do commit x ele.
+    fn abrir_diff(&mut self, m: &Mudanca, r: Option<String>, cx: &mut Context<Self>) {
+        let id = format!("diff:{}:{}", r.as_deref().unwrap_or(""), m.caminho);
+        if let Some(i) = self.abas.iter().position(|a| a.id == id) {
+            self.ativa = Some(i);
+            cx.notify();
+            return;
+        }
+        let aba = Aba {
+            id,
+            caminho: m.caminho.clone(),
+            diff: Some((r, m.orig.clone())),
+            vista: Vista::Aviso("…".into()),
+            texto_salvo: String::new(),
+            versao: None,
+            previa: false,
+            sujo: false,
+            conflito: false,
+            tamanho: 0,
+            ir_para: None,
+            _sub: None,
+        };
+        self.empurrar_aba(aba);
+        let i = self.abas.len() - 1;
+        self.preencher_diff(i, cx);
+        cx.notify();
+    }
+
+    fn preencher_diff(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(a) = self.abas.get(i) else { return };
+        let Some((r, orig)) = a.diff.clone() else { return };
+        let (raiz, caminho, id, modo) = (self.raiz.clone(), a.caminho.clone(), a.id.clone(), self.modo_diff);
+        cx.spawn(async move |this, cx| {
+            let c2 = caminho.clone();
+            let lados = cx.background_executor().spawn(async move { git::lados(&raiz, &c2, orig.as_deref(), r.as_deref()) }).await;
+            let _ = this.update(cx, |ide: &mut Ide, cx| {
+                let Some(a) = ide.abas.iter_mut().find(|a| a.id == id) else { return };
+                a.vista = match lados {
+                    Some(git::Lados::Texto { antes, depois, rotulo_antes, rotulo_depois }) => {
+                        let file = DiffFile::parse(&patch(&caminho, &antes, &depois)).ok().and_then(|mut v| (!v.is_empty()).then(|| v.remove(0)));
+                        match file {
+                            Some(f) => {
+                                let f = f.with_language(linguagem(&caminho));
+                                let st = cx.new(|cx| DiffState::new([f], cx).with_mode(modo).with_context_lines(Some(3)).with_min_collapsed_lines(8));
+                                Vista::Diff(st, rotulo_antes, rotulo_depois)
+                            }
+                            None => Vista::Aviso("Não deu para mostrar a diferença.".into()),
+                        }
+                    }
+                    Some(git::Lados::Grande) => Vista::Aviso("Arquivo grande demais para comparar.".into()),
+                    Some(git::Lados::Binario) => Vista::Aviso("Arquivo binário: não dá para mostrar a diferença.".into()),
+                    None => Vista::Aviso("Não deu para ler as versões do arquivo.".into()),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn trocar_modo_diff(&mut self, cx: &mut Context<Self>) {
+        self.modo_diff = if self.modo_diff == DiffMode::Split { DiffMode::Unified } else { DiffMode::Split };
+        let modo = self.modo_diff;
+        for a in &self.abas {
+            if let Vista::Diff(st, _, _) = &a.vista {
+                st.update(cx, |s, cx| s.set_mode(modo, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn fechar_aba(&mut self, i: usize, sem_perguntar: bool, x: f32, y: f32, cx: &mut Context<Self>) {
+        if i >= self.abas.len() {
+            return;
+        }
+        if self.abas[i].sujo && !sem_perguntar {
+            // Salvar e fechar, Fechar sem salvar (menu junto da aba)
+            let id = self.abas[i].id.clone();
+            let titulo = nome_de(&self.abas[i].caminho);
+            let (id1, id2) = (id.clone(), id);
+            let fraca = cx.entity().downgrade();
+            let f2 = fraca.clone();
+            self.menu = Some(Menu::novo(
+                x,
+                y,
+                vec![
+                    ItemMenu::novo("Salvar e fechar", move |_, cx| {
+                        let _ = fraca.update(cx, |ide: &mut Ide, cx| {
+                            if let Some(i) = ide.abas.iter().position(|a| a.id == id1) {
+                                ide.salvar_aba(i, false, cx);
+                                if !ide.abas.get(i).is_some_and(|a| a.sujo) {
+                                    ide.fechar_aba(i, true, 0., 0., cx);
+                                }
+                            }
+                        });
+                    })
+                    .atalho("Ctrl+S"),
+                    ItemMenu::novo("Fechar sem salvar", move |_, cx| {
+                        let _ = f2.update(cx, |ide: &mut Ide, cx| {
+                            if let Some(i) = ide.abas.iter().position(|a| a.id == id2) {
+                                ide.fechar_aba(i, true, 0., 0., cx);
+                            }
+                        });
+                    })
+                    .dica(Some(format!("O que foi digitado em {titulo} se perde"))),
+                ],
+            ));
+            cx.notify();
+            return;
+        }
+        self.abas.remove(i);
+        self.ativa = match self.ativa {
+            _ if self.abas.is_empty() => None,
+            Some(a) if a > i => Some(a - 1),
+            Some(a) if a == i => Some(i.min(self.abas.len() - 1)),
+            x => x,
+        };
+        cx.notify();
+    }
+
+    /// Grava a aba no disco. `forcar`: por cima de uma versão do disco que mudou desde que abriu.
+    fn salvar_aba(&mut self, i: usize, forcar: bool, cx: &mut Context<Self>) {
+        let Some(a) = self.abas.get_mut(i) else { return };
+        let Vista::Editor(ed) = &a.vista else { return };
+        if !a.sujo && !forcar {
+            return;
+        }
+        let texto = ed.read(cx).value().to_string();
+        match escrita::salvar(&self.raiz, &a.caminho, &texto, a.versao.as_deref(), forcar) {
+            Ok(Salvar::Ok { versao }) => {
+                a.versao = Some(versao);
+                a.texto_salvo = texto;
+                a.tamanho = a.texto_salvo.len() as u64;
+                a.sujo = false;
+                a.conflito = false;
+                self.reler_git(cx);
+            }
+            Ok(Salvar::Mudou) => a.conflito = true,
+            Err(e) => {
+                let nome = nome_de(&a.caminho);
+                self.aviso(format!("Não salvou {nome}: {e}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn salvar(&mut self, cx: &mut Context<Self>) {
+        if let Some(i) = self.ativa {
+            self.salvar_aba(i, false, cx);
+        }
+    }
+
+    /// Desiste das mudanças desta aba e fica com o arquivo como está no disco.
+    fn descartar(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.abas.get(i).map(|a| a.caminho.clone()) else { return };
+        self.recarregar_aba(&c, window, cx);
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------ mexer nos arquivos (árvore)
+
+    /// A pasta onde criar ou colar: a do item (ou ele, se for pasta), senão a de cima (a do projeto em foco).
+    fn pasta_de(&self, c: Option<&str>) -> String {
+        match c {
+            None => self.pasta_foco(),
+            Some(c) => {
+                if resolver_dentro(&self.raiz, c).is_some_and(|p| p.is_dir()) {
+                    c.to_string()
+                } else {
+                    pai(c)
+                }
+            }
+        }
+    }
+
+    fn iniciar_edicao(&mut self, tipo: TipoEdicao, dir: String, caminho: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if !dir.is_empty() && self.abertas.insert(dir.clone()) {
+            self.carregar_pasta(&dir, cx);
+        }
+        let valor = caminho.as_ref().map(|c| nome_de(c)).unwrap_or_default();
+        let campo = cx.new(|cx| {
+            let mut c = InputState::new(window, cx).placeholder(match tipo {
+                TipoEdicao::Arquivo => "nome do arquivo",
+                TipoEdicao::Pasta => "nome da pasta",
+                TipoEdicao::Renomear => "",
+            });
+            c.set_value(valor, window, cx);
+            c.focus(window, cx);
+            c.select_all(window, cx);
+            c
+        });
+        let sub = cx.subscribe_in(&campo, window, |this: &mut Ide, _, ev: &InputEvent, window, cx| match ev {
+            InputEvent::PressEnter { .. } => this.confirmar_edicao(window, cx),
+            InputEvent::Blur => {
+                // sair do campo confirma (como no Zed)
+                if this.edicao.as_ref().is_some_and(|e| !e.ocupado) {
+                    this.confirmar_edicao(window, cx);
+                }
+            }
+            _ => {}
+        });
+        self.menu = None;
+        self.edicao = Some(Edicao { tipo, dir, caminho, campo, ocupado: false, _sub: sub });
+        cx.notify();
+    }
+
+    fn confirmar_edicao(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.edicao.as_mut() else { return };
+        if e.ocupado {
+            return;
+        }
+        let nome = e.campo.read(cx).value().trim().to_string();
+        let (tipo, dir, caminho) = (e.tipo, e.dir.clone(), e.caminho.clone());
+        if nome.is_empty() || (tipo == TipoEdicao::Renomear && caminho.as_deref().map(nome_de).as_deref() == Some(nome.as_str())) {
+            self.edicao = None;
+            window.focus(&self.foco, cx);
+            cx.notify();
+            return;
+        }
+        e.ocupado = true;
+        let alvo = if dir.is_empty() { nome.clone() } else { format!("{dir}/{nome}") };
+        let r = match tipo {
+            TipoEdicao::Arquivo => escrita::criar(&self.raiz, &alvo, false),
+            TipoEdicao::Pasta => escrita::criar(&self.raiz, &alvo, true),
+            TipoEdicao::Renomear => escrita::renomear(&self.raiz, caminho.as_deref().unwrap_or(""), &alvo),
+        };
+        match r {
+            Ok(novo) => {
+                self.edicao = None;
+                // o foco volta para a árvore (F2, Delete e as setas continuam valendo)
+                window.focus(&self.foco, cx);
+                if let (TipoEdicao::Renomear, Some(de)) = (tipo, caminho) {
+                    self.depois_de_mover(&[(de, novo.clone())], cx);
+                }
+                self.carregar_pasta(&pai(&novo), cx);
+                self.selecao = HashSet::from([novo.clone()]);
+                self.ancora = Some(novo.clone());
+                self.arquivos = None;
+                if tipo == TipoEdicao::Arquivo {
+                    self.abrir_arquivo(&novo, None, window, cx);
+                }
+                self.reler_git(cx);
+            }
+            Err(m) => {
+                if let Some(e) = self.edicao.as_mut() {
+                    e.ocupado = false;
+                }
+                self.aviso(m);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Depois de renomear ou mover: as abas, a seleção e as pastas abertas seguem o caminho novo.
+    fn depois_de_mover(&mut self, pares: &[(String, String)], cx: &mut Context<Self>) {
+        let troca = |c: &str| -> Option<String> {
+            for (de, para) in pares {
+                if c == de {
+                    return Some(para.clone());
+                }
+                if let Some(r) = c.strip_prefix(&format!("{de}/")) {
+                    return Some(format!("{para}/{r}"));
+                }
+            }
+            None
+        };
+        for a in &mut self.abas {
+            if let Some(n) = troca(&a.caminho) {
+                a.caminho = n.clone();
+                if a.diff.is_none() {
+                    a.id = format!("arquivo:{n}");
+                }
+            }
+        }
+        self.abertas = self.abertas.iter().map(|c| troca(c).unwrap_or_else(|| c.clone())).collect();
+        let antigos: HashSet<String> = pares.iter().map(|(de, _)| pai(de)).collect();
+        for d in antigos {
+            self.carregar_pasta(&d, cx);
+        }
+    }
+
+    fn apagar_itens(&mut self, caminhos: Vec<String>, cx: &mut Context<Self>) {
+        if caminhos.is_empty() {
+            return;
+        }
+        let nome = if caminhos.len() == 1 { nome_de(&caminhos[0]) } else { format!("{} itens", caminhos.len()) };
+        self.menu = None;
+        self.confirmacao = Some(Confirmacao {
+            titulo: format!("Mandar {nome} para a lixeira?"),
+            texto: "Dá para recuperar pela lixeira do sistema (no gerenciador de arquivos).".into(),
+            botao: "Mandar para a lixeira".into(),
+            acao: Rc::new(move |ide, cx| ide.apagar_de_vez(caminhos.clone(), cx)),
+        });
+        cx.notify();
+    }
+
+    fn apagar_de_vez(&mut self, caminhos: Vec<String>, cx: &mut Context<Self>) {
+        let foram = match escrita::para_lixeira(&self.raiz, &caminhos) {
+            Ok(f) => f,
+            Err(e) => {
+                self.aviso(e);
+                return;
+            }
+        };
+        let foi = |x: &str| foram.iter().any(|d| x == d || x.starts_with(&format!("{d}/")));
+        let fechar: Vec<usize> = self.abas.iter().enumerate().filter(|(_, a)| a.diff.is_none() && foi(&a.caminho) && !a.sujo).map(|(i, _)| i).rev().collect();
+        for i in fechar {
+            self.fechar_aba(i, true, 0., 0., cx);
+        }
+        self.selecao.retain(|x| !foi(x));
+        self.abertas.retain(|x| !foi(x));
+        self.listas.retain(|k, _| !foi(k));
+        if let Some(r) = &mut self.recortados {
+            r.retain(|x| !foi(x));
+        }
+        self.arquivos = None;
+        let pais: HashSet<String> = foram.iter().map(|c| pai(c)).collect();
+        for d in pais {
+            self.carregar_pasta(&d, cx);
+        }
+        self.nota(if foram.len() == 1 { format!("{} foi para a lixeira.", nome_de(&foram[0])) } else { format!("{} itens foram para a lixeira.", foram.len()) });
+        self.reler_git(cx);
+    }
+
+    fn recortar(&mut self, caminhos: Vec<String>, cx: &mut Context<Self>) {
+        if caminhos.is_empty() {
+            return;
+        }
+        self.recortados = Some(caminhos);
+        self.nota("Recortado: escolha a pasta e use Colar (Ctrl+V).".into());
+        cx.notify();
+    }
+
+    /// Cola (move) os itens recortados para dentro de `dir`.
+    fn colar(&mut self, dir: String, cx: &mut Context<Self>) {
+        let Some(itens) = self.recortados.clone() else { return };
+        let mut pares = Vec::new();
+        for de in itens {
+            if pai(&de) == dir {
+                continue;
+            }
+            if dir == de || dir.starts_with(&format!("{de}/")) {
+                self.aviso("Não dá para mover uma pasta para dentro dela mesma.".into());
+                break;
+            }
+            let para = if dir.is_empty() { nome_de(&de) } else { format!("{dir}/{}", nome_de(&de)) };
+            match escrita::renomear(&self.raiz, &de, &para) {
+                Ok(n) => pares.push((de, n)),
+                Err(e) => {
+                    self.aviso(e);
+                    break;
+                }
+            }
+        }
+        self.recortados = None;
+        if !pares.is_empty() {
+            self.depois_de_mover(&pares, cx);
+            self.carregar_pasta(&dir, cx);
+            self.selecao = pares.iter().map(|(_, p)| p.clone()).collect();
+            self.reler_git(cx);
+        }
+        cx.notify();
+    }
+
+    fn copiar_caminhos(&mut self, caminhos: &[String], relativo: bool, cx: &mut Context<Self>) {
+        let raiz = self.raiz.to_string_lossy().to_string();
+        let texto: Vec<String> = caminhos.iter().map(|c| if relativo { if c.is_empty() { ".".into() } else { c.clone() } } else if c.is_empty() { raiz.clone() } else { format!("{raiz}/{c}") }).collect();
+        let texto = texto.join("\n");
+        cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()));
+        self.nota(if caminhos.len() > 1 { format!("{} caminhos copiados.", caminhos.len()) } else { format!("Caminho copiado: {texto}") });
+    }
+
+    /// Copia o arquivo (para colar no Slack, no gerenciador de arquivos...): a lista de URIs no `wl-copy`.
+    fn copiar_arquivos(&mut self, caminhos: &[String], cx: &mut Context<Self>) {
+        let uris: Vec<String> = caminhos.iter().filter_map(|c| resolver_dentro(&self.raiz, c)).map(|p| format!("file://{}", p.to_string_lossy())).collect();
+        if uris.is_empty() {
+            return;
+        }
+        let ok = std::process::Command::new("wl-copy")
+            .args(["--type", "text/uri-list"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .and_then(|mut f| {
+                use std::io::Write;
+                if let Some(mut e) = f.stdin.take() {
+                    e.write_all(format!("{}\r\n", uris.join("\r\n")).as_bytes())?;
+                }
+                Ok(())
+            })
+            .is_ok();
+        if !ok {
+            self.copiar_caminhos(caminhos, false, cx);
+            return;
+        }
+        let nome = nome_de(&caminhos[0]);
+        self.nota(if caminhos.len() > 1 { format!("{} itens copiados: cole no Slack ou no gerenciador de arquivos.", caminhos.len()) } else { format!("{nome} copiado: cole no Slack ou no gerenciador de arquivos.") });
+    }
+
+    fn mencionar(&mut self, caminho: &str, linhas: Option<(usize, usize)>, window: &mut Window, cx: &mut Context<Self>) {
+        let texto = texto_da_mencao(caminho, linhas);
+        let ok = self.ao_mencionar.clone().is_some_and(|f| f(format!("{texto} "), window, cx));
+        if !ok {
+            self.aviso("Nenhum terminal interativo aberto neste projeto: abra um com Nova sessão ou Continuar conversa.".into());
+        }
+    }
+
+    /// Ctrl+>: o trecho selecionado (ou a linha do cursor) para o terminal.
+    fn mencionar_selecao(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(a) = self.ativa.and_then(|i| self.abas.get(i)) else {
+            self.aviso("Abra um arquivo para mandar um trecho.".into());
+            return;
+        };
+        let (Vista::Editor(ed), None) = (&a.vista, &a.diff) else {
+            self.aviso("Abra um arquivo para mandar um trecho.".into());
+            return;
+        };
+        let (caminho, linhas) = (a.caminho.clone(), linhas_selecionadas(ed, cx));
+        self.mencionar(&caminho, Some(linhas), window, cx);
+    }
+
+    fn abrir_no_zed(&mut self) {
+        let editor = std::env::var("ESCRITORIO_EDITOR").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "zeditor".into());
+        let alvo = match &self.foco_proj {
+            Some((p, _)) => self.raiz.join(p),
+            None => self.raiz.clone(),
+        };
+        if std::process::Command::new(&editor).arg(&alvo).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_err() {
+            self.aviso(format!("Não deu para abrir o {editor}."));
+        }
+    }
+
+    fn mostrar_na_pasta(&mut self, caminho: &str) {
+        let Some(p) = resolver_dentro(&self.raiz, caminho) else { return };
+        let uri = format!("file://{}", p.to_string_lossy());
+        // o gerenciador de arquivos com o item selecionado (ShowItems pelo D-Bus); sem ele, abre a pasta de cima
+        let ok = std::process::Command::new("gdbus")
+            .args(["call", "--session", "--dest", "org.freedesktop.FileManager1", "--object-path", "/org/freedesktop/FileManager1", "--method", "org.freedesktop.FileManager1.ShowItems", &format!("['{uri}']"), ""])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            let _ = std::process::Command::new("xdg-open").arg(p.parent().unwrap_or(&p)).spawn();
+        }
+    }
+
+    // ------------------------------------------------------------ menus
+
+    fn menu_arquivos(&mut self, caminhos: Vec<String>, x: f32, y: f32, na_arvore: bool, cx: &mut Context<Self>) {
+        let um = caminhos.len() == 1;
+        let fraca = cx.entity().downgrade();
+        let acao = |f: Box<dyn Fn(&mut Ide, &mut Window, &mut Context<Ide>)>| {
+            let fraca = fraca.clone();
+            move |w: &mut Window, cx: &mut App| {
+                let _ = fraca.update(cx, |ide, cx| f(ide, w, cx));
+            }
+        };
+        let mut itens = Vec::new();
+        if na_arvore {
+            let dir = self.pasta_de(if um { Some(caminhos[0].as_str()) } else { None });
+            let (d1, d2, d3) = (dir.clone(), dir.clone(), dir.clone());
+            let (c1, c2, c3) = (caminhos.clone(), caminhos.clone(), caminhos.clone());
+            itens.push(ItemMenu::novo("Novo arquivo…", acao(Box::new(move |ide, w, cx| ide.iniciar_edicao(TipoEdicao::Arquivo, d1.clone(), None, w, cx)))));
+            itens.push(ItemMenu::novo("Nova pasta…", acao(Box::new(move |ide, w, cx| ide.iniciar_edicao(TipoEdicao::Pasta, d2.clone(), None, w, cx)))));
+            itens.push(ItemMenu::Sep);
+            itens.push(
+                ItemMenu::novo("Renomear…", acao(Box::new(move |ide, w, cx| ide.iniciar_edicao(TipoEdicao::Renomear, pai(&c1[0]), Some(c1[0].clone()), w, cx))))
+                    .atalho("F2")
+                    .desativado(!um),
+            );
+            itens.push(ItemMenu::novo("Recortar", acao(Box::new(move |ide, _, cx| ide.recortar(c2.clone(), cx)))).atalho("Ctrl+X"));
+            let tem = self.recortados.as_ref().is_some_and(|r| !r.is_empty());
+            itens.push(
+                ItemMenu::novo("Colar", acao(Box::new(move |ide, _, cx| ide.colar(d3.clone(), cx))))
+                    .atalho("Ctrl+V")
+                    .desativado(!tem)
+                    .dica(tem.then(|| format!("Move para {}", if dir.is_empty() { "a pasta da sala".to_string() } else { dir.clone() }))),
+            );
+            itens.push(ItemMenu::novo("Mandar para a lixeira", acao(Box::new(move |ide, _, cx| ide.apagar_itens(c3.clone(), cx)))).atalho("Delete"));
+            itens.push(ItemMenu::Sep);
+        }
+        let (c4, c5, c6) = (caminhos.clone(), caminhos.clone(), caminhos.clone());
+        itens.push(ItemMenu::novo(if um { "Copiar arquivo" } else { "Copiar itens" }, acao(Box::new(move |ide, _, cx| ide.copiar_arquivos(&c4, cx)))).atalho("Ctrl+C"));
+        itens.push(ItemMenu::novo("Copiar caminho", acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c5, false, cx)))).atalho("Ctrl+Alt+C"));
+        itens.push(ItemMenu::novo("Copiar caminho relativo", acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c6, true, cx)))).atalho("Ctrl+Alt+Shift+C"));
+        if um {
+            let (c7, c8) = (caminhos[0].clone(), caminhos[0].clone());
+            itens.push(ItemMenu::Sep);
+            itens.push(ItemMenu::novo("Mandar para o terminal", acao(Box::new(move |ide, w, cx| ide.mencionar(&c7, None, w, cx)))));
+            itens.push(ItemMenu::novo("Mostrar na pasta", acao(Box::new(move |ide, _, _| ide.mostrar_na_pasta(&c8)))));
+        }
+        self.menu = Some(Menu::novo(x, y, itens));
+        cx.notify();
+    }
+
+    /// Botão direito no vazio da árvore: criar e colar na pasta de cima.
+    fn menu_fundo(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let dir = self.pasta_foco();
+        let fraca = cx.entity().downgrade();
+        let (f1, f2, f3) = (fraca.clone(), fraca.clone(), fraca);
+        let (d1, d2, d3) = (dir.clone(), dir.clone(), dir);
+        let tem = self.recortados.as_ref().is_some_and(|r| !r.is_empty());
+        self.menu = Some(Menu::novo(
+            x,
+            y,
+            vec![
+                ItemMenu::novo("Novo arquivo…", move |w, cx| {
+                    let _ = f1.update(cx, |ide: &mut Ide, cx| ide.iniciar_edicao(TipoEdicao::Arquivo, d1.clone(), None, w, cx));
+                }),
+                ItemMenu::novo("Nova pasta…", move |w, cx| {
+                    let _ = f2.update(cx, |ide: &mut Ide, cx| ide.iniciar_edicao(TipoEdicao::Pasta, d2.clone(), None, w, cx));
+                }),
+                ItemMenu::novo("Colar", move |_, cx| {
+                    let _ = f3.update(cx, |ide: &mut Ide, cx| ide.colar(d3.clone(), cx));
+                })
+                .atalho("Ctrl+V")
+                .desativado(!tem),
+            ],
+        ));
+        cx.notify();
+    }
+
+    /// Botão direito no editor: mandar o trecho, copiar a referência (arquivo:linhas) ou o texto.
+    fn menu_editor(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let Some(a) = self.ativa.and_then(|i| self.abas.get(i)) else { return };
+        let (Vista::Editor(ed), None) = (&a.vista, &a.diff) else { return };
+        let (ini, fim) = linhas_selecionadas(ed, cx);
+        let referencia = if ini == fim { format!("{}:{ini}", a.caminho) } else { format!("{}:{ini}-{fim}", a.caminho) };
+        let texto = ed.read(cx).selected_text().to_string();
+        let caminho = a.caminho.clone();
+        let fraca = cx.entity().downgrade();
+        let (f1, f2) = (fraca.clone(), fraca);
+        let r2 = referencia.clone();
+        self.menu = Some(Menu::novo(
+            x,
+            y,
+            vec![
+                ItemMenu::novo("Mandar para o terminal", move |w, cx| {
+                    let _ = f1.update(cx, |ide: &mut Ide, cx| ide.mencionar(&caminho, Some((ini, fim)), w, cx));
+                })
+                .atalho("Ctrl+>"),
+                ItemMenu::novo("Copiar referência", move |_, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(r2.clone()));
+                    let _ = f2.update(cx, |ide: &mut Ide, cx| {
+                        ide.nota(format!("Copiado: {r2}"));
+                        cx.notify();
+                    });
+                })
+                .dica(Some(referencia)),
+                ItemMenu::Sep,
+                ItemMenu::novo("Copiar", move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()))).atalho("Ctrl+C"),
+            ],
+        ));
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------ avisos
+
+    /// Aviso neutro e curto (o `aviso` é para erros).
+    fn nota(&mut self, texto: String) {
+        self.nota = Some((texto, false, Instant::now() + Duration::from_millis(2_600)));
+    }
+
+    fn aviso(&mut self, texto: String) {
+        self.nota = Some((texto, true, Instant::now() + Duration::from_millis(4_000)));
+    }
+
+    // ------------------------------------------------------------ busca rápida (Ctrl+P)
+
+    fn abrir_busca(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let campo = cx.new(|cx| {
+            let c = InputState::new(window, cx).placeholder("Nome do arquivo…");
+            c.focus(window, cx);
+            c
+        });
+        let sub = cx.subscribe_in(&campo, window, |this: &mut Ide, _, ev: &InputEvent, window, cx| match ev {
+            InputEvent::Change => {
+                if let Some(b) = this.busca.as_mut() {
+                    b.sel = 0;
+                }
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => {
+                let achados = this.achados(cx);
+                let sel = this.busca.as_ref().map(|b| b.sel).unwrap_or(0);
+                if let Some(f) = achados.get(sel).cloned() {
+                    this.busca = None;
+                    this.abrir_arquivo(&f, None, window, cx);
+                    cx.notify();
+                }
+            }
+            _ => {}
+        });
+        self.busca = Some(Busca { campo, sel: 0, _sub: sub });
+        if self.arquivos.is_none() {
+            let raiz = self.raiz.clone();
+            cx.spawn(async move |this, cx| {
+                let (f, _) = cx.background_executor().spawn(async move { git::arquivos(&raiz) }).await;
+                let _ = this.update(cx, |ide: &mut Ide, cx| {
+                    ide.arquivos = Some(f);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    fn achados(&self, cx: &App) -> Vec<String> {
+        let (Some(b), Some(arq)) = (&self.busca, &self.arquivos) else { return Vec::new() };
+        let q = b.campo.read(cx).value().trim().to_string();
+        let foco = self.pasta_foco();
+        let mut v: Vec<(&String, f64)> = arq.iter().filter(|f| na_pasta(&foco, f)).map(|f| (f, pontuar(f, &q))).filter(|(_, s)| *s > 0.).collect();
+        v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        v.into_iter().take(60).map(|(f, _)| f.clone()).collect()
+    }
+
+    // ------------------------------------------------------------ teclas
+
+    fn teclas(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        let m = &k.modifiers;
+        let ctrl = m.control && !m.alt;
+        if self.confirmacao.is_some() {
+            if k.key == "escape" {
+                self.confirmacao = None;
+            } else if k.key == "enter" {
+                if let Some(c) = self.confirmacao.take() {
+                    (c.acao)(self, cx);
+                }
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.menu.is_some() && k.key == "escape" {
+            self.menu = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.edicao.is_some() && k.key == "escape" {
+            self.edicao = None;
+            window.focus(&self.foco, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // com o foco na árvore (a própria IDE, não o editor nem um campo): F2, Delete, Ctrl+X/V/C
+        if self.painel == Painel::Arquivos && self.foco.is_focused(window) {
+            if self.teclas_arvore(e, window, cx) {
+                return;
+            }
+        }
+        if ctrl && !m.shift && k.key == "s" {
+            self.salvar(cx);
+            cx.stop_propagation();
+        } else if ctrl && !m.shift && k.key == "p" {
+            self.abrir_busca(window, cx);
+            cx.stop_propagation();
+        } else if m.control && m.shift && (k.key == ">" || k.key == "." || k.key_char.as_deref() == Some(">")) {
+            self.mencionar_selecao(window, cx);
+            cx.stop_propagation();
+        } else if m.alt && !m.control && !m.shift && k.key == "z" {
+            crate::preferencias::Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha);
+            cx.stop_propagation();
+        }
+        cx.notify();
+    }
+
+    /// Teclas na árvore: F2 renomeia, Delete manda para a lixeira, Ctrl+X recorta, Ctrl+V cola, Ctrl+C copia.
+    fn teclas_arvore(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.edicao.is_some() {
+            return false;
+        }
+        let k = &e.keystroke;
+        let m = &k.modifiers;
+        let ctrl = m.control;
+        let sel: Vec<String> = self.selecao.iter().cloned().collect();
+        if k.key == "f2" && !ctrl && sel.len() == 1 {
+            self.iniciar_edicao(TipoEdicao::Renomear, pai(&sel[0]), Some(sel[0].clone()), window, cx);
+        } else if k.key == "delete" && !ctrl && !sel.is_empty() {
+            self.apagar_itens(sel, cx);
+        } else if ctrl && !m.shift && k.key == "x" && !sel.is_empty() {
+            self.recortar(sel, cx);
+        } else if ctrl && !m.shift && k.key == "v" && self.recortados.as_ref().is_some_and(|r| !r.is_empty()) {
+            let dir = self.pasta_de(sel.first().map(|s| s.as_str()).filter(|_| sel.len() == 1));
+            self.colar(dir, cx);
+        } else if ctrl && k.key == "c" && !sel.is_empty() {
+            if m.alt {
+                self.copiar_caminhos(&sel, m.shift, cx);
+            } else if !m.shift {
+                self.copiar_arquivos(&sel, cx);
+            }
+        } else {
+            return false;
+        }
+        cx.stop_propagation();
+        cx.notify();
+        true
+    }
+
+    // ------------------------------------------------------------ pequenas ações da vista
+
+    /// Antes de cada desenho: o arquivo pedido (o editor precisa da janela), as abas que mudaram no disco, a quebra de
+    /// linha das Configurações e o aviso vencido.
+    fn antes_de_desenhar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((p, ir)) = self.pendente.take() {
+            self.painel = Painel::Arquivos;
+            self.abrir_arquivo(&p, ir, window, cx);
+        }
+        for c in std::mem::take(&mut self.pendente_recarga) {
+            self.recarregar_aba(&c, window, cx);
+        }
+        let quebra = crate::preferencias::Preferencias::global(cx).quebra_de_linha;
+        if self.quebra != Some(quebra) {
+            self.quebra = Some(quebra);
+            for a in &self.abas {
+                if let Vista::Editor(ed) = &a.vista {
+                    ed.update(cx, |e, cx| e.set_soft_wrap(quebra, window, cx));
+                }
+            }
+        }
+        if self.nota.as_ref().is_some_and(|(_, _, ate)| Instant::now() >= *ate) {
+            self.nota = None;
+        }
+        if let Some((_, _, ate)) = &self.nota {
+            // o aviso some sozinho
+            let falta = ate.saturating_duration_since(Instant::now());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(falta + Duration::from_millis(20)).await;
+                let _ = this.update(cx, |_: &mut Ide, cx| cx.notify());
+            })
+            .detach();
+        }
+    }
+
+    fn nota_ativa(&self) -> Option<(String, bool)> {
+        self.nota.as_ref().filter(|(_, _, ate)| Instant::now() < *ate).map(|(t, e, _)| (t.clone(), *e))
+    }
+
+    fn fechar_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.notify();
+    }
+
+    fn ativar_aba(&mut self, i: usize, cx: &mut Context<Self>) {
+        if i < self.abas.len() {
+            self.ativa = Some(i);
+        }
+        cx.notify();
+    }
+
+    fn alternar_previa(&mut self, cx: &mut Context<Self>) {
+        if let Some(a) = self.ativa.and_then(|i| self.abas.get_mut(i)) {
+            a.previa = !a.previa;
+        }
+        cx.notify();
+    }
+
+    fn alternar_branches(&mut self, cx: &mut Context<Self>) {
+        self.branches_abertos = !self.branches_abertos;
+        cx.notify();
+    }
+
+    fn fechar_busca(&mut self, cx: &mut Context<Self>) {
+        self.busca = None;
+        cx.notify();
+    }
+
+    fn mover_busca(&mut self, passo: isize, cx: &mut Context<Self>) {
+        let n = self.achados(cx).len();
+        if let Some(b) = self.busca.as_mut() {
+            b.sel = (b.sel as isize + passo).clamp(0, n.saturating_sub(1) as isize) as usize;
+        }
+        cx.notify();
+    }
+
+    fn escolher_busca(&mut self, f: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.busca = None;
+        self.abrir_arquivo(f, None, window, cx);
+        cx.notify();
+    }
+
+    fn responder_confirmacao(&mut self, sim: bool, cx: &mut Context<Self>) {
+        if let Some(c) = self.confirmacao.take() {
+            if sim {
+                (c.acao)(self, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Clique num item da árvore: Ctrl junta ou tira da seleção; Shift seleciona o intervalo; sem nada, abre.
+    fn clique_item(&mut self, c: &str, tipo: Tipo, ctrl: bool, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.foco, cx);
+        if ctrl {
+            if !self.selecao.remove(c) {
+                self.selecao.insert(c.to_string());
+            }
+            self.ancora = Some(c.to_string());
+        } else if shift && self.ancora.is_some() {
+            let a = self.ancora.clone().unwrap_or_default();
+            let (i, j) = (self.ordem.iter().position(|x| *x == a), self.ordem.iter().position(|x| x == c));
+            if let (Some(i), Some(j)) = (i, j) {
+                let (i, j) = (i.min(j), i.max(j));
+                self.selecao = self.ordem[i..=j].iter().cloned().collect();
+            }
+        } else {
+            self.selecao = HashSet::from([c.to_string()]);
+            self.ancora = Some(c.to_string());
+            match tipo {
+                Tipo::Pasta => self.alternar_pasta(c, cx),
+                Tipo::Arquivo => self.abrir_arquivo(c, None, window, cx),
+                Tipo::Link => {}
+            }
+        }
+        cx.notify();
+    }
+
+    /// Botão direito num item: o menu vale para a seleção (se ele faz parte dela) ou só para ele.
+    fn clique_direito_item(&mut self, c: &str, x: f32, y: f32, cx: &mut Context<Self>) {
+        if !self.selecao.contains(c) {
+            self.selecao = HashSet::from([c.to_string()]);
+            self.ancora = Some(c.to_string());
+        }
+        let mut sel: Vec<String> = self.selecao.iter().cloned().collect();
+        sel.sort();
+        self.menu_arquivos(sel, x, y, true, cx);
+    }
+
+    // ------------------------------------------------------------ barra de status (no rodapé da janela)
+
+    /// Itens da barra de status: o caminho, o cursor, as linhas, o tipo e se falta salvar.
+    pub fn status(&self, cx: &App) -> Option<Status> {
+        let a = self.ativa.and_then(|i| self.abas.get(i))?;
+        let nome = a.caminho.clone();
+        let (linhas, cursor) = match (&a.vista, &a.diff) {
+            (Vista::Editor(e), None) => {
+                let st = e.read(cx);
+                let pos = st.cursor_position();
+                (st.value().split('\n').count(), Some(format!("{}:{}", pos.line + 1, pos.character + 1)))
+            }
+            _ => (0, None),
+        };
+        let info = match (&a.vista, &a.diff) {
+            (Vista::Diff(_, ra, rd), _) => format!("{ra} → {rd} · {}", nome_da_linguagem(linguagem(&a.caminho))),
+            (Vista::Editor(_), None) => format!("{} · {}", nome_da_linguagem(linguagem(&a.caminho)), tamanho(a.tamanho)),
+            _ => tamanho(a.tamanho),
+        };
+        let editavel = matches!((&a.vista, &a.diff), (Vista::Editor(_), None));
+        Some(Status { caminho: nome, cursor, linhas: (linhas > 0).then(|| format!("{linhas} {}", if linhas == 1 { "linha" } else { "linhas" })), info, sujo: a.sujo, somente_leitura: !editavel, editor: editavel })
+    }
+}
+
+/// A barra de status da aba aberta.
+pub struct Status {
+    pub caminho: String,
+    pub cursor: Option<String>,
+    pub linhas: Option<String>,
+    pub info: String,
+    pub sujo: bool,
+    pub somente_leitura: bool,
+    /// Tem editor (o botão da quebra de linha aparece).
+    pub editor: bool,
+}
+
+/// As linhas (1..) da seleção no editor, ou a do cursor.
+fn linhas_selecionadas(ed: &Entity<EditorState>, cx: &App) -> (usize, usize) {
+    let st = ed.read(cx);
+    let r = st.selected_range();
+    let texto = st.value().to_string();
+    let linha = |off: usize| texto[..off.min(texto.len())].matches('\n').count() + 1;
+    if r.start == r.end {
+        let p = st.cursor_position();
+        let l = p.line as usize + 1;
+        return (l, l);
+    }
+    // a seleção que termina no começo de uma linha não conta essa linha
+    let fim = if r.end > 0 && texto.as_bytes().get(r.end - 1) == Some(&b'\n') { r.end - 1 } else { r.end };
+    (linha(r.start), linha(fim.max(r.start)))
+}

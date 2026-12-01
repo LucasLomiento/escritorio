@@ -1,0 +1,5 @@
+#!/bin/sh
+# whisper-cli falso (testes): escreve o JSON em <-of>.json com um texto fixo.
+out=""
+while [ $# -gt 0 ]; do [ "$1" = "-of" ] && out="$2"; shift; done
+printf '{"result":{"language":"pt"},"transcription":[{"text":" texto ditado de teste "}]}' > "$out.json"

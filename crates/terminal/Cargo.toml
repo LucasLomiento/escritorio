@@ -1,0 +1,19 @@
+[package]
+name = "terminal"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Terminal desenhado pelo GPUI sobre o alacritty_terminal (o terminal interativo do Escritório)."
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+alacritty_terminal = "0.26"
+regex = "1"
+
+[dev-dependencies]
+# só o exemplo abre janela: a plataforma (Wayland e X11) entra aqui, a lib não depende dela
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+tempfile = "3"
+
+[[example]]
+name = "demo"

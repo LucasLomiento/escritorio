@@ -1,0 +1,828 @@
+//! O desenho da IDE: cabeçalho (painéis, projeto, branch, ações), o lado (árvore, alterações, histórico), as abas e o
+//! corpo (editor, prévia, diff, imagem), a busca rápida, a confirmação, o menu e os avisos.
+
+use super::*;
+
+fn cor_do_git(t: &Tema, tipo: TipoGit) -> gpui::Hsla {
+    match tipo {
+        TipoGit::Modificado | TipoGit::Renomeado | TipoGit::MudouTipo => t.vc_modificado,
+        TipoGit::Adicionado | TipoGit::Novo => t.vc_criado,
+        TipoGit::Apagado => t.vc_apagado,
+        TipoGit::Conflito => t.vc_conflito,
+    }
+}
+
+fn ico(nome: &str) -> gpui::Svg {
+    svg().path(SharedString::from(format!("icons/{nome}.svg")))
+}
+
+impl Ide {
+    fn cabecalho(&self, t: &Tema, cx: &mut Context<Self>) -> impl IntoElement {
+        let repo = self.git.clone().is_some();
+        let foco = self.pasta_foco();
+        let n = self.git.clone().map(|g| g.mudancas.iter().filter(|m| na_pasta(&foco, &m.caminho)).count()).unwrap_or(0);
+        let painel = |id: &'static str, rotulo: &'static str, p: Painel, contador: Option<usize>| {
+            let on = self.painel == p;
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(9.))
+                .py(px(3.))
+                .rounded(px(6.))
+                .text_color(if on { t.texto } else { t.apagado })
+                .when(on, |d| d.bg(t.selecionado))
+                .when(!on, |d| d.hover(|d| d.bg(t.hover).text_color(t.texto)))
+                .on_click(cx.listener(move |this, _, _, cx| this.trocar_painel(p, cx)))
+                .child(rotulo)
+                .children(contador.filter(|n| *n > 0).map(|n| {
+                    div().min_w(px(18.)).px(px(5.)).rounded(px(9.)).bg(t.vc_modificado_fundo).text_color(t.vc_modificado).text_size(px(11.)).flex().justify_center().child(n.to_string())
+                }))
+        };
+        let branch = self.git.clone().and_then(|g| {
+            let b = g.branch.clone().or_else(|| g.head.as_ref().map(|h| format!("commit {h}"))).unwrap_or_else(|| "sem commits".into());
+            let sinc = if g.a_frente.unwrap_or(0) > 0 || g.atras.unwrap_or(0) > 0 { format!(" ↑{} ↓{}", g.a_frente.unwrap_or(0), g.atras.unwrap_or(0)) } else { String::new() };
+            Some(format!("{b}{sinc}"))
+        });
+        let botao = |id: &'static str| div().id(id).flex().items_center().gap(px(6.)).px(px(8.)).py(px(3.)).rounded(px(6.)).text_color(t.apagado).hover(|d| d.bg(t.hover).text_color(t.texto));
+        let (foco_nome, foco_pasta) = match self.foco_atual() {
+            Some((p, n)) => (Some(n.clone()), Some(p.clone())),
+            None => (None, None),
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .min_h(px(34.))
+            .pl(px(6.))
+            .pr(px(8.))
+            .bg(t.titulo)
+            .border_b_1()
+            .border_color(t.linha)
+            .text_size(px(t.fontes.ui_tamanho * 0.8125))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(2.))
+                    .child(painel("ide-p-arquivos", "Arquivos", Painel::Arquivos, None))
+                    .when(repo, |d| d.child(painel("ide-p-alteracoes", "Alterações", Painel::Alteracoes, Some(n))).child(painel("ide-p-historico", "Histórico", Painel::Historico, None))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(self.nome.clone()))
+                    .when_some(foco_nome, |d, n| d.child(div().text_color(t.apagado).child("/")).child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(n)))
+                    .child(div().min_w_0().truncate().text_color(t.apagado).child(match &foco_pasta {
+                        Some(p) => format!("{}/{p}", self.caminho_curto),
+                        None => self.caminho_curto.clone(),
+                    }))
+                    .when(foco_pasta.is_some(), |d| {
+                        d.child(
+                            div()
+                                .id("ide-sair-foco")
+                                .flex_none()
+                                .self_center()
+                                .size(px(20.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .hover(|d| d.bg(t.hover))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.focar(None);
+                                    cx.notify();
+                                }))
+                                .child(ico("x").size(px(12.)).text_color(t.apagado)),
+                        )
+                    }),
+            )
+            .when_some(branch, |d, b| {
+                d.child(
+                    div()
+                        .id("ide-branch")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .text_color(t.texto)
+                        .hover(|d| d.bg(t.hover))
+                        .on_click(cx.listener(|this, _, _, cx| this.trocar_painel(Painel::Historico, cx)))
+                        .child(ico("git-branch").size(px(13.)).text_color(t.apagado))
+                        .child(b),
+                )
+            })
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(px(2.))
+                    .child(
+                        botao("ide-buscar")
+                            .on_click(cx.listener(|this, _, window, cx| this.abrir_busca(window, cx)))
+                            .child("Buscar arquivo")
+                            .child(div().px(px(5.)).rounded(px(4.)).border_1().border_color(t.linha).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(11.)).text_color(t.apagado).child("Ctrl P")),
+                    )
+                    .child(botao("ide-reler").tooltip(crate::dica::dica("Atualizar a árvore e o git")).on_click(cx.listener(|this, _, _, cx| this.recarregar_tudo(cx))).child(ico("refresh-cw").size(px(13.)).text_color(t.apagado)))
+                    .child(botao("ide-zed").tooltip(crate::dica::dica("Abrir a pasta no Zed")).on_click(cx.listener(|this, _, _, cx| {
+                        this.abrir_no_zed();
+                        cx.notify();
+                    })).child("Zed")),
+            )
+    }
+
+    fn arvore(&mut self, t: &Tema, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mud = self.mudancas();
+        let mut pastas_mudadas = HashSet::new();
+        for c in mud.keys() {
+            let partes: Vec<&str> = c.split('/').collect();
+            for i in 1..partes.len() {
+                pastas_mudadas.insert(partes[..i].join("/"));
+            }
+        }
+        let mut linhas = Vec::new();
+        let mut ordem = Vec::new();
+        let raiz = self.pasta_foco();
+        self.desenhar_pasta(&raiz, 0, &mud, &pastas_mudadas, t, cx, &mut linhas, &mut ordem);
+        // arquivos apagados não estão no disco: aparecem no fim da raiz para não sumirem da vista
+        let apagados: Vec<Mudanca> = mud.values().filter(|c| c.tipo == TipoGit::Apagado && na_pasta(&raiz, &c.caminho)).cloned().collect();
+        if !apagados.is_empty() {
+            linhas.push(div().mx(px(12.)).mt(px(12.)).mb(px(4.)).text_size(px(12.)).text_color(t.apagado).child("APAGADOS").into_any_element());
+            for c in apagados {
+                let c2 = c.clone();
+                linhas.push(
+                    div()
+                        .id(SharedString::from(format!("apagado:{}", c.caminho)))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(26.))
+                        .pl(px(12.))
+                        .pr(px(8.))
+                        .text_color(t.vc_apagado)
+                        .hover(|d| d.bg(t.hover))
+                        .on_click(cx.listener(move |this, _, _, cx| this.abrir_diff(&c2, None, cx)))
+                        .child(ico(icone_do_arquivo(&c.caminho)).flex_none().size(px(16.)).text_color(t.apagado))
+                        .child(div().min_w_0().truncate().line_through().child(c.caminho.clone()))
+                        .child(div().ml_auto().pl(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child("D"))
+                        .into_any_element(),
+                );
+            }
+        }
+        self.ordem = ordem;
+        linhas
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn desenhar_pasta(&self, dir: &str, nivel: usize, mud: &HashMap<String, Mudanca>, pastas_mudadas: &HashSet<String>, t: &Tema, cx: &mut Context<Self>, out: &mut Vec<AnyElement>, ordem: &mut Vec<String>) {
+        let Some(lista) = self.listas.get(dir) else {
+            out.push(div().pl(px(34. + nivel as f32 * 16.)).text_color(t.apagado).child("…").into_any_element());
+            return;
+        };
+        // arquivo ou pasta novos: o campo do nome no começo da pasta
+        if let Some(campo) = self.edicao.as_ref().filter(|e| e.tipo != TipoEdicao::Renomear && e.dir == dir).map(|e| e.campo.clone()) {
+            out.push(self.linha_campo(campo, nivel, t));
+        }
+        let ativo = self.ativa.and_then(|i| self.abas.get(i)).filter(|a| a.diff.is_none()).map(|a| a.caminho.clone());
+        for e in lista.clone() {
+            let aberta = e.tipo == Tipo::Pasta && self.abertas.contains(&e.caminho);
+            ordem.push(e.caminho.clone());
+            if let Some(campo) = self.edicao.as_ref().filter(|x| x.tipo == TipoEdicao::Renomear && x.caminho.as_deref() == Some(e.caminho.as_str())).map(|x| x.campo.clone()) {
+                out.push(self.linha_campo(campo, nivel, t));
+                if aberta {
+                    self.desenhar_pasta(&e.caminho, nivel + 1, mud, pastas_mudadas, t, cx, out, ordem);
+                }
+                continue;
+            }
+            let c = mud.get(&e.caminho);
+            let ignorado = self.ignorados.contains(&e.caminho);
+            let selecionado = self.selecao.contains(&e.caminho);
+            let eh_ativo = ativo.as_deref() == Some(e.caminho.as_str());
+            let recortado = self.recortados.as_ref().is_some_and(|r| r.contains(&e.caminho));
+            let cor = match c {
+                Some(m) => cor_do_git(t, m.tipo),
+                None if e.pesada || ignorado || e.tipo == Tipo::Link => t.vc_ignorado,
+                None => t.texto,
+            };
+            let cor_nome = if c.is_none() && e.tipo == Tipo::Pasta && pastas_mudadas.contains(&e.caminho) { t.vc_modificado } else { cor };
+            let icone = match e.tipo {
+                Tipo::Pasta if aberta => "folder-open",
+                Tipo::Pasta => "folder",
+                Tipo::Link => "link",
+                Tipo::Arquivo => icone_do_arquivo(&e.nome),
+            };
+            let (c1, c2) = (e.caminho.clone(), e.caminho.clone());
+            let tipo = e.tipo;
+            out.push(
+                div()
+                    .id(SharedString::from(format!("arv:{}", e.caminho)))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(26.))
+                    .pl(px(10. + nivel as f32 * 16.))
+                    .pr(px(8.))
+                    .when(selecionado || eh_ativo, |d| d.bg(t.selecionado))
+                    .when(selecionado && !eh_ativo, |d| d.border_l_1().border_color(t.foco))
+                    .when(!selecionado && !eh_ativo, |d| d.hover(|d| d.bg(t.hover)))
+                    .when(recortado, |d| d.opacity(0.5))
+                    .when(e.tipo == Tipo::Link, |d| d.italic())
+                    .child(ico(icone).flex_none().size(px(16.)).text_color(t.apagado).when(e.pesada || ignorado, |s| s.opacity(0.7)))
+                    .child(div().min_w_0().truncate().text_size(px(t.fontes.ui_tamanho)).text_color(cor_nome).child(e.nome.clone()))
+                    .children(c.map(|m| div().ml_auto().pl(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(cor).child(m.tipo.letra())))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            this.clique_direito_item(&c1, f32::from(ev.position.x), f32::from(ev.position.y), cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                        let m = ev.modifiers();
+                        this.clique_item(&c2, tipo, m.control || m.platform, m.shift, window, cx);
+                    }))
+                    .on_drag(
+                        crate::ide::ArrastoArquivo {
+                            caminho: self.raiz.join(&e.caminho),
+                            todos: if selecionado && self.selecao.len() > 1 { self.selecao.iter().map(|c| self.raiz.join(c)).collect() } else { vec![self.raiz.join(&e.caminho)] },
+                        },
+                        {
+                            let nome = e.nome.clone();
+                            move |_, _, _, cx| cx.new(|_| crate::ide::FantasmaArquivo { nome: nome.clone() })
+                        },
+                    )
+                    // saindo da janela, o arrasto passa para o sistema (soltar no Nautilus, no Slack, no navegador…)
+                    .external_drag_payload(|a: &crate::ide::ArrastoArquivo, _, _| {
+                        Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(a.todos.iter().map(|p| (p.clone(), p.is_dir())))))
+                    })
+                    .into_any_element(),
+            );
+            if aberta {
+                self.desenhar_pasta(&e.caminho, nivel + 1, mud, pastas_mudadas, t, cx, out, ordem);
+            }
+        }
+    }
+
+    fn linha_campo(&self, campo: Entity<gpui_kit::component::input::InputState>, nivel: usize, t: &Tema) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .h(px(26.))
+            .pl(px(10. + nivel as f32 * 16.))
+            .pr(px(8.))
+            .bg(t.hover)
+            .child(div().flex_1().child(Input::new(&campo).with_size(Size::Size(px(t.fontes.ui_tamanho / 0.875)))))
+            .into_any_element()
+    }
+
+    fn alteracoes(&self, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
+        let Some(g) = self.git.clone() else {
+            return div().p(px(16.)).text_color(t.apagado).child("Esta pasta não é um repositório git.").into_any_element();
+        };
+        let foco = self.pasta_foco();
+        let mudancas: Vec<Mudanca> = g.mudancas.iter().filter(|m| na_pasta(&foco, &m.caminho)).cloned().collect();
+        if mudancas.is_empty() {
+            let texto = if foco.is_empty() { "Nada mudou desde o último commit.".to_string() } else { format!("Nada mudou em {foco}/ desde o último commit.") };
+            return div().p(px(16.)).text_color(t.apagado).child(texto).into_any_element();
+        }
+        let (mais, menos) = mudancas.iter().fold((0, 0), |s, m| (s.0 + m.mais.unwrap_or(0), s.1 + m.menos.unwrap_or(0)));
+        let ativa = self.ativa.and_then(|i| self.abas.get(i)).map(|a| a.id.clone());
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .pt(px(6.))
+                    .pb(px(8.))
+                    .text_size(px(t.fontes.ui_tamanho * 0.8125))
+                    .text_color(t.apagado)
+                    .child(format!("{} arquivos", mudancas.len()))
+                    .child(div().text_color(t.vc_criado).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.)).child(format!("+{mais}")))
+                    .child(div().text_color(t.vc_apagado).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.)).child(format!("−{menos}"))),
+            )
+            .children(mudancas.into_iter().map(|m| {
+                let a = ativa.as_deref() == Some(format!("diff::{}", m.caminho).as_str());
+                self.linha_mudanca(&m, None, a, t, cx)
+            }))
+            .into_any_element()
+    }
+
+    fn linha_mudanca(&self, m: &Mudanca, r: Option<String>, ativa: bool, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
+        let (pasta, nome) = match m.caminho.rsplit_once('/') {
+            Some((p, n)) => (p.to_string(), n.to_string()),
+            None => (String::new(), m.caminho.clone()),
+        };
+        let cor = cor_do_git(t, m.tipo);
+        let cor_nome = if matches!(m.tipo, TipoGit::Modificado | TipoGit::Adicionado | TipoGit::Novo | TipoGit::Apagado) { cor } else { t.texto };
+        let (m1, m2, r1) = (m.clone(), m.caminho.clone(), r.clone());
+        let apagado = m.tipo == TipoGit::Apagado;
+        div()
+            .id(SharedString::from(format!("mud:{}:{}", r.as_deref().unwrap_or(""), m.caminho)))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .min_h(px(26.))
+            .px(px(12.))
+            .overflow_hidden()
+            .when(ativa, |d| d.bg(t.selecionado))
+            .when(!ativa, |d| d.hover(|d| d.bg(t.hover)))
+            .on_click(cx.listener(move |this, _, _, cx| this.abrir_diff(&m1, r1.clone(), cx)))
+            .when(!apagado && r.is_none(), |d| {
+                let abs = self.raiz.join(&m.caminho);
+                let nome_arrasto = nome.clone();
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                        this.menu_arquivos(vec![m2.clone()], f32::from(ev.position.x), f32::from(ev.position.y), false, cx);
+                    }),
+                )
+                // arrastar o arquivo alterado: para o terminal (o caminho) ou, saindo da janela, para outro programa
+                .on_drag(crate::ide::ArrastoArquivo { caminho: abs.clone(), todos: vec![abs] }, move |_, _, _, cx| cx.new(|_| crate::ide::FantasmaArquivo { nome: nome_arrasto.clone() }))
+                .external_drag_payload(|a: &crate::ide::ArrastoArquivo, _, _| Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(a.todos.iter().map(|p| (p.clone(), p.is_dir()))))))
+            })
+            .child(div().w(px(12.)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(cor).flex().justify_center().child(m.tipo.letra()))
+            .child(div().flex_shrink(1.).min_w_0().truncate().text_color(cor_nome).child(nome))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child(pasta))
+            .children(m.mais.map(|n| div().flex_none().text_color(t.vc_criado).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.)).child(format!("+{n}"))))
+            .children(m.menos.map(|n| div().flex_none().text_color(t.vc_apagado).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.)).child(format!("−{n}"))))
+            .into_any_element()
+    }
+
+    fn historico_el(&self, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
+        let Some((branches, commits)) = self.historico.clone() else {
+            return div().p(px(16.)).text_color(t.apagado).child("…").into_any_element();
+        };
+        let abertos = self.branches_abertos;
+        let commit_aberto = self.commit_aberto.clone();
+        let ativa = self.ativa.and_then(|i| self.abas.get(i)).map(|a| a.id.clone());
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .mx(px(8.))
+                    .mt(px(4.))
+                    .mb(px(8.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(t.linha_forte)
+                    .child(
+                        div()
+                            .id("ide-branches")
+                            .px(px(10.))
+                            .py(px(6.))
+                            .text_color(t.apagado)
+                            .on_click(cx.listener(|this, _, _, cx| this.alternar_branches(cx)))
+                            .child(format!("{} Branches ({})", if abertos { "▾" } else { "▸" }, branches.len())),
+                    )
+                    .when(abertos, |d| {
+                        d.children(branches.into_iter().map(|b| {
+                            div()
+                                .flex()
+                                .justify_between()
+                                .gap(px(8.))
+                                .px(px(10.))
+                                .py(px(3.))
+                                .text_size(px(t.fontes.ui_tamanho * 0.875))
+                                .text_color(if b.atual { t.destaque } else { t.texto })
+                                .child(div().min_w_0().truncate().child(if b.atual { format!("● {}", b.nome) } else { b.nome.clone() }))
+                                .child(div().flex_none().text_color(t.apagado).child(quando(b.em)))
+                        }))
+                    }),
+            )
+            .child(div().px(px(12.)).pt(px(6.)).pb(px(8.)).text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child("Commits recentes"))
+            .children(commits.into_iter().map(|c| {
+                let aberto = commit_aberto.as_ref().is_some_and(|(s, _)| *s == c.sha);
+                let sha = c.sha.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("commit:{}", c.sha)))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .px(px(12.))
+                            .py(px(6.))
+                            .when(aberto, |d| d.bg(t.selecionado))
+                            .when(!aberto, |d| d.hover(|d| d.bg(t.hover)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.alternar_commit(sha.clone(), cx)))
+                            .child(div().w_full().truncate().text_color(t.texto).child(c.assunto.clone()))
+                            .child(div().text_size(px(t.fontes.ui_tamanho * 0.75)).text_color(t.apagado).child(format!("{} · {} · {}", c.curto, c.autor, quando(c.em)))),
+                    )
+                    .when(aberto, |d| {
+                        let arquivos = commit_aberto.as_ref().map(|(_, f)| f.clone()).unwrap_or_default();
+                        d.child(div().flex().flex_col().pt(px(2.)).pb(px(6.)).pl(px(10.)).children(arquivos.into_iter().map(|f| {
+                            let a = ativa.as_deref() == Some(format!("diff:{}:{}", c.sha, f.caminho).as_str());
+                            self.linha_mudanca(&f, Some(c.sha.clone()), a, t, cx)
+                        })))
+                    })
+            }))
+            .into_any_element()
+    }
+
+    fn abas_el(&self, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
+        let abas = &self.abas;
+        let ativa = self.ativa;
+        let tem_diff = abas.iter().any(|a| a.diff.is_some());
+        let md = ativa.and_then(|i| abas.get(i)).filter(|a| a.diff.is_none() && matches!(a.vista, Vista::Editor(_)) && eh_markdown(&a.caminho)).map(|a| a.previa);
+        div()
+            .flex()
+            .flex_none()
+            .items_stretch()
+            .min_h(px(34.))
+            .bg(t.abas)
+            .border_b_1()
+            .border_color(t.linha)
+            .children(abas.iter().enumerate().map(|(i, a)| {
+                let on = Some(i) == ativa;
+                let nome = a.caminho.rsplit('/').next().unwrap_or(&a.caminho).to_string();
+                let eh_diff = a.diff.is_some();
+                let grupo = SharedString::from(format!("aba-g:{}", a.id));
+                div()
+                    .id(SharedString::from(format!("aba:{}", a.id)))
+                    .group(grupo.clone())
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .pl(px(12.))
+                    .pr(px(6.))
+                    .border_r_1()
+                    .border_color(t.linha)
+                    .when(on, |d| d.bg(t.aba_ativa))
+                    .text_size(px(t.fontes.ui_tamanho * 0.875))
+                    .text_color(if on { t.texto } else { t.apagado })
+                    .hover(|d| d.text_color(t.texto))
+                    .on_click(cx.listener(move |this, _, _, cx| this.ativar_aba(i, cx)))
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| this.fechar_aba(i, false, f32::from(ev.position.x), f32::from(ev.position.y), cx)),
+                    )
+                    .child(ico(icone_do_arquivo(&nome)).size(px(15.)).text_color(if on { t.icone } else { t.apagado }))
+                    .child(div().text_color(if eh_diff { t.vc_modificado } else if on { t.texto } else { t.apagado }).child(nome))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("fechar:{}", a.id)))
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .text_color(t.apagado)
+                            .when(!on && !a.sujo, |d| d.invisible().group_hover(grupo.clone(), |s| s.visible()))
+                            .hover(|d| d.bg(t.hover).text_color(t.texto))
+                            .child(if a.sujo { "●" } else { "×" })
+                            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                let p = ev.position();
+                                this.fechar_aba(i, false, f32::from(p.x), f32::from(p.y) + 14., cx);
+                            })),
+                    )
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .ml_auto()
+                    .pr(px(6.))
+                    .when(tem_diff, |d| {
+                        d.child(
+                            div()
+                                .id("ide-modo-diff")
+                                .px(px(8.))
+                                .py(px(3.))
+                                .rounded(px(6.))
+                                .text_size(px(t.fontes.ui_tamanho * 0.8125))
+                                .text_color(t.apagado)
+                                .hover(|d| d.bg(t.hover).text_color(t.texto))
+                                .on_click(cx.listener(|this, _, _, cx| this.trocar_modo_diff(cx)))
+                                .child(if self.modo_diff == DiffMode::Split { "Lado a lado" } else { "Uma coluna" }),
+                        )
+                    })
+                    .when_some(md, |d, previa| {
+                        d.child(
+                            div()
+                                .id("ide-previa")
+                                .px(px(8.))
+                                .py(px(3.))
+                                .rounded(px(6.))
+                                .text_size(px(t.fontes.ui_tamanho * 0.8125))
+                                .text_color(if previa { t.texto } else { t.apagado })
+                                .when(previa, |d| d.bg(t.selecionado))
+                                .hover(|d| d.bg(t.hover).text_color(t.texto))
+                                .on_click(cx.listener(|this, _, _, cx| this.alternar_previa(cx)))
+                                .child("Prévia"),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn corpo(&self, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
+        let Some(i) = self.ativa else {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(40.))
+                .text_size(px(t.fontes.ui_tamanho))
+                .text_color(t.apagado)
+                .child(div().max_w(px(320.)).text_center().child("Abra um arquivo na árvore, uma alteração ou use Ctrl+P."))
+                .into_any_element();
+        };
+        let a = &&self.abas[i];
+        let conteudo: AnyElement = match &a.vista {
+            Vista::Editor(ed) if a.previa => {
+                let texto = ed.read(cx).value().to_string();
+                let c = crate::conversa::CoresTerm::do_tema(t);
+                div()
+                    .id("previa-md")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .px(px(32.))
+                    .py(px(24.))
+                    .text_size(px(t.fontes.ui_tamanho))
+                    .line_height(gpui::relative(1.55))
+                    .child(crate::markdown::render(&texto, &c.md))
+                    .into_any_element()
+            }
+            Vista::Editor(ed) => div()
+                .id("ide-editor")
+                .size_full()
+                .font_family(SharedString::from(t.fontes.editor.clone()))
+                .text_size(px(t.fontes.editor_tamanho))
+                .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| this.menu_editor(f32::from(ev.position.x), f32::from(ev.position.y), cx)))
+                .child(Editor::new(ed).appearance(false).bordered(false).h_full())
+                .into_any_element(),
+            Vista::Diff(st, ra, rd) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .when(self.modo_diff == DiffMode::Split, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .px(px(12.))
+                            .py(px(4.))
+                            .border_b_1()
+                            .border_color(t.linha)
+                            .font_family(SharedString::from(t.fontes.editor.clone()))
+                            .text_size(px(12.))
+                            .text_color(t.apagado)
+                            .child(div().flex_1().child(ra.clone()))
+                            .child(div().flex_1().child(rd.clone())),
+                    )
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .font_family(SharedString::from(t.fontes.editor.clone()))
+                        .text_size(px(t.fontes.editor_tamanho))
+                        .child(Diff::new(st).line_number(true).syntax_highlight(true).header_visible(false).change_background(true).hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::Simple)),
+                )
+                .into_any_element(),
+            Vista::Imagem(p) => div().size_full().flex().items_center().justify_center().p(px(24.)).overflow_hidden().child(img(p.clone()).max_w_full().max_h_full()).into_any_element(),
+            Vista::Aviso(m) => div().size_full().flex().items_center().justify_center().p(px(40.)).text_color(t.apagado).text_center().child(m.clone()).into_any_element(),
+        };
+        let conflito = a.conflito.then(|| {
+            let nome = a.caminho.rsplit('/').next().unwrap_or(&a.caminho).to_string();
+            div()
+                .absolute()
+                .top(px(10.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .py(px(6.))
+                        .pl(px(12.))
+                        .pr(px(6.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(t.vc_modificado)
+                        .bg(t.elevado)
+                        .shadow_lg()
+                        .text_size(px(t.fontes.ui_tamanho * 0.8125))
+                        .child(div().mr(px(6.)).truncate().child(format!("{nome} mudou no disco enquanto você editava (talvez um agente).")))
+                        .child(div().id("conflito-meu").px(px(8.)).py(px(3.)).rounded(px(6.)).hover(|d| d.bg(t.hover)).on_click(cx.listener(move |this, _, _, cx| this.salvar_aba(i, true, cx))).child("Salvar o meu por cima"))
+                        .child(div().id("conflito-disco").px(px(8.)).py(px(3.)).rounded(px(6.)).hover(|d| d.bg(t.hover)).on_click(cx.listener(move |this, _, window, cx| this.descartar(i, window, cx))).child("Ficar com o do disco")),
+                )
+        });
+        div().relative().size_full().child(conteudo).children(conflito).into_any_element()
+    }
+
+    fn busca_el(&self, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (campo, sel) = self.busca.as_ref().map(|b| (b.campo.clone(), b.sel))?;
+        let achados = self.achados(cx);
+        let carregando = !self.arquivos.is_some();
+        let mud = self.mudancas();
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_start()
+                .justify_center()
+                .pt(px(56.))
+                .bg(gpui::rgba(0x00000033))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.fechar_busca(cx)))
+                .child(
+                    div()
+                        .id("ide-busca")
+                        .w(px(620.))
+                        .max_h(gpui::relative(0.7))
+                        .flex()
+                        .flex_col()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(t.linha_forte)
+                        .bg(t.elevado)
+                        .shadow_lg()
+                        .overflow_hidden()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                            match e.keystroke.key.as_str() {
+                                "escape" => this.fechar_busca(cx),
+                                "down" => this.mover_busca(1, cx),
+                                "up" => this.mover_busca(-1, cx),
+                                _ => return,
+                            }
+                            cx.stop_propagation();
+                        }))
+                        .child(div().px(px(6.)).py(px(4.)).border_b_1().border_color(t.linha).child(Input::new(&campo).appearance(false).with_size(Size::Size(px(t.fontes.ui_tamanho / 0.875)))))
+                        .child(
+                            div()
+                                .id("ide-busca-lista")
+                                .overflow_y_scroll()
+                                .p(px(4.))
+                                .when(carregando, |d| d.child(div().px(px(14.)).py(px(12.)).text_color(t.apagado).child("…")))
+                                .when(!carregando && achados.is_empty(), |d| d.child(div().px(px(14.)).py(px(12.)).text_color(t.apagado).child("Nenhum arquivo com esse nome.")))
+                                .children(achados.into_iter().enumerate().map(|(i, f)| {
+                                    let (pasta, nome) = match f.rsplit_once('/') {
+                                        Some((p, n)) => (p.to_string(), n.to_string()),
+                                        None => (String::new(), f.clone()),
+                                    };
+                                    let cor = mud.get(&f).map(|m| cor_do_git(t, m.tipo)).unwrap_or(t.texto);
+                                    let f2 = f.clone();
+                                    div()
+                                        .id(SharedString::from(format!("busca:{f}")))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .px(px(10.))
+                                        .py(px(4.))
+                                        .rounded(px(6.))
+                                        .when(i == sel, |d| d.bg(t.selecionado))
+                                        .hover(|d| d.bg(t.hover))
+                                        .on_click(cx.listener(move |this, _, window, cx| this.escolher_busca(&f2, window, cx)))
+                                        .child(div().flex_none().text_color(cor).child(nome))
+                                        .child(div().min_w_0().truncate().text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child(pasta))
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn confirmacao_el(&self, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (titulo, texto, botao) = self.confirmacao.as_ref().map(|c| (c.titulo.clone(), c.texto.clone(), c.botao.clone()))?;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_start()
+                .justify_center()
+                .pt(px(56.))
+                .bg(gpui::rgba(0x00000033))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.responder_confirmacao(false, cx)))
+                .child(
+                    div()
+                        .w(px(420.))
+                        .h_auto()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .p(px(16.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(t.linha_forte)
+                        .bg(t.elevado)
+                        .shadow_lg()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(titulo))
+                        .child(div().text_color(t.apagado).text_size(px(t.fontes.ui_tamanho * 0.875)).child(texto))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap(px(6.))
+                                .mt(px(4.))
+                                .child(div().id("conf-nao").px(px(12.)).py(px(4.)).rounded(px(6.)).bg(t.el_fundo).hover(|d| d.bg(t.el_hover)).on_click(cx.listener(|this, _, _, cx| this.responder_confirmacao(false, cx))).child("Cancelar"))
+                                .child(div().id("conf-sim").px(px(12.)).py(px(4.)).rounded(px(6.)).bg(t.el_fundo).text_color(t.erro).hover(|d| d.bg(t.el_hover)).on_click(cx.listener(|this, _, _, cx| this.responder_confirmacao(true, cx))).child(botao)),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for Ide {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.antes_de_desenhar(window, cx);
+        let t = Tema::global(cx).clone();
+        let lado: Vec<AnyElement> = match self.painel {
+            Painel::Arquivos => self.arvore(&t, cx),
+            Painel::Alteracoes => vec![self.alteracoes(&t, cx)],
+            Painel::Historico => vec![self.historico_el(&t, cx)],
+        };
+        let em_arvore = self.painel == Painel::Arquivos;
+        let tem_abas = !&self.abas.is_empty();
+        let v = window.viewport_size();
+        let menu = self.menu.as_ref().map(|m| {
+            let fraca = cx.entity().downgrade();
+            let el = crate::menu::render(m, &t, f32::from(v.width), f32::from(v.height), move |_, cx| {
+                let f = fraca.clone();
+                cx.defer(move |cx| {
+                    let _ = f.update(cx, |ide: &mut Ide, cx| ide.fechar_menu(cx));
+                });
+            });
+            // o menu é posto em coordenadas da janela, por cima de tudo
+            deferred(anchored().position(point(px(0.), px(0.))).child(div().size_full().child(el))).with_priority(2)
+        });
+        let nota = self.nota_ativa().map(|(texto, erro)| {
+            div()
+                .absolute()
+                .right(px(12.))
+                .bottom(px(12.))
+                .max_w(gpui::relative(0.6))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(if erro { t.vc_apagado } else { t.linha_forte })
+                .bg(t.elevado)
+                .text_size(px(13.))
+                .text_color(t.texto)
+                .child(texto)
+        });
+        div()
+            .id("ide")
+            .track_focus(&self.foco)
+            .key_context("Ide")
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.teclas(e, window, cx)))
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.cabecalho(&t, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("ide-lado")
+                            .flex_none()
+                            .w(px(280.))
+                            .h_full()
+                            .overflow_y_scroll()
+                            .pt(px(4.))
+                            .pb(px(24.))
+                            .bg(t.painel)
+                            .border_r_1()
+                            .border_color(t.linha)
+                            .when(em_arvore, |d| {
+                                d.on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| this.menu_fundo(f32::from(ev.position.x), f32::from(ev.position.y), cx)))
+                            })
+                            .children(lado),
+                    )
+                    .child(div().flex_1().min_w_0().h_full().flex().flex_col().when(tem_abas, |d| d.child(self.abas_el(&t, cx))).child(div().flex_1().min_h_0().child(self.corpo(&t, cx)))),
+            )
+            .children(self.busca_el(&t, cx))
+            .children(self.confirmacao_el(&t, cx))
+            .children(nota)
+            .children(menu)
+    }
+}

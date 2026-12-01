@@ -1,0 +1,2288 @@
+//! A janela principal: barra de cima, barra lateral (salas e agentes), o centro e a barra de atividade de baixo.
+//! Medidas e cores tiradas do app original (client/src/ui/visual.css e companhia), em pixels lógicos.
+
+mod avisos_ui;
+mod historico_ui;
+mod menus;
+mod uso_ui;
+mod mensagem_ui;
+mod meu_dia_ui;
+mod personagem_ui;
+
+use crate::escritorio::Escritorio;
+use crate::janela_movel::Caixa;
+use crate::modelo::{self, GrupoSala, No, TipoEstado};
+use crate::tema::Tema;
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    div, img, px, svg, Animation, AnimationExt, AnyElement, AppContext, Context, Entity, FontWeight, Hsla, Image, ImageFormat, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
+};
+use gpui::KeyDownEvent;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Sizable, Size};
+use nucleo::tipos::{AgentInfo, AgentKind, AgentStatus, OfficeSnapshot};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+const LARGURA_LATERAL: f32 = 300.0;
+const ALTURA_TOPO: f32 = 40.0;
+const ALTURA_RODAPE: f32 = 28.0;
+/// O feed de atividade aberto (acima da barra de atividade).
+const ALTURA_FEED: f32 = 220.0;
+
+/// As cores das salas (o quadradinho ao lado do nome), na ordem de `client/src/art/theme.ts`.
+const CORES_DAS_SALAS: [&str; 10] = ["#3f7fd8", "#ec8a3c", "#4cae6a", "#8d66cf", "#e2604f", "#36b0b0", "#f2c14e", "#e47aa8", "#5b8fe0", "#c9713f"];
+
+pub fn cor_da_sala(seed: u32) -> Hsla {
+    crate::tema::cor(CORES_DAS_SALAS[(seed as usize) % CORES_DAS_SALAS.len()]).unwrap_or_default()
+}
+
+fn icone(nome: &str) -> gpui::Svg {
+    svg().path(SharedString::from(format!("icons/{nome}.svg")))
+}
+
+/// Mistura uma cor com transparência (o `color-mix(in srgb, X N%, transparent)` do CSS).
+fn com_alfa(c: Hsla, a: f32) -> Hsla {
+    Hsla { a: c.a * a, ..c }
+}
+
+/// Uma conversa arrastada na barra lateral (para dentro de um projeto da mesma sala).
+#[derive(Clone)]
+pub struct ArrastoAgente {
+    pub id: String,
+    pub sala: String,
+}
+
+/// O que acompanha o mouse enquanto arrasta: o nome da conversa.
+struct FantasmaAgente {
+    nome: String,
+}
+
+impl Render for FantasmaAgente {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tema::global(cx);
+        div()
+            .px(px(10.))
+            .py(px(5.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(t.linha_forte)
+            .bg(t.elevado)
+            .opacity(0.9)
+            .text_size(px(12.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t.texto)
+            .child(self.nome.clone())
+    }
+}
+
+/// O que fica guardado da interface (`<dados>/interface.json`).
+#[derive(Clone, Default)]
+struct Interface {
+    recolhidas: HashSet<String>,
+    secoes_fechadas: HashSet<String>,
+    feed_aberto: bool,
+    terminal_separado: bool,
+    caixa_terminal: Option<crate::janela_movel::Caixa>,
+}
+
+pub struct Principal {
+    escritorio: Entity<Escritorio>,
+    busca: Entity<InputState>,
+    consulta: String,
+    recolhidas: HashSet<String>,
+    /// Projetos fechados dentro das salas ("<sala>\n<projeto>").
+    secoes_fechadas: HashSet<String>,
+    selecionado: Option<String>,
+    lateral_aberta: bool,
+    logo: Arc<Image>,
+    avatares: crate::avatar::Avatares,
+    conversa: Entity<crate::conversa::Conversa>,
+    conversa_aberta: bool,
+    /// Terminal em janela separada ligado (as conversas abrem lá até "Voltar para dentro do Escritório").
+    terminal_separado: bool,
+    /// A janela separada (se aberta) e as outras janelas de conversa.
+    separada: Option<(gpui::AnyWindowHandle, gpui::WeakEntity<crate::conversa::Conversa>)>,
+    extras: Vec<gpui::AnyWindowHandle>,
+    /// O projeto escolhido pelo nome na barra lateral (sala, projeto): o cabeçalho dele fica marcado.
+    projeto_ativo: Option<(String, String)>,
+    /// O histórico de sessões aberto (o popover do relógio).
+    historico: Option<historico_ui::HistoricoAberto>,
+    /// A janela "Meu dia" aberta (e o estado dela).
+    meu_dia: Option<meu_dia_ui::MeuDia>,
+    /// O editor de personagem (lápis do painel do agente) aberto.
+    personagem: Option<crate::personagem::EditorPersonagem>,
+    /// A caixa guardada da janela da conversa solta (arrastada ou redimensionada).
+    caixa_salva: Option<crate::janela_movel::Caixa>,
+    /// O painel do agente à direita (id do agente) e o estado dele.
+    gaveta: Option<String>,
+    estado_gaveta: crate::gaveta::EstadoGaveta,
+    /// O painel da sala (id da sala) e o último erro de "Nova sessão"/"Continuar conversa".
+    gaveta_sala: Option<String>,
+    erro_sala: Option<String>,
+    /// O popover das sessões de fora (ícone de importar) aberto.
+    externos_aberto: bool,
+    /// O foco da janela (os atalhos de uma tecla só valem fora dos campos de texto e do terminal).
+    foco: gpui::FocusHandle,
+    /// A ajuda (`?`) aberta.
+    ajuda_aberta: bool,
+    /// As Configurações abertas e o volume (o controle deslizante delas).
+    config_aberta: bool,
+    volume: Entity<gpui_kit::component::slider::SliderState>,
+    /// O feed de atividade aberto (embaixo, acima da barra de atividade), a rolagem dele e quantos eventos tinha.
+    feed_aberto: bool,
+    feed_rolagem: gpui::ScrollHandle,
+    feed_visto: std::cell::Cell<usize>,
+    /// O painel "Novo agente" aberto.
+    novo: Option<crate::novo_agente::NovoAgente>,
+    /// A caixa "Mandar mensagem" da gaveta, os rascunhos por agente e a situação do último envio de cada um.
+    caixa_msg: Option<mensagem_ui::CaixaMensagem>,
+    rascunhos: std::collections::HashMap<String, String>,
+    envios: std::collections::HashMap<String, mensagem_ui::EstadoEnvio>,
+    /// A IDE da sala selecionada (id da sala, vista).
+    ide: Option<(String, Entity<crate::ide::Ide>)>,
+    /// Escala da tela (o avatar é desenhado já nela).
+    escala_tela: f32,
+    /// Esta vista (para os menus e campos chamarem de volta).
+    eu: gpui::WeakEntity<Principal>,
+    /// O menu de contexto aberto e o campo flutuante (renomear, projeto).
+    menu: Option<crate::menu::Menu>,
+    form: Option<menus::Form>,
+    /// Os avisos no canto, o agendador dos sons e o título da janela.
+    toasts: crate::avisos::Toasts,
+    agendador: crate::avisos::Agendador,
+    titulo: String,
+    _subs: Vec<Subscription>,
+}
+
+impl Principal {
+    pub fn novo(escritorio: Entity<Escritorio>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let busca = cx.new(|cx| InputState::new(window, cx).placeholder("Buscar agente, projeto ou conta"));
+        let subs = vec![
+            cx.observe(&escritorio, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&escritorio, window, |this: &mut Principal, _, ev: &crate::escritorio::AvisosNovos, window, cx| this.receber_avisos(&ev.0, window, cx)),
+            cx.subscribe(&busca, |this: &mut Principal, input, ev: &InputEvent, cx| {
+                if let InputEvent::Change = ev {
+                    this.consulta = input.read(cx).value().to_string();
+                    cx.notify();
+                }
+            }),
+        ];
+        let interface = Self::ler_interface();
+        let conversa = cx.new(|cx| {
+            let mut c = crate::conversa::Conversa::nova();
+            c.ligar_escritorio(escritorio.clone(), cx);
+            c.solta = interface.caixa_terminal;
+            c
+        });
+        let fraca = cx.entity().downgrade();
+        let (f1, f2, f3, f4) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca.clone());
+        conversa.update(cx, |c, _| {
+            c.ao_abrir_agente = Some(std::rc::Rc::new(move |agente, cx| {
+                let _ = f1.update(cx, |this: &mut Principal, cx| {
+                    this.selecionado = Some(agente);
+                    this.abrir_conversa(cx);
+                    cx.notify();
+                });
+            }));
+            // os pedidos que vêm de dentro da conversa rodam depois do update dela (aqui se mexe nela de novo)
+            c.ao_fechar = Some(Box::new(move |_, cx| {
+                let f = fraca.clone();
+                cx.defer(move |cx| {
+                    let _ = f.update(cx, |this: &mut Principal, cx| {
+                        this.fechar_conversa(cx);
+                        cx.notify();
+                    });
+                });
+            }));
+            c.ao_separar = Some(std::rc::Rc::new(move |agente, _, cx| {
+                let f = f2.clone();
+                cx.defer(move |cx| {
+                    let _ = f.update(cx, |this: &mut Principal, cx| this.separar_conversa(agente, cx));
+                });
+            }));
+            c.ao_outra_janela = Some(std::rc::Rc::new(move |id, cx| {
+                let _ = f3.update(cx, |this: &mut Principal, cx| this.abrir_outra_janela(id, cx));
+            }));
+            c.ao_mudar_caixa = Some(std::rc::Rc::new(move |cx| {
+                let _ = f4.update(cx, |this: &mut Principal, cx| {
+                    this.caixa_salva = this.conversa.read(cx).solta;
+                    this.gravar_interface();
+                });
+            }));
+        });
+        let logo = Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/brand/logo-mark@4x.png").to_vec()));
+        let Interface { recolhidas, secoes_fechadas, feed_aberto, terminal_separado, .. } = interface.clone();
+        let vol_inicial = crate::preferencias::Preferencias::global(cx).volume as f32;
+        let volume = cx.new(|_| gpui_kit::component::slider::SliderState::new().min(0.).max(100.).step(5.).default_value(vol_inicial));
+        let sub_volume = cx.subscribe(&volume, |_, _, ev: &gpui_kit::component::slider::SliderEvent, cx| {
+            if let gpui_kit::component::slider::SliderEvent::Change(v) = ev {
+                let n = v.start().round().clamp(0., 100.) as u8;
+                crate::preferencias::Preferencias::mudar(cx, |p| p.volume = n);
+            }
+        });
+        // caminhos clicados na conversa e nos terminais abrem na IDE (a da sala onde o caminho fica)
+        {
+            let f = cx.entity().downgrade();
+            cx.set_global(crate::links_ui::AbrirNaIde(std::rc::Rc::new(move |abs, pos, cx| f.update(cx, |p: &mut Principal, cx| p.abrir_na_ide(&abs, pos, cx)).unwrap_or(false))));
+        }
+        // desenvolvimento: abre a conversa de um agente ao iniciar (para as fotos de comparação)
+        let abrir = std::env::var("ESCRITORIO_RS_ABRIR").ok();
+        let mut p = Principal {
+            escritorio,
+            busca,
+            consulta: String::new(),
+            recolhidas,
+            secoes_fechadas,
+            selecionado: None,
+            lateral_aberta: true,
+            logo,
+            avatares: Default::default(),
+            conversa,
+            conversa_aberta: false,
+            terminal_separado,
+            separada: None,
+            extras: Vec::new(),
+            caixa_salva: interface.caixa_terminal,
+            projeto_ativo: None,
+            personagem: None,
+            meu_dia: None,
+            historico: None,
+            gaveta: None,
+            estado_gaveta: Default::default(),
+            gaveta_sala: None,
+            erro_sala: None,
+            externos_aberto: false,
+            foco: cx.focus_handle(),
+            ajuda_aberta: false,
+            config_aberta: false,
+            volume,
+            feed_aberto,
+            feed_rolagem: gpui::ScrollHandle::new(),
+            feed_visto: std::cell::Cell::new(0),
+            novo: None,
+            caixa_msg: None,
+            rascunhos: Default::default(),
+            envios: Default::default(),
+            ide: None,
+            escala_tela: window.scale_factor(),
+            eu: cx.entity().downgrade(),
+            menu: None,
+            form: None,
+            toasts: Default::default(),
+            agendador: Default::default(),
+            titulo: String::new(),
+            _subs: { let mut subs = subs; subs.push(sub_volume); subs },
+        };
+        if let Ok(sala) = std::env::var("ESCRITORIO_RS_NOVA") {
+            let fraca = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                // espera o núcleo achar a sala (com a conta dela), até 15 s
+                for _ in 0..30 {
+                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    let achou = fraca.update(cx, |p: &mut Principal, cx| p.escritorio.read(cx).snapshot.rooms.iter().any(|r| r.id == sala || r.path == sala)).unwrap_or(false);
+                    if achou {
+                        break;
+                    }
+                }
+                let _ = fraca.update(cx, |p: &mut Principal, cx| p.sessao_na_sala(sala, false, cx));
+            })
+            .detach();
+        }
+        if let Some(id) = abrir {
+            p.selecionado = Some(id);
+            p.abrir_ide_do_selecionado(cx);
+            if std::env::var_os("ESCRITORIO_RS_GAVETA").is_some() {
+                p.gaveta = p.selecionado.clone();
+            } else if std::env::var_os("ESCRITORIO_RS_ARQUIVO").is_none() {
+                p.abrir_conversa(cx);
+            }
+        }
+        p
+    }
+
+    // ------------------------------------------------------------------ barra de cima
+
+    fn topo(&self, snap: &OfficeSnapshot, agora: i64, largura: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tema::global(cx).clone();
+        let c = modelo::contadores(snap, agora);
+        // como no app original: até 1380 px somem "salas" e "subagentes"; até 900 px, "agentes"
+        let (mostra_salas, mostra_agentes) = (largura > 1380., largura > 900.);
+        let contador = |valor: usize, rotulo: &str, cor_valor: Hsla, cor_rotulo: Hsla| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .px(px(7.))
+                .py(px(3.))
+                .rounded(px(6.))
+                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(cor_valor).child(valor.to_string()))
+                .child(div().text_size(px(12.5)).text_color(cor_rotulo).child(rotulo.to_string()))
+        };
+        let botao = |id: &'static str, nome: &str, ativo: bool| {
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .when(ativo, |d| d.bg(t.selecionado))
+                .hover(|d| d.bg(t.hover))
+                .child(icone(nome).size(px(16.)).text_color(if ativo { t.texto } else { t.fraco }))
+        };
+        let esperando = c.esperando;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(ALTURA_TOPO))
+            .px(px(6.))
+            .bg(t.titulo)
+            .border_b_1()
+            .border_color(t.linha)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(botao("lateral", "panel-left", self.lateral_aberta).tooltip(crate::dica::dica("Painel lateral ( [ )")).on_click(cx.listener(|this, _, _, cx| {
+                        this.lateral_aberta = !this.lateral_aberta;
+                        cx.notify();
+                    })))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .pr(px(2.))
+                            .child(img(self.logo.clone()).size(px(22.)))
+                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child("Escritório"))
+                            .child(div().size(px(7.)).rounded_full().bg(t.sucesso)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .ml(px(14.))
+                    .when(mostra_agentes, |d| d.child(contador(c.agentes, if c.agentes == 1 { "agente" } else { "agentes" }, t.texto, t.apagado)))
+                    .child(contador(c.trabalhando, "trabalhando", t.texto, t.apagado))
+                    .when(mostra_salas, |d| d.child(contador(c.subagentes, if c.subagentes == 1 { "subagente" } else { "subagentes" }, t.texto, t.apagado)))
+                    .when(c.shells > 0, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .px(px(7.))
+                                .py(px(3.))
+                                .child(icone("hourglass").size(px(14.)).text_color(t.st_shell))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap(px(4.))
+                                        .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.st_shell).child(c.shells.to_string()))
+                                        .child(div().text_size(px(12.5)).text_color(t.st_shell).child(if c.shells == 1 { "shell" } else { "shells" })),
+                                ),
+                        )
+                    })
+                    .child({
+                        let ativo = esperando > 0;
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .px(px(7.))
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(if ativo { t.texto } else { t.fraco }).child(esperando.to_string()))
+                            .when(ativo, |d| d.child(div().size(px(6.)).rounded_full().bg(t.st_esperando)))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(if ativo { t.st_esperando } else { t.apagado })
+                                    .child(if esperando == 1 { "precisa de você" } else { "precisam de você" }),
+                            )
+                    }),
+            )
+            .child(div().flex_1())
+            .children(self.cartoes_de_uso(&snap.accounts, &t, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(botao("estatisticas", "chart-column", self.meu_dia.is_some()).tooltip(crate::dica::dica("Meu dia: para onde foi o tempo (D)")).on_click(cx.listener(|this, _, _, cx| this.alternar_meu_dia(cx))))
+                    .child(botao("historico", "rotate-ccw-clock", self.historico.is_some()).tooltip(crate::dica::dica("Histórico de sessões")).on_click(cx.listener(|this, _, window, cx| this.alternar_historico(window, cx))))
+                    .children(self.botao_externos(snap, &t, cx))
+                    .child(botao("novo-agente", "user-plus", self.novo.is_some()).tooltip(crate::dica::dica("Novo agente: começa uma sessão do Claude Code")).on_click(cx.listener(|this, _, _, cx| {
+                        this.novo = if this.novo.is_some() { None } else { Some(crate::novo_agente::NovoAgente::novo()) };
+                        this.externos_aberto = false;
+                        cx.notify();
+                    })))
+                    .child(botao("feed", "panel-bottom", self.feed_aberto).tooltip(crate::dica::dica("Feed de atividade ( ] )")).on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx))))
+                    .child(botao("configuracoes", "settings", self.config_aberta).tooltip(crate::dica::dica("Configurações")).on_click(cx.listener(|this, _, _, cx| {
+                        this.config_aberta = !this.config_aberta;
+                        cx.notify();
+                    })))
+                    .child(botao("ajuda", "circle-question-mark", self.ajuda_aberta).tooltip(crate::dica::dica("Ajuda (?)")).on_click(cx.listener(|this, _, _, cx| {
+                        this.ajuda_aberta = !this.ajuda_aberta;
+                        cx.notify();
+                    }))),
+            )
+    }
+
+    /// O ícone das sessões abertas fora do Escritório (com o número das que pedem resposta).
+    fn botao_externos(&self, snap: &OfficeSnapshot, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
+        snap.meta.externos_mostrar_todas?;
+        let n = snap.externos.iter().filter(|e| !e.ignorada).count();
+        if snap.externos.is_empty() && !self.externos_aberto {
+            return None;
+        }
+        let espera = snap.externos.iter().any(|e| !e.ignorada && e.status == AgentStatus::Waiting);
+        let cor = if espera { t.st_esperando } else if n > 0 { t.destaque } else { t.fraco };
+        Some(
+            div()
+                .id("externos")
+                .relative()
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .when(self.externos_aberto, |d| d.bg(t.selecionado))
+                .hover(|d| d.bg(t.hover))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.externos_aberto = !this.externos_aberto;
+                    cx.notify();
+                }))
+                .child(icone("import").size(px(16.)).text_color(cor))
+                .when(n > 0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(1.))
+                            .right_0()
+                            .min_w(px(14.))
+                            .h(px(14.))
+                            .px(px(3.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(7.))
+                            .bg(cor)
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.elevado)
+                            .child(n.to_string()),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// A lista das sessões de fora: importar, não importar, importar todas, mostrar sempre.
+    fn popover_externos(&self, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> AnyElement {
+        let t = Tema::global(cx).clone();
+        let mut lista: Vec<&nucleo::tipos::ExternoInfo> = snap.externos.iter().collect();
+        lista.sort_by(|a, b| a.ignorada.cmp(&b.ignorada).then(b.started_at.cmp(&a.started_at)));
+        let pendentes = lista.iter().filter(|e| !e.ignorada).count();
+        let mostrar_todas = snap.meta.externos_mostrar_todas.unwrap_or(false);
+        let botao = |id: String, rotulo: &'static str, destaque: bool| {
+            div()
+                .id(SharedString::from(id))
+                .h(px(26.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .rounded(px(6.))
+                .bg(if destaque { t.selecionado } else { t.el_fundo })
+                .hover(|d| d.bg(t.el_hover))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if destaque { t.texto } else { t.texto })
+                .child(rotulo)
+        };
+        let itens: Vec<AnyElement> = lista
+            .iter()
+            .map(|e| {
+                let estado = match e.status {
+                    AgentStatus::Working => "trabalhando",
+                    AgentStatus::Waiting => "precisa de você",
+                    AgentStatus::Shell => "esperando o shell",
+                    AgentStatus::Offline => "parado",
+                    _ => "pronto",
+                };
+                let desde = if agora - e.status_since >= 60_000 { format!(" · {}", modelo::format_duration(agora - e.status_since)) } else { String::new() };
+                let atividade = e.activity.as_ref().map(|a| format!(" · {a}")).unwrap_or_default();
+                let (id1, id2) = (e.id.clone(), e.id.clone());
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .p(px(8.))
+                    .rounded(px(6.))
+                    .hover(|d| d.bg(t.hover))
+                    .when(e.ignorada, |d| d.opacity(0.6))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(e.name.clone()))
+                            .child(div().truncate().text_size(px(12.)).text_color(t.apagado).child(e.room_name.clone()))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .text_color(if e.status == AgentStatus::Waiting { t.st_esperando } else { t.apagado })
+                                    .child(format!("{estado}{desde}{atividade}")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap(px(6.))
+                            .child(botao(format!("imp:{}", e.id), "Importar", true).on_click(cx.listener(move |this, _, _, cx| {
+                                let id = id1.clone();
+                                this.escritorio.read(cx).no_nucleo(move |n| {
+                                    let _ = n.importar_externo(&id);
+                                });
+                            })))
+                            .when(!e.ignorada, |d| {
+                                d.child(botao(format!("ign:{}", e.id), "Não importar", false).on_click(cx.listener(move |this, _, _, cx| {
+                                    let id = id2.clone();
+                                    this.escritorio.read(cx).no_nucleo(move |n| {
+                                        let _ = n.ignorar_externo(&id);
+                                    });
+                                })))
+                            }),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let ids: Vec<String> = lista.iter().filter(|e| !e.ignorada).map(|e| e.id.clone()).collect();
+        div()
+            .id("externos-pop")
+            .absolute()
+            .top(px(ALTURA_TOPO + 6.))
+            .right(px(6.))
+            .w(px(460.))
+            .max_h(px(560.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(t.linha_forte)
+            .bg(t.elevado)
+            .shadow_lg()
+            .text_size(px(13.))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .px(px(14.))
+                    .pt(px(12.))
+                    .pb(px(8.))
+                    .child(div().font_weight(FontWeight::BOLD).child("Sessões abertas fora do Escritório"))
+                    .child(div().text_size(px(12.)).text_color(t.apagado).child("Importar para a barra lateral? Elas aparecem lá como as abertas aqui.")),
+            )
+            .child(div().flex().flex_col().px(px(6.)).children(itens))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(t.linha)
+                    .when(pendentes >= 2, |d| {
+                        d.child(botao("imp-todas".into(), "Importar todas", false).on_click(cx.listener(move |this, _, _, cx| {
+                            let ids = ids.clone();
+                            this.escritorio.read(cx).no_nucleo(move |n| {
+                                for id in ids {
+                                    let _ = n.importar_externo(&id);
+                                }
+                            });
+                        })))
+                    })
+                    .child(
+                        div()
+                            .id("mostrar-todas")
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .text_size(px(12.5))
+                            .text_color(t.apagado)
+                            .hover(|d| d.text_color(t.texto))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.escritorio.read(cx).no_nucleo(move |n| n.configurar_externos(!mostrar_todas));
+                            }))
+                            .child(
+                                div()
+                                    .size(px(14.))
+                                    .rounded(px(3.))
+                                    .border_1()
+                                    .border_color(t.linha_forte)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .when(mostrar_todas, |d| d.bg(t.destaque).child(icone("check").size(px(11.)).text_color(t.elevado))),
+                            )
+                            .child("Mostrar sempre (sem perguntar)"),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------------ barra lateral
+
+    fn lateral(&self, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tema::global(cx).clone();
+        let filtro = modelo::Filtro { consulta: self.consulta.clone(), ..Default::default() };
+        let grupos = modelo::agrupar_salas(snap, &filtro);
+        let salas: Vec<AnyElement> = grupos.iter().map(|g| self.sala(g, snap, agora, cx).into_any_element()).collect();
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(LARGURA_LATERAL))
+            .h_full()
+            .border_r_1()
+            .border_color(t.linha)
+            .child(
+                // busca
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(36.))
+                    .pl(px(12.))
+                    .pr(px(8.))
+                    .gap(px(8.))
+                    .child(icone("search").size(px(14.)).text_color(t.apagado))
+                    .child(
+                        div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.busca).appearance(false).bordered(false).with_size(Size::Size(px(13. / 0.875)))),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .px(px(5.))
+                            .h(px(18.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(t.linha)
+                            .font_family("Lilex")
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.apagado)
+                            .child("/"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("lista-de-salas")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .pt(px(6.))
+                    .px(px(6.))
+                    .pb(px(12.))
+                    .child(div().flex().flex_col().gap(px(6.)).children(salas)),
+            )
+    }
+
+    fn sala(&self, g: &GrupoSala, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tema::global(cx).clone();
+        let id = g.sala.id.clone();
+        let recolhida = self.recolhidas.contains(&id);
+        let cor = cor_da_sala(g.sala.seed);
+        let presentes = g.agentes.iter().filter(|a| a.status != AgentStatus::Offline).count();
+        let filtrando = !self.consulta.trim().is_empty();
+        let com_projetos = !g.sala.projects.is_empty();
+        let mut corpo: Vec<AnyElement> = Vec::new();
+        if !recolhida {
+            for secao in modelo::secoes_da_sala(&g.sala.projects, &g.nos, filtrando) {
+                let chave = format!("{}\n{}", id, secao.projeto.map(|p| p.id.as_str()).unwrap_or(""));
+                let fechada = com_projetos && self.secoes_fechadas.contains(&chave);
+                // "Sem projeto" vazio não aparece; sem projetos na sala, a seção não tem cabeçalho
+                if com_projetos && !(secao.projeto.is_none() && secao.nos.is_empty()) {
+                    let nome = secao.projeto.map(|p| p.name.clone()).unwrap_or_else(|| "Sem projeto".into());
+                    let pasta = secao.projeto.and_then(|p| p.folder.clone()).map(|f| format!("{f}/")).unwrap_or_default();
+                    let n = secao.nos.len();
+                    let sem = secao.projeto.is_none();
+                    let (ch, ch2) = (chave.clone(), chave.clone());
+                    let grupo = SharedString::from(format!("proj:{chave}"));
+                    let projeto = secao.projeto.cloned();
+                    let ativo = projeto.as_ref().is_some_and(|p| self.projeto_ativo.as_ref() == Some(&(id.clone(), p.id.clone())) && self.gaveta_sala.as_deref() == Some(id.as_str()));
+                    let (sala_n, sala_m, sala_d, sala_c) = (id.clone(), id.clone(), id.clone(), id.clone());
+                    let (proj_n, proj_m, proj_c, proj_d) = (projeto.clone(), projeto.clone(), projeto.clone(), projeto.as_ref().map(|p| p.id.clone()));
+                    let botao = |bid: String, nome_icone: &'static str| {
+                        div()
+                            .id(SharedString::from(bid))
+                            .flex_none()
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .opacity(0.)
+                            .group_hover(grupo.clone(), |s| s.opacity(1.))
+                            .hover(|d| d.bg(t.el_hover))
+                            .child(icone(nome_icone).size(px(14.)).text_color(t.apagado))
+                    };
+                    corpo.push(
+                        div()
+                            .id(SharedString::from(format!("projh:{chave}")))
+                            .group(grupo.clone())
+                            .flex()
+                            .items_center()
+                            .h(px(26.))
+                            .px(px(4.))
+                            .rounded(px(6.))
+                            .when(ativo, |d| d.bg(t.selecionado))
+                            .hover(|d| d.bg(t.hover))
+                            // soltar uma conversa aqui a põe neste projeto (ou em "Sem projeto")
+                            .drag_over::<ArrastoAgente>(move |s, a, _, _| if a.sala == sala_d { s.bg(t.selecionado) } else { s })
+                            .on_drop(cx.listener(move |this, a: &ArrastoAgente, _, cx| {
+                                if a.sala == sala_c {
+                                    this.mover_para_projeto(a.id.clone(), proj_d.clone(), cx);
+                                }
+                            }))
+                            .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                                if let Some(p) = &proj_m {
+                                    this.menu_do_projeto(&sala_m, &p.id, n, f32::from(e.position.x), f32::from(e.position.y), cx);
+                                }
+                            }))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("projseta:{chave}")))
+                                    .flex_none()
+                                    .size(px(20.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(4.))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if !this.secoes_fechadas.remove(&ch) {
+                                            this.secoes_fechadas.insert(ch.clone());
+                                        }
+                                        this.gravar_interface();
+                                        cx.notify();
+                                    }))
+                                    .child(icone(if fechada { "chevron-right" } else { "chevron-down" }).size(px(14.)).text_color(t.apagado)),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("projnome:{chave}")))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .px(px(2.))
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    // clique: a IDE vai para a subpasta do projeto; duplo: recolhe
+                                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                                        if e.click_count() >= 2 {
+                                            if !this.secoes_fechadas.remove(&ch2) {
+                                                this.secoes_fechadas.insert(ch2.clone());
+                                            }
+                                            this.gravar_interface();
+                                        } else {
+                                            this.focar_projeto(&sala_n, proj_n.as_ref(), cx);
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(div().min_w_0().truncate().text_color(if sem { t.apagado } else { t.texto }).child(nome))
+                                    .when(n > 0, |d| d.child(div().flex_none().text_size(px(11.5)).text_color(t.apagado).child(n.to_string())))
+                                    .when(!pasta.is_empty(), |d| {
+                                        d.child(div().min_w_0().truncate().font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(11.)).text_color(t.apagado).opacity(0.75).child(pasta))
+                                    }),
+                            )
+                            .when_some(projeto.clone(), |d, p| {
+                                let (s1, p1, s2, p2) = (id.clone(), p.id.clone(), id.clone(), p.id.clone());
+                                d.child(botao(format!("projnova:{chave}"), "plus").on_click(cx.listener(move |this, _, _, cx| this.nova_sessao_no_projeto(s1.clone(), p1.clone(), cx))))
+                                    .child(botao(format!("projmais:{chave}"), "ellipsis").on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                                        let pos = e.position();
+                                        this.menu_do_projeto(&s2, &p2, n, f32::from(pos.x) - 10., f32::from(pos.y) + 12., cx);
+                                    })))
+                            })
+                            .into_any_element(),
+                    );
+                    let _ = proj_c;
+                }
+                if !fechada {
+                    for no in secao.nos {
+                        let linha = self.no(no, snap, agora, cx).into_any_element();
+                        // as conversas do projeto ficam um degrau para dentro, alinhadas com o nome dele
+                        corpo.push(if com_projetos { div().pl(px(12.)).child(linha).into_any_element() } else { linha });
+                    }
+                }
+            }
+        }
+        let (alternar, alternar2) = (id.clone(), id.clone());
+        let (menu_sala, novo_proj) = (id.clone(), id.clone());
+        let grupo = SharedString::from(format!("sala-g:{id}"));
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id(SharedString::from(format!("sala:{id}")))
+                    .group(grupo.clone())
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .h(px(32.))
+                    .pl(px(24.))
+                    .pr(px(8.))
+                    .rounded(px(6.))
+                    .hover(|d| d.bg(t.hover))
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                        if ev.click_count() >= 2 {
+                            this.alternar_sala(&alternar);
+                        } else {
+                            this.abrir_sala(&alternar, cx);
+                        }
+                        cx.notify();
+                    }))
+                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                        this.menu_da_sala(&menu_sala, f32::from(e.position.x), f32::from(e.position.y), cx);
+                    }))
+                    // "Novo projeto nesta sala": à direita do nome, aparece com o mouse em cima do cabeçalho
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("sala-novo-proj:{id}")))
+                            .absolute()
+                            .top(px(4.))
+                            .right(px(4.))
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(5.))
+                            .opacity(0.)
+                            .group_hover(grupo.clone(), |s| s.opacity(1.))
+                            .hover(|d| d.bg(t.el_hover))
+                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                let sala = this.escritorio.read(cx).snapshot.rooms.iter().find(|r| r.id == novo_proj).cloned();
+                                if let Some(sala) = sala {
+                                    let p = e.position();
+                                    this.abrir_projeto(menus::ModoProjeto::Criar { sala, agente: None }, f32::from(p.x) - 120., f32::from(p.y) + 14., window, cx);
+                                }
+                            }))
+                            .tooltip(crate::dica::dica("Novo projeto nesta sala"))
+                            .child(icone("folder-plus").size(px(14.)).text_color(t.apagado)),
+                    )
+                    // o quadradinho da cor da sala; com o mouse em cima (ou recolhida), a setinha que recolhe no lugar dele
+                    .when(!recolhida, |d| d.child(div().absolute().left(px(10.)).top(px(12.)).size(px(7.)).rounded(px(2.)).bg(cor).group_hover(grupo.clone(), |s| s.opacity(0.))))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("sala-seta:{id}")))
+                            .absolute()
+                            .left(px(4.))
+                            .top(px(6.))
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .when(!recolhida, |d| d.opacity(0.).group_hover(grupo.clone(), |s| s.opacity(1.)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.alternar_sala(&alternar2);
+                                cx.notify();
+                            }))
+                            .child(icone(if recolhida { "chevron-right" } else { "chevron-down" }).size(px(14.)).text_color(if recolhida { cor } else { t.apagado })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(7.))
+                            .min_w_0()
+                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).truncate().child(g.sala.name.clone()))
+                            .child(div().text_size(px(12.)).text_color(t.apagado).child(presentes.to_string()))
+                            // recolhida com alguém esperando você dentro: o ponto piscando
+                            .when(recolhida && g.agentes.iter().any(|a| a.status == AgentStatus::Waiting), |d| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .self_center()
+                                        .ml(px(2.))
+                                        .size(px(7.))
+                                        .rounded_full()
+                                        .bg(t.st_esperando)
+                                        .with_animation(SharedString::from(format!("espera-sala:{id}")), Animation::new(Duration::from_millis(1400)).repeat(), |d, delta| {
+                                            let x = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+                                            d.opacity(0.35 + 0.65 * x)
+                                        }),
+                                )
+                            }),
+                    ),
+            )
+            .child(div().flex().flex_col().pb(px(2.)).children(corpo))
+    }
+
+    fn alternar_sala(&mut self, id: &str) {
+        if !self.recolhidas.remove(id) {
+            self.recolhidas.insert(id.to_string());
+        }
+        self.gravar_interface();
+    }
+
+    /// Salas recolhidas e projetos fechados ficam guardados (`<dados>/interface.json`), como no app original.
+    fn gravar_interface(&self) {
+        let mut salas: Vec<&String> = self.recolhidas.iter().collect();
+        salas.sort();
+        let mut secoes: Vec<&String> = self.secoes_fechadas.iter().collect();
+        secoes.sort();
+        let v = serde_json::json!({
+            "salasRecolhidas": salas,
+            "secoesFechadas": secoes,
+            "feedAberto": self.feed_aberto,
+            "terminalSeparado": self.terminal_separado,
+            "caixaTerminal": self.caixa_salva,
+        });
+        let arq = nucleo::Config::padrao().dados.join("interface.json");
+        if let Some(d) = arq.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let tmp = arq.with_extension("json.tmp");
+        if std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, &arq);
+        }
+    }
+
+    fn ler_interface() -> Interface {
+        let arq = nucleo::Config::padrao().dados.join("interface.json");
+        let v: serde_json::Value = std::fs::read_to_string(arq).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let lista = |k: &str| -> HashSet<String> { v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
+        Interface {
+            recolhidas: lista("salasRecolhidas"),
+            secoes_fechadas: lista("secoesFechadas"),
+            feed_aberto: v.get("feedAberto").and_then(|x| x.as_bool()).unwrap_or(false),
+            terminal_separado: v.get("terminalSeparado").and_then(|x| x.as_bool()).unwrap_or(false),
+            caixa_terminal: v.get("caixaTerminal").and_then(|x| serde_json::from_value(x.clone()).ok()),
+        }
+    }
+
+    fn no(&self, no: &No, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tema::global(cx).clone();
+        let mut el = div().flex().flex_col().child(self.linha_agente(&no.agente, false, snap, agora, cx));
+        if !no.subs.is_empty() {
+            let ultimo = no.subs.len() - 1;
+            let subs: Vec<AnyElement> = no
+                .subs
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    div()
+                        .relative()
+                        // a árvore: um traço vertical (até o meio da linha no último) e um horizontal até o avatar
+                        .child(div().absolute().left(px(-12.)).top_0().w(px(1.)).when(i < ultimo, |d| d.bottom_0()).when(i == ultimo, |d| d.h(px(21.))).bg(t.linha))
+                        .child(div().absolute().left(px(-12.)).top(px(21.)).w(px(9.)).h(px(1.)).bg(t.linha))
+                        .child(self.linha_agente(s, true, snap, agora, cx))
+                        .into_any_element()
+                })
+                .collect();
+            let legenda = if no.sub_total == 1 { "1 subagente".to_string() } else { format!("{} subagentes", no.sub_total) };
+            el = el.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .pl(px(36.))
+                    .child(div().pt(px(1.)).pb(px(2.)).pl(px(2.)).text_size(px(11.5)).text_color(t.apagado).child(legenda))
+                    .child(div().flex().flex_col().children(subs)),
+            );
+        }
+        el
+    }
+
+    fn linha_agente(&self, a: &AgentInfo, sub: bool, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tema::global(cx).clone();
+        let espera_shell = modelo::shell_wait_in(a, &snap.agents, agora);
+        let status = if espera_shell.is_some() { AgentStatus::Shell } else { a.status };
+        let estado = modelo::estado_da_linha(a, status, agora);
+        let cor_estado = match estado.tipo {
+            TipoEstado::Trabalhando => t.st_trabalhando,
+            TipoEstado::Precisa => t.st_esperando,
+            TipoEstado::Pronto => t.st_pronto,
+            TipoEstado::Shell => t.st_shell,
+            TipoEstado::Parado | TipoEstado::Entregue => t.st_offline,
+        };
+        let selecionado = self.selecionado.as_deref() == Some(a.id.as_str());
+        let esperando = status == AgentStatus::Waiting;
+        let apagado = a.status == AgentStatus::Offline;
+        let tamanho_avatar = if sub { 30.0 } else { 36.0 };
+
+        // 2ª linha: o estado em palavras e o que ele está fazendo
+        let marca: Option<AnyElement> = match estado.tipo {
+            TipoEstado::Trabalhando => Some(
+                div()
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(cor_estado)
+                    .with_animation(
+                        SharedString::from(format!("pulsa:{}", a.id)),
+                        Animation::new(Duration::from_millis(1200)).repeat(),
+                        |d, delta| {
+                            let x = (delta * std::f32::consts::TAU).cos() * -0.5 + 0.5;
+                            d.opacity(0.55 + 0.45 * x)
+                        },
+                    )
+                    .into_any_element(),
+            ),
+            TipoEstado::Precisa => Some(div().text_size(px(11.5)).child("●").into_any_element()),
+            TipoEstado::Pronto => Some(div().text_size(px(11.5)).child("✓").into_any_element()),
+            _ => None,
+        };
+        let rotulo_estado = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .text_size(px(11.5))
+            .font_weight(if esperando { FontWeight(650.) } else { FontWeight::SEMIBOLD })
+            .text_color(cor_estado)
+            .children(marca)
+            .child(estado.texto.clone());
+
+        let tam_ativ = if sub { 11.5 } else { 12.0 };
+        let atividade: AnyElement = if let Some(w) = &espera_shell {
+            let l = modelo::shell_line(w, agora);
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .min_w_0()
+                .flex_1()
+                .text_size(px(12.))
+                .child(div().flex_none().child("⏳"))
+                .child(div().min_w_0().truncate().text_color(cor_ciano(&t)).child(l.label))
+                .child(div().flex_none().text_color(t.apagado).child("·"))
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.st_shell).child(l.time))
+                .into_any_element()
+        } else {
+            let (icone_at, texto) = if esperando {
+                (String::new(), modelo::motivo_da_espera(a.permission.as_ref(), a.waiting_for.as_deref(), a.activity.as_ref().map(|x| x.text.as_str())))
+            } else {
+                match &a.activity {
+                    Some(x) => (x.icon.clone(), x.text.clone()),
+                    None => (String::new(), modelo::activity_fallback(a)),
+                }
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .min_w_0()
+                .flex_1()
+                .text_size(px(tam_ativ))
+                .text_color(if esperando { t.st_esperando } else { t.apagado })
+                .when(!icone_at.is_empty(), |d| d.child(div().flex_none().text_size(px(12.)).child(icone_at)))
+                .child(div().min_w_0().truncate().child(texto))
+                .into_any_element()
+        };
+
+        let id = a.id.clone();
+        let id_direito = a.id.clone();
+        // o botão do terminal, sobre a ponta direita: aparece com o mouse em cima e fica aceso com o terminal do agente
+        // aberto; com o Claude rodando num terminal daqui, fica à vista (pisca se ele espera você)
+        let grupo = SharedString::from(format!("linha:{}", a.id));
+        let botao_terminal = (!sub && a.status != AgentStatus::Offline).then(|| {
+            let aberto = self.conversa_aberta && self.conversa.read(cx).agente_id.as_deref() == Some(a.id.as_str());
+            let vivo = snap.ptys.iter().any(|p| p.agent_id == a.id && !p.shell && p.exited_at.is_none());
+            let id_t = a.id.clone();
+            let cor_vivo = crate::tema::misturar(t.st_trabalhando, t.apagado, 0.7);
+            let b = div()
+                .id(SharedString::from(format!("term:{}", a.id)))
+                .absolute()
+                .right(px(4.))
+                .top(px(11.))
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .tooltip(crate::dica::dica(if esperando { "Terminal: precisa de você" } else { "Terminal" }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let aberto = this.conversa_aberta && this.conversa.read(cx).agente_id.as_deref() == Some(id_t.as_str());
+                    if aberto {
+                        this.fechar_conversa(cx);
+                    } else {
+                        this.selecionado = Some(id_t.clone());
+                        this.abrir_ide_do_selecionado(cx);
+                        this.abrir_conversa(cx);
+                    }
+                    cx.notify();
+                }));
+            let icone_t = |cor: Hsla| icone("square-terminal").size(px(15.)).text_color(cor);
+            if aberto {
+                b.bg(crate::tema::misturar(t.destaque, t.elevado, 0.32)).border_1().border_color(t.destaque).child(icone_t(gpui::white())).into_any_element()
+            } else if vivo && esperando {
+                b.hover(|d| d.bg(t.el_hover))
+                    .child(icone_t(t.st_esperando).with_animation(SharedString::from(format!("pisca-term:{}", a.id)), Animation::new(Duration::from_millis(1400)).repeat(), |d, delta| {
+                        let x = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+                        d.opacity(0.35 + 0.65 * x)
+                    }))
+                    .into_any_element()
+            } else if vivo {
+                b.hover(|d| d.bg(t.el_hover)).child(icone_t(cor_vivo)).into_any_element()
+            } else {
+                b.bg(t.elevado).opacity(0.).group_hover(grupo.clone(), |d| d.opacity(1.)).hover(|d| d.bg(t.el_hover)).child(icone_t(t.apagado)).into_any_element()
+            }
+        });
+        let arrasto = ArrastoAgente { id: a.id.clone(), sala: a.room_id.clone() };
+        let nome_arrasto = a.name.clone();
+        div()
+            .id(SharedString::from(format!("agente:{}", a.id)))
+            .group(grupo.clone())
+            .when(!sub, |d| d.on_drag(arrasto, move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome_arrasto.clone() })))
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(if sub { 8. } else { 10. }))
+            .when(sub, |d| d.h(px(43.)).py(px(3.)).pl(px(4.)).pr(px(8.)))
+            .when(!sub, |d| d.h(px(48.)).py(px(5.)).pl(px(8.)).pr(px(18.)))
+            .rounded(px(6.))
+            .when(esperando, |d| d.bg(com_alfa(t.st_esperando, 0.08)))
+            .when(selecionado, |d| d.bg(t.selecionado))
+            .hover(move |d| d.bg(if esperando { com_alfa(t.st_esperando, 0.13) } else { t.hover }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selecionado = Some(id.clone());
+                this.abrir_ide_do_selecionado(cx);
+                this.abrir_conversa(cx);
+                cx.notify();
+            }))
+            // botão direito: o painel do agente à direita e, no menu, renomear, bifurcar, outra janela e os projetos
+            .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                this.selecionar_e_mostrar(&id_direito, cx);
+                this.menu_do_agente(&id_direito, f32::from(e.position.x), f32::from(e.position.y), cx);
+                cx.stop_propagation();
+            }))
+            .when(esperando, |d| d.child(div().absolute().left_0().top(px(7.)).bottom(px(7.)).w(px(2.)).rounded(px(1.)).bg(t.st_esperando)))
+            .child({
+                // 2 px de tela por pixel do boneco: imagem de 40x40 recortada pela moldura
+                let escala = (2.0 * self.escala_tela).round() as u32;
+                div()
+                    .flex_none()
+                    .size(px(tamanho_avatar))
+                    .rounded(px(6.))
+                    .overflow_hidden()
+                    .flex()
+                    .items_end()
+                    .justify_center()
+                    .bg(t.el_fundo)
+                    .when(apagado, |d| d.opacity(0.6))
+                    .child(img(self.avatares.de(a, escala)).flex_none().size(px(40.)))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(if sub { 12.5 } else { 13.5 }))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.texto)
+                                    .when(apagado, |d| d.opacity(0.6))
+                                    .child(a.name.clone()),
+                            )
+                            .when(sub, |d| d.child(div().flex_none().max_w(px(60.)).truncate().text_size(px(12.)).text_color(t.apagado).child(modelo::role_label(a)))),
+                    )
+                    .child(div().flex().items_center().gap(px(6.)).min_w_0().child(rotulo_estado).child(atividade)),
+            )
+            .children(botao_terminal)
+    }
+
+    /// A IDE no centro abre a pasta da sala do agente selecionado (a mesma sala mantém as abas).
+    fn abrir_ide_do_selecionado(&mut self, cx: &mut Context<Self>) {
+        let snap = self.escritorio.read(cx).snapshot.clone();
+        let Some(a) = snap.agents.iter().find(|a| Some(&a.id) == self.selecionado.as_ref()) else { return };
+        let Some(sala) = snap.rooms.iter().find(|r| r.id == a.room_id) else { return };
+        // a IDE fica na subpasta do projeto da conversa (o subagente vai com o principal)
+        let principal = if a.kind == AgentKind::Sub { a.parent_id.as_ref().and_then(|p| snap.agents.iter().find(|x| &x.id == p)).unwrap_or(a) } else { a };
+        let foco = principal.project.as_ref().and_then(|p| sala.projects.iter().find(|x| &x.id == p)).and_then(|p| p.folder.clone().map(|f| (f, p.name.clone())));
+        self.garantir_ide(sala, &snap, cx);
+        if let Some((_, ide)) = &self.ide {
+            ide.update(cx, |i, cx| {
+                i.focar(foco);
+                cx.notify();
+            });
+        }
+    }
+
+    /// A IDE da sala no centro (a mesma sala mantém as abas).
+    fn garantir_ide(&mut self, sala: &nucleo::tipos::RoomInfo, snap: &OfficeSnapshot, cx: &mut Context<Self>) {
+        if self.ide.as_ref().is_some_and(|(id, _)| *id == sala.id) {
+            return;
+        }
+        let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+        let curto = modelo::caminho_curto(&sala.path, casa.as_deref());
+        let (raiz, nome) = (std::path::PathBuf::from(&sala.path), sala.name.clone());
+        let ide = cx.new(|cx| crate::ide::Ide::nova(raiz, nome, curto, cx));
+        // "Mandar para o terminal": a menção vai para a sessão deste projeto (a conversa aberta ou a de um agente vivo)
+        let (fraca, sala_id) = (self.eu.clone(), sala.id.clone());
+        ide.update(cx, |i, _| {
+            i.ao_mencionar = Some(std::rc::Rc::new(move |texto, _, cx| fraca.update(cx, |p, cx| p.mencionar_na_sala(&sala_id, texto, cx)).unwrap_or(false)));
+        });
+        self.ide = Some((sala.id.clone(), ide));
+    }
+
+    /// Escreve a menção no terminal interativo de uma sessão da sala: a conversa aberta (aqui ou numa janela
+    /// separada), senão a de um agente com sessão viva daqui (abre a conversa dele).
+    fn mencionar_na_sala(&mut self, sala_id: &str, texto: String, cx: &mut Context<Self>) -> bool {
+        let abertas = std::iter::once(self.conversa_aberta.then(|| self.conversa.downgrade()))
+            .chain(std::iter::once(self.separada.as_ref().map(|(_, c)| c.clone())))
+            .flatten();
+        for c in abertas {
+            let Some(c) = c.upgrade() else { continue };
+            if c.read(cx).sala_id().as_deref() == Some(sala_id) && c.update(cx, |c, cx| c.colar(texto.clone(), cx)) {
+                return true;
+            }
+        }
+        let snap = self.escritorio.read(cx).snapshot.clone();
+        let vivo = snap.ptys.iter().filter(|p| !p.shell && p.exited_at.is_none()).find(|p| snap.agents.iter().any(|a| a.id == p.agent_id && a.room_id == sala_id));
+        let Some(p) = vivo else { return false };
+        self.selecionado = Some(p.agent_id.clone());
+        self.abrir_conversa(cx);
+        self.conversa.update(cx, |c, cx| {
+            c.colar(texto, cx);
+        });
+        true
+    }
+
+    /// Abre um caminho (absoluto) na IDE: a sala é a de pasta mais longa que o contém.
+    fn abrir_na_ide(&mut self, abs: &std::path::Path, pos: Option<(u32, u32)>, cx: &mut Context<Self>) -> bool {
+        let snap = self.escritorio.read(cx).snapshot.clone();
+        let sala = snap.rooms.iter().filter(|r| !r.path.is_empty() && abs.starts_with(&r.path)).max_by_key(|r| r.path.len()).cloned();
+        let Some(sala) = sala else {
+            // fora de todas as salas: pasta no gerenciador de arquivos; arquivo numa aba avulsa da IDE aberta (ou da sala
+            // do agente selecionado)
+            if abs.is_dir() {
+                return std::process::Command::new("xdg-open").arg(abs).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok();
+            }
+            if self.ide.is_none() {
+                let sala_do_agente = self.selecionado.as_ref().and_then(|id| snap.agents.iter().find(|a| &a.id == id)).and_then(|a| snap.rooms.iter().find(|r| r.id == a.room_id)).cloned();
+                if let Some(s) = sala_do_agente.or_else(|| snap.rooms.iter().find(|r| !r.path.is_empty()).cloned()) {
+                    self.garantir_ide(&s, &snap, cx);
+                }
+            }
+            let Some((_, ide)) = &self.ide else { return false };
+            let caminho = abs.to_string_lossy().to_string();
+            ide.update(cx, |i, cx| i.abrir_caminho(&caminho, pos, cx));
+            cx.notify();
+            return true;
+        };
+        let rel = abs.strip_prefix(&sala.path).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+        self.garantir_ide(&sala, &snap, cx);
+        if let Some((_, ide)) = &self.ide {
+            ide.update(cx, |i, cx| i.abrir_caminho(&rel, pos, cx));
+        }
+        cx.notify();
+        true
+    }
+
+    /// Clique no nome de um projeto: a IDE vai para a subpasta dele ("Sem projeto": a sala inteira).
+    fn focar_projeto(&mut self, sala_id: &str, projeto: Option<&nucleo::tipos::ProjectInfo>, cx: &mut Context<Self>) {
+        let snap = self.escritorio.read(cx).snapshot.clone();
+        let Some(sala) = snap.rooms.iter().find(|r| r.id == sala_id).cloned() else { return };
+        self.abrir_sala(sala_id, cx);
+        self.garantir_ide(&sala, &snap, cx);
+        let foco = projeto.and_then(|p| p.folder.clone().map(|f| (f, p.name.clone())));
+        if let Some((_, ide)) = &self.ide {
+            ide.update(cx, |i, cx| {
+                i.focar(foco);
+                cx.notify();
+            });
+        }
+        self.projeto_ativo = projeto.map(|p| (sala_id.to_string(), p.id.clone()));
+        cx.notify();
+    }
+
+    /// Abre a conversa do agente selecionado: na janela flutuante daqui ou, com o terminal separado ligado, na janela
+    /// separada.
+    fn abrir_conversa(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selecionado.clone() else { return };
+        if self.terminal_separado && self.mostrar_na_separada(id.clone(), cx) {
+            return;
+        }
+        self.conversa_aberta = true;
+        self.conversa.update(cx, |c, cx| c.seguir(id, cx));
+    }
+
+    fn fechar_conversa(&mut self, cx: &mut Context<Self>) {
+        self.conversa_aberta = false;
+        self.conversa.update(cx, |c, _| c.parar());
+    }
+
+    /// Mostra o agente na janela separada (abre a janela se precisar); `false` se não deu para abrir.
+    fn mostrar_na_separada(&mut self, id: String, cx: &mut Context<Self>) -> bool {
+        if let Some((h, c)) = self.separada.clone() {
+            if let Some(c) = c.upgrade() {
+                let endereco = c.update(cx, |c, cx| {
+                    c.seguir(id.clone(), cx);
+                    c.endereco_hypr.clone()
+                });
+                crate::janela_conversa::trazer(h, endereco, cx);
+                return true;
+            }
+        }
+        let fraca = cx.entity().downgrade();
+        match crate::janela_conversa::abrir(self.escritorio.clone(), id, crate::conversa::Fora::Separada, 0., fraca, cx) {
+            Some(j) => {
+                self.separada = Some(j);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Botão da barra: leva a conversa para a janela separada (e as próximas também abrem lá).
+    fn separar_conversa(&mut self, agente: Option<String>, cx: &mut Context<Self>) {
+        self.terminal_separado = true;
+        self.gravar_interface();
+        self.fechar_conversa(cx);
+        if let Some(id) = agente {
+            if !self.mostrar_na_separada(id.clone(), cx) {
+                // sem janela: continua aqui dentro
+                self.terminal_separado = false;
+                self.gravar_interface();
+                self.selecionado = Some(id);
+                self.abrir_conversa(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// "Voltar para dentro do Escritório" (na janela separada): desliga e abre aqui o que ela mostrava.
+    pub(crate) fn voltar_para_dentro(&mut self, agente: Option<String>, cx: &mut Context<Self>) {
+        self.terminal_separado = false;
+        self.separada = None;
+        self.gravar_interface();
+        if let Some(id) = agente {
+            self.selecionado = Some(id);
+            self.abrir_conversa(cx);
+        }
+        cx.notify();
+    }
+
+    /// Mais uma janela de conversa, já no agente (as outras continuam como estão), um pouco deslocada.
+    pub(crate) fn abrir_outra_janela(&mut self, id: String, cx: &mut Context<Self>) {
+        self.extras.retain(|h| h.update(cx, |_, _, _| ()).is_ok());
+        let deslocar = 40. * ((self.extras.len() % 6) + 1) as f64;
+        let fraca = cx.entity().downgrade();
+        if let Some((h, _)) = crate::janela_conversa::abrir(self.escritorio.clone(), id, crate::conversa::Fora::Extra, deslocar, fraca, cx) {
+            self.extras.push(h);
+        }
+    }
+
+    /// A sala no centro (IDE) e o painel dela à direita.
+    fn abrir_sala(&mut self, sala_id: &str, cx: &mut Context<Self>) {
+        let snap = self.escritorio.read(cx).snapshot.clone();
+        let Some(sala) = snap.rooms.iter().find(|r| r.id == sala_id) else { return };
+        self.gaveta = None;
+        self.gaveta_sala = Some(sala.id.clone());
+        self.erro_sala = None;
+        self.projeto_ativo = None;
+        let sala = sala.clone();
+        self.garantir_ide(&sala, &snap, cx);
+        // a sala escolhida pelo nome: a sala inteira
+        if let Some((_, ide)) = &self.ide {
+            ide.update(cx, |i, _| i.focar(None));
+        }
+    }
+
+    /// "Nova sessão" (`continuar: false`) ou "Continuar conversa" numa sala: abre o Claude Code num terminal e o mostra.
+    fn sessao_na_sala(&mut self, sala_id: String, continuar: bool, cx: &mut Context<Self>) {
+        let (snap, s) = {
+            let e = self.escritorio.read(cx);
+            (e.snapshot.clone(), e.sessoes())
+        };
+        let Some(s) = s else {
+            self.erro_sala = Some("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).".into());
+            return;
+        };
+        // a sala pelo id (ou, no desenvolvimento, uma pasta qualquer)
+        let (caminho, conta) = match snap.rooms.iter().find(|r| r.id == sala_id || r.path == sala_id) {
+            Some(r) => (r.path.clone(), r.account.clone()),
+            None if std::path::Path::new(&sala_id).is_dir() => (sala_id.clone(), None),
+            None => return,
+        };
+        let prompt = std::env::var("ESCRITORIO_RS_PROMPT").ok().filter(|_| !continuar);
+        self.erro_sala = None;
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    if continuar {
+                        s.continuar_ultima(&caminho, conta.as_deref(), sessoes::Abrir::default())
+                    } else {
+                        s.criar_terminal(sessoes::NovaSessao { cwd: caminho.clone(), conta, prompt, ..Default::default() })
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |p: &mut Principal, cx| {
+                match r {
+                    Ok(pty) => {
+                        p.selecionado = Some(pty.agent_id.clone());
+                        p.gaveta_sala = None;
+                        p.abrir_conversa(cx);
+                    }
+                    Err(e) => p.erro_sala = Some(e.mensagem),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "Começar" do Novo agente: o Claude Code num terminal na pasta escolhida, já com o pedido (e os anexos, copiados para a
+    /// pasta dos anexos e listados no fim do pedido).
+    fn comecar_novo(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(novo) = self.novo.as_mut() else { return };
+        if novo.ocupado {
+            return;
+        }
+        if novo.gravando.is_some() || novo.transcrevendo {
+            novo.status = Some(("Espere o ditado terminar.".into(), true));
+            cx.notify();
+            return;
+        }
+        let Some((pasta, pedido)) = novo.pedido(cx) else {
+            novo.status = Some(("Escolha o projeto.".into(), true));
+            cx.notify();
+            return;
+        };
+        if !std::path::Path::new(&pasta).is_dir() {
+            novo.status = Some((format!("Não abriu: a pasta {pasta} não existe."), true));
+            cx.notify();
+            return;
+        }
+        let Some(s) = self.escritorio.read(cx).sessoes() else {
+            novo.status = Some(("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).".into(), true));
+            cx.notify();
+            return;
+        };
+        let arquivos: Vec<std::path::PathBuf> = novo.anexos.iter().map(|a| a.caminho.clone()).collect();
+        novo.ocupado = true;
+        novo.status = Some((
+            match arquivos.len() {
+                0 => "Abrindo…".to_string(),
+                1 => "Guardando o anexo…".to_string(),
+                n => format!("Guardando os anexos ({n})…"),
+            },
+            false,
+        ));
+        cx.notify();
+        let agora = crate::escritorio::agora_ms();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    let id: String = format!("{:x}", agora ^ (std::process::id() as i64)).chars().rev().take(8).collect();
+                    let caminhos = crate::novo_agente::gravar_anexos(&crate::novo_agente::pasta_dos_anexos(), &format!("{}-{id}", crate::novo_agente::carimbo(agora)), &arquivos).map_err(|e| format!("Não abriu: os anexos não foram guardados ({e})"))?;
+                    let pedido = match (pedido, caminhos.is_empty()) {
+                        (p, true) => p,
+                        (p, false) => Some(crate::novo_agente::pedido_com_anexos(p.as_deref().unwrap_or(""), &caminhos)),
+                    };
+                    s.criar_terminal(sessoes::NovaSessao { cwd: pasta, prompt: pedido, ..Default::default() }).map_err(|e| format!("Não abriu: {}", e.mensagem))
+                })
+                .await;
+            let _ = this.update(cx, |p: &mut Principal, cx| {
+                match r {
+                    Ok(pty) => {
+                        p.novo = None;
+                        p.selecionado = Some(pty.agent_id.clone());
+                        p.abrir_conversa(cx);
+                    }
+                    Err(e) => {
+                        if let Some(n) = p.novo.as_mut() {
+                            n.ocupado = false;
+                            n.status = Some((e, true));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Os botões do Novo agente: Anexar (escolher arquivos), tirar um anexo, Ditar / Parar.
+    fn acao_do_novo(&mut self, acao: crate::novo_agente::AcaoNovo, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::novo_agente::AcaoNovo;
+        let Some(novo) = self.novo.as_mut() else { return };
+        match acao {
+            AcaoNovo::Tirar(i) => {
+                if i < novo.anexos.len() {
+                    novo.anexos.remove(i);
+                }
+            }
+            AcaoNovo::Anexar => {
+                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Anexar".into()) });
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(caminhos))) = escolha.await else { return };
+                    let _ = this.update(cx, |p: &mut Principal, cx| {
+                        if let Some(n) = p.novo.as_mut() {
+                            n.status = None;
+                            n.juntar(&caminhos);
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            AcaoNovo::Ditar => {
+                if novo.transcrevendo {
+                    return;
+                }
+                if let Some(g) = novo.gravando.take() {
+                    let Some(w) = novo.whisper.clone() else { return };
+                    novo.transcrevendo = true;
+                    novo.status = Some(("Transcrevendo…".into(), false));
+                    cx.spawn_in(window, async move |this, cx| {
+                        let r = cx
+                            .background_executor()
+                            .spawn(async move {
+                                let (arquivo, pasta) = g.parar()?;
+                                let r = crate::ditado::transcrever(&w, &arquivo, &pasta);
+                                let _ = std::fs::remove_dir_all(&pasta);
+                                r
+                            })
+                            .await;
+                        let _ = this.update_in(cx, |p: &mut Principal, window, cx| {
+                            if let Some(n) = p.novo.as_mut() {
+                                n.transcrevendo = false;
+                                match r {
+                                    Ok((texto, _)) if texto.trim().is_empty() => n.status = Some(("Não entendi nada na gravação.".into(), true)),
+                                    Ok((texto, idioma)) => {
+                                        n.inserir_ditado(&texto, window, cx);
+                                        n.status = Some((crate::ditado::aviso_pronto(&idioma).into(), false));
+                                    }
+                                    Err(e) => n.status = Some((format!("O ditado não saiu: {e}"), true)),
+                                }
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                } else {
+                    match crate::ditado::Gravacao::comecar() {
+                        Ok(g) => {
+                            novo.gravando = Some(g);
+                            novo.status = Some(("Gravando: fale e clique em Parar.".into(), false));
+                            // o relógio do botão e o limite de 3 minutos
+                            cx.spawn_in(window, async move |this, cx| loop {
+                                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                                let seguir = this
+                                    .update_in(cx, |p: &mut Principal, window, cx| {
+                                        let Some(n) = p.novo.as_ref() else { return false };
+                                        let Some(g) = n.gravando.as_ref() else { return false };
+                                        if g.inicio.elapsed() >= crate::ditado::MAX_GRAVACAO {
+                                            p.acao_do_novo(AcaoNovo::Ditar, window, cx);
+                                            return false;
+                                        }
+                                        cx.notify();
+                                        true
+                                    })
+                                    .unwrap_or(false);
+                                if !seguir {
+                                    break;
+                                }
+                            })
+                            .detach();
+                        }
+                        Err(e) => novo.status = Some((format!("O ditado não saiu: {e}"), true)),
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_gaveta(&mut self, snap: &OfficeSnapshot, agora: i64, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(sid) = &self.gaveta_sala {
+            let sala = snap.rooms.iter().find(|r| &r.id == sid)?;
+            let t = Tema::global(cx).clone();
+            let fraca = cx.entity().downgrade();
+            let (f1, f2, f3) = (fraca.clone(), fraca.clone(), fraca);
+            let (s2, s3) = (sid.clone(), sid.clone());
+            return Some(crate::gaveta::render_sala(
+                sala,
+                snap,
+                agora,
+                &self.avatares,
+                self.escala_tela,
+                &t,
+                self.erro_sala.clone(),
+                move |_, cx| {
+                    let _ = f1.update(cx, |this: &mut Principal, cx| {
+                        this.gaveta_sala = None;
+                        cx.notify();
+                    });
+                },
+                move |_, cx| {
+                    let s2 = s2.clone();
+                    let _ = f2.update(cx, |this: &mut Principal, cx| this.sessao_na_sala(s2, true, cx));
+                },
+                move |_, cx| {
+                    let s3 = s3.clone();
+                    let _ = f3.update(cx, |this: &mut Principal, cx| this.sessao_na_sala(s3, false, cx));
+                },
+            ));
+        }
+        let id = self.gaveta.as_ref()?;
+        let a = snap.agents.iter().find(|a| &a.id == id)?;
+        let t = Tema::global(cx).clone();
+        let historia = self.escritorio.read(cx).historia.clone();
+        let (id1, id2) = (a.id.clone(), a.id.clone());
+        let acoes = crate::gaveta::AcoesGaveta {
+            fechar: Box::new(self.agir(|this, _, cx| {
+                this.gaveta = None;
+                cx.notify();
+            })),
+            detalhes: Box::new(self.agir(|this, _, cx| {
+                this.estado_gaveta.detalhes_abertos = !this.estado_gaveta.detalhes_abertos;
+                cx.notify();
+            })),
+            mais: Box::new(self.agir(|this, _, cx| {
+                this.estado_gaveta.linhas_do_tempo += 15;
+                cx.notify();
+            })),
+            terminal: Box::new(self.agir(|this, _, cx| {
+                this.abrir_conversa(cx);
+                cx.notify();
+            })),
+            demitir: Box::new(self.agir(move |this, _, cx| this.demitir(id1.clone(), cx))),
+            renomear: Box::new({
+                let fraca = self.eu.clone();
+                move |x, y, w, cx| {
+                    let id = id2.clone();
+                    let _ = fraca.update(cx, |this, cx| this.abrir_renomear_conversa(&id, x, y, w, cx));
+                }
+            }),
+            personagem: Box::new({
+                let id = a.id.clone();
+                self.agir(move |this, w, cx| this.alternar_personagem(&id, w, cx))
+            }),
+        };
+        let editor = self.personagem.as_ref().filter(|e| e.agente == a.id).map(|e| crate::personagem::render(e, a.custom, &t, self.acoes_personagem()));
+        let a = a.clone();
+        let caixa = self.caixa_mensagem(&a, window, cx);
+        Some(crate::gaveta::render(&a, snap, &historia, agora, &self.estado_gaveta, &self.avatares, self.escala_tela, &t, acoes, editor, caixa))
+    }
+
+    /// Demitir (no topo do painel): o primeiro clique pede confirmação (3,5 s); o segundo, parado ou guardado, tira do
+    /// escritório; trabalhando, encerra a sessão e tira (a conversa continua salva no Claude Code).
+    fn demitir(&mut self, id: String, cx: &mut Context<Self>) {
+        let agora = std::time::Instant::now();
+        if !self.estado_gaveta.confirmar_demitir.is_some_and(|ate| agora < ate) {
+            self.estado_gaveta.confirmar_demitir = Some(agora + crate::gaveta::CONFIRMAR_DEMITIR);
+            self.estado_gaveta.erro_demitir = None;
+            cx.notify();
+            // a confirmação some sozinha
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(crate::gaveta::CONFIRMAR_DEMITIR).await;
+                let _ = this.update(cx, |_: &mut Principal, cx| cx.notify());
+            })
+            .detach();
+            return;
+        }
+        self.estado_gaveta.confirmar_demitir = None;
+        self.estado_gaveta.demitindo = true;
+        cx.notify();
+        let (snap, s) = {
+            let e = self.escritorio.read(cx);
+            (e.snapshot.clone(), e.sessoes())
+        };
+        let Some(a) = snap.agents.iter().find(|x| x.id == id).cloned() else { return };
+        let nucleo_fonte = match &self.escritorio.read(cx).fonte {
+            crate::escritorio::Fonte::Nucleo(n, _, _) => Some(n.clone()),
+            _ => None,
+        };
+        let nome = a.name.clone();
+        let t = cx.background_executor().spawn(async move {
+            let n = nucleo_fonte.ok_or("as sessões só abrem com o app lendo o ~/.claude")?;
+            if a.guardado || a.status == AgentStatus::Offline {
+                let ok = n.lock().map_err(|_| "o núcleo travou")?.remover(&id);
+                return if ok { Ok(()) } else { Err("agente não encontrado".to_string()) };
+            }
+            let s = s.ok_or("para demitir um agente trabalhando, o terminal precisa estar ligado")?;
+            s.encerrar_agente(&id).map_err(|e| e.mensagem)?;
+            n.lock().map_err(|_| "o núcleo travou")?.demitido(&id);
+            Ok::<(), String>(())
+        });
+        cx.spawn(async move |this, cx| {
+            let r = t.await;
+            let _ = this.update(cx, |p: &mut Principal, cx| {
+                p.estado_gaveta.demitindo = false;
+                match r {
+                    Ok(()) => {
+                        let _ = &nome;
+                        p.gaveta = None;
+                    }
+                    Err(e) => p.estado_gaveta.erro_demitir = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ------------------------------------------------------------------ centro e rodapé
+
+    fn centro(&self, snap: &OfficeSnapshot, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tema::global(cx).clone();
+        let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+        let mut salas: Vec<_> = snap.rooms.iter().collect();
+        salas.sort_by_key(|r| r.slot);
+        let linhas: Vec<AnyElement> = salas
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                div()
+                    .id(SharedString::from(format!("vazio:{}", r.id)))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(6.))
+                    .when(i == 0, |d| d.bg(t.hover))
+                    .hover(|d| d.bg(t.hover))
+                    .child(div().flex_none().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(r.name.clone()))
+                    .child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.apagado).child(modelo::caminho_curto(&r.path, casa.as_deref())))
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .p(px(32.))
+            .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child("Escolha um projeto"))
+            .child(
+                div()
+                    .mt(px(10.))
+                    .max_w(px(460.))
+                    .text_center()
+                    .text_size(px(16.))
+                    .line_height(px(24.))
+                    .text_color(t.apagado)
+                    .child("Clique numa sala ou num agente na barra lateral para ver os arquivos, as alterações e o histórico do projeto."),
+            )
+            .child(div().mt(px(22.)).w(px(560.)).flex().flex_col().gap(px(2.)).children(linhas))
+    }
+
+    /// Os atalhos do app original: [ ] / ? T P e Esc em cascata.
+    fn atalho(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::WindowExt;
+        let k = &e.keystroke;
+        let m = &k.modifiers;
+        if m.control || m.alt || m.platform {
+            return;
+        }
+        let em_campo = window.focused_input(cx).is_some() || self.conversa.read(cx).terminal_em_foco(window, cx);
+        if k.key == "escape" {
+            // Esc em cascata: os painéis por cima, a conversa, o painel da direita, a seleção
+            if self.menu.is_some() {
+                self.menu = None;
+            } else if self.meu_dia.as_ref().is_some_and(|m| m.menu_dias) {
+                if let Some(m) = self.meu_dia.as_mut() {
+                    m.menu_dias = false;
+                }
+            } else if self.meu_dia.is_some() {
+                self.meu_dia = None;
+            } else if self.historico.is_some() {
+                if !self.limpar_busca_do_historico(window, cx) {
+                    self.historico = None;
+                }
+            } else if self.form.is_some() {
+                self.form = None;
+            } else if self.novo.is_some() {
+                self.novo = None;
+            } else if self.externos_aberto {
+                self.externos_aberto = false;
+            } else if self.ajuda_aberta {
+                self.ajuda_aberta = false;
+            } else if self.config_aberta {
+                self.config_aberta = false;
+            } else if em_campo {
+                window.focus(&self.foco, cx);
+            } else if self.conversa_aberta {
+                self.fechar_conversa(cx);
+            } else if self.gaveta.is_some() || self.gaveta_sala.is_some() {
+                self.gaveta = None;
+                self.gaveta_sala = None;
+            } else {
+                self.selecionado = None;
+            }
+            cx.notify();
+            return;
+        }
+        if em_campo {
+            return;
+        }
+        let ch = k.key_char.as_deref().unwrap_or(k.key.as_str());
+        match ch {
+            "[" => self.lateral_aberta = !self.lateral_aberta,
+            "]" => {
+                self.alternar_feed(cx);
+                return;
+            }
+            "/" => self.busca.update(cx, |b, cx| b.focus(window, cx)),
+            "?" => self.ajuda_aberta = !self.ajuda_aberta,
+            "d" | "D" => {
+                self.alternar_meu_dia(cx);
+                return;
+            }
+            "t" | "T" => {
+                if self.conversa_aberta {
+                    self.fechar_conversa(cx);
+                } else if self.selecionado.is_some() {
+                    self.abrir_conversa(cx);
+                }
+            }
+            "p" | "P" => {
+                // o próximo pedido de permissão ou pergunta (o que espera há mais tempo)
+                let snap = self.escritorio.read(cx).snapshot.clone();
+                let mut esperando: Vec<_> = snap.agents.iter().filter(|a| a.status == AgentStatus::Waiting && a.kind == nucleo::tipos::AgentKind::Main).collect();
+                esperando.sort_by_key(|a| a.status_since);
+                let atual = self.selecionado.clone();
+                let prox = esperando.iter().position(|a| Some(&a.id) == atual.as_ref()).map(|i| (i + 1) % esperando.len()).unwrap_or(0);
+                if let Some(a) = esperando.get(prox) {
+                    self.selecionado = Some(a.id.clone());
+                    self.abrir_ide_do_selecionado(cx);
+                    self.abrir_conversa(cx);
+                }
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn alternar_feed(&mut self, cx: &mut Context<Self>) {
+        self.feed_aberto = !self.feed_aberto;
+        self.feed_visto.set(0);
+        self.gravar_interface();
+        cx.notify();
+    }
+
+    /// O feed de atividade: um evento por linha (hora, boneco, agente, sala, ícone e texto), o mais novo embaixo.
+    fn painel_feed(&self, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tema::global(cx).clone();
+        let feed = self.escritorio.read(cx).feed.clone();
+        let escala = (self.escala_tela).round().max(1.) as u32;
+        let linhas: Vec<AnyElement> = feed
+            .iter()
+            .rev()
+            .take(50)
+            .rev()
+            .map(|f| {
+                let agente = snap.agents.iter().find(|a| a.id == f.agent_id);
+                let hora = chrono::DateTime::from_timestamp_millis(f.activity.at)
+                    .map(|d| d.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
+                    .unwrap_or_default();
+                let id = f.agent_id.clone();
+                div()
+                    .id(SharedString::from(format!("feed:{}", f.id)))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(26.))
+                    .px(px(10.))
+                    .rounded(px(5.))
+                    .hover(|d| d.bg(t.hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selecionado = Some(id.clone());
+                        this.abrir_ide_do_selecionado(cx);
+                        this.abrir_conversa(cx);
+                        cx.notify();
+                    }))
+                    .child(div().flex_none().w(px(58.)).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(11.5)).text_color(t.fraco).child(hora))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(20.))
+                            .rounded(px(4.))
+                            .overflow_hidden()
+                            .bg(t.el_fundo)
+                            .children(agente.map(|a| img(self.avatares.de(a, escala)).size(px(20.)))),
+                    )
+                    // o nome de agora (a conversa pode ter ganho título ou sido renomeada depois do evento)
+                    .child(div().flex_none().max_w(px(220.)).truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(agente.map(|a| a.name.clone()).unwrap_or_else(|| f.agent_name.clone())))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(160.))
+                            .truncate()
+                            .text_color(t.apagado)
+                            .child(snap.rooms.iter().find(|r| r.id == f.room_id).map(|r| r.name.clone()).unwrap_or_else(|| f.room_name.clone())),
+                    )
+                    .child(div().flex_none().w(px(18.)).child(f.activity.icon.clone()))
+                    .child(div().flex_1().min_w_0().truncate().text_color(if f.activity.error { t.erro } else { t.texto }).child(f.activity.text.clone()))
+                    .child(div().flex_none().text_size(px(11.)).text_color(t.fraco).child(crate::gaveta::tempo_relativo(f.activity.at, agora)))
+                    .into_any_element()
+            })
+            .collect();
+        let vazio = linhas.is_empty();
+        // evento novo: o feed rola até o fim (o mais novo à vista)
+        if feed.len() != self.feed_visto.get() {
+            self.feed_visto.set(feed.len());
+            self.feed_rolagem.scroll_to_bottom();
+        }
+        div()
+            .id("feed")
+            .track_scroll(&self.feed_rolagem)
+            .flex()
+            .flex_col()
+            .flex_none()
+            .h(px(ALTURA_FEED))
+            .when(self.lateral_aberta, |d| d.ml(px(LARGURA_LATERAL)))
+            .border_t_1()
+            .border_color(t.linha)
+            .overflow_y_scroll()
+            .py(px(4.))
+            .px(px(6.))
+            .text_size(px(12.5))
+            .when(vazio, |d| d.child(div().p(px(12.)).text_color(t.apagado).child("Os eventos dos agentes aparecem aqui assim que acontecem.")))
+            .children(linhas)
+    }
+
+    fn rodape(&self, snap: &OfficeSnapshot, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tema::global(cx).clone();
+        // o evento mais recente do feed (sem feed, a atividade mais recente de todos os agentes)
+        let ultima = self.escritorio.read(cx).feed.last().map(|f| format!("{}: {} {}", f.agent_name, f.activity.icon, f.activity.text)).or_else(|| {
+            snap.agents
+                .iter()
+                .filter_map(|a| a.activity.as_ref().map(|x| (a, x)))
+                .max_by_key(|(_, x)| x.at)
+                .map(|(a, x)| format!("{}: {} {}", a.name, x.icon, x.text))
+        });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .h(px(ALTURA_RODAPE))
+            .px(px(14.))
+            .bg(t.titulo)
+            .border_t_1()
+            .border_color(t.linha)
+            .text_size(px(12.5))
+            .child(
+                div()
+                    .id("atividade-titulo")
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.texto)
+                    .on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx)))
+                    .child("Atividade"),
+            )
+            .child(div().flex_1().min_w_0().truncate().text_color(t.apagado).child(ultima.unwrap_or_default()))
+            .children(self.ide.as_ref().and_then(|(_, ide)| ide.read(cx).status(cx)).map(|st| {
+                let quebra = crate::preferencias::Preferencias::global(cx).quebra_de_linha;
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(14.))
+                    .text_color(t.texto)
+                    .child(st.caminho)
+                    .children(st.cursor.map(|c| div().text_color(t.apagado).child(c)))
+                    .children(st.linhas.map(|l| div().text_color(t.apagado).child(l)))
+                    .child(div().text_color(t.apagado).child(st.info))
+                    .when(st.sujo, |d| d.child(div().text_color(t.vc_modificado).child("não salvo · Ctrl+S")))
+                    .when(st.somente_leitura, |d| d.child(div().text_color(t.apagado).child("somente leitura")))
+                    .when(st.editor, |d| {
+                        d.child(
+                            div()
+                                .id("quebra-de-linha")
+                                .px(px(6.))
+                                .py(px(2.))
+                                .rounded(px(4.))
+                                .hover(|d| d.bg(t.hover))
+                                .on_click(|_, _, cx| crate::preferencias::Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha))
+                                .child(icone("text-wrap").size(px(14.)).text_color(if quebra { t.destaque } else { t.apagado })),
+                        )
+                    })
+            }))
+    }
+}
+
+/// O texto do comando que o agente espera (no app original, um ciano claro tirado do tema).
+fn cor_ciano(t: &Tema) -> Hsla {
+    crate::tema::cor("#bdeeea").map(|c| if t.escuro { c } else { t.info }).unwrap_or(t.info)
+}
+
+impl Render for Principal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.escala_tela = window.scale_factor();
+        let janela = window.viewport_size();
+        let t = Tema::global(cx).clone();
+        let (snap, agora) = {
+            let e = self.escritorio.read(cx);
+            (e.snapshot.clone(), e.agora)
+        };
+        self.atualizar_titulo(&snap, window);
+        let toasts = self.render_toasts(&snap, cx);
+        let form = self.render_form(window, cx);
+        let menu = self.render_menu(window, cx);
+        let meu_dia = self.render_meu_dia(window, cx);
+        let historico = self.render_historico(window, cx);
+        // a janela da conversa: no lugar (no meio da área livre, até 920×719, encolhendo com a janela), solta (arrastada
+        // ou redimensionada; pode ir por cima da barra lateral) ou na tela toda (abaixo da barra de cima)
+        let caixa_conversa = self.conversa_aberta.then(|| {
+            let (largura, altura) = (f32::from(janela.width), f32::from(janela.height));
+            let (max, solta) = {
+                let c = self.conversa.read(cx);
+                (c.max, c.solta)
+            };
+            let caixa = if max {
+                Caixa { x: 0., y: ALTURA_TOPO, w: largura, h: altura - ALTURA_TOPO }
+            } else if let Some(b) = solta {
+                crate::janela_movel::limitar(b, largura, altura, ALTURA_TOPO)
+            } else {
+                let lateral = if self.lateral_aberta { LARGURA_LATERAL } else { 0. };
+                let gaveta = if self.gaveta.is_some() || self.gaveta_sala.is_some() { crate::gaveta::LARGURA } else { 0. };
+                let livre_w = (largura - lateral - gaveta).max(320.);
+                let livre_h = (altura - ALTURA_TOPO - ALTURA_RODAPE).max(240.);
+                let w = (livre_w - 32.).min(920.);
+                let h = (livre_h - 32.).min(719.);
+                Caixa { x: lateral + (livre_w - w) / 2., y: ALTURA_TOPO + ((livre_h - h) / 2.).min(120.), w, h }
+            };
+            self.conversa.update(cx, |c, _| c.caixa_atual = caixa);
+            (caixa, max)
+        });
+        div()
+            .track_focus(&self.foco)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.atalho(e, window, cx)))
+            // arrastando a janela da conversa (pela barra ou por uma borda)
+            .on_drag_move::<crate::janela_movel::Arrasto>(cx.listener(|this, e: &gpui::DragMoveEvent<crate::janela_movel::Arrasto>, window, cx| {
+                let Some(p) = this.conversa.read(cx).pegada else { return };
+                let v = window.viewport_size();
+                let caixa = crate::janela_movel::arrastar(&p, e.event.position, f32::from(v.width), f32::from(v.height), ALTURA_TOPO);
+                this.conversa.update(cx, |c, cx| {
+                    c.solta = Some(caixa);
+                    cx.notify();
+                });
+                cx.notify();
+            }))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    let (pegada, solta) = {
+                        let c = this.conversa.read(cx);
+                        (c.pegada.is_some(), c.solta)
+                    };
+                    if pegada {
+                        this.conversa.update(cx, |c, _| c.pegada = None);
+                        if solta != this.caixa_salva {
+                            this.caixa_salva = solta;
+                            this.gravar_interface();
+                        }
+                    }
+                }),
+            )
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.janela)
+            .font_family(SharedString::from(t.fontes.ui.clone()))
+            .text_size(px(13.))
+            .line_height(gpui::relative(1.45))
+            .text_color(t.texto)
+            .child(self.topo(&snap, agora, f32::from(janela.width), cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(self.lateral_aberta, |d| d.child(self.lateral(&snap, agora, cx)))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .child(match &self.ide {
+                                Some((_, ide)) => div().flex_1().min_w_0().h_full().child(ide.clone()).into_any_element(),
+                                None => self.centro(&snap, cx).into_any_element(),
+                            })
+
+                    )
+                    .children(self.render_gaveta(&snap, agora, window, cx)),
+            )
+            .when(self.feed_aberto, |d| d.child(self.painel_feed(&snap, agora, cx)))
+            .child(self.rodape(&snap, cx))
+            // a janela da conversa, com as alças de redimensionar nas bordas (fora da tela toda)
+            .children(caixa_conversa.map(|(b, max)| {
+                let c = self.conversa.clone();
+                div()
+                    .absolute()
+                    .left(px(b.x))
+                    .top(px(b.y))
+                    .w(px(b.w))
+                    .h(px(b.h))
+                    .child(self.conversa.clone())
+                    .when(!max, |d| {
+                        d.children(crate::janela_movel::alcas("conversa", move |borda, mouse, _, cx| {
+                            c.update(cx, |c, _| c.pegada = Some(crate::janela_movel::Pegada { mouse, caixa: c.caixa_atual, borda: Some(borda) }));
+                        }))
+                    })
+            }))
+            // as Configurações, ancoradas no canto de cima; um clique fora fecha
+            .when(self.config_aberta, |d| {
+                let (f1, f2) = (cx.entity().downgrade(), cx.entity().downgrade());
+                let prefs = crate::preferencias::Preferencias::global(cx).clone();
+                let todas = snap.meta.externos_mostrar_todas;
+                let painel = crate::configuracoes::render(
+                    &t,
+                    &prefs,
+                    todas,
+                    &self.volume,
+                    move |_, cx| {
+                        let _ = f1.update(cx, |p: &mut Principal, cx| {
+                            p.config_aberta = false;
+                            cx.notify();
+                        });
+                    },
+                    move |_, cx| {
+                        let _ = f2.update(cx, |p: &mut Principal, cx| {
+                            let nova = !todas.unwrap_or(false);
+                            p.escritorio.read(cx).no_nucleo(move |n| n.configurar_externos(nova));
+                        });
+                    },
+                );
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(ALTURA_TOPO))
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                            this.config_aberta = false;
+                            cx.notify();
+                        })),
+                )
+                .child(painel)
+            })
+            // a ajuda, no meio da janela
+            .when(self.ajuda_aberta, |d| {
+                let fraca = cx.entity().downgrade();
+                d.child(crate::ajuda::render(&t, move |_, cx| {
+                    let _ = fraca.update(cx, |p: &mut Principal, cx| {
+                        p.ajuda_aberta = false;
+                        cx.notify();
+                    });
+                }))
+            })
+            // o painel do Novo agente por cima de tudo; um clique fora dele fecha
+            .when(self.novo.is_some(), |d| {
+                let painel = {
+                    let t2 = t.clone();
+                    let mut novo = self.novo.take().expect("aberto");
+                    let el = novo.render(
+                        &snap,
+                        agora,
+                        &t2,
+                        window,
+                        cx,
+                        |p: &mut Principal, pasta, window, cx| {
+                            if let Some(n) = p.novo.as_mut() {
+                                n.outra = pasta.is_none();
+                                if pasta.is_some() {
+                                    n.escolhida = pasta;
+                                } else {
+                                    n.focar_caminho(window, cx);
+                                }
+                            }
+                            cx.notify();
+                        },
+                        |p: &mut Principal, w, cx| p.comecar_novo(w, cx),
+                        |p: &mut Principal, cx| {
+                            p.novo = None;
+                            cx.notify();
+                        },
+                        |p: &mut Principal, acao, w, cx| p.acao_do_novo(acao, w, cx),
+                        |p: &mut Principal, caminhos, cx| {
+                            if let Some(n) = p.novo.as_mut() {
+                                n.status = None;
+                                n.juntar(&caminhos);
+                            }
+                            cx.notify();
+                        },
+                    );
+                    self.novo = Some(novo);
+                    el
+                };
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(ALTURA_TOPO))
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                            this.novo = None;
+                            cx.notify();
+                        })),
+                )
+                .child(painel)
+            })
+            // o popover das sessões de fora fica por cima de tudo; um clique fora dele fecha
+            .when(self.externos_aberto, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(ALTURA_TOPO))
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                            this.externos_aberto = false;
+                            cx.notify();
+                        })),
+                )
+                .child(self.popover_externos(&snap, agora, cx))
+            })
+            .children(meu_dia)
+            .children(historico)
+            .children(toasts)
+            .children(form)
+            .children(menu)
+    }
+}

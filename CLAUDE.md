@@ -1,17 +1,16 @@
-# Escritório — para agentes de IA
+# Escritório em Rust — para agentes de IA
 
-Projeto pessoal (fork do Habblaud, MIT): barra lateral com os projetos e agentes do Claude Code e uma IDE só de leitura
-no centro. Servidor Node sem dependências de runtime (`server/`), página (`client/`, Vite) e código comum (`shared/`).
+O Escritório: um escritório em pixel art com os agentes do Claude Code, uma IDE e o terminal de cada sessão na mesma
+janela. Interface em GPUI + gpui-kit; terminal com `alacritty_terminal`. As sessões abrem só no terminal (o Claude Code
+de verdade). Como é feito em `docs/PLANO.md`; o que já existe e o que falta em `docs/INVENTARIO.md`.
 
 Regras:
 
-- **Nada sai do computador.** O servidor só escuta em 127.0.0.1 e a trava de rede (`server/net-lock.ts`, primeiro
-  import de `server/index.ts`) recusa conexões de saída. Não adicione chamadas a serviços externos, telemetria,
-  checagem de versão nem login. Dependência nova de cliente é empacotada pelo Vite (nada de CDN).
-- **A IDE só lê.** Toda rota `/api/ide/*` parte de uma sala (`room`) e passa por `resolveInside`/`safeRelative`
-  (`server/ide/workspace.ts`); a trava fica em `server/http/app.ts`. Não crie rota que escreva no disco ou rode
-  comando arbitrário.
-- Todo texto visível passa por `tr('texto em PT')`, com as traduções em `shared/locales/` (`npm run i18n:check`).
-- Mudança visível entra em "Não lançado" no `CHANGELOG.md`.
-- Antes de terminar: `npm run typecheck`, `npm test` e `npm run build`.
-- O antigo "World" (cidade online) e a vista de cima do prédio foram apagados; não traga de volta.
+- **`~/.claude` só é lido.** Nunca escrever nem apagar nada lá; o app não instala hook no Claude Code (os plugins de
+  `plugins/` são opcionais e o instalador só os oferece).
+- **Nada sai do computador.** Sem chamadas a serviços externos, telemetria, checagem de versão nem login.
+- Dados do app em `~/.local/share/escritorio-rs` e `$XDG_RUNTIME_DIR/escritorio-rs`; nos testes, uma pasta de dados
+  separada (`XDG_DATA_HOME=target/teste/...`).
+- Processo se encerra só pelo PID, nunca por nome ou padrão de texto.
+- Texto visível em português (as traduções vêm depois).
+- Antes de terminar: `cargo build`, `cargo test` e `cargo clippy` sem erro.

@@ -1,0 +1,213 @@
+//! A ajuda ("?"), port de `client/src/ui/help.ts`: o que a barra lateral mostra, as atividades, a IDE, o terminal, os
+//! atalhos e a privacidade. Os textos são os do app original; a privacidade diz o que vale aqui (não há servidor).
+
+use crate::tema::Tema;
+use gpui::{div, px, svg, AnyElement, App, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window};
+
+const STATUS: [(&str, &str, &str); 6] = [
+    ("trabalhando", "Trabalhando", "Processando um pedido: lendo, editando, rodando comandos."),
+    ("precisa", "Precisa de você", "Precisa de você: uma permissão, uma pergunta ou uma escolha no terminal."),
+    ("shell", "Esperando o shell", "Terminou o turno, mas deixou um comando rodando (testes, build…); o cronômetro mostra há quanto tempo."),
+    ("ocioso", "Ocioso", "Terminou e espera a próxima instrução."),
+    ("concluido", "Concluído", "Subagente que concluiu e entregou o resultado."),
+    ("saindo", "Saindo", "A sessão foi fechada."),
+];
+
+const ICONES: [(&str, &str); 16] = [
+    ("📨", "Recebeu um pedido"),
+    ("💭", "Pensando"),
+    ("📖", "Lendo arquivo"),
+    ("🔎", "Buscando no código"),
+    ("✏️", "Editando"),
+    ("📝", "Escrevendo arquivo"),
+    ("💻", "Comando no terminal"),
+    ("⏳", "Esperando um shell"),
+    ("🧪", "Rodando testes"),
+    ("🌐", "Pesquisando na web"),
+    ("🗒️", "Organizando tarefas"),
+    ("👥", "Chamando subagentes"),
+    ("✋", "Precisa de você"),
+    ("✅", "Concluiu"),
+    ("❌", "Shell falhou"),
+    ("⚠️", "Algo deu errado"),
+];
+
+const INTRO: &str = "À esquerda, cada projeto é uma sala e cada sessão do Claude Code é um personagem, com o que está fazendo agora e os subagentes logo abaixo. No centro, os arquivos do projeto escolhido; à direita, os detalhes da sala ou do agente. Tudo roda neste computador.";
+
+const IDE: [&str; 9] = [
+    "Clique numa sala ou num agente para abrir o projeto dele no centro. Clicar num agente abre também o terminal dele; o botão direito mostra os detalhes à direita.",
+    "Arquivos: a árvore do projeto. Amarelo mudou, verde é novo, riscado em vermelho foi apagado; pastas com alteração ganham um ponto.",
+    "Alterações: o que mudou desde o último commit, com as linhas a mais e a menos. Clique para ver o diff, lado a lado ou numa coluna só (botão no canto das abas).",
+    "Histórico: os branches e os commits recentes. Clique num commit para ver os arquivos dele e o diff de cada um.",
+    "Ctrl+P busca um arquivo pelo nome; dentro de um arquivo, Ctrl+F procura no texto.",
+    "Para mandar um arquivo para outro programa (Slack, gerenciador de arquivos), arraste da árvore para lá, ou selecione e use Ctrl+C e cole no outro programa. Ctrl+clique e Shift+clique selecionam vários; o botão direito tem Copiar caminho e Mostrar na pasta.",
+    "O arquivo aberto é editável: Ctrl+S salva (a aba com ● tem mudança sem salvar). Se um agente mexer no arquivo enquanto você edita, a aba avisa e você escolhe com qual ficar. Sem mudança sua, ela acompanha o disco sozinha.",
+    "Na árvore, o botão direito cria arquivos e pastas, renomeia (F2), recorta e cola para mover (Ctrl+X, Ctrl+V) e manda para a lixeira (Delete). Nada é apagado de vez.",
+    "Num .md, o botão Prévia, no canto das abas, mostra o texto formatado ao lado enquanto você escreve.",
+];
+
+const TERMINAL: [&str; 19] = [
+    "Nos detalhes de uma sala, “Nova sessão” abre um Claude Code novo na pasta e “Continuar conversa” retoma a última conversa dela.",
+    "Nos detalhes de um agente, “Abrir terminal” (ou a tecla T) mostra o terminal. Nas sessões abertas aqui, ele é o Claude Code de verdade: dá para digitar e responder.",
+    "Sessão aberta em outro terminal: “Assumir daqui” fecha a sessão lá e continua a mesma conversa aqui.",
+    "As teclas são as do foot: Shift+Enter quebra a linha, Ctrl+Shift+C e Ctrl+Shift+V (ou Ctrl+Insert e Shift+Insert) copiam e colam, Esc interrompe o Claude.",
+    "Fechar a janela do terminal não encerra a sessão; “Encerrar” encerra (a conversa fica salva).",
+    "Os agentes ficam na sala depois que a sessão acaba (inclusive depois de reiniciar o computador), parados. Clique num deles: “Continuar conversa” retoma de onde parou. “Demitir”, no topo do painel do agente, tira do escritório (se ele estiver trabalhando, encerra a sessão antes; a conversa continua salva).",
+    "Projetos: separe as conversas de trabalhos diferentes que partem da mesma sala. O ícone de pasta com + no nome da sala (ou o botão direito nela) cria um, com uma subpasta opcional. Arraste um agente para o projeto (ou use o botão direito nele); o + do projeto abre uma sessão nova já dentro dele, na pasta da sala. Clicar no projeto abre a IDE na subpasta dele; o ▾ recolhe. Apagar um projeto não apaga nenhuma conversa.",
+    "O botão com a seta para fora, na barra do terminal, leva o terminal para uma janela separada, que dá para arrastar pela barra para qualquer lugar (até outro monitor); as próximas conversas abrem lá também, até o botão de voltar para dentro.",
+    "Solte um arquivo no terminal (do gerenciador de arquivos ou da árvore) para mandar o caminho ao Claude; imagem vai anexada.",
+    "No editor, selecione linhas e use Ctrl+> (ou o botão direito, Mandar para o terminal) para escrever a menção do trecho no terminal da sessão do projeto.",
+    "Fechar o Escritório não fecha os terminais abertos aqui: eles voltam sozinhos, com a tela.",
+    "No terminal interativo, um caminho de arquivo ou pasta do projeto (relativo, completo ou com :linha) vira link: clique para abrir na IDE, já na linha.",
+    "Endereços da web na conversa e no terminal (https://…, localhost:3000) também viram link: o clique abre no seu navegador.",
+    "Sessões do Claude abertas fora do Escritório (num terminal do sistema) não entram sozinhas na barra lateral: o ícone no canto de cima, à direita, mostra quantas há e pergunta se importa cada uma. Configurações > Barra lateral volta ao jeito antigo.",
+    "O nome de cada agente é o da conversa (o título que o Claude dá). Para trocar: botão direito no agente, Renomear…, ou clique duplo no nome no painel do agente.",
+    "Quando outro terminal precisa de você, um sino aparece no canto de cima da janela de terminal: o clique leva até ele. O botão de janela na barra do terminal (ou \"Abrir em outra janela\" no botão direito do agente) abre mais uma janela de terminal.",
+    "O botão “Terminal”, na barra do terminal de um agente, abre um terminal comum (sem o Claude) na pasta em que ele roda, numa aba ao lado das dos agentes. “exit” fecha e volta para a conversa.",
+    "As sessões abertas aqui rodam no Claude Code de verdade, num terminal do Escritório: a tela dele aparece inteira (permissões, perguntas, planos, /config, /usage, Shift+Tab para o modo, Esc para interromper, Ctrl+V cola imagem). Só prompts e Sem ferramentas mostram a conversa filtrada em cima e, embaixo, a caixa de digitar do Claude; Tudo volta à tela inteira.",
+    "Quando o limite de 5 horas ou da semana acaba, a sessão no terminal continua aberta: assim que o limite renova, é só mandar a próxima mensagem nela.",
+];
+
+const PRIVACIDADE: [&str; 3] = [
+    "Não há servidor: a interface e a leitura das sessões rodam dentro do app, neste computador, e nada abre conexão para fora.",
+    "As sessões do Claude são só lidas (~/.claude); os dados do Escritório ficam em ~/.local/share/escritorio-rs.",
+    "Sem conta, login, telemetria ou consulta de versão. A IDE não sai da pasta da sala e nunca apaga de vez: o que sai vai para a lixeira.",
+];
+
+const ATALHOS: [(&str, &str); 12] = [
+    ("/", "Buscar agente, projeto ou conta"),
+    ("T", "Abrir ou fechar o terminal do agente selecionado"),
+    ("Ctrl+P", "Buscar um arquivo do projeto aberto no centro"),
+    ("Ctrl+F", "Buscar no arquivo aberto ou, com o terminal em foco, na conversa"),
+    ("Alt+Z", "Ligar ou desligar a quebra de linha do editor"),
+    ("Ctrl+>", "Mandar o trecho selecionado no editor para o terminal da sessão"),
+    ("P", "Ir até o próximo pedido de permissão ou pergunta"),
+    ("M", "Meu dia: para onde foi o tempo (trabalhando, esperando você...)"),
+    ("Esc", "Fechar a busca do terminal, depois o terminal; depois, a gaveta e a seleção"),
+    ("[", "Mostrar ou ocultar o painel lateral"),
+    ("]", "Mostrar ou ocultar o feed de atividade"),
+    ("?", "Abrir esta ajuda"),
+];
+
+fn cor_do_status(t: &Tema, s: &str) -> Hsla {
+    match s {
+        "trabalhando" => t.st_trabalhando,
+        "precisa" => t.st_esperando,
+        "shell" => t.st_shell,
+        "concluido" => t.st_pronto,
+        _ => t.st_ocioso,
+    }
+}
+
+fn titulo(t: &Tema, s: &str) -> impl IntoElement {
+    div().mb(px(10.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(s.to_string())
+}
+
+fn lista(t: &Tema, itens: &[&str]) -> impl IntoElement {
+    div().flex().flex_col().gap(px(8.)).children(itens.iter().map(|x| {
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(div().flex_none().mt(px(7.)).size(px(4.)).bg(t.destaque))
+            .child(div().flex_1().min_w_0().text_color(t.texto).child(x.to_string()))
+    }))
+}
+
+/// O diálogo da ajuda, no meio da janela (com o fundo escurecido); `ao_fechar` fecha.
+pub fn render(t: &Tema, ao_fechar: impl Fn(&mut Window, &mut App) + Clone + 'static) -> AnyElement {
+    let f2 = ao_fechar.clone();
+    let status = div().flex().flex_col().gap(px(10.)).children(STATUS.iter().map(|(k, nome, texto)| {
+        div()
+            .flex()
+            .gap(px(12.))
+            .w_full()
+            .child(div().flex_none().mt(px(7.)).size(px(7.)).rounded_full().bg(cor_do_status(t, k)))
+            .child(div().flex_1().min_w_0().flex().flex_col().child(div().font_weight(FontWeight::SEMIBOLD).child(nome.to_string())).child(div().text_color(t.apagado).child(texto.to_string())))
+    }));
+    let icones = div().flex().flex_wrap().children(ICONES.iter().map(|(i, x)| {
+        div().w_1_2().flex().items_center().gap(px(10.)).h(px(24.)).child(div().w(px(18.)).child(i.to_string())).child(x.to_string())
+    }));
+    let atalhos = div().flex().flex_col().gap(px(6.)).children(ATALHOS.iter().map(|(k, x)| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div().flex_none().w(px(80.)).child(
+                    div().px(px(6.)).rounded(px(4.)).border_1().border_color(t.linha).font_family("Lilex").text_size(px(11.5)).text_color(t.apagado).child(k.to_string()),
+                ),
+            )
+            .child(div().text_color(t.texto).child(x.to_string()))
+    }));
+    let coluna = || div().flex_1().min_w_0().flex().flex_col();
+    div()
+        .id("ajuda-fundo")
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::hsla(0., 0., 0., 0.55))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| f2(w, cx))
+        .child(
+            div()
+                .id("ajuda")
+                .w(px(760.))
+                .max_h(px(860.))
+                .flex()
+                .flex_col()
+                .rounded(px(10.))
+                .border_1()
+                .border_color(t.linha_forte)
+                .bg(t.elevado)
+                .shadow_lg()
+                .text_size(px(13.))
+                .line_height(gpui::relative(1.45))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .h(px(52.))
+                        .px(px(22.))
+                        .border_b_1()
+                        .border_color(t.linha)
+                        .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Como usar o Escritório"))
+                        .child(
+                            div()
+                                .id("ajuda-fechar")
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(t.linha)
+                                .hover(|d| d.bg(t.hover))
+                                .on_click(move |_, w, cx| ao_fechar(w, cx))
+                                .child(svg().path("icons/x.svg").size(px(14.)).text_color(t.apagado)),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("ajuda-corpo")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px(px(22.))
+                        .py(px(18.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(26.))
+                        .child(div().max_w(px(560.)).text_size(px(13.5)).child(INTRO))
+                        .child(div().flex().gap(px(28.)).child(coluna().child(titulo(t, "Status dos agentes")).child(status)).child(coluna().child(titulo(t, "Atividades")).child(icones)))
+                        .child(div().flex().gap(px(28.)).child(coluna().child(titulo(t, "Arquivos do projeto")).child(lista(t, &IDE))).child(coluna().child(titulo(t, "Terminal")).child(lista(t, &TERMINAL))))
+                        .child(div().flex().gap(px(28.)).child(coluna().child(titulo(t, "Atalhos")).child(atalhos)).child(coluna().child(titulo(t, "Privacidade")).child(lista(t, &PRIVACIDADE)))),
+                ),
+        )
+        .into_any_element()
+}

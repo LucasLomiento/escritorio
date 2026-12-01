@@ -1,0 +1,177 @@
+//! Endereços da web e caminhos de arquivo num texto (port de `client/src/ui/links-web.ts` e `ptylinks.ts`): com esquema
+//! (https://exemplo.com, http://localhost:3000) ou só host:porta locais (localhost:3000, 127.0.0.1:8080/api); caminhos
+//! com extensão (README.md, src/app.ts:12:5) ou com barra (src/componentes/, /home/x/proj, ~/Work). Quem usa confere se
+//! o caminho existe antes de mostrar como link.
+
+use regex::Regex;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Um achado: posições em bytes no texto (fim exclusivo), o texto e se é endereço da web.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Achado {
+    pub ini: usize,
+    pub fim: usize,
+    pub texto: String,
+    pub web: bool,
+}
+
+fn re_web() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r#"(?i)\bhttps?://[^\s<>"'`]+|(?:\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0)|\[::1\]):\d{2,5}\b(?:/[^\s<>"'`]*)?"#).expect("regex fixa"))
+}
+
+fn re_caminho() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"(?:~/|\.{1,2}/|/)?(?:[\w@+.-]+/)*[\w@+-][\w@+.-]*\.[A-Za-z][\w-]{0,11}(?::\d+(?::\d+)?)?|(?:~/|\.{1,2}/|/)?(?:[\w@+.-]+/)+[\w@+.-]*").expect("regex fixa")
+    })
+}
+
+/// Pontuação do fim da frase não faz parte do endereço; o ")" só entra se abriu um "(" dentro dele.
+fn aparar(u: &str) -> &str {
+    let tira = |s: &str| s.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_', '~']).len();
+    let mut fim = tira(u);
+    loop {
+        let s = &u[..fim];
+        if s.ends_with(')') && s.matches('(').count() < s.matches(')').count() {
+            fim = tira(&u[..fim - 1]);
+        } else if s.ends_with(']') && !s.contains('[') {
+            fim -= 1;
+        } else {
+            break;
+        }
+    }
+    &u[..fim]
+}
+
+/// Os endereços da web e os candidatos a caminho de um texto (sem sobreposição: o endereço vence).
+pub fn achados(texto: &str) -> Vec<Achado> {
+    let mut out: Vec<Achado> = Vec::new();
+    for m in re_web().find_iter(texto) {
+        let u = aparar(m.as_str());
+        if u.len() < 8 {
+            continue;
+        }
+        out.push(Achado { ini: m.start(), fim: m.start() + u.len(), texto: u.to_string(), web: true });
+    }
+    for m in re_caminho().find_iter(texto) {
+        let t = m.as_str().trim_end_matches(['.', ',']);
+        if t.len() < 2 || out.iter().any(|a| m.start() < a.fim && a.ini < m.start() + t.len()) {
+            continue;
+        }
+        // "a/b" vindo de um endereço sem esquema ou de uma fração (1/2) não interessa: precisa de letra
+        if !t.chars().any(|c| c.is_alphabetic()) {
+            continue;
+        }
+        out.push(Achado { ini: m.start(), fim: m.start() + t.len(), texto: t.to_string(), web: false });
+    }
+    out.sort_by_key(|a| a.ini);
+    out
+}
+
+/// Endereço pronto para abrir (com http:// quando veio sem; 0.0.0.0 vira localhost); None se não for http(s).
+pub fn normalizar_url(u: &str) -> Option<String> {
+    let com = if u.to_ascii_lowercase().starts_with("http://") || u.to_ascii_lowercase().starts_with("https://") { u.to_string() } else { format!("http://{u}") };
+    if com.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    Some(com.replacen("://0.0.0.0", "://localhost", 1))
+}
+
+/// Abre no navegador do sistema (o app em si não acessa nada).
+pub fn abrir_url(u: &str) -> bool {
+    let Some(url) = normalizar_url(u) else { return false };
+    std::process::Command::new("xdg-open").arg(url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok()
+}
+
+/// O caminho absoluto e a linha/coluna de um candidato (relativo a `cwd`, absoluto ou com ~/); None se não der.
+pub fn resolver(texto: &str, cwd: &Path, casa: Option<&Path>) -> Option<(PathBuf, Option<(u32, u32)>)> {
+    let mut t = texto.trim_end_matches(['.', ',']).to_string();
+    let mut pos = None;
+    // :linha ou :linha:coluna no fim
+    let partes: Vec<&str> = t.rsplitn(3, ':').collect();
+    let num = |s: &str| s.parse::<u32>().ok().filter(|_| !s.is_empty());
+    match partes.as_slice() {
+        [c, l, resto] if num(c).is_some() && num(l).is_some() => {
+            pos = Some((num(l)?, num(c)?));
+            t = resto.to_string();
+        }
+        [l, resto, ..] if num(l).is_some() => {
+            pos = Some((num(l)?, 1));
+            t = if partes.len() == 3 { format!("{}:{}", partes[2], resto) } else { resto.to_string() };
+        }
+        _ => {}
+    }
+    if t.is_empty() {
+        return None;
+    }
+    let abs = if let Some(r) = t.strip_prefix("~/") {
+        casa?.join(r)
+    } else if t.starts_with('/') {
+        PathBuf::from(&t)
+    } else {
+        cwd.join(&t)
+    };
+    // normaliza . e .. sem tocar no disco
+    let mut norm = PathBuf::new();
+    for c in abs.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                if !norm.pop() {
+                    return None;
+                }
+            }
+            std::path::Component::CurDir => {}
+            c => norm.push(c.as_os_str()),
+        }
+    }
+    Some((norm, pos))
+}
+
+/// `%20` e companhia de volta a bytes (UTF-8); sequência inválida fica como está.
+pub fn decodificar_url(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit() {
+            let hex = |c: u8| (c as char).to_digit(16).unwrap_or(0) as u8;
+            out.push(hex(b[i + 1]) * 16 + hex(b[i + 2]));
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod testes {
+    #[test]
+    fn decodifica_url() {
+        assert_eq!(super::decodificar_url("/a%20b/c%C3%A7.rs"), "/a b/cç.rs");
+        assert_eq!(super::decodificar_url("/100%"), "/100%");
+    }
+
+    use super::*;
+
+    #[test]
+    fn enderecos_e_caminhos() {
+        let a = achados("veja https://exemplo.com/a(b). e localhost:3000/api, e src/app.ts:12:5 ou README.md.");
+        let textos: Vec<&str> = a.iter().map(|x| x.texto.as_str()).collect();
+        assert_eq!(textos, vec!["https://exemplo.com/a(b)", "localhost:3000/api", "src/app.ts:12:5", "README.md"]);
+        assert!(a[0].web && a[1].web && !a[2].web);
+        assert!(achados("metade 1/2 do total").is_empty());
+    }
+
+    #[test]
+    fn resolve_relativo_absoluto_casa_e_linha() {
+        let cwd = Path::new("/home/x/proj");
+        assert_eq!(resolver("src/a.rs:12:5", cwd, None), Some((PathBuf::from("/home/x/proj/src/a.rs"), Some((12, 5)))));
+        assert_eq!(resolver("../b.md:3", cwd, None), Some((PathBuf::from("/home/x/b.md"), Some((3, 1)))));
+        assert_eq!(resolver("~/Work/c", cwd, Some(Path::new("/home/x"))), Some((PathBuf::from("/home/x/Work/c"), None)));
+        assert_eq!(normalizar_url("0.0.0.0:8080/x").as_deref(), Some("http://localhost:8080/x"));
+    }
+}

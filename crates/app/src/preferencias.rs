@@ -1,0 +1,62 @@
+//! As preferências da interface (as Configurações do app original), guardadas em `<dados>/preferencias.json`.
+
+use gpui::{App, Global};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Preferencias {
+    /// Cartões com o uso de 5 horas e da semana de cada conta, na barra de cima.
+    pub mostrar_uso: bool,
+    /// Quebra de linha automática no editor (Alt+Z).
+    pub quebra_de_linha: bool,
+    /// Notificação do sistema quando alguém precisa de você e a janela está em segundo plano.
+    pub notificacoes: bool,
+    /// Sino quando alguém precisa de você; estalo quando uma tarefa termina.
+    pub sons: bool,
+    /// Volume dos sons (0 a 100).
+    pub volume: u8,
+    /// Idioma da interface: "auto", "pt", "en", "es" ou "fr".
+    pub idioma: String,
+}
+
+impl Default for Preferencias {
+    fn default() -> Self {
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: false, sons: false, volume: 60, idioma: "auto".into() }
+    }
+}
+
+impl Global for Preferencias {}
+
+fn arquivo() -> std::path::PathBuf {
+    nucleo::Config::padrao().dados.join("preferencias.json")
+}
+
+impl Preferencias {
+    pub fn carregar() -> Preferencias {
+        std::fs::read_to_string(arquivo()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    pub fn gravar(&self) {
+        let arq = arquivo();
+        if let Some(d) = arq.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let tmp = arq.with_extension("json.tmp");
+        if std::fs::write(&tmp, serde_json::to_vec_pretty(self).unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, &arq);
+        }
+    }
+
+    pub fn global(cx: &App) -> &Preferencias {
+        cx.global::<Preferencias>()
+    }
+
+    /// Muda e grava.
+    pub fn mudar(cx: &mut App, f: impl FnOnce(&mut Preferencias)) {
+        let mut p = cx.global::<Preferencias>().clone();
+        f(&mut p);
+        p.gravar();
+        cx.set_global(p);
+    }
+}

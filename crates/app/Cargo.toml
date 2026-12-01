@@ -1,0 +1,28 @@
+[package]
+name = "escritorio"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "escritorio-rs"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit = { version = "0.12", features = ["tree-sitter-languages"] }
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+nucleo = { path = "../nucleo" }
+arte = { path = "../arte" }
+sessoes = { path = "../sessoes" }
+terminal = { path = "../terminal" }
+similar = "2.7"
+base64 = "0.22"
+serde_json = "1"
+log = "0.4"
+regex = "1"
+unicode-normalization = "0.1"
+image = { version = "0.25", default-features = false }
+smallvec = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde = { version = "1", features = ["derive"] }
+rustix = { version = "1", features = ["process"] }

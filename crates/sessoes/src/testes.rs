@@ -1,0 +1,572 @@
+//! Sessões de ponta a ponta no gerente, com processos falsos (port de `nativo/sessao.test.ts` e de partes de
+//! `pty/manager.test.ts`): abre no modo estruturado (argumentos, ambiente, initialize, pedido do Novo agente), recusa o
+//! que é de terminal, liga os pedidos de permissão ao registro (aparece sem janela aberta, aprovar com a sugestão,
+//! responder perguntas, recusar, cancelar, sem "responder no terminal"), troca de modo, volta depois de o app reabrir
+//! pelo diário do guardião, o shell, o limite, retomar e copiar. Dados sintéticos.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use nucleo::tipos::{PermissionSuggestionInfo, PtyInfo};
+use serde_json::{Value, json};
+
+use crate::comum::Spec;
+use crate::gerente::{Abrir, AgenteRef, Config, Conta, ModoSessao, NovaSessao, Saida, Sessoes};
+use crate::nativo::diario::Diario;
+use crate::nativo::protocolo::{ID_INICIO, Imagem, VAR_NATIVO, mensagem_do_usuario};
+use crate::permissoes::{Decisao, Resposta, ResultadoDecisao};
+use crate::processo::{DoProcesso, Processo};
+use crate::{Evento, Erro};
+
+const SID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+type Destino = Arc<Mutex<Option<Box<dyn FnMut(DoProcesso) + Send>>>>;
+
+/// Processo falso. PIDs acima do maior PID possível no Linux: nenhum sinal acha um processo de verdade.
+struct Falso {
+    pid: u32,
+    escrito: Mutex<Vec<String>>,
+    destino: Destino,
+    primeiro: Option<String>,
+    morto: AtomicBool,
+    redims: Mutex<Vec<(u16, u16)>>,
+}
+
+impl Falso {
+    fn novo(pid: u32, primeiro: Option<String>) -> Arc<Falso> {
+        Arc::new(Falso { pid, escrito: Mutex::new(Vec::new()), destino: Arc::default(), primeiro, morto: AtomicBool::new(false), redims: Mutex::default() })
+    }
+
+    fn entregar(&self, m: DoProcesso) {
+        if let Some(f) = self.destino.lock().unwrap().as_mut() {
+            f(m);
+        }
+    }
+
+    /// O Claude escreve uma linha.
+    fn out(&self, v: Value) {
+        self.entregar(DoProcesso::Dados(format!("{v}\n")));
+    }
+
+    fn bruto(&self, d: &str) {
+        self.entregar(DoProcesso::Dados(d.to_string()));
+    }
+
+    fn sair(&self, code: i32) {
+        self.entregar(DoProcesso::Fim(code));
+    }
+
+    /// O que foi mandado ao Claude, já lido.
+    fn msgs(&self) -> Vec<Value> {
+        self.escrito.lock().unwrap().iter().flat_map(|w| w.split('\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect::<Vec<Value>>()).collect()
+    }
+}
+
+impl Processo for Falso {
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+    fn escrever(&self, dados: &str) {
+        self.escrito.lock().unwrap().push(dados.to_string());
+    }
+    fn redimensionar(&self, cols: u16, rows: u16) {
+        self.redims.lock().unwrap().push((cols, rows));
+    }
+    fn matar(&self) {
+        // como o guardião: o fim chega depois, por outra thread
+        self.morto.store(true, Ordering::SeqCst);
+        let d = self.destino.clone();
+        thread::spawn(move || {
+            if let Some(f) = d.lock().unwrap().as_mut() {
+                f(DoProcesso::Fim(0));
+            }
+        });
+    }
+    fn ligar(&self, mut destino: Box<dyn FnMut(DoProcesso) + Send>) {
+        if let Some(p) = &self.primeiro {
+            destino(DoProcesso::Dados(p.clone()));
+        }
+        *self.destino.lock().unwrap() = Some(destino);
+    }
+}
+
+struct Banco {
+    sessoes: Sessoes,
+    procs: Arc<Mutex<Vec<Arc<Falso>>>>,
+    specs: Arc<Mutex<Vec<Spec>>>,
+    agentes: Arc<Mutex<HashMap<String, AgenteRef>>>,
+    vivas: Arc<Mutex<HashSet<String>>>,
+    relogio: Arc<AtomicI64>,
+    tmp: tempfile::TempDir,
+}
+
+impl Banco {
+    fn proc(&self, i: usize) -> Arc<Falso> {
+        self.procs.lock().unwrap()[i].clone()
+    }
+    fn spec(&self, i: usize) -> Spec {
+        self.specs.lock().unwrap()[i].clone()
+    }
+    fn cwd(&self) -> String {
+        self.tmp.path().to_string_lossy().into_owned()
+    }
+    fn conta_dir(&self) -> PathBuf {
+        self.tmp.path().join("conta")
+    }
+    fn agente(&self, p: &Falso) {
+        let id = format!("acc:{}", p.pid);
+        self.agentes.lock().unwrap().insert(id.clone(), AgenteRef { id, principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(self.cwd()), pai: None });
+    }
+}
+
+fn banco(com: impl FnOnce(&mut Config)) -> Banco {
+    let tmp = tempfile::tempdir().unwrap();
+    let procs: Arc<Mutex<Vec<Arc<Falso>>>> = Arc::default();
+    let specs: Arc<Mutex<Vec<Spec>>> = Arc::default();
+    let agentes: Arc<Mutex<HashMap<String, AgenteRef>>> = Arc::default();
+    let vivas: Arc<Mutex<HashSet<String>>> = Arc::default();
+    let relogio = Arc::new(AtomicI64::new(1_000_000));
+    let proximo = Arc::new(AtomicU32::new(900_000_000));
+    let conta = tmp.path().join("conta");
+    std::fs::create_dir_all(&conta).unwrap();
+    let mut cfg = Config::novo("/bin/sh", vec![Conta { id: "acc".into(), dir: conta, padrao: false }]);
+    cfg.pasta = tmp.path().join("g");
+    cfg.env = Some(BTreeMap::from([
+        ("PATH".to_string(), std::env::var("PATH").unwrap_or_default()),
+        (VAR_NATIVO.to_string(), "1".to_string()),
+        ("CLAUDECODE".to_string(), "1".to_string()),
+        ("SHELL".to_string(), "/nao/existe".to_string()),
+    ]));
+    let (p2, s2) = (procs.clone(), specs.clone());
+    cfg.abridor = Some(Arc::new(move |spec: &Spec| {
+        s2.lock().unwrap().push(spec.clone());
+        let f = Falso::novo(proximo.fetch_add(1, Ordering::SeqCst) + 1, None);
+        p2.lock().unwrap().push(f.clone());
+        Ok(f as Arc<dyn Processo>)
+    }));
+    let a2 = agentes.clone();
+    cfg.agente = Some(Arc::new(move |id: &str| a2.lock().unwrap().get(id).cloned()));
+    let v2 = vivas.clone();
+    cfg.sessoes_vivas = Some(Arc::new(move || v2.lock().unwrap().clone()));
+    let r2 = relogio.clone();
+    cfg.agora = Some(Arc::new(move || r2.load(Ordering::SeqCst)));
+    com(&mut cfg);
+    Banco { sessoes: Sessoes::novo(cfg), procs, specs, agentes, vivas, relogio, tmp }
+}
+
+fn nova(b: &Banco) -> NovaSessao {
+    NovaSessao { cwd: b.cwd(), ..Default::default() }
+}
+
+fn init() -> Value {
+    json!({"type": "system", "subtype": "init", "session_id": SID, "model": "claude-opus-5-5", "permissionMode": "default"})
+}
+
+fn esperar(ms: u64, cond: impl Fn() -> bool) -> bool {
+    let limite = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < limite {
+        if cond() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    cond()
+}
+
+fn tipo(m: &Value) -> String {
+    if m["type"] == "user" { "user".into() } else { m["request"]["subtype"].as_str().unwrap_or("?").to_string() }
+}
+
+// ---------------------------------------------------------------- abrir
+
+#[test]
+fn sessoes_pode_ir_para_outras_threads() {
+    fn usar<T: Send + Sync + Clone>() {}
+    usar::<Sessoes>();
+}
+
+#[test]
+fn abre_no_modo_estruturado_com_o_hook_de_lado_e_manda_o_pedido() {
+    let b = banco(|_| {});
+    let info = b.sessoes.criar(NovaSessao { prompt: Some("Arrume o README".into()), nome: Some("arrume".into()), ..nova(&b) }).unwrap();
+    let p = b.proc(0);
+    assert!(info.nativo);
+    assert_eq!(info.agent_id, format!("acc:{}", p.pid));
+    assert_eq!(info.id, format!("p1-{}", p.pid));
+    let s = b.spec(0);
+    assert_eq!(s.modo.as_deref(), Some("tubo"));
+    for a in ["-p", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", "-n", "arrume"] {
+        assert!(s.args.iter().any(|x| x == a), "{a}");
+    }
+    assert!(!s.args.iter().any(|x| x == "Arrume o README"));
+    assert_eq!(s.env.get(VAR_NATIVO).map(String::as_str), Some("1"));
+    assert!(!s.env.contains_key("CLAUDECODE"));
+    assert_eq!(s.env.get("CLAUDE_CONFIG_DIR"), Some(&b.conta_dir().to_string_lossy().into_owned()));
+    assert_eq!(s.env.get("TERM").map(String::as_str), Some("xterm-256color"));
+    let msgs = p.msgs();
+    assert_eq!(msgs[0]["type"], "control_request");
+    assert_eq!(msgs[0]["request_id"], ID_INICIO);
+    assert_eq!(msgs[0]["request"]["subtype"], "initialize");
+    assert_eq!(msgs[1], mensagem_do_usuario("Arrume o README", &[]));
+    let e = b.sessoes.estado(&info.id).unwrap();
+    assert!(e.ocupado);
+    assert_eq!(e.fila[0].texto, "Arrume o README");
+}
+
+#[test]
+fn terminal_de_verdade_quando_pedido_com_o_nome_e_o_pedido_depois_de_dois_tracos() {
+    let b = banco(|_| {});
+    let info = b.sessoes.criar(NovaSessao { prompt: Some("doctor".into()), nome: Some("x".into()), modo: Some(ModoSessao::Terminal), ..nova(&b) }).unwrap();
+    assert!(!info.nativo);
+    let s = b.spec(0);
+    assert!(s.modo.is_none());
+    assert_eq!(s.args, ["-n", "x", "--", "doctor"]);
+    assert!(!s.env.contains_key(VAR_NATIVO));
+    assert_eq!(b.sessoes.estado(&info.id).unwrap_err().status, 409);
+    // o PtyInfo foi para o guardião (para reconectar com o mesmo id): no falso, nada a conferir; a tela, sim
+    b.proc(0).bruto("\x1b[?2004hpronto> ");
+    let a = b.sessoes.assinar(&info.id).unwrap();
+    assert!(a.tela.contains("pronto>"), "{:?}", a.tela);
+    assert!(a.tela.contains("\x1b[?2004h"));
+    b.proc(0).bruto("mais");
+    assert_eq!(a.saida.recv_timeout(Duration::from_secs(1)).unwrap(), Saida::Dados("mais".into()));
+    b.sessoes.entrada(&info.id, "abc\r").unwrap();
+    assert_eq!(b.proc(0).escrito.lock().unwrap().last().unwrap(), "abc\r");
+    b.sessoes.redimensionar(&info.id, 1000, 1).unwrap();
+    assert_eq!(*b.proc(0).redims.lock().unwrap(), [(400, 5)]);
+}
+
+#[test]
+fn o_que_e_de_terminal_nao_vale_na_nativa() {
+    let b = banco(|_| {});
+    let info = b.sessoes.criar(nova(&b)).unwrap();
+    let s = &b.sessoes;
+    assert!(s.entrada(&info.id, "x").unwrap_err().mensagem.contains("caixa de mensagem"));
+    assert_eq!(s.assinar(&info.id).err().map(|e| e.status), Some(409));
+    s.nativo_enviar(&info.id, "olá", vec![Imagem { media_type: "image/png".into(), data: "iVBORw0KGgo=".into() }]).unwrap();
+    s.interromper(&info.id).unwrap();
+    s.mudar_modo(&info.id, "acceptEdits").unwrap();
+    s.mudar_modelo(&info.id, "haiku").unwrap();
+    assert!(s.mudar_modo(&info.id, "bypassPermissions").is_err());
+    assert!(s.mudar_modelo(&info.id, "um modelo; rm").is_err());
+    assert!(s.nativo_enviar(&info.id, "   ", vec![]).is_err());
+    assert!(s.nativo_enviar(&info.id, "x", vec![Imagem { media_type: "image/svg+xml".into(), data: "AAAA".into() }]).is_err());
+    let tipos: Vec<String> = b.proc(0).msgs()[1..].iter().map(tipo).collect();
+    assert_eq!(tipos, ["user", "interrupt", "set_permission_mode", "set_model"]);
+    let e = s.estado(&info.id).unwrap();
+    assert_eq!(e.modo, "acceptEdits");
+    assert_eq!(e.modelo.as_deref(), Some("haiku"));
+    assert_eq!(e.fila[0].imagens, 1);
+}
+
+#[test]
+fn o_processo_saiu_estado_encerrado_e_nao_aceita_mais_mensagens() {
+    let b = banco(|_| {});
+    let eventos = b.sessoes.eventos();
+    let info = b.sessoes.criar(nova(&b)).unwrap();
+    b.proc(0).sair(0);
+    assert_eq!(b.sessoes.estado(&info.id).unwrap().encerrado, Some(0));
+    assert!(b.sessoes.nativo_enviar(&info.id, "oi", vec![]).unwrap_err().mensagem.contains("encerrada"));
+    assert!(eventos.try_iter().any(|e| e == Evento::Lista));
+    assert_eq!(b.sessoes.listar()[0].exit_code, Some(0));
+}
+
+// ---------------------------------------------------------------- pedidos de permissão
+
+#[test]
+fn pedido_aparece_sem_janela_sem_prazo_e_aprovar_com_a_sugestao_responde_ao_claude() {
+    let b = banco(|_| {});
+    let eventos = b.sessoes.eventos();
+    let info = b.sessoes.criar(nova(&b)).unwrap();
+    let p = b.proc(0);
+    p.out(init());
+    p.out(json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Write", "input": {"file_path": "/p/a.txt", "content": "oi"}, "tool_use_id": "tu1", "permission_suggestions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]}}));
+    let por = b.sessoes.pedidos_por_agente();
+    assert_eq!(por.len(), 1);
+    let (agente, perm) = &por[0];
+    assert_eq!(agente, &info.agent_id);
+    assert_eq!(perm.tool, "Write");
+    assert!(perm.nativo);
+    assert!(perm.input.is_none());
+    assert_eq!(perm.suggestions, vec![PermissionSuggestionInfo { index: 0, rules: vec![], mode: Some("acceptEdits".into()), destination: "session".into() }]);
+    assert_eq!(b.sessoes.pedido(&perm.id).unwrap().input.as_deref(), Some("+ oi"));
+    let ev: Vec<Evento> = eventos.try_iter().collect();
+    assert!(ev.iter().any(|e| matches!(e, Evento::Aviso { pergunta: false, .. })));
+    assert!(ev.iter().any(|e| matches!(e, Evento::Atividade { atividade, .. } if atividade.icon == "🔐")));
+    // horas depois continua lá (não há terminal para onde devolver)
+    b.relogio.fetch_add(3 * 3_600_000, Ordering::SeqCst);
+    assert_eq!(b.sessoes.pedidos().len(), 1);
+    assert_eq!(b.sessoes.responder(&perm.id, Decisao::Terminal), ResultadoDecisao::NaoSuportado);
+    assert_eq!(b.sessoes.responder(&perm.id, Decisao::Aprovar { sugestao: Some(3) }), ResultadoDecisao::Invalido);
+    assert_eq!(b.sessoes.responder(&perm.id, Decisao::Aprovar { sugestao: Some(0) }), ResultadoDecisao::Ok);
+    assert_eq!(
+        p.msgs().last().unwrap(),
+        &json!({"type": "control_response", "response": {"subtype": "success", "request_id": "r1", "response": {"behavior": "allow", "updatedInput": {"file_path": "/p/a.txt", "content": "oi"}, "updatedPermissions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]}}})
+    );
+    assert!(b.sessoes.pedidos().is_empty());
+    assert_eq!(b.sessoes.responder(&perm.id, Decisao::Aprovar { sugestao: None }), ResultadoDecisao::NaoAchado);
+    assert!(eventos.try_iter().any(|e| matches!(e, Evento::Atividade { atividade, .. } if atividade.text == "Aprovado no Escritório (sempre permitir)")));
+}
+
+#[test]
+fn pergunta_respondida_por_posicao_recusa_com_motivo_e_o_claude_cancela() {
+    let b = banco(|_| {});
+    b.sessoes.criar(nova(&b)).unwrap();
+    let p = b.proc(0);
+    p.out(init());
+    let questions = json!([{"question": "Cor?", "header": "Cor", "multiSelect": false, "options": [{"label": "Azul", "description": "a"}, {"label": "Verde", "description": "v"}]}]);
+    p.out(json!({"type": "control_request", "request_id": "q1", "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {"questions": questions}}}));
+    let ask = b.sessoes.pedidos()[0].clone();
+    assert_eq!(ask.questions.len(), 1);
+    // pergunta não se aprova sem as respostas; resposta que não bate é recusada
+    assert_eq!(b.sessoes.responder(&ask.id, Decisao::Aprovar { sugestao: None }), ResultadoDecisao::RespostaInvalida);
+    assert_eq!(b.sessoes.responder(&ask.id, Decisao::Responder(vec![Resposta { pergunta: 0, opcoes: vec![0, 1], outro: None }])), ResultadoDecisao::RespostaInvalida);
+    assert_eq!(b.sessoes.responder(&ask.id, Decisao::Responder(vec![Resposta { pergunta: 0, opcoes: vec![1], outro: None }])), ResultadoDecisao::Ok);
+    let r = p.msgs().last().unwrap().clone();
+    assert_eq!(r["response"]["request_id"], "q1");
+    assert_eq!(r["response"]["response"]["behavior"], "allow");
+    assert_eq!(r["response"]["response"]["updatedInput"], json!({"questions": questions, "answers": {"Cor?": "Verde"}}));
+
+    p.out(json!({"type": "control_request", "request_id": "b1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "rm -rf dist"}}}));
+    let bash = b.sessoes.pedidos()[0].clone();
+    assert_eq!(bash.title, "Bash(rm -rf dist)");
+    assert_eq!(b.sessoes.responder(&bash.id, Decisao::Responder(vec![Resposta::default()])), ResultadoDecisao::RespostaInvalida);
+    assert_eq!(b.sessoes.responder(&bash.id, Decisao::Recusar { motivo: Some("não apague".into()), interromper: true }), ResultadoDecisao::Ok);
+    let r = p.msgs().last().unwrap().clone();
+    assert_eq!(r["response"]["request_id"], "b1");
+    assert_eq!(r["response"]["response"], json!({"behavior": "deny", "message": "Recusado pelo usuário no Escritório: não apague", "interrupt": true}));
+
+    p.out(json!({"type": "control_request", "request_id": "b2", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}}));
+    assert_eq!(b.sessoes.pedidos().len(), 1);
+    p.out(json!({"type": "control_cancel_request", "request_id": "b2"}));
+    assert!(b.sessoes.pedidos().is_empty());
+}
+
+#[test]
+fn pergunta_que_nao_da_para_mostrar_inteira_e_recusada_com_pedido_de_texto() {
+    let b = banco(|_| {});
+    b.sessoes.criar(nova(&b)).unwrap();
+    let p = b.proc(0);
+    p.out(init());
+    // cinco perguntas: o Escritório mostra só quatro, então não dá para responder todas por aqui
+    let qs: Vec<Value> = (0..5).map(|i| json!({"question": format!("P{i}?"), "options": [{"label": "x"}]})).collect();
+    p.out(json!({"type": "control_request", "request_id": "q9", "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {"questions": qs}}}));
+    assert!(b.sessoes.pedidos().is_empty());
+    let r = p.msgs().last().unwrap().clone();
+    assert_eq!(r["response"]["request_id"], "q9");
+    assert_eq!(r["response"]["response"], json!({"behavior": "deny", "message": "O Escritório não conseguiu mostrar esta pergunta. Pergunte de outro jeito, em texto."}));
+}
+
+#[test]
+fn pedido_antes_do_id_da_sessao_entra_quando_ele_chega() {
+    let b = banco(|_| {});
+    b.sessoes.criar(nova(&b)).unwrap();
+    let p = b.proc(0);
+    p.out(json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "make"}}}));
+    assert!(b.sessoes.pedidos().is_empty());
+    p.out(init());
+    assert_eq!(b.sessoes.pedidos().len(), 1);
+}
+
+#[test]
+fn a_sessao_saiu_os_pedidos_dela_somem() {
+    let b = banco(|_| {});
+    b.sessoes.criar(nova(&b)).unwrap();
+    let p = b.proc(0);
+    p.out(init());
+    p.out(json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "make"}}}));
+    assert_eq!(b.sessoes.pedidos().len(), 1);
+    p.sair(0);
+    assert!(b.sessoes.pedidos().is_empty());
+}
+
+#[test]
+fn subagente_visivel_recebe_o_proprio_pedido() {
+    let b = banco(|c| c.subagente_visivel = Some(Arc::new(|id: &str| id == format!("{SID}:sub-a"))));
+    let info = b.sessoes.criar(nova(&b)).unwrap();
+    let p = b.proc(0);
+    p.out(init());
+    p.out(json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "make"}, "agent_id": "sub-a"}}));
+    p.out(json!({"type": "control_request", "request_id": "r2", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "make"}, "agent_id": "sub-b"}}));
+    p.out(json!({"type": "control_request", "request_id": "r3", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}}));
+    let por = b.sessoes.pedidos_por_agente();
+    assert_eq!(por.len(), 2);
+    assert_eq!(por[0].0, format!("{SID}:sub-a"));
+    assert!(por[0].1.subagent.is_none());
+    assert_eq!(por[1].0, info.agent_id);
+    assert_eq!(por[1].1.subagent.as_deref(), Some("subagente"));
+    assert_eq!(por[1].1.queued, 1);
+}
+
+// ---------------------------------------------------------------- trocar de modo e reabrir
+
+#[test]
+fn da_nativa_para_o_terminal_e_de_volta_continuando_a_conversa() {
+    let b = banco(|_| {});
+    let a = b.sessoes.criar(nova(&b)).unwrap();
+    b.proc(0).out(init());
+    let bb = b.sessoes.trocar_modo(&a.id, Abrir::default()).unwrap();
+    assert!(b.proc(0).morto.load(Ordering::SeqCst));
+    assert_eq!(bb.resumed.as_deref(), Some(SID));
+    assert_eq!(bb.from_agent.as_deref(), Some(a.agent_id.as_str()));
+    assert!(!bb.nativo);
+    assert_eq!(b.spec(1).args, ["--resume", SID]);
+    // de volta: o id da sessão vem do agente do terminal
+    b.agente(&b.proc(1));
+    let c = b.sessoes.trocar_modo(&bb.id, Abrir::default()).unwrap();
+    assert!(c.nativo);
+    assert_eq!(c.resumed.as_deref(), Some(SID));
+    assert_eq!(c.from_agent.as_deref(), Some(bb.agent_id.as_str()));
+    let args = b.spec(2).args;
+    let i = args.iter().position(|x| x == "--resume").unwrap();
+    assert_eq!(args[i + 1], SID);
+    assert!(args.iter().any(|x| x == "--input-format"));
+}
+
+#[test]
+fn app_reaberto_o_diario_remonta_o_estado_e_o_pedido_em_aberto_volta() {
+    let b = banco(|_| {});
+    let mut d = Diario::novo();
+    d.saida(&init().to_string());
+    d.saida(&json!({"type": "system", "subtype": "status", "status": "requesting", "session_id": SID}).to_string());
+    d.saida(&json!({"type": "control_request", "request_id": "r9", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "npm publish"}}}).to_string());
+    d.entrada(&mensagem_do_usuario("e depois rode os testes", &[]).to_string());
+    let proc = Falso::novo(900_008_123, Some(format!("{}\n", d.linhas().join("\n"))));
+    let info = PtyInfo {
+        id: "p3-900008123".into(),
+        pid: 900_008_123,
+        cwd: b.cwd(),
+        account: "acc".into(),
+        agent_id: "acc:900008123".into(),
+        resumed: None,
+        from_agent: None,
+        forked_from: None,
+        nativo: true,
+        shell: false,
+        started_at: 1,
+        exited_at: Some(5),
+        exit_code: Some(1),
+    };
+    assert_eq!(b.sessoes.adotar_processos(vec![(info.clone(), proc.clone() as Arc<dyn Processo>, 100, 30)]), 1);
+    let e = b.sessoes.estado(&info.id).unwrap();
+    assert!(e.ocupado);
+    assert_eq!(e.fila.iter().map(|f| f.texto.as_str()).collect::<Vec<_>>(), ["e depois rode os testes"]);
+    let p = &b.sessoes.pedidos()[0];
+    assert_eq!(p.tool, "Bash");
+    assert!(p.nativo);
+    assert!(proc.escrito.lock().unwrap().is_empty());
+    let l = b.sessoes.listar();
+    assert!(l[0].exited_at.is_none());
+    // o mesmo de novo não entra duas vezes; o próximo id continua a contagem
+    assert_eq!(b.sessoes.adotar_processos(vec![(info, proc as Arc<dyn Processo>, 100, 30)]), 0);
+    let nova_info = b.sessoes.criar(nova(&b)).unwrap();
+    assert!(nova_info.id.starts_with("p4-"), "{}", nova_info.id);
+}
+
+// ---------------------------------------------------------------- shell, limite, validação, retomar, copiar
+
+#[test]
+fn shell_na_pasta_pedida_sem_argumentos_e_sem_as_variaveis_de_sessao() {
+    let b = banco(|_| {});
+    let info = b.sessoes.criar_shell(&b.cwd(), None, Some(120), Some(40)).unwrap();
+    let s = b.spec(0);
+    // $SHELL inválido: cai no /bin/bash (ou /bin/sh)
+    assert!(s.file == "/bin/bash" || s.file == "/bin/sh", "{}", s.file);
+    assert!(s.args.is_empty());
+    assert_eq!(s.cwd, b.cwd());
+    assert_eq!((s.cols, s.rows), (120, 40));
+    assert!(!s.env.contains_key("CLAUDECODE"));
+    assert!(!s.env.contains_key(VAR_NATIVO));
+    assert!(info.shell);
+    assert!(!info.nativo);
+    assert_eq!(info.agent_id, format!("shell:{}", info.pid));
+    let b2 = banco(|c| c.shell = Some("/bin/sh".into()));
+    b2.sessoes.criar_shell(&b2.cwd(), Some("acc"), None, None).unwrap();
+    assert_eq!(b2.spec(0).file, "/bin/sh");
+    assert_eq!((b2.spec(0).cols, b2.spec(0).rows), (100, 30));
+}
+
+#[test]
+fn limite_de_terminais_e_validacao() {
+    let b = banco(|_| {});
+    for _ in 0..12 {
+        b.sessoes.criar_shell(&b.cwd(), None, None, None).unwrap();
+    }
+    assert_eq!(b.sessoes.criar(nova(&b)).unwrap_err().status, 429);
+    // um encerrado libera a vaga
+    let primeiro = b.sessoes.listar()[0].id.clone();
+    b.sessoes.fechar(&primeiro).unwrap();
+    assert!(esperar(2_000, || b.sessoes.listar()[0].exited_at.is_some()));
+    b.sessoes.criar(nova(&b)).unwrap();
+    // fechar um encerrado tira da lista
+    b.sessoes.fechar(&primeiro).unwrap();
+    assert!(b.sessoes.listar().iter().all(|i| i.id != primeiro));
+    assert_eq!(b.sessoes.entrada(&primeiro, "x").unwrap_err().status, 404);
+
+    let b = banco(|_| {});
+    let erro = |p: NovaSessao| -> Erro { b.sessoes.criar(p).unwrap_err() };
+    assert_eq!(erro(NovaSessao { cwd: "relativo".into(), ..Default::default() }).status, 400);
+    assert!(erro(NovaSessao { cwd: format!("{}/nao/existe", b.cwd()), ..Default::default() }).mensagem.starts_with("pasta não encontrada"));
+    assert_eq!(erro(NovaSessao { conta: Some("outra".into()), ..nova(&b) }).mensagem, "conta desconhecida");
+    assert_eq!(erro(NovaSessao { nome: Some("a\nb".into()), ..nova(&b) }).mensagem, "nome inválido");
+    assert_eq!(erro(NovaSessao { prompt: Some("a\0".into()), ..nova(&b) }).mensagem, "pedido inválido");
+    let b = banco(|c| c.claude_bin = "/nao/existe/claude".into());
+    assert_eq!(b.sessoes.criar(nova(&b)).unwrap_err().status, 503);
+    assert!(b.specs.lock().unwrap().is_empty());
+}
+
+#[test]
+fn retomar_copiar_e_continuar_a_ultima_conversa() {
+    let b = banco(|c| c.nativo = false);
+    b.agentes.lock().unwrap().insert("acc:1".into(), AgenteRef { id: "acc:1".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
+    b.agentes.lock().unwrap().insert(format!("{SID}:sub"), AgenteRef { id: format!("{SID}:sub"), principal: false, conta: "acc".into(), session_id: SID.into(), cwd: None, pai: Some("acc:1".into()) });
+    let f = b.sessoes.bifurcar("acc:1", Abrir::default()).unwrap();
+    assert_eq!(b.spec(0).args, ["--resume", SID, "--fork-session"]);
+    assert_eq!(f.forked_from.as_deref(), Some(SID));
+    assert!(f.resumed.is_none());
+    // num subagente (fork do /btw), copia a conversa principal dele
+    b.sessoes.bifurcar(&format!("{SID}:sub"), Abrir { modo: Some(ModoSessao::Nativo), ..Default::default() }).unwrap();
+    assert!(b.spec(1).args.windows(3).any(|w| w == ["--resume", SID, "--fork-session"]));
+    let r = b.sessoes.retomar("acc:1", Abrir::default()).unwrap();
+    assert_eq!(r.resumed.as_deref(), Some(SID));
+    // já aberta: a mesma
+    assert_eq!(b.sessoes.retomar("acc:1", Abrir::default()).unwrap().id, r.id);
+    assert_eq!(b.specs.lock().unwrap().len(), 3);
+    assert_eq!(b.sessoes.retomar("nao-existe", Abrir::default()).unwrap_err().status, 404);
+
+    // continuar: a conversa mais recente da pasta, fora as abertas
+    assert_eq!(b.sessoes.continuar_ultima(&b.cwd(), None, Abrir::default()).unwrap_err().status, 404);
+    let proj = b.conta_dir().join("projects").join(crate::ultima::pasta_do_projeto(&b.cwd()));
+    std::fs::create_dir_all(&proj).unwrap();
+    let outra = "11111111-2222-4333-8444-555555555555";
+    std::fs::write(proj.join(format!("{outra}.jsonl")), "{}\n").unwrap();
+    assert_eq!(b.sessoes.ultima_conversa(&b.cwd(), None).unwrap().unwrap().0, outra);
+    let c = b.sessoes.continuar_ultima(&b.cwd(), None, Abrir::default()).unwrap();
+    assert_eq!(c.resumed.as_deref(), Some(outra));
+    b.vivas.lock().unwrap().insert(outra.into());
+    assert!(b.sessoes.ultima_conversa(&b.cwd(), None).unwrap().is_none());
+}
+
+#[test]
+fn assumir_e_encerrar_recusam_o_que_nao_da_para_conferir() {
+    let b = banco(|_| {});
+    // sem registro de sessão: não encerra ninguém
+    b.agentes.lock().unwrap().insert("acc:900000777".into(), AgenteRef { id: "acc:900000777".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
+    assert_eq!(b.sessoes.assumir("acc:900000777", Abrir::default()).unwrap_err().mensagem, "a sessão não está mais aberta");
+    assert_eq!(b.sessoes.encerrar_agente("acc:900000777").unwrap_err().status, 409);
+    // registro de outra sessão
+    std::fs::create_dir_all(b.conta_dir().join("sessions")).unwrap();
+    std::fs::write(b.conta_dir().join("sessions/900000777.json"), json!({"sessionId": "outra", "startedAt": 1}).to_string()).unwrap();
+    assert_eq!(b.sessoes.assumir("acc:900000777", Abrir::default()).unwrap_err().mensagem, "o processo não é mais desta sessão");
+    // a pasta não existe: recusa antes de encerrar lá
+    b.agentes.lock().unwrap().get_mut("acc:900000777").unwrap().cwd = Some("/nao/existe".into());
+    assert_eq!(b.sessoes.assumir("acc:900000777", Abrir::default()).unwrap_err().status, 400);
+    assert!(b.specs.lock().unwrap().is_empty());
+    // subagente não se assume
+    b.agentes.lock().unwrap().insert("s:a".into(), AgenteRef { id: "s:a".into(), principal: false, conta: "acc".into(), session_id: SID.into(), cwd: None, pai: None });
+    assert_eq!(b.sessoes.assumir("s:a", Abrir::default()).unwrap_err().status, 400);
+}

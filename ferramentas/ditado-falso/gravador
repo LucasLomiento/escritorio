@@ -1,0 +1,5 @@
+#!/bin/sh
+# gravador falso (testes, sem microfone): escreve bytes no arquivo e espera o SIGTERM.
+printf 'RIFF-falso' > "$1"
+trap 'exit 0' TERM
+while :; do sleep 0.2; done

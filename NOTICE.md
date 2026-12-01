@@ -1,0 +1,16 @@
+# Créditos e licenças de terceiros
+
+O Escritório é licenciado sob a MIT (ver `LICENSE`). Ele inclui ou deriva de:
+
+- **[Habblaud](https://github.com/marmottajr/habblaud)**, de Márcio Junior (MIT): o projeto original em TypeScript +
+  Electron. A ideia, o desenho do escritório, os bonecos e a mobília em pixel art (aqui redesenhados por código, no
+  crate `arte`), a marca e os plugins do Claude Code (`plugins/`) vêm dele.
+- **IBM Plex Sans** (IBM Corp., SIL Open Font License 1.1): `crates/app/assets/fonts/LICENSE-IBMPlexSans`.
+- **Lilex** (The Lilex Project Authors, SIL Open Font License 1.1): `crates/app/assets/fonts/LICENSE-Lilex`.
+- **Noto Sans Symbols e Noto Sans Symbols 2** (The Noto Project Authors, SIL Open Font License 1.1):
+  `crates/app/assets/fonts/LICENSE-Noto`.
+- **GPUI** (Zed Industries, Apache-2.0) e **gpui-component** (Longbridge, Apache-2.0), com os ícones **Lucide** (ISC).
+- **alacritty_terminal** (Apache-2.0) e as demais dependências do Rust listadas no `Cargo.lock`, cada uma com a sua
+  licença.
+
+O Escritório não é afiliado à Anthropic. "Claude" e "Claude Code" são marcas da Anthropic.

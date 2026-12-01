@@ -1,0 +1,731 @@
+[
+ {
+  "seed": 0,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 0
+ },
+ {
+  "seed": 1,
+  "look": "m",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 1600
+ },
+ {
+  "seed": 2,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 3200
+ },
+ {
+  "seed": 7,
+  "look": "m",
+  "sub": true,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 4800
+ },
+ {
+  "seed": 42,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 6400
+ },
+ {
+  "seed": 1000,
+  "look": "m",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 8000
+ },
+ {
+  "seed": 65535,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 9600
+ },
+ {
+  "seed": 2147483647,
+  "look": "m",
+  "sub": true,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 11200
+ },
+ {
+  "seed": 2147483648,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 12800
+ },
+ {
+  "seed": 4294967295,
+  "look": "m",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 14400
+ },
+ {
+  "seed": 123456789,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 16000
+ },
+ {
+  "seed": 987654321,
+  "look": "m",
+  "sub": true,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 17600
+ },
+ {
+  "seed": 31337,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 19200
+ },
+ {
+  "seed": 2026,
+  "look": "m",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 20800
+ },
+ {
+  "seed": 3735928559,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 22400
+ },
+ {
+  "seed": 2654435769,
+  "look": "m",
+  "sub": true,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 24000
+ },
+ {
+  "seed": 3049564378,
+  "look": "m",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 25600
+ },
+ {
+  "seed": 1229806541,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 27200
+ },
+ {
+  "seed": 4088390650,
+  "look": "m",
+  "sub": true,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 28800
+ },
+ {
+  "seed": 437054851,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 30400
+ },
+ {
+  "seed": 1625275450,
+  "look": "m",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 32000
+ },
+ {
+  "seed": 2809356655,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 33600
+ },
+ {
+  "seed": 555,
+  "look": null,
+  "sub": false,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 35200
+ },
+ {
+  "seed": 556,
+  "look": null,
+  "sub": true,
+  "parts": null,
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 36800
+ },
+ {
+  "seed": 1000,
+  "look": "f",
+  "sub": true,
+  "parts": {
+   "hairStyle": "short",
+   "topStyle": "tshirt",
+   "accessory": "none",
+   "facialHair": "none",
+   "bottomStyle": "pants",
+   "skin": "#ffe2cc",
+   "hair": "#efb54a",
+   "top": "#e2604f",
+   "topAccent": "#36b0b0",
+   "accessoryColor": "#3d4352"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 38400
+ },
+ {
+  "seed": 8919,
+  "look": "m",
+  "sub": false,
+  "parts": {
+   "hairStyle": "buzz",
+   "topStyle": "hoodie",
+   "accessory": "headphones",
+   "facialHair": "stubble",
+   "bottomStyle": "shorts",
+   "skin": "#f6cfb0",
+   "hair": "#8d66cf",
+   "top": "#4a86d8",
+   "topAccent": "#f1efe9",
+   "accessoryColor": "#d9dbe0"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 40000
+ },
+ {
+  "seed": 16838,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "hairStyle": "spiky",
+   "topStyle": "shirt_tie",
+   "accessory": "earrings",
+   "facialHair": "beard",
+   "bottomStyle": "skirt",
+   "skin": "#eab894",
+   "hair": "#36b0b0",
+   "top": "#4bab72",
+   "topAccent": "#3d4352",
+   "accessoryColor": "#b0703c"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 41600
+ },
+ {
+  "seed": 24757,
+  "look": "m",
+  "sub": true,
+  "parts": {
+   "hairStyle": "side_part",
+   "topStyle": "sweater",
+   "accessory": "glasses",
+   "facialHair": "mustache",
+   "bottomStyle": "pants",
+   "skin": "#d69f78",
+   "hair": "#f1efe9",
+   "top": "#efb54a",
+   "topAccent": "#d9dbe0",
+   "accessoryColor": "#e2604f"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 43200
+ },
+ {
+  "seed": 32676,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "hairStyle": "curly",
+   "topStyle": "jacket",
+   "accessory": "cap",
+   "facialHair": "goatee",
+   "bottomStyle": "shorts",
+   "skin": "#bd8560",
+   "hair": "#3d4352",
+   "top": "#8d66cf",
+   "topAccent": "#b0703c",
+   "accessoryColor": "#4a86d8"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 44800
+ },
+ {
+  "seed": 40595,
+  "look": "m",
+  "sub": false,
+  "parts": {
+   "hairStyle": "afro",
+   "topStyle": "blouse",
+   "accessory": "bow",
+   "facialHair": "none",
+   "bottomStyle": "skirt",
+   "skin": "#9a6444",
+   "hair": "#d9dbe0",
+   "top": "#36b0b0",
+   "topAccent": "#e2604f",
+   "accessoryColor": "#4bab72"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 46400
+ },
+ {
+  "seed": 48514,
+  "look": "f",
+  "sub": true,
+  "parts": {
+   "hairStyle": "bob",
+   "topStyle": "polo",
+   "accessory": "sunglasses",
+   "facialHair": "stubble",
+   "bottomStyle": "pants",
+   "skin": "#7a4a31",
+   "hair": "#b0703c",
+   "top": "#f1efe9",
+   "topAccent": "#4a86d8",
+   "accessoryColor": "#efb54a"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 48000
+ },
+ {
+  "seed": 56433,
+  "look": "m",
+  "sub": false,
+  "parts": {
+   "hairStyle": "long",
+   "topStyle": "tshirt",
+   "accessory": "beanie",
+   "facialHair": "beard",
+   "bottomStyle": "shorts",
+   "skin": "#5a3623",
+   "hair": "#e2604f",
+   "top": "#3d4352",
+   "topAccent": "#4bab72",
+   "accessoryColor": "#8d66cf"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 49600
+ },
+ {
+  "seed": 64352,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "hairStyle": "ponytail",
+   "topStyle": "hoodie",
+   "accessory": "none",
+   "facialHair": "mustache",
+   "bottomStyle": "skirt",
+   "skin": "#ffe2cc",
+   "hair": "#4a86d8",
+   "top": "#d9dbe0",
+   "topAccent": "#efb54a",
+   "accessoryColor": "#36b0b0"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 51200
+ },
+ {
+  "seed": 72271,
+  "look": "m",
+  "sub": true,
+  "parts": {
+   "hairStyle": "bun",
+   "topStyle": "shirt_tie",
+   "accessory": "headphones",
+   "facialHair": "goatee",
+   "bottomStyle": "pants",
+   "skin": "#f6cfb0",
+   "hair": "#4bab72",
+   "top": "#b0703c",
+   "topAccent": "#8d66cf",
+   "accessoryColor": "#f1efe9"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 52800
+ },
+ {
+  "seed": 80190,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "hairStyle": "pigtails",
+   "topStyle": "sweater",
+   "accessory": "earrings",
+   "facialHair": "none",
+   "bottomStyle": "shorts",
+   "skin": "#eab894",
+   "hair": "#efb54a",
+   "top": "#e2604f",
+   "topAccent": "#36b0b0",
+   "accessoryColor": "#3d4352"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 54400
+ },
+ {
+  "seed": 88109,
+  "look": "m",
+  "sub": false,
+  "parts": {
+   "hairStyle": "mohawk",
+   "topStyle": "jacket",
+   "accessory": "glasses",
+   "facialHair": "stubble",
+   "bottomStyle": "skirt",
+   "skin": "#d69f78",
+   "hair": "#8d66cf",
+   "top": "#4a86d8",
+   "topAccent": "#f1efe9",
+   "accessoryColor": "#d9dbe0"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 56000
+ },
+ {
+  "seed": 96028,
+  "look": "f",
+  "sub": true,
+  "parts": {
+   "hairStyle": "bald",
+   "topStyle": "blouse",
+   "accessory": "cap",
+   "facialHair": "beard",
+   "bottomStyle": "pants",
+   "skin": "#bd8560",
+   "hair": "#36b0b0",
+   "top": "#4bab72",
+   "topAccent": "#3d4352",
+   "accessoryColor": "#b0703c"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 57600
+ },
+ {
+  "seed": 103947,
+  "look": "m",
+  "sub": false,
+  "parts": {
+   "hairStyle": "wavy",
+   "topStyle": "polo",
+   "accessory": "bow",
+   "facialHair": "mustache",
+   "bottomStyle": "shorts",
+   "skin": "#9a6444",
+   "hair": "#f1efe9",
+   "top": "#efb54a",
+   "topAccent": "#d9dbe0",
+   "accessoryColor": "#e2604f"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 59200
+ },
+ {
+  "seed": 77,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "accessory": "none",
+   "eyes": "#2f5f9e"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 60800
+ },
+ {
+  "seed": 78,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "accessory": "glasses",
+   "eyes": "#2f5f9e"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 62400
+ },
+ {
+  "seed": 79,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "accessory": "sunglasses",
+   "eyes": "#2f5f9e"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 64000
+ },
+ {
+  "seed": 80,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "accessory": "headphones",
+   "eyes": "#2f5f9e"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 65600
+ },
+ {
+  "seed": 81,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "accessory": "cap",
+   "eyes": "#2f5f9e"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 67200
+ },
+ {
+  "seed": 82,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "accessory": "beanie",
+   "eyes": "#2f5f9e"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 68800
+ },
+ {
+  "seed": 83,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "accessory": "earrings",
+   "eyes": "#2f5f9e"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 70400
+ },
+ {
+  "seed": 84,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "accessory": "bow",
+   "eyes": "#2f5f9e"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 72000
+ },
+ {
+  "seed": 4242,
+  "look": "m",
+  "sub": false,
+  "parts": {
+   "skin": "#5a3623",
+   "facialHair": "beard",
+   "accessory": "glasses"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 73600
+ },
+ {
+  "seed": 4243,
+  "look": "f",
+  "sub": true,
+  "parts": {
+   "top": "#FFAA00",
+   "topStyle": "hoodie"
+  },
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 75200
+ },
+ {
+  "seed": 4244,
+  "look": "m",
+  "sub": false,
+  "parts": {},
+  "scale": 1,
+  "largura": 20,
+  "altura": 20,
+  "offset": 76800
+ },
+ {
+  "seed": 42,
+  "look": "f",
+  "sub": false,
+  "parts": null,
+  "scale": 2,
+  "largura": 40,
+  "altura": 40,
+  "offset": 78400
+ },
+ {
+  "seed": 4294967295,
+  "look": "m",
+  "sub": true,
+  "parts": null,
+  "scale": 2,
+  "largura": 40,
+  "altura": 40,
+  "offset": 84800
+ },
+ {
+  "seed": 40595,
+  "look": "m",
+  "sub": false,
+  "parts": {
+   "hairStyle": "afro",
+   "topStyle": "blouse",
+   "accessory": "bow",
+   "facialHair": "none",
+   "bottomStyle": "skirt",
+   "skin": "#9a6444",
+   "hair": "#d9dbe0",
+   "top": "#36b0b0",
+   "topAccent": "#e2604f",
+   "accessoryColor": "#4bab72"
+  },
+  "scale": 2,
+  "largura": 40,
+  "altura": 40,
+  "offset": 91200
+ },
+ {
+  "seed": 31337,
+  "look": "f",
+  "sub": false,
+  "parts": {
+   "hairStyle": "afro",
+   "accessory": "headphones"
+  },
+  "scale": 4,
+  "largura": 80,
+  "altura": 80,
+  "offset": 97600
+ }
+]

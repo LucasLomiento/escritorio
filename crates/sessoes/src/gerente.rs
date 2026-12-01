@@ -1,0 +1,1090 @@
+//! O gerente das sessões vivas (port de `pty/manager.ts`): abre o Claude Code num terminal de verdade ou na conversa
+//! nativa, o terminal comum (o shell, sem o Claude), lista, reencontra os guardiões que ficaram rodando, manda entrada,
+//! redimensiona e fecha; retoma, copia (fork) e continua conversas; encerra e assume sessões abertas noutro terminal (só
+//! processos que o registro de sessões do Claude Code confirma como aquela sessão, com início e executável batendo:
+//! [`crate::procinfo`]).
+//!
+//! Sem servidor HTTP: a interface chama direto. As chamadas que abrem processo esperam o guardião subir (normalmente
+//! dezenas de ms; no máximo 20 s): chame fora da thread da interface.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use nucleo::tipos::{Ms, NativoEstado, NativoNaFila, PermissionRequestInfo, PtyInfo};
+use serde_json::Value;
+
+use crate::comum::{self, MODO_TUBO, Spec};
+use crate::conexao;
+use crate::eventos::{Evento, Eventos};
+use crate::js::{self, len16};
+use crate::nativo::protocolo::{Imagem, VAR_NATIVO, args_nativos};
+use crate::nativo::sessao::SessaoNativa;
+use crate::permissoes::{Decisao, Registro, ResultadoDecisao};
+use crate::procinfo::{self, ProcInfo, RegisteredProc};
+use crate::processo::{Abridor, DoProcesso, Erro, Processo};
+use crate::tela::Tela;
+use crate::ultima::{e_id_de_sessao, ultima_conversa};
+
+/// Terminais encerrados continuam na lista por um tempo, para a tela final ainda poder ser vista.
+const EXITED_KEEP_MS: Ms = 10 * 60_000;
+pub const MAX_PTYS: usize = 12;
+/// Quanto esperar o processo de fora sair antes de retomar a sessão aqui (depois, encerra à força).
+const TAKEOVER_WAIT: Duration = Duration::from_secs(5);
+/// Depois de encerrar à força: quanto mais esperar.
+const FORCE_WAIT: Duration = Duration::from_secs(3);
+/// Entrada mais longa de uma vez no terminal.
+const ENTRADA_MAX: usize = 64 * 1024;
+
+/// Variáveis que o Claude Code põe no ambiente das próprias ferramentas. Se o app foi aberto de dentro de uma sessão, o
+/// Claude aberto aqui se acharia uma sessão-filha (e desligaria o transcript).
+const INHERITED_SESSION_VARS: [&str; 12] = [
+    "CLAUDECODE",
+    "AI_AGENT",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SSE_PORT",
+];
+
+/// Uma conta do Claude Code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conta {
+    pub id: String,
+    /// Pasta de configuração da conta (vira CLAUDE_CONFIG_DIR, exceto a padrão).
+    pub dir: PathBuf,
+    pub padrao: bool,
+}
+
+/// O que o gerente precisa saber de um agente para retomá-lo, copiá-lo, encerrá-lo ou assumi-lo (o `PtyAgentRef`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgenteRef {
+    pub id: String,
+    /// Agente principal (não subagente).
+    pub principal: bool,
+    pub conta: String,
+    pub session_id: String,
+    pub cwd: Option<String>,
+    /// Subagente: o agente que o criou.
+    pub pai: Option<String>,
+}
+
+/// Como abrir uma sessão: nativa (conversa desenhada pelo Escritório) ou o Claude Code de verdade num terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModoSessao {
+    Nativo,
+    Terminal,
+}
+
+/// Tamanho e modo de uma sessão (`None` = o padrão: 100×30, modo do [`Config::nativo`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Abrir {
+    pub cols: Option<u16>,
+    pub rows: Option<u16>,
+    pub modo: Option<ModoSessao>,
+}
+
+/// Pedido de uma sessão nova (Novo agente).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NovaSessao {
+    /// Pasta do projeto (caminho absoluto).
+    pub cwd: String,
+    /// Conta (`None` = a padrão).
+    pub conta: Option<String>,
+    pub cols: Option<u16>,
+    pub rows: Option<u16>,
+    /// Primeira mensagem (no terminal, vai depois de `--`; na nativa, como mensagem).
+    pub prompt: Option<String>,
+    /// Nome da sessão (`claude -n`).
+    pub nome: Option<String>,
+    pub modo: Option<ModoSessao>,
+}
+
+type Fn0<T> = Arc<dyn Fn() -> T + Send + Sync>;
+/// Acha um agente do Escritório pelo id.
+pub type BuscaAgente = Arc<dyn Fn(&str) -> Option<AgenteRef> + Send + Sync>;
+
+/// Configuração das sessões.
+#[derive(Clone)]
+pub struct Config {
+    /// Pasta dos sockets e registros dos guardiões (ver [`comum::pasta_dos_guardioes`]).
+    pub pasta: PathBuf,
+    pub claude_bin: PathBuf,
+    pub contas: Fn0<Vec<Conta>>,
+    /// Comando do guardião (o programa e os argumentos antes de `rodar`). Padrão: o próprio executável + `guardiao`.
+    pub guardiao: Vec<OsString>,
+    /// Ambiente base dos processos (padrão: o deste processo).
+    pub env: Option<BTreeMap<String, String>>,
+    /// O shell dos terminais comuns (padrão: `$SHELL`, `/bin/bash`, `/bin/sh`).
+    pub shell: Option<PathBuf>,
+    /// Sessões novas, retomadas, copiadas e assumidas abrem nativas, a não ser que o pedido diga `Terminal`.
+    pub nativo: bool,
+    /// Variáveis a mais no ambiente das sessões (ex.: `ESCRITORIO_PORT` da portinha dos plugins deste app).
+    pub env_extra: BTreeMap<String, String>,
+    /// Os agentes do Escritório (para retomar, copiar, encerrar e assumir).
+    pub agente: Option<BuscaAgente>,
+    /// Sessões abertas agora (ficam de fora do "continuar conversa").
+    pub sessoes_vivas: Option<Fn0<HashSet<String>>>,
+    /// `<sessão>:<subagente>` aparece no Escritório? Então o pedido de permissão dele vai para ele, não para o principal.
+    pub subagente_visivel: Option<crate::permissoes::Filtro>,
+    /// Troca o guardião por outro jeito de abrir processos (testes).
+    pub abridor: Option<Abridor>,
+    /// Relógio (testes).
+    pub agora: Option<Fn0<Ms>>,
+}
+
+impl Config {
+    /// Configuração padrão: guardiões em `$XDG_RUNTIME_DIR/escritorio-rs`, abertos pelo próprio executável.
+    pub fn novo(claude_bin: impl Into<PathBuf>, contas: Vec<Conta>) -> Config {
+        let exe = std::env::current_exe()
+            .map(|p| {
+                // o binário foi trocado (atualização) com o app aberto: o caminho de antes
+                let s = p.to_string_lossy();
+                match s.strip_suffix(" (deleted)") {
+                    Some(antes) if !p.exists() => PathBuf::from(antes),
+                    _ => p,
+                }
+            })
+            .map(PathBuf::into_os_string)
+            .unwrap_or_else(|_| OsString::from("escritorio-rs"));
+        Config {
+            pasta: comum::pasta_de_execucao(),
+            claude_bin: claude_bin.into(),
+            contas: Arc::new(move || contas.clone()),
+            guardiao: vec![exe, OsString::from("guardiao")],
+            env: None,
+            shell: None,
+            nativo: true,
+            env_extra: BTreeMap::new(),
+            agente: None,
+            sessoes_vivas: None,
+            subagente_visivel: None,
+            abridor: None,
+            agora: None,
+        }
+    }
+}
+
+/// O que chega de um terminal para quem assinou.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Saida {
+    Dados(String),
+    Fim(i32),
+}
+
+/// Um terminal assinado: a tela atual (a sequência que a reconstrói num terminal novo do mesmo tamanho) e, depois, a
+/// saída ao vivo.
+pub struct Assinatura {
+    pub tela: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub saida: Receiver<Saida>,
+}
+
+struct Pty {
+    info: PtyInfo,
+    proc: Arc<dyn Processo>,
+    tela: Option<Tela>,
+    assinantes: Vec<Sender<Saida>>,
+    nativa: Option<SessaoNativa>,
+}
+
+#[derive(Default)]
+struct Lista {
+    ptys: Vec<(String, Arc<Mutex<Pty>>)>,
+    seq: u64,
+    /// Vagas prometidas a aberturas e tomadas em andamento.
+    reservadas: usize,
+}
+
+/// Sessão aberta noutro terminal, conferida: o PID e o que o sistema diz dele.
+struct Externo {
+    pid: u32,
+    proc: ProcInfo,
+    conta: Conta,
+    /// Sessão em segundo plano do Claude Code (`claude --bg`): o id dela no serviço do Claude.
+    job: Option<String>,
+}
+
+struct Plano {
+    cwd: String,
+    conta: Conta,
+    cols: u16,
+    rows: u16,
+}
+
+#[derive(Default)]
+struct Abertura {
+    resume: Option<String>,
+    from: Option<String>,
+    fork: bool,
+    prompt: Option<String>,
+    nome: Option<String>,
+    nativo: bool,
+}
+
+/// "Assumir" em andamento: pedidos repetidos do mesmo agente esperam o primeiro e recebem o mesmo resultado.
+#[derive(Default)]
+struct Tomada {
+    resultado: Mutex<Option<Result<PtyInfo, Erro>>>,
+    pronto: Condvar,
+}
+
+struct Interno {
+    cfg: Config,
+    abridor: Abridor,
+    lista: Mutex<Lista>,
+    registro: Arc<Mutex<Registro>>,
+    eventos: Eventos,
+    tomadas: Mutex<HashMap<String, Arc<Tomada>>>,
+    agora: Fn0<Ms>,
+}
+
+/// As sessões vivas. Barato de clonar (todas as cópias são o mesmo gerente).
+#[derive(Clone)]
+pub struct Sessoes {
+    int: Arc<Interno>,
+}
+
+fn trava<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn clamp(v: Option<u16>, min: u16, max: u16, padrao: u16) -> u16 {
+    v.unwrap_or(padrao).clamp(min, max)
+}
+
+/// `path.resolve` de um caminho absoluto: tira `.` e `..` sem olhar o disco.
+fn normalizar(p: &Path) -> PathBuf {
+    let mut out = PathBuf::from("/");
+    for c in p.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(n) => out.push(n),
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn e_executavel(p: &Path) -> bool {
+    p.is_file() && rustix::fs::access(p, rustix::fs::Access::EXEC_OK).is_ok()
+}
+
+impl Sessoes {
+    pub fn novo(cfg: Config) -> Sessoes {
+        let eventos = Eventos::novo();
+        let registro = Registro::novo(eventos.clone()).com_subagentes(cfg.subagente_visivel.clone());
+        let agora: Fn0<Ms> = cfg.agora.clone().unwrap_or_else(|| Arc::new(js::agora_ms));
+        let abridor: Abridor = cfg.abridor.clone().unwrap_or_else(|| {
+            let comando = cfg.guardiao.clone();
+            Arc::new(move |spec: &Spec| conexao::abrir_guardiao(&comando, spec).map(|c| c as Arc<dyn Processo>))
+        });
+        Sessoes {
+            int: Arc::new(Interno {
+                cfg,
+                abridor,
+                lista: Mutex::new(Lista::default()),
+                registro: Arc::new(Mutex::new(registro)),
+                eventos,
+                tomadas: Mutex::new(HashMap::new()),
+                agora,
+            }),
+        }
+    }
+
+    /// Avisos para a interface (lista, estado das nativas, pedidos de permissão, atividades). Cada chamada abre um canal.
+    pub fn eventos(&self) -> Receiver<Evento> {
+        self.int.eventos.assinar()
+    }
+
+    fn agora(&self) -> Ms {
+        (self.int.agora)()
+    }
+
+    // ------------------------------------------------------------------ lista
+
+    /// As sessões abertas (e as encerradas há menos de 10 min), na ordem em que abriram.
+    pub fn listar(&self) -> Vec<PtyInfo> {
+        let agora = self.agora();
+        let mut l = trava(&self.int.lista);
+        let mut velhos = Vec::new();
+        for (id, p) in &l.ptys {
+            if trava(p).info.exited_at.is_some_and(|t| agora - t > EXITED_KEEP_MS) {
+                velhos.push(id.clone());
+            }
+        }
+        l.ptys.retain(|(id, _)| !velhos.contains(id));
+        l.ptys.iter().map(|(_, p)| trava(p).info.clone()).collect()
+    }
+
+    fn achar(&self, id: &str) -> Result<Arc<Mutex<Pty>>, Erro> {
+        trava(&self.int.lista).ptys.iter().find(|(i, _)| i == id).map(|(_, p)| p.clone()).ok_or_else(|| Erro::novo(404, "terminal não encontrado"))
+    }
+
+    fn rodando(&self, id: &str) -> Result<Arc<Mutex<Pty>>, Erro> {
+        let p = self.achar(id)?;
+        if trava(&p).info.exited_at.is_some() {
+            return Err(Erro::novo(409, "o terminal já foi encerrado"));
+        }
+        Ok(p)
+    }
+
+    fn por_agente(&self, agente: &str) -> Option<Arc<Mutex<Pty>>> {
+        let l = trava(&self.int.lista);
+        l.ptys
+            .iter()
+            .find(|(_, p)| {
+                let p = trava(p);
+                p.info.agent_id == agente && p.info.exited_at.is_none()
+            })
+            .map(|(_, p)| p.clone())
+    }
+
+    fn tirar(&self, id: &str) {
+        trava(&self.int.lista).ptys.retain(|(i, _)| i != id);
+    }
+
+    // ------------------------------------------------------------------ abrir
+
+    /// Abre uma sessão nova do Claude Code na pasta, na conta pedida (ou na padrão). Com `prompt` (Novo agente), ela já
+    /// começa com o pedido; `nome` é o nome da sessão (`claude -n`).
+    pub fn criar(&self, p: NovaSessao) -> Result<PtyInfo, Erro> {
+        if let Some(prompt) = &p.prompt
+            && (len16(prompt) > 64 * 1024 || prompt.contains('\0'))
+        {
+            return Err(Erro::novo(400, "pedido inválido"));
+        }
+        if let Some(nome) = &p.nome
+            && (js::trim(nome).is_empty() || len16(nome) > 120 || nome.contains(['\0', '\n', '\r']))
+        {
+            return Err(Erro::novo(400, "nome inválido"));
+        }
+        let (plano, _vaga) = self.planejar(&p.cwd, p.conta.as_deref(), p.cols, p.rows)?;
+        self.abrir(plano, Abertura { prompt: p.prompt, nome: p.nome, nativo: self.nativo_para(p.modo), ..Default::default() })
+    }
+
+    /// Conversa nativa nova (ver [`Sessoes::criar`]).
+    pub fn criar_nativa(&self, mut p: NovaSessao) -> Result<PtyInfo, Erro> {
+        p.modo = Some(ModoSessao::Nativo);
+        self.criar(p)
+    }
+
+    /// O Claude Code de verdade num terminal (ver [`Sessoes::criar`]).
+    pub fn criar_terminal(&self, mut p: NovaSessao) -> Result<PtyInfo, Erro> {
+        p.modo = Some(ModoSessao::Terminal);
+        self.criar(p)
+    }
+
+    /// Terminal comum, sem o Claude: o shell do sistema na pasta pedida, para rodar comandos. Mesmo guardião e mesmo
+    /// limite dos terminais do Claude; o ambiente é o de uma sessão da conta (um `claude` rodado nele usa a mesma conta).
+    pub fn criar_shell(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>) -> Result<PtyInfo, Erro> {
+        let (plano, _vaga) = self.planejar(cwd, conta, cols, rows)?;
+        let env = self.ambiente(&plano.conta);
+        let file = self.shell_bin(&env)?;
+        let spec = Spec { file: file.to_string_lossy().into_owned(), args: Vec::new(), cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
+        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, format!("não consegui abrir o terminal: {e}")))?;
+        let pid = proc.pid();
+        let id = self.proximo_id(pid);
+        let info = PtyInfo {
+            id,
+            pid,
+            cwd: plano.cwd.clone(),
+            account: plano.conta.id.clone(),
+            agent_id: format!("shell:{pid}"),
+            resumed: None,
+            from_agent: None,
+            forked_from: None,
+            nativo: false,
+            shell: true,
+            started_at: self.agora(),
+            exited_at: None,
+            exit_code: None,
+        };
+        self.inserir_terminal(info.clone(), proc, plano.cols, plano.rows);
+        self.int.eventos.emitir(Evento::Lista);
+        Ok(info)
+    }
+
+    /// A conversa mais recente da pasta na conta (fora as abertas agora), para o "continuar conversa".
+    pub fn ultima_conversa(&self, cwd: &str, conta: Option<&str>) -> Result<Option<(String, Ms)>, Erro> {
+        let (plano, _vaga) = self.planejar(cwd, conta, None, None)?;
+        Ok(ultima_conversa(&plano.conta.dir, &plano.cwd, &self.vivas()))
+    }
+
+    /// Retoma a conversa mais recente da pasta (`claude --resume <sessão>`), na conta pedida.
+    pub fn continuar_ultima(&self, cwd: &str, conta: Option<&str>, a: Abrir) -> Result<PtyInfo, Erro> {
+        let (plano, _vaga) = self.planejar(cwd, conta, a.cols, a.rows)?;
+        let (sessao, _) = ultima_conversa(&plano.conta.dir, &plano.cwd, &self.vivas()).ok_or_else(|| Erro::novo(404, "nenhuma conversa anterior nesta pasta"))?;
+        self.abrir(plano, Abertura { resume: Some(sessao), nativo: self.nativo_para(a.modo), ..Default::default() })
+    }
+
+    /// Continua aqui a conversa de um agente parado (a sessão acabou), com `claude --resume <sessão>` na pasta e na
+    /// conta dele.
+    pub fn retomar(&self, agente: &str, a: Abrir) -> Result<PtyInfo, Erro> {
+        let ag = self.agente(agente).filter(|x| x.principal).ok_or_else(|| Erro::novo(404, "agente não encontrado"))?;
+        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, "pasta do agente desconhecida"))?;
+        if !e_id_de_sessao(&ag.session_id) {
+            return Err(Erro::novo(409, "sessão sem id válido para retomar"));
+        }
+        {
+            let l = trava(&self.int.lista);
+            for (_, p) in &l.ptys {
+                let p = trava(p);
+                if p.info.exited_at.is_none() && p.info.resumed.as_deref() == Some(&ag.session_id) {
+                    return Ok(p.info.clone());
+                }
+            }
+        }
+        let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
+        self.abrir(plano, Abertura { resume: Some(ag.session_id), nativo: self.nativo_para(a.modo), ..Default::default() })
+    }
+
+    /// Conversa separada a partir da de um agente (`claude --resume <sessão> --fork-session`), na mesma pasta e conta,
+    /// com todo o contexto, sem mexer na original. Num subagente (fork do /btw), copia a conversa principal dele.
+    pub fn bifurcar(&self, agente: &str, a: Abrir) -> Result<PtyInfo, Erro> {
+        let mut ag = self.agente(agente);
+        if let Some(sub) = ag.as_ref().filter(|x| !x.principal) {
+            ag = sub.pai.as_deref().and_then(|p| self.agente(p));
+        }
+        let ag = ag.filter(|x| x.principal).ok_or_else(|| Erro::novo(404, "agente não encontrado"))?;
+        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, "pasta do agente desconhecida"))?;
+        if !e_id_de_sessao(&ag.session_id) {
+            return Err(Erro::novo(409, "sessão sem id válido para copiar"));
+        }
+        let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
+        self.abrir(plano, Abertura { resume: Some(ag.session_id), fork: true, nativo: self.nativo_para(a.modo), ..Default::default() })
+    }
+
+    fn nativo_para(&self, modo: Option<ModoSessao>) -> bool {
+        match modo {
+            Some(ModoSessao::Terminal) => false,
+            Some(ModoSessao::Nativo) => true,
+            None => self.int.cfg.nativo,
+        }
+    }
+
+    fn agente(&self, id: &str) -> Option<AgenteRef> {
+        self.int.cfg.agente.as_ref().and_then(|f| f(id))
+    }
+
+    fn vivas(&self) -> HashSet<String> {
+        self.int.cfg.sessoes_vivas.as_ref().map(|f| f()).unwrap_or_default()
+    }
+
+    fn proximo_id(&self, pid: u32) -> String {
+        let mut l = trava(&self.int.lista);
+        l.seq += 1;
+        format!("p{}-{pid}", l.seq)
+    }
+
+    /// Valida o pedido de uma sessão nova e reserva uma vaga (devolvida quando a [`Vaga`] sai de cena).
+    fn planejar(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>) -> Result<(Plano, Vaga), Erro> {
+        // Antes de tudo (o "assumir" encerra a sessão de lá depois daqui): um claude que não roda abriria um terminal que
+        // sai na hora.
+        let bin = &self.int.cfg.claude_bin;
+        if !e_executavel(bin) {
+            return Err(Erro::novo(503, format!("o executável do Claude Code não roda: {} (confira o ESCRITORIO_CLAUDE_BIN)", bin.display())));
+        }
+        let p = Path::new(cwd);
+        if cwd.is_empty() || !p.is_absolute() {
+            return Err(Erro::novo(400, "informe a pasta do projeto (caminho absoluto)"));
+        }
+        let cwd = normalizar(p);
+        if !cwd.is_dir() {
+            return Err(Erro::novo(400, format!("pasta não encontrada: {}", cwd.display())));
+        }
+        let contas = (self.int.cfg.contas)();
+        let conta = match conta {
+            Some(id) => contas.iter().find(|c| c.id == id),
+            None => contas.iter().find(|c| c.padrao).or(contas.first()),
+        }
+        .cloned()
+        .ok_or_else(|| Erro::novo(400, "conta desconhecida"))?;
+        let mut l = trava(&self.int.lista);
+        let rodando = l.ptys.iter().filter(|(_, p)| trava(p).info.exited_at.is_none()).count();
+        if rodando + l.reservadas >= MAX_PTYS {
+            return Err(Erro::novo(429, format!("limite de {MAX_PTYS} terminais abertos")));
+        }
+        l.reservadas += 1;
+        let vaga = Vaga { int: Arc::downgrade(&self.int) };
+        Ok((Plano { cwd: cwd.to_string_lossy().into_owned(), conta, cols: clamp(cols, 20, 400, 100), rows: clamp(rows, 5, 200, 30) }, vaga))
+    }
+
+    /// Ambiente do Claude Code para uma conta (sem as variáveis de uma sessão-mãe, com a pasta da conta).
+    fn ambiente(&self, conta: &Conta) -> BTreeMap<String, String> {
+        let mut env: BTreeMap<String, String> = match &self.int.cfg.env {
+            Some(e) => e.clone(),
+            None => std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect(),
+        };
+        env.insert("TERM".into(), "xterm-256color".into());
+        env.insert("COLORTERM".into(), "truecolor".into());
+        for k in INHERITED_SESSION_VARS {
+            env.remove(k);
+        }
+        // só a sessão nativa leva esta (o hook de permissões do app original sai de lado); não passa para os terminais
+        env.remove(VAR_NATIVO);
+        for (k, v) in &self.int.cfg.env_extra {
+            env.insert(k.clone(), v.clone());
+        }
+        if conta.padrao {
+            env.remove("CLAUDE_CONFIG_DIR");
+        } else {
+            env.insert("CLAUDE_CONFIG_DIR".into(), conta.dir.to_string_lossy().into_owned());
+        }
+        env
+    }
+
+    fn shell_bin(&self, env: &BTreeMap<String, String>) -> Result<PathBuf, Erro> {
+        let pedido = self.int.cfg.shell.clone().or_else(|| env.get("SHELL").map(PathBuf::from));
+        for c in [pedido, Some(PathBuf::from("/bin/bash")), Some(PathBuf::from("/bin/sh"))].into_iter().flatten() {
+            if c.is_absolute() && e_executavel(&c) {
+                return Ok(c);
+            }
+        }
+        Err(Erro::novo(503, "não achei um shell para abrir (defina SHELL)"))
+    }
+
+    fn abrir(&self, plano: Plano, p: Abertura) -> Result<PtyInfo, Erro> {
+        if p.nativo {
+            return self.abrir_nativa(plano, p);
+        }
+        let env = self.ambiente(&plano.conta);
+        // o pedido vai depois de `--`: um pedido "doctor" ou "-x" continua sendo pedido
+        let args: Vec<String> = match &p.resume {
+            Some(r) => {
+                let mut a = vec!["--resume".to_string(), r.clone()];
+                if p.fork {
+                    a.push("--fork-session".into());
+                }
+                a
+            }
+            None => {
+                let mut a = Vec::new();
+                if let Some(n) = &p.nome {
+                    a.extend(["-n".to_string(), n.clone()]);
+                }
+                if let Some(pr) = p.prompt.as_ref().filter(|x| !js::trim(x).is_empty()) {
+                    a.extend(["--".to_string(), pr.clone()]);
+                }
+                a
+            }
+        };
+        let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
+        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, format!("não consegui abrir o Claude Code: {e}")))?;
+        let info = self.info_nova(&plano, proc.pid(), &p, false);
+        self.inserir_terminal(info.clone(), proc, plano.cols, plano.rows);
+        self.int.eventos.emitir(Evento::Lista);
+        Ok(info)
+    }
+
+    /// Sessão nativa: o Claude no modo estruturado (sem pty), pelo guardião em modo tubo. O pedido do Novo agente vai como
+    /// a primeira mensagem; o hook de permissões do app original fica de fora (VAR_NATIVO): os pedidos chegam pelo canal.
+    fn abrir_nativa(&self, plano: Plano, p: Abertura) -> Result<PtyInfo, Erro> {
+        let mut env = self.ambiente(&plano.conta);
+        env.insert(VAR_NATIVO.into(), "1".into());
+        let args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref());
+        let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: Some(MODO_TUBO.into()) };
+        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, format!("não consegui abrir o Claude Code: {e}")))?;
+        let info = self.info_nova(&plano, proc.pid(), &p, true);
+        let pty = self.inserir_nativa(info.clone(), proc);
+        {
+            let mut g = trava(&pty);
+            if let Some(n) = g.nativa.as_mut() {
+                n.iniciar();
+                if let Some(prompt) = p.prompt.as_deref().filter(|x| !js::trim(x).is_empty()) {
+                    let _ = n.enviar(prompt, Vec::new());
+                }
+            }
+        }
+        self.int.eventos.emitir(Evento::Lista);
+        Ok(info)
+    }
+
+    fn info_nova(&self, plano: &Plano, pid: u32, p: &Abertura, nativo: bool) -> PtyInfo {
+        let (resumed, forked_from) = match (&p.resume, p.fork) {
+            (Some(r), true) => (None, Some(r.clone())),
+            (Some(r), false) => (Some(r.clone()), None),
+            (None, _) => (None, None),
+        };
+        PtyInfo {
+            id: self.proximo_id(pid),
+            pid,
+            cwd: plano.cwd.clone(),
+            account: plano.conta.id.clone(),
+            agent_id: format!("{}:{pid}", plano.conta.id),
+            resumed,
+            from_agent: p.from.clone(),
+            forked_from,
+            nativo,
+            shell: false,
+            started_at: self.agora(),
+            exited_at: None,
+            exit_code: None,
+        }
+    }
+
+    fn inserir_terminal(&self, info: PtyInfo, proc: Arc<dyn Processo>, cols: u16, rows: u16) -> Arc<Mutex<Pty>> {
+        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: Some(Tela::nova(cols, rows)), assinantes: Vec::new(), nativa: None }));
+        trava(&self.int.lista).ptys.push((info.id.clone(), pty.clone()));
+        // terminal guardado: o guardião guarda o PtyInfo para reconectar com o mesmo id
+        proc.registrar(&info);
+        self.ligar(&pty, &proc);
+        pty
+    }
+
+    fn inserir_nativa(&self, info: PtyInfo, proc: Arc<dyn Processo>) -> Arc<Mutex<Pty>> {
+        let nativa = SessaoNativa::nova(proc.clone(), info.id.clone(), info.agent_id.clone(), info.cwd.clone(), self.int.registro.clone(), self.int.eventos.clone(), self.int.agora.clone());
+        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: None, assinantes: Vec::new(), nativa: Some(nativa) }));
+        trava(&self.int.lista).ptys.push((info.id.clone(), pty.clone()));
+        proc.registrar(&info);
+        self.ligar(&pty, &proc);
+        pty
+    }
+
+    /// Saída para a tela (ou a sessão nativa) e para quem assinou; fim do processo. Chamado sem o trinco da sessão: o que
+    /// o processo guardou antes chega já.
+    fn ligar(&self, pty: &Arc<Mutex<Pty>>, proc: &Arc<dyn Processo>) {
+        let fraco: Weak<Mutex<Pty>> = Arc::downgrade(pty);
+        let eventos = self.int.eventos.clone();
+        let agora = self.int.agora.clone();
+        proc.ligar(Box::new(move |m| {
+            let Some(pty) = fraco.upgrade() else { return };
+            let mut p = trava(&pty);
+            match m {
+                DoProcesso::Dados(d) => {
+                    if let Some(n) = p.nativa.as_mut() {
+                        n.dados(&d);
+                        return;
+                    }
+                    if let Some(t) = p.tela.as_mut() {
+                        t.escrever(d.as_bytes());
+                    }
+                    p.assinantes.retain(|tx| tx.send(Saida::Dados(d.clone())).is_ok());
+                }
+                DoProcesso::Fim(code) => {
+                    if p.info.exited_at.is_some() {
+                        return;
+                    }
+                    p.info.exited_at = Some(agora());
+                    p.info.exit_code = Some(code);
+                    if let Some(n) = p.nativa.as_mut() {
+                        n.saiu(code);
+                    } else {
+                        p.assinantes.retain(|tx| tx.send(Saida::Fim(code)).is_ok());
+                    }
+                    drop(p);
+                    eventos.emitir(Evento::Lista);
+                }
+            }
+        }));
+    }
+
+    // ------------------------------------------------------------------ guardiões que ficaram rodando
+
+    /// Reencontra os guardiões que ficaram rodando (o app fechou e abriu de novo): voltam para a lista com o mesmo id e a
+    /// mesma tela (a sessão nativa, com o estado remontado pelo diário e os pedidos em aberto de volta).
+    pub fn adotar(&self) -> usize {
+        let achados = conexao::achar_guardados(&self.int.cfg.pasta);
+        self.adotar_processos(achados.into_iter().map(|a| (a.info, a.conexao as Arc<dyn Processo>, a.cols, a.rows)).collect())
+    }
+
+    /// [`Sessoes::adotar`] com processos já conectados (o `adopt(list)` do app original).
+    pub fn adotar_processos(&self, lista: Vec<(PtyInfo, Arc<dyn Processo>, u16, u16)>) -> usize {
+        let mut n = 0;
+        for (info, proc, cols, rows) in lista {
+            if self.achar(&info.id).is_ok() {
+                continue;
+            }
+            let info = PtyInfo { exited_at: None, exit_code: None, ..info };
+            if info.nativo {
+                self.inserir_nativa(info.clone(), proc);
+            } else {
+                self.inserir_terminal(info.clone(), proc, cols, rows);
+            }
+            if let Some(seq) = info.id.strip_prefix('p').and_then(|r| r.split_once('-')).and_then(|(s, _)| s.parse::<u64>().ok()) {
+                let mut l = trava(&self.int.lista);
+                l.seq = l.seq.max(seq);
+            }
+            n += 1;
+        }
+        if n > 0 {
+            self.int.eventos.emitir(Evento::Lista);
+        }
+        n
+    }
+
+    // ------------------------------------------------------------------ terminal
+
+    /// Teclas para o terminal.
+    pub fn entrada(&self, id: &str, dados: &str) -> Result<(), Erro> {
+        if len16(dados) > ENTRADA_MAX {
+            return Err(Erro::novo(400, "entrada inválida"));
+        }
+        let p = self.rodando(id)?;
+        let p = trava(&p);
+        if p.nativa.is_some() {
+            return Err(Erro::novo(409, "sessão nativa: mande pela caixa de mensagem"));
+        }
+        p.proc.escrever(dados);
+        Ok(())
+    }
+
+    pub fn redimensionar(&self, id: &str, cols: u16, rows: u16) -> Result<(), Erro> {
+        let p = self.rodando(id)?;
+        let mut p = trava(&p);
+        if p.nativa.is_some() {
+            return Ok(());
+        }
+        let c = clamp(Some(cols), 20, 400, 100);
+        let r = clamp(Some(rows), 5, 200, 30);
+        p.proc.redimensionar(c, r);
+        if let Some(t) = p.tela.as_mut() {
+            t.redimensionar(c, r);
+        }
+        Ok(())
+    }
+
+    /// A tela atual e, depois, a saída ao vivo. Pode assinar quantas vezes quiser (várias janelas, troca de aba).
+    pub fn assinar(&self, id: &str) -> Result<Assinatura, Erro> {
+        let p = self.achar(id)?;
+        let mut p = trava(&p);
+        if p.nativa.is_some() {
+            return Err(Erro::novo(409, "sessão nativa: sem tela de terminal"));
+        }
+        let (tx, rx) = mpsc::channel();
+        let t = p.tela.as_mut().map(|t| (t.serializar(), t.colunas() as u16, t.linhas() as u16)).unwrap_or_default();
+        match p.info.exit_code.filter(|_| p.info.exited_at.is_some()) {
+            Some(code) => {
+                let _ = tx.send(Saida::Fim(code));
+            }
+            None => p.assinantes.push(tx),
+        }
+        Ok(Assinatura { tela: t.0, cols: t.1, rows: t.2, saida: rx })
+    }
+
+    /// Encerra o processo (ainda rodando) ou tira da lista (já encerrado).
+    pub fn fechar(&self, id: &str) -> Result<(), Erro> {
+        let p = self.achar(id)?;
+        let rodando = trava(&p).info.exited_at.is_none();
+        if rodando {
+            trava(&p).proc.matar();
+        } else {
+            self.tirar(id);
+            self.int.eventos.emitir(Evento::Lista);
+        }
+        Ok(())
+    }
+
+    /// App fechando: larga os guardiões sem encerrar as sessões (elas voltam com [`Sessoes::adotar`]).
+    pub fn soltar(&self) {
+        let ptys: Vec<Arc<Mutex<Pty>>> = std::mem::take(&mut trava(&self.int.lista).ptys).into_iter().map(|(_, p)| p).collect();
+        for p in ptys {
+            let mut p = trava(&p);
+            p.assinantes.clear();
+            if p.info.exited_at.is_none() {
+                if let Some(n) = p.nativa.as_mut() {
+                    n.soltar();
+                }
+                p.proc.soltar();
+            }
+        }
+        trava(&self.int.registro).encerrar();
+    }
+
+    // ------------------------------------------------------------------ sessão nativa
+
+    fn com_nativa<T>(&self, id: &str, f: impl FnOnce(&mut SessaoNativa) -> Result<T, Erro>) -> Result<T, Erro> {
+        let p = self.achar(id)?;
+        let mut p = trava(&p);
+        let n = p.nativa.as_mut().ok_or_else(|| Erro::novo(409, "não é uma sessão nativa"))?;
+        f(n)
+    }
+
+    pub fn estado(&self, id: &str) -> Result<NativoEstado, Erro> {
+        self.com_nativa(id, |n| Ok(n.estado()))
+    }
+
+    /// Mensagem sua ao Claude (com ele trabalhando, fica na fila até ele ler).
+    pub fn nativo_enviar(&self, id: &str, texto: &str, imagens: Vec<Imagem>) -> Result<NativoNaFila, Erro> {
+        self.com_nativa(id, |n| n.enviar(texto, imagens))
+    }
+
+    /// Esc: para o que ele está fazendo (a mensagem na fila continua).
+    pub fn interromper(&self, id: &str) -> Result<(), Erro> {
+        self.com_nativa(id, |n| n.interromper())
+    }
+
+    pub fn mudar_modo(&self, id: &str, modo: &str) -> Result<(), Erro> {
+        self.com_nativa(id, |n| n.mudar_modo(modo))
+    }
+
+    pub fn mudar_modelo(&self, id: &str, modelo: &str) -> Result<(), Erro> {
+        self.com_nativa(id, |n| n.mudar_modelo(modelo))
+    }
+
+    /// Troca a sessão de modo, continuando a mesma conversa: da nativa para o Claude Code de verdade num terminal (para o
+    /// que só existe lá) ou de volta. Encerra o processo atual, espera ele sair e retoma (`--resume`) no outro modo.
+    pub fn trocar_modo(&self, id: &str, a: Abrir) -> Result<PtyInfo, Erro> {
+        let pty = self.rodando(id)?;
+        let (nativo, sessao, info) = {
+            let p = trava(&pty);
+            let nativo = p.nativa.is_none();
+            let sessao = p.nativa.as_ref().and_then(|n| n.leitor.session_id.clone());
+            (nativo, sessao, p.info.clone())
+        };
+        let sessao = sessao.or_else(|| self.agente(&info.agent_id).map(|a| a.session_id)).or(info.resumed.clone());
+        let sessao = sessao.filter(|s| e_id_de_sessao(s)).ok_or_else(|| Erro::novo(409, "a sessão ainda não tem id para continuar no outro modo"))?;
+        trava(&pty).proc.matar();
+        let saiu = || trava(&pty).info.exited_at.is_some();
+        if !esperar(TAKEOVER_WAIT, saiu) {
+            if procinfo::pid_alive(info.pid) {
+                crate::filho::sinal(info.pid, rustix::process::Signal::KILL);
+            }
+            if !esperar(FORCE_WAIT, saiu) {
+                return Err(Erro::novo(500, "a sessão não encerrou para trocar de modo"));
+            }
+        }
+        let falhou = |e: Erro| Erro::novo(500, format!("a sessão foi encerrada, mas não abriu no outro modo ({e}); para continuar: claude --resume {sessao}"));
+        let (plano, _vaga) = self.planejar(&info.cwd, Some(&info.account), a.cols, a.rows).map_err(falhou)?;
+        self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(info.agent_id.clone()), nativo, ..Default::default() }).map_err(falhou)
+    }
+
+    // ------------------------------------------------------------------ permissões
+
+    /// Os pedidos de permissão em aberto (completos, com os argumentos), na ordem de chegada.
+    pub fn pedidos(&self) -> Vec<PermissionRequestInfo> {
+        trava(&self.int.registro).todos()
+    }
+
+    /// Detalhe de um pedido em aberto.
+    pub fn pedido(&self, id: &str) -> Option<PermissionRequestInfo> {
+        trava(&self.int.registro).detalhe(id)
+    }
+
+    /// O pedido mais antigo de cada agente (sem os argumentos), com quantos esperam depois dele: o que vai no
+    /// `AgentInfo.permission` (ver [`crate::permissoes::aplicar_permissao`]).
+    pub fn pedidos_por_agente(&self) -> Vec<(String, PermissionRequestInfo)> {
+        trava(&self.int.registro).por_agente()
+    }
+
+    /// Responde um pedido de permissão (aprovar, recusar, responder perguntas).
+    pub fn responder(&self, pedido: &str, decisao: Decisao) -> ResultadoDecisao {
+        let (r, entrega) = trava(&self.int.registro).decidir(pedido, &decisao, self.agora());
+        if let Some((dono, desfecho)) = entrega
+            && let Ok(p) = self.achar(&dono.pty)
+            && let Some(n) = trava(&p).nativa.as_mut()
+        {
+            n.decidido(&dono.request_id, desfecho);
+        }
+        if r == ResultadoDecisao::Ok {
+            // uma vaga no registro: os pedidos que esperavam entram
+            let ptys: Vec<Arc<Mutex<Pty>>> = trava(&self.int.lista).ptys.iter().map(|(_, p)| p.clone()).collect();
+            for p in ptys {
+                if let Some(n) = trava(&p).nativa.as_mut() {
+                    n.tentar_de_novo();
+                }
+            }
+        }
+        r
+    }
+
+    // ------------------------------------------------------------------ sessões de fora
+
+    /// Encerra um agente principal. Aberto aqui: fecha a sessão. Aberto noutro terminal: encerra o processo, mas só se o
+    /// registro de sessões da conta confirmar que aquele PID é aquela sessão (e o processo vivo começou quando o registro
+    /// diz e é o Claude Code).
+    pub fn encerrar_agente(&self, agente: &str) -> Result<(), Erro> {
+        if let Some(p) = self.por_agente(agente) {
+            trava(&p).proc.matar();
+            return Ok(());
+        }
+        let ext = self.externo(agente)?;
+        self.encerrar_externo(&ext).map_err(|e| Erro::novo(500, format!("não consegui encerrar a sessão: {e}")))
+    }
+
+    /// Assume uma sessão aberta noutro terminal: encerra o processo de lá, espera ele sair e continua a mesma conversa aqui
+    /// (`claude --resume <sessão>`, na pasta e na conta originais). O que pode impedir a sessão nova (pasta, conta, limite)
+    /// é conferido antes de encerrar a de lá; pedidos repetidos esperam o primeiro.
+    pub fn assumir(&self, agente: &str, a: Abrir) -> Result<PtyInfo, Erro> {
+        let (tomada, minha) = {
+            let mut t = trava(&self.int.tomadas);
+            match t.get(agente) {
+                Some(x) => (x.clone(), false),
+                None => {
+                    let x = Arc::new(Tomada::default());
+                    t.insert(agente.to_string(), x.clone());
+                    (x, true)
+                }
+            }
+        };
+        if !minha {
+            let mut r = trava(&tomada.resultado);
+            while r.is_none() {
+                r = tomada.pronto.wait(r).unwrap_or_else(|e| e.into_inner());
+            }
+            return r.clone().unwrap_or_else(|| Err(Erro::novo(500, "tomada perdida")));
+        }
+        let r = self.tomar(agente, a);
+        *trava(&tomada.resultado) = Some(r.clone());
+        tomada.pronto.notify_all();
+        trava(&self.int.tomadas).remove(agente);
+        r
+    }
+
+    fn tomar(&self, agente: &str, a: Abrir) -> Result<PtyInfo, Erro> {
+        if let Some(p) = self.por_agente(agente) {
+            return Ok(trava(&p).info.clone());
+        }
+        let ag = self.agente_principal(agente)?;
+        if !e_id_de_sessao(&ag.session_id) {
+            return Err(Erro::novo(409, "sessão sem id válido para retomar"));
+        }
+        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, "não sei a pasta desta sessão"))?;
+        // a vaga fica reservada enquanto a sessão de lá encerra
+        let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
+        let ext = self.externo(agente)?;
+        self.encerrar_externo(&ext).map_err(|e| Erro::novo(500, format!("não consegui encerrar a sessão no outro terminal: {e}")))?;
+        let saiu = || !procinfo::pid_alive(ext.pid);
+        if !esperar(TAKEOVER_WAIT, saiu) {
+            // Não saiu a tempo: encerra à força (se ainda for o mesmo processo) e espera mais um pouco.
+            if self.ainda_o_mesmo(ext.pid, &ext.proc) {
+                crate::filho::sinal(ext.pid, rustix::process::Signal::KILL);
+            }
+            if !esperar(FORCE_WAIT, saiu) {
+                return Err(Erro::novo(500, "a sessão no outro terminal não encerrou nem à força; ela continua aberta lá"));
+            }
+        }
+        let sessao = ag.session_id.clone();
+        self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(agente.to_string()), nativo: self.nativo_para(a.modo), ..Default::default() })
+            .map_err(|e| Erro::novo(500, format!("a sessão foi encerrada no outro terminal, mas não abriu aqui ({e}); para continuar: claude --resume {sessao}")))
+    }
+
+    fn agente_principal(&self, id: &str) -> Result<AgenteRef, Erro> {
+        let ag = self.agente(id).ok_or_else(|| Erro::novo(404, "agente não encontrado"))?;
+        if !ag.principal {
+            return Err(Erro::novo(400, "só dá para encerrar ou assumir o agente principal de uma sessão"));
+        }
+        Ok(ag)
+    }
+
+    /// Agente principal aberto fora do Escritório, confirmado pelo registro de sessões da conta (mesma sessão) e pelo
+    /// sistema (o processo com esse PID começou quando o registro diz e é o Claude Code).
+    fn externo(&self, agente: &str) -> Result<Externo, Erro> {
+        let ag = self.agente_principal(agente)?;
+        let sem = || Erro::novo(400, "agente sem processo conhecido");
+        let (conta_id, pid) = ag.id.rsplit_once(':').ok_or_else(sem)?;
+        let pid: u32 = pid.parse().ok().filter(|p| *p > 0 && pid.bytes().all(|b| b.is_ascii_digit())).ok_or_else(sem)?;
+        if conta_id != ag.conta || conta_id.is_empty() {
+            return Err(sem());
+        }
+        let conta = (self.int.cfg.contas)().into_iter().find(|c| c.id == ag.conta).ok_or_else(|| Erro::novo(400, "conta desconhecida"))?;
+        let fechada = || Erro::novo(409, "a sessão não está mais aberta");
+        let texto = std::fs::read_to_string(conta.dir.join("sessions").join(format!("{pid}.json"))).map_err(|_| fechada())?;
+        let r: Value = serde_json::from_str(&texto).map_err(|_| fechada())?;
+        if r.get("sessionId").and_then(Value::as_str) != Some(ag.session_id.as_str()) {
+            return Err(Erro::novo(409, "o processo não é mais desta sessão"));
+        }
+        if !procinfo::pid_alive(pid) {
+            return Err(fechada());
+        }
+        let reg = RegisteredProc { started_at: r.get("startedAt").and_then(Value::as_f64), proc_start: r.get("procStart").and_then(Value::as_str).map(str::to_string) };
+        let proc = procinfo::read_proc_info(pid).ok_or_else(|| Erro::novo(409, "não consegui conferir o processo desta sessão (talvez já tenha encerrado)"))?;
+        if !procinfo::same_process(&reg, &proc) {
+            return Err(Erro::novo(409, format!("o processo {pid} não é mais esta sessão do Claude Code (registro antigo?)")));
+        }
+        let job = (r.get("kind").and_then(Value::as_str) == Some("bg"))
+            .then(|| r.get("jobId").and_then(Value::as_str))
+            .flatten()
+            .filter(|j| (1..=64).contains(&j.len()) && j.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+            .map(str::to_string);
+        Ok(Externo { pid, proc, conta, job })
+    }
+
+    /// Encerra o processo de uma sessão aberta fora daqui. Sessão em segundo plano (`claude --bg`): pelo serviço do Claude
+    /// (`claude stop`), senão ele a põe de pé de novo. Se o `claude stop` falhar, encerra o processo mesmo assim.
+    fn encerrar_externo(&self, ext: &Externo) -> Result<(), String> {
+        if let Some(job) = &ext.job
+            && self.parar_fundo(job, &ext.conta).is_ok()
+        {
+            return Ok(());
+        }
+        let pid = rustix::process::Pid::from_raw(ext.pid as i32).ok_or("pid inválido")?;
+        rustix::process::kill_process(pid, rustix::process::Signal::TERM).map_err(|e| e.to_string())
+    }
+
+    fn parar_fundo(&self, job: &str, conta: &Conta) -> Result<(), String> {
+        let mut filho = Command::new(&self.int.cfg.claude_bin)
+            .args(["stop", job])
+            .env_clear()
+            .envs(self.ambiente(conta))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let limite = Instant::now() + Duration::from_secs(15);
+        loop {
+            match filho.try_wait() {
+                Ok(Some(s)) if s.success() => return Ok(()),
+                Ok(Some(s)) => return Err(format!("claude stop saiu com {s}")),
+                Ok(None) if Instant::now() < limite => thread::sleep(Duration::from_millis(50)),
+                _ => {
+                    // o processo que este app abriu agora, pelo PID dele
+                    let _ = filho.kill();
+                    let _ = filho.wait();
+                    return Err("claude stop não respondeu".into());
+                }
+            }
+        }
+    }
+
+    /// O processo `pid` ainda é o mesmo de `proc` (vivo, mesmo executável e mesmo início)?
+    fn ainda_o_mesmo(&self, pid: u32, proc: &ProcInfo) -> bool {
+        if !procinfo::pid_alive(pid) {
+            return false;
+        }
+        procinfo::read_proc_info(pid).is_some_and(|agora| agora.name == proc.name && (agora.start_ms - proc.start_ms).abs() < 1_000)
+    }
+}
+
+/// Uma vaga reservada no limite de terminais, devolvida ao sair de cena.
+struct Vaga {
+    int: Weak<Interno>,
+}
+
+impl Drop for Vaga {
+    fn drop(&mut self) {
+        if let Some(int) = self.int.upgrade() {
+            let mut l = trava(&int.lista);
+            l.reservadas = l.reservadas.saturating_sub(1);
+        }
+    }
+}
+
+/// Espera `cond` ficar verdadeira por até `ate` (de 100 em 100 ms).
+fn esperar(ate: Duration, cond: impl Fn() -> bool) -> bool {
+    let limite = Instant::now() + ate;
+    loop {
+        if cond() {
+            return true;
+        }
+        if Instant::now() >= limite {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}

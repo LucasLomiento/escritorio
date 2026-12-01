@@ -1,116 +1,226 @@
-# Escritório
+<p align="center">
+  <img src="crates/app/assets/brand/icon-512.png" width="96" alt="Escritório">
+</p>
 
-Os seus projetos e os agentes do Claude Code num lugar só. Na barra lateral, cada projeto é uma sala e cada sessão é
-um personagem em pixel art que mostra o que está fazendo (lendo, editando, rodando um comando, esperando você), com os
-subagentes logo abaixo. No centro, uma IDE só de leitura do projeto escolhido: árvore de arquivos, alterações com diff,
-histórico de commits, branches e busca rápida (Ctrl+P). Clique num agente para abrir o terminal dele.
+<h1 align="center">Escritório</h1>
 
-Projeto pessoal, feito a partir do [Habblaud](https://github.com/marmottajr/habblaud) (MIT). Tudo roda no seu
-computador: nada sai dele.
+<p align="center">
+  <b>Os seus agentes do Claude Code num escritório em pixel art</b>, com uma IDE e o terminal de cada sessão na mesma janela.<br>
+  Nativo para Linux, escrito em Rust. Nada sai do seu computador.
+</p>
+
+<p align="center">
+  <a href="#instalar">Instalar</a> ·
+  <a href="#o-que-ele-faz">O que ele faz</a> ·
+  <a href="#privacidade">Privacidade</a> ·
+  <a href="#compilar">Compilar</a> ·
+  <a href="#english">English</a>
+</p>
+
+<p align="center">
+  <img src="docs/imagens/escritorio.png" alt="O Escritório: a barra lateral com as salas e os agentes, a IDE com o projeto aberto e o terminal do Claude Code trabalhando">
+</p>
+
+Cada projeto vira uma **sala** e cada sessão do Claude Code vira um **personagem** que diz, em palavras, o que está
+fazendo: trabalhando, rodando os testes, esperando o shell, precisando de você. Clique num agente e o projeto dele abre
+no centro, numa IDE de verdade, com o terminal do Claude ao lado. Você acompanha cinco agentes em três projetos e duas
+contas sem trocar de janela, e sabe na hora quem está parado esperando uma resposta sua.
+
+## O que ele faz
+
+### Todos os agentes, de relance
+
+<img src="docs/imagens/barra-lateral.png" width="300" align="right" alt="A barra lateral com salas, agentes e um subagente">
+
+- **Salas e agentes** lidos direto do `~/.claude`: o nome de cada agente é o título da conversa, e o estado vem em
+  palavras ("trabalhando · Rodando testes", "precisa de você · aprovar uma permissão", "esperando o shell 0:47").
+- **Subagentes em árvore**, embaixo de quem os chamou, com o que cada um está fazendo.
+- **Quem precisa de você** fica destacado, sobe na contagem da barra de cima, toca um sino e (se você quiser) vira
+  notificação do sistema. `P` leva direto ao próximo pedido.
+- **Várias contas** do Claude Code (`~/.claude`, `~/.claude-trabalho`…), cada uma com a sua cor e os cartões de uso do
+  plano (limite de 5 horas e da semana) na barra de cima.
+- **Projetos dentro da sala**, para separar conversas de trabalhos diferentes na mesma pasta, e busca por agente,
+  projeto ou conta (`/`).
+
+<br clear="right">
+
+### O Claude Code de verdade, com filtros
+
+Toda sessão aberta pelo Escritório roda no Claude Code de verdade, num terminal do próprio app: permissões, perguntas,
+planos, `/config`, `Shift+Tab`, `Ctrl+V` de imagem, tudo funciona como no seu terminal. Por cima dele, os filtros
+**Só prompts** e **Sem ferramentas** mostram a conversa limpa (lida do transcript) e deixam embaixo só a caixa de
+digitar do Claude.
+
+<p align="center">
+  <img src="docs/imagens/filtros.png" alt="O mesmo terminal em Tudo e em Sem ferramentas">
+</p>
+
+- Caminhos de arquivo no terminal viram link: o clique abre o arquivo na IDE, já na linha.
+- Selecionar com o mouse e `Ctrl+C` copiam, mesmo com o Claude pedindo o mouse.
+- Arrastar um arquivo (da IDE ou do gerenciador de arquivos) para o terminal cola o caminho.
+- Os terminais sobrevivem ao app fechar: abra de novo e eles voltam, com a tela.
+
+### Uma IDE em cada sala, e o painel de cada agente
+
+<p align="center">
+  <img src="docs/imagens/painel-e-diff.png" alt="As alterações do git lado a lado e o painel do agente com a linha do tempo">
+</p>
+
+- **IDE**: árvore com as cores do git (o que mudou, o que é novo, o que foi apagado), editor com realce de sintaxe,
+  **Alterações** lado a lado, **Histórico** de commits, `Ctrl+P` para buscar arquivo, `Ctrl+F`, salvar, lixeira,
+  prévia de Markdown e "abrir no Zed". Mande um trecho do código para o terminal com `Ctrl+>`.
+- **Painel do agente** (botão direito num agente): o que ele está fazendo agora, a linha do tempo, os subagentes, os
+  tokens e as linhas mexidas, e a caixa **Mandar mensagem**, que entra na sessão como se você tivesse digitado.
+- **Bifurcar**, **Assumir daqui** e **Encerrar** uma conversa; **Continuar** a última sessão da sala.
+
+### Meu dia
+
+<p align="center">
+  <img src="docs/imagens/meu-dia.png" alt="Meu dia: quanto tempo os agentes esperaram por você, hora a hora e por projeto">
+</p>
+
+Quanto tempo os agentes trabalharam, quanto ficaram **esperando você**, hora a hora e por projeto, as maiores esperas,
+os pedidos, as ferramentas e os tokens. Tecla `D`.
+
+### Personagens e novos agentes
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/imagens/personagem.png" alt="O editor de personagem"></td>
+    <td width="50%" valign="top">
+      <img src="docs/imagens/novo-agente.png" alt="O Novo agente: escolher o projeto e escrever o pedido">
+      <p>
+        <b>Editor de personagem</b>: pele, cabelo, barba, olhos e roupa de cada agente (ou "Sortear").<br><br>
+        <b>Novo agente</b>: escolha o projeto, escreva o pedido, anexe arquivos ou dite por voz (com o
+        <code>whisper-cli</code> instalado, tudo local) e o Claude Code já começa trabalhando.
+      </p>
+    </td>
+  </tr>
+</table>
+
+### Leve
+
+Um binário nativo (GPUI, o motor do Zed, desenhando direto na GPU), sem navegador embutido nem servidor. Abre em
+fração de segundo mostrando a última tela enquanto lê as sessões, e fica em poucos por cento de CPU parado.
 
 ## Instalar
 
-Linux com systemd (testado no Arch e derivados, como o CachyOS e o Omarchy). Precisa do Node 22.12 ou mais novo, do
-Electron 43, das ferramentas de compilação e do [Claude Code](https://claude.com/claude-code) logado na sua conta.
-
 ```bash
-sudo pacman -S --needed nodejs npm electron43 base-devel python   # Arch/CachyOS
-git clone https://github.com/LucasLomiento/escritorio.git
-cd escritorio
-./instalar.sh
+curl -fsSL https://raw.githubusercontent.com/LucasLomiento/escritorio/main/instalar.sh | sh
 ```
 
-O `instalar.sh` confere o que falta (sem rodar `sudo`: só mostra o comando), compila, cria os scripts de subida em
-`~/.escritorio`, põe o Escritório no menu de apps e pergunta se instala o serviço do sistema e os plugins do Claude
-Code. Pode rodar de novo quando quiser: o que já existe em `~/.escritorio` fica como está. Depois, é abrir pelo menu
-de apps.
+O instalador baixa a última versão, confere o sha256 e instala **só para o seu usuário**, sem sudo: o programa em
+`~/.local/lib/escritorio-rs`, o comando `escritorio-rs` em `~/.local/bin` e o atalho no menu de aplicativos. No fim,
+ele confere o que falta na máquina e pergunta se você quer os plugins do Claude Code (opcionais, veja abaixo).
 
-O que muda de um computador para outro:
+Para atualizar, rode de novo. Para desinstalar: `~/.local/lib/escritorio-rs/instalar.sh --remover` (os seus dados, em
+`~/.local/share/escritorio-rs`, ficam).
 
-- **Contas do Claude**: achadas sozinhas (`~/.claude` e outras pastas de configuração). Para escolher, edite
-  `ESCRITORIO_CLAUDE_DIRS` em `~/.escritorio/servidor.sh` (várias pastas separadas por `:`).
-- **Cores do terminal**: as do seu terminal. Lê o tema do Omarchy, o ghostty, o kitty, o alacritty, o foot e o konsole
-  (o que estiver em `$TERMINAL` primeiro). Para escolher: `ESCRITORIO_TERMINAL_TEMA=kitty` no `servidor.sh`.
-- **Visual da IDE**: copia o tema e as fontes do Zed (`~/.config/zed`), se você usar. Sem Zed, fica num tema escuro
-  padrão.
-- **Janela transparente com desfoque**: depende do compositor. No Hyprland, o fundo do tema do Zed fica transparente e
-  o Hyprland desfoca; em outros (como o KDE Plasma), a janela fica opaca.
-- **Atualizar**: `git pull && ./instalar.sh --sim --sem-plugins` e reinicie o servidor
-  (`systemctl --user restart escritorio`; os terminais abertos no app continuam).
+**Requisitos**
+
+- Linux x86_64 (glibc 2.35 ou mais nova), Wayland ou X11. Testado no Ubuntu 24.04, no Fedora 45 e no Arch.
+- Um driver Vulkan recente (`mesa-vulkan-drivers`, `vulkan-radeon`, `vulkan-intel`, `nvidia-utils`). Com o Mesa
+  (Intel e AMD), use o Mesa 24 ou mais novo: no Ubuntu 22.04 e no Debian 12, com o Mesa que vem neles, a janela pode
+  abrir preta (visto nos testes com o renderizador por software).
+- O [Claude Code](https://github.com/anthropics/claude-code) instalado (o comando `claude`).
+- Opcionais: `git` (cores e histórico na IDE), `notify-send` (notificações), `pw-play` ou `paplay` (sons), `gio`
+  (lixeira), `whisper-cli` (ditado).
+
+Outra arquitetura, musl ou glibc mais velha? [Compile do código](#compilar). A janela não abriu ou ficou preta? Rode
+`ESCRITORIO_RS_LOG=info escritorio-rs` num terminal e [abra uma issue](https://github.com/LucasLomiento/escritorio/issues)
+com a saída.
+
+### Plugins do Claude Code (opcionais)
+
+Em [`plugins/`](plugins/), dois plugins pequenos que ligam as sessões ao Escritório: o uso do plano (5 h e semana) nos
+cartões da barra de cima, um aviso embaixo do prompt quando outra sessão precisa de você, e a caixa **Mandar mensagem**
+do painel do agente. Falam só com o Escritório da sua máquina (`127.0.0.1`) e não leem a conversa. O instalador oferece;
+à mão:
+
+```bash
+claude plugin marketplace add ~/.local/lib/escritorio-rs/plugins
+claude plugin install escritorio@escritorio-rs
+claude plugin install escritorio-mensagens@escritorio-rs
+```
+
+### Contas
+
+As contas do Claude Code são achadas sozinhas (`~/.claude` e as pastas `~/.claude-*`). Para escolher quais aparecem, e
+o nome, a letra e a cor de cada uma, crie `~/.config/escritorio-rs/ambiente`:
+
+```sh
+export ESCRITORIO_CLAUDE_DIRS="$HOME/.claude,$HOME/.claude-trabalho"
+export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color":"#8b7cf6"},
+                             {"id":".claude-trabalho","name":"Trabalho","short":"T","color":"#f08a3c"}]'
+```
+
+## Atalhos
+
+| Tecla | O que faz |
+| --- | --- |
+| `/` | Buscar agente, projeto ou conta |
+| `T` | Abrir ou esconder o terminal do agente |
+| `P` | Ir ao próximo agente que precisa de você |
+| `D` | Meu dia |
+| `[` `]` | Barra lateral, feed de atividade |
+| `Ctrl+P` / `Ctrl+F` | Buscar arquivo / buscar no arquivo |
+| `?` | Ajuda |
 
 ## Privacidade
 
-- O servidor escuta só em `127.0.0.1` e nenhuma variável muda isso.
-- **Trava de rede** (`server/net-lock.ts`): toda conexão de saída que não seja com o próprio computador (TCP, TLS,
-  fetch, WebSocket, UDP/multicast e DNS) é recusada e registrada no log. Os programas que ele abre (claude, git) não
-  passam por ela.
-- Sem conta, login, telemetria, consulta de versão ou acesso remoto.
-- A IDE só lê: a pasta da sala é o limite (nada de `..`, caminho absoluto ou link simbólico para fora) e as rotas
-  `/api/ide/*` têm a mesma trava do terminal (servidor local e endereço local).
+- **Não há servidor nem conta.** A interface e a leitura das sessões rodam dentro do app, no seu computador. Sem
+  telemetria, sem checagem de versão, sem login.
+- **O `~/.claude` só é lido**, nunca escrito, e o app não instala hook nenhum no Claude Code. Os dados do próprio app
+  ficam em `~/.local/share/escritorio-rs`.
+- A única porta aberta é a dos plugins, só em `127.0.0.1`, e recusa pedidos vindos de navegador.
 
-## Rodar na mão
+## Compilar
 
-O que o `instalar.sh` faz, passo a passo:
-
-```bash
-npm install                 # o npm bloqueia os scripts do esbuild e do node-pty: rode-os na mão
-(cd node_modules/esbuild && node install.js)
-(cd node_modules/node-pty && npx node-gyp rebuild)
-npm run build
-~/.escritorio/iniciar.sh    # sobe em http://127.0.0.1:4747 (terminal interativo ligado)
-bin/escritorio              # abre o app (usa o electron43 do sistema; ESCRITORIO_ELECTRON escolhe outro)
-```
-
-Sem os scripts de `~/.escritorio` e sem o serviço, o app sobe o servidor sozinho ao abrir, com o padrão.
-
-Dois scripts em `~/.escritorio` (fora do repositório, porque têm as suas contas):
-
-- `servidor.sh` sobe o servidor: liga o terminal interativo (`ESCRITORIO_PTY=1`), escolhe a conta do Claude
-  (`ESCRITORIO_CLAUDE_DIRS`) e grava o log em `~/.escritorio/servidor.log`;
-- `iniciar.sh` garante o servidor no ar (o app chama quando não o acha): pede ao serviço, se ele estiver instalado,
-  ou roda o `servidor.sh`.
-
-### Serviço do sistema
-
-O servidor roda como serviço do usuário: sobe com a sessão gráfica, com o mesmo ambiente dela, e volta sozinho se
-cair.
+Precisa do Rust (estável) e das bibliotecas de desenvolvimento do X11/Wayland (`libxkbcommon-dev`,
+`libxkbcommon-x11-dev`, `libxcb1-dev`, `libwayland-dev`, `libvulkan-dev`, `libfontconfig1-dev` ou equivalentes).
 
 ```bash
-cp app/escritorio.service ~/.config/systemd/user/ && systemctl --user daemon-reload
-systemctl --user enable --now escritorio.service
-systemctl --user restart escritorio.service   # depois de um npm run build do servidor
+git clone https://github.com/LucasLomiento/escritorio
+cd escritorio
+./instalar.sh --compilar     # compila e instala, como o instalador normal
+# ou, para desenvolver:
+cargo run -p escritorio
 ```
 
-### Terminais que sobrevivem ao servidor
-
-Cada terminal interativo fica com um guardião (`server/pty/guardiao.ts`, compilado em `dist/server/guardiao.js`):
-um processo à parte que segura o Claude Code e a tela dele. Reiniciar, atualizar ou derrubar o servidor não fecha
-as sessões: o servidor novo acha os guardiões e reconecta, com a mesma tela. Os sockets ficam em
-`/run/user/<uid>/escritorio/` (só o seu usuário). O serviço usa `KillMode=process` por isso: parar o servidor não
-pode levar os guardiões junto. `ESCRITORIO_GUARDIAO=0` volta ao jeito antigo (terminal filho do servidor).
-
-### Responder e mandar mensagem pelo app
-
-Aprovar ou recusar pedidos de permissão e mandar mensagem para uma sessão que roda noutro terminal precisam dos
-plugins do Escritório na conta do Claude: `npm run mod:install` (todas as contas achadas) ou
-`npm run mod:install -- --conta ~/.claude` (uma só). Eles só falam com 127.0.0.1; com o Escritório fechado, saem na
-hora e vale o terminal. `npm run mod:status` confere.
-
-## Salas fixas
-
-`~/.escritorio/pinned-rooms.json` lista as pastas que ficam sempre no prédio, mesmo sem sessão aberta:
-
-```json
-{ "rooms": [{ "path": "/home/eu/projeto", "name": "Projeto", "account": ".claude" }] }
-```
-
-## Desenvolvimento
-
-- `npm run dev` (servidor + Vite com recarga), `npm test`, `npm run typecheck`, `npm run i18n:check`.
-- Servidor: `server/` (Node, sem dependências de runtime). Página: `client/`. Comum: `shared/`.
-- IDE: `server/ide/` + `server/http/ide.ts` (API) e `client/src/ide/` (interface, CodeMirror).
+`ferramentas/empacotar.sh` gera o pacote de lançamento num Ubuntu 22.04 (via Docker), para a glibc mínima ficar baixa.
+Como o código está organizado em [`docs/PLANO.md`](docs/PLANO.md).
 
 ## Créditos
 
-Baseado no [Habblaud](https://github.com/marmottajr/habblaud), de Márcio Junior, sob a licença MIT (ver
-[`LICENSE`](LICENSE), que precisa continuar junto do código).
+O Escritório é uma reescrita, do zero e em Rust, do [**Habblaud**](https://github.com/marmottajr/habblaud), de
+**Márcio Junior**: a ideia, o desenho do escritório, os personagens em pixel art (aqui redesenhados por código) e os
+plugins do Claude Code vêm de lá. Interface em [GPUI](https://github.com/zed-industries/zed) com o
+[gpui-component](https://github.com/longbridge/gpui-kit), terminal com o `alacritty_terminal`, fontes IBM Plex
+Sans, Lilex e Noto Sans Symbols. Detalhes em [`NOTICE.md`](NOTICE.md).
+
+O Escritório não é afiliado à Anthropic. "Claude" e "Claude Code" são marcas da Anthropic.
+
+## Licença
+
+[MIT](LICENSE).
+
+---
+
+## English
+
+**Escritório** ("office") is a native Linux app that shows your Claude Code agents as pixel-art characters in an office:
+each project is a room, each session a character that tells you in plain words what it is doing (working, running
+tests, waiting on a shell, **waiting for you**). Click an agent and its project opens in a built-in IDE (git colors,
+side-by-side diffs, commit history, quick open) next to the real Claude Code running in the app's own terminal, with
+optional filters that show the clean conversation from the transcript. It also tracks subagents, multiple accounts with
+plan usage (5-hour and weekly limits), a "My day" report of how long agents waited for you, desktop notifications and a
+character editor. Written in Rust with GPUI; no server, no telemetry, `~/.claude` is only ever read.
+
+Install (x86_64, glibc 2.35+, a recent Vulkan driver such as Mesa 24+, Claude Code):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LucasLomiento/escritorio/main/instalar.sh | sh
+```
+
+The UI is in Brazilian Portuguese for now. A from-scratch Rust rewrite of [Habblaud](https://github.com/marmottajr/habblaud)
+by Márcio Junior. MIT licensed.

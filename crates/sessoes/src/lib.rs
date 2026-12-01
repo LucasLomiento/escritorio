@@ -1,0 +1,38 @@
+//! Sessões vivas do Escritório em Rust: os guardiões que seguram os processos (o Claude Code num terminal de verdade, a
+//! conversa nativa em stream-json e o terminal comum), o gerente que abre, lista, reencontra e controla as sessões, o
+//! leitor de estado da conversa nativa e o registro dos pedidos de permissão dela. Port de `server/pty/*` e
+//! `server/nativo/*` do app original, mais o mínimo de `server/permissions/registry.ts`.
+//!
+//! O binário do app liga o modo guardião logo no começo do `main`, antes de abrir a interface:
+//!
+//! ```ignore
+//! let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+//! if args.get(1).is_some_and(|a| a == "guardiao") {
+//!     sessoes::guardiao::rodar(&args[2..]);
+//! }
+//! ```
+
+pub mod comum;
+pub mod conexao;
+pub mod eventos;
+pub mod gerente;
+pub mod guardiao;
+pub mod nativo;
+pub mod permissoes;
+pub mod procinfo;
+pub mod processo;
+pub mod tela;
+pub mod ultima;
+
+mod filho;
+mod js;
+#[cfg(test)]
+mod testes;
+
+pub use comum::{pasta_de_execucao, pasta_dos_guardioes};
+pub use eventos::Evento;
+pub use gerente::{Abrir, AgenteRef, Assinatura, BuscaAgente, Config, Conta, ModoSessao, NovaSessao, Saida, Sessoes};
+pub use js::agora_ms;
+pub use nativo::protocolo::Imagem;
+pub use permissoes::{Decisao, Filtro, Resposta, ResultadoDecisao, aplicar_permissao};
+pub use processo::{Abridor, DoProcesso, Erro, Processo};

@@ -1,0 +1,332 @@
+//! Leitor da sessão nativa com mensagens no formato real do Claude Code 2.1.332 (dados sintéticos; port de
+//! `nativo/protocolo.test.ts`): início, comandos e modelos, resposta ao vivo, fases, fila (mandada parada, no meio do
+//! turno, comando local), pedidos de permissão e a resposta a eles, e o diário do guardião remontando tudo.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use nucleo::tipos::{AoVivo, NativoComando};
+use serde_json::{Value, json};
+
+use super::diario::Diario;
+use super::protocolo::*;
+use crate::permissoes::Resposta;
+
+const SID: &str = "98ab9b6c-886a-40f0-bbd5-bd3070ee1fca";
+
+fn j(v: Value) -> String {
+    v.to_string()
+}
+
+fn init() -> String {
+    j(json!({"type": "system", "subtype": "init", "session_id": SID, "model": "claude-haiku-5-5", "permissionMode": "default", "slash_commands": ["compact", "context", "doctor"], "terminal_slash_commands": ["doctor"]}))
+}
+
+fn inicio() -> String {
+    j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": ID_INICIO, "response": {
+        "commands": [{"name": "compact", "description": "Compacta a conversa", "argumentHint": "<instruções>"}, {"name": "review", "description": "Revisa"}],
+        "models": [{"value": "default", "displayName": "Default (recommended)", "description": "Opus"}, {"value": "haiku", "displayName": "Haiku"}],
+        "current_permission_mode": "acceptEdits"}}}))
+}
+
+fn requesting() -> String {
+    j(json!({"type": "system", "subtype": "status", "status": "requesting", "session_id": SID}))
+}
+
+fn se(event: Value) -> String {
+    j(json!({"type": "stream_event", "event": event, "session_id": SID}))
+}
+
+fn assistant(uuid: &str, content: Value, id: &str) -> String {
+    j(json!({"type": "assistant", "uuid": uuid, "session_id": SID, "parent_tool_use_id": null, "message": {"id": id, "model": "claude-haiku-5-5", "role": "assistant", "content": content}}))
+}
+
+fn replay(text: &str) -> String {
+    j(json!({"type": "user", "isReplay": true, "session_id": SID, "parent_tool_use_id": null, "timestamp": "2026-11-26T20:01:08.689Z", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}))
+}
+
+fn tool_result(id: &str) -> String {
+    j(json!({"type": "user", "session_id": SID, "parent_tool_use_id": null, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}}))
+}
+
+fn result(extra: Value) -> String {
+    let mut r = json!({
+        "type": "result", "subtype": "success", "is_error": false, "session_id": SID,
+        "usage": {"input_tokens": 6, "cache_read_input_tokens": 70000, "cache_creation_input_tokens": 17000, "iterations": [{"input_tokens": 2, "cache_read_input_tokens": 30392, "cache_creation_input_tokens": 264}]},
+        "modelUsage": {"claude-haiku-5-5": {"contextWindow": 1000000}}
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        r[k] = v.clone();
+    }
+    j(r)
+}
+
+fn can_use(id: &str, tool: &str, input: Value, extra: Value) -> String {
+    let mut req = json!({"subtype": "can_use_tool", "tool_name": tool, "input": input, "tool_use_id": format!("toolu_{id}")});
+    for (k, v) in extra.as_object().unwrap() {
+        req[k] = v.clone();
+    }
+    j(json!({"type": "control_request", "request_id": id, "request": req}))
+}
+
+fn leitor() -> Leitor {
+    let t = Arc::new(AtomicI64::new(1_000));
+    Leitor::novo(Box::new(move || t.fetch_add(10, Ordering::SeqCst) + 10))
+}
+
+#[test]
+fn argumentos_do_modo_estruturado() {
+    let a = args_nativos(None, false, None);
+    for x in ["-p", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--include-partial-messages", "--replay-user-messages"] {
+        assert!(a.iter().any(|y| y == x), "{x}");
+    }
+    let b = args_nativos(Some(SID), true, Some("x"));
+    assert_eq!(&b[b.len() - 5..], ["--resume", SID, "--fork-session", "-n", "x"]);
+    assert!(!args_nativos(Some(SID), false, None).iter().any(|x| x == "--fork-session"));
+}
+
+#[test]
+fn mensagem_do_usuario_com_imagens_antes_do_texto() {
+    let m = mensagem_do_usuario("olha", &[Imagem { media_type: "image/png".into(), data: "AAAA".into() }]);
+    let tipos: Vec<&str> = m["message"]["content"].as_array().unwrap().iter().map(|b| b["type"].as_str().unwrap()).collect();
+    assert_eq!(tipos, ["image", "text"]);
+    assert_eq!(mensagem_do_usuario("/context", &[])["message"]["content"], json!([{"type": "text", "text": "/context"}]));
+    assert_eq!(m["type"], "user");
+    assert_eq!(m["parent_tool_use_id"], Value::Null);
+}
+
+#[test]
+fn inicio_sessao_modelo_comandos_e_initialize() {
+    let mut l = leitor();
+    l.linha(&init());
+    assert_eq!(l.session_id.as_deref(), Some(SID));
+    let e = l.estado();
+    assert!(!e.ocupado);
+    assert_eq!(e.modo, "default");
+    assert_eq!(e.modelo.as_deref(), Some("claude-haiku-5-5"));
+    assert_eq!(l.comandos.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["compact", "context"]);
+    l.linha(&inicio());
+    assert_eq!(
+        l.comandos,
+        vec![
+            NativoComando { name: "compact".into(), description: "Compacta a conversa".into(), argument_hint: Some("<instruções>".into()) },
+            NativoComando { name: "review".into(), description: "Revisa".into(), argument_hint: None },
+        ]
+    );
+    assert_eq!(l.modelos.iter().map(|m| m.value.as_str()).collect::<Vec<_>>(), ["default", "haiku"]);
+    assert_eq!(l.modelos[0].description.as_deref(), Some("Opus"));
+    assert_eq!(l.modo, "acceptEdits");
+}
+
+#[test]
+fn turno_ao_vivo_fase_e_fim() {
+    let mut l = leitor();
+    l.linha(&init());
+    l.enviada("oi", 0);
+    let e = l.estado();
+    assert!(e.ocupado);
+    assert_eq!(e.fila.len(), 1);
+    assert_eq!(e.fila[0].texto, "oi");
+    l.linha(&replay("oi"));
+    assert!(l.fila.is_empty());
+    l.linha(&requesting());
+    l.linha(&se(json!({"type": "message_start", "message": {"id": "msg_1"}})));
+    l.linha(&se(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking"}})));
+    assert!(l.estado().ao_vivo.unwrap().pensando);
+    l.linha(&j(json!({"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 172})));
+    l.linha(&se(json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text"}})));
+    l.linha(&se(json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Olá, "}})));
+    l.linha(&se(json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "tudo bem?"}})));
+    let meio = l.estado();
+    assert_eq!(meio.ao_vivo, Some(AoVivo { id: "msg_1".into(), texto: "Olá, tudo bem?".into(), pensando: false, uuid: None }));
+    assert_eq!(meio.fase.as_deref(), Some("Escrevendo"));
+    assert!(meio.tokens.unwrap() > 172);
+    l.linha(&assistant("uuid-texto", json!([{"type": "text", "text": "Olá, tudo bem?"}]), "msg_1"));
+    assert_eq!(l.estado().ao_vivo, Some(AoVivo { id: "msg_1".into(), texto: "Olá, tudo bem?".into(), pensando: false, uuid: Some("uuid-texto".into()) }));
+    l.linha(&assistant("uuid-tool", json!([{"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "npm test"}}]), "msg_2"));
+    assert!(l.estado().fase.unwrap().to_lowercase().contains("teste"));
+    l.linha(&tool_result("tu1"));
+    assert_eq!(l.estado().fase.as_deref(), Some("Pensando"));
+    l.linha(&result(json!({})));
+    let fim = l.estado();
+    assert!(!fim.ocupado);
+    assert_eq!(fim.contexto_usados, Some(30658));
+    assert_eq!(fim.contexto_janela, Some(1_000_000));
+    assert!(fim.ao_vivo.is_none());
+    assert!(fim.desde.is_none());
+    assert!(fim.tokens.is_none());
+}
+
+#[test]
+fn fila_mandada_no_meio_e_comando_local() {
+    let mut l = leitor();
+    l.linha(&init());
+    l.enviada("/context", 0);
+    l.linha(&result(json!({"num_turns": 0})));
+    let e = l.estado();
+    assert!(!e.ocupado);
+    assert!(e.fila.is_empty());
+
+    l.enviada("primeira", 0);
+    l.linha(&replay("primeira"));
+    l.enviada("do meio", 0);
+    l.linha(&result(json!({})));
+    // a do meio vira o próximo turno: continua na fila e ele segue trabalhando
+    let e = l.estado();
+    assert!(e.ocupado);
+    assert_eq!(e.fila.iter().map(|f| f.texto.as_str()).collect::<Vec<_>>(), ["do meio"]);
+    l.linha(&replay("do meio"));
+    assert!(l.fila.is_empty());
+}
+
+#[test]
+fn usuario_que_nao_e_voce_nao_mexe_na_fila() {
+    let mut l = leitor();
+    l.enviada("a", 0);
+    l.linha(&j(json!({"type": "user", "session_id": SID, "parent_tool_use_id": null, "message": {"role": "user", "content": "<task-notification>x</task-notification>"}})));
+    assert_eq!(l.fila.iter().map(|f| f.texto.as_str()).collect::<Vec<_>>(), ["a"]);
+}
+
+#[test]
+fn pedidos_de_permissao_cancelamento_e_erro_no_fim_do_turno() {
+    let mut l = leitor();
+    l.linha(&init());
+    let ef = l.linha(&can_use("r1", "Write", json!({"file_path": "/p/a.txt", "content": "oi"}), json!({"permission_suggestions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]})));
+    assert_eq!(ef.len(), 1);
+    let Efeito::Pedido(p) = &ef[0] else { panic!("{ef:?}") };
+    let p = &**p;
+    assert_eq!((p.request_id.as_str(), p.tool.as_str(), p.tool_use_id.as_deref()), ("r1", "Write", Some("toolu_r1")));
+    assert_eq!(l.pedidos.len(), 1);
+    assert_eq!(l.linha(&j(json!({"type": "control_cancel_request", "request_id": "r1"}))), vec![Efeito::Cancelado("r1".into())]);
+    assert!(l.pedidos.is_empty());
+    l.linha(&result(json!({"is_error": true, "subtype": "error_during_execution", "errors": ["falhou"]})));
+    assert_eq!(l.estado().erro.as_deref(), Some("falhou"));
+    l.enviada("de novo", 0);
+    assert!(l.estado().erro.is_none());
+    l.linha(&result(json!({"is_error": true, "subtype": "error_max_turns", "errors": []})));
+    assert_eq!(l.estado().erro.as_deref(), Some("o turno terminou com erro (error_max_turns)"));
+}
+
+#[test]
+fn modo_pelo_status_e_o_processo_saiu() {
+    let mut l = leitor();
+    l.linha(&j(json!({"type": "system", "subtype": "status", "status": null, "permissionMode": "plan"})));
+    assert_eq!(l.modo, "plan");
+    l.enviada("x", 0);
+    l.saiu(1);
+    let e = l.estado();
+    assert!(!e.ocupado);
+    assert!(e.fila.is_empty());
+    assert_eq!(e.encerrado, Some(1));
+}
+
+#[test]
+fn compactando_e_tarefa() {
+    let mut l = leitor();
+    l.linha(&j(json!({"type": "system", "subtype": "status", "status": "compacting"})));
+    assert_eq!(l.estado().fase.as_deref(), Some("Compactando a conversa"));
+    l.linha(&j(json!({"type": "system", "subtype": "compact_boundary"})));
+    assert_eq!(l.estado().fase.as_deref(), Some("Pensando"));
+    l.linha(&j(json!({"type": "system", "subtype": "task_started", "description": "Explorando o código"})));
+    assert_eq!(l.estado().fase.as_deref(), Some("Explorando o código"));
+    l.linha(&j(json!({"type": "control_response", "response": {"subtype": "error", "request_id": "escritorio-modelo-1", "error": "modelo desconhecido"}})));
+    assert_eq!(l.estado().erro.as_deref(), Some("modelo desconhecido"));
+}
+
+fn ask() -> serde_json::Map<String, Value> {
+    json!({"questions": [
+        {"question": "Cor?", "header": "Cor", "multiSelect": false, "options": [{"label": "Azul"}, {"label": "Verde"}]},
+        {"question": "Quais?", "multiSelect": true, "options": [{"label": "A"}, {"label": "B"}, {"label": "C"}]}
+    ]})
+    .as_object()
+    .unwrap()
+    .clone()
+}
+
+fn r(pergunta: usize, opcoes: &[usize], outro: Option<&str>) -> Resposta {
+    Resposta { pergunta, opcoes: opcoes.to_vec(), outro: outro.map(str::to_string) }
+}
+
+#[test]
+fn respostas_por_posicao_viram_os_textos_originais() {
+    let a = respostas_do_ask(&[r(0, &[1], None), r(1, &[0, 2], Some("D"))], &ask()).unwrap();
+    assert_eq!(Value::Object(a), json!({"Cor?": "Verde", "Quais?": "A, C, D"}));
+    assert!(respostas_do_ask(&[r(0, &[0, 1], None)], &ask()).is_none());
+    assert!(respostas_do_ask(&[r(0, &[9], None)], &ask()).is_none());
+}
+
+#[test]
+fn aprovar_responder_e_recusar() {
+    let sug = json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]);
+    let write = PedidoNativo { request_id: "r".into(), tool: "Write".into(), input: json!({"file_path": "a", "content": "b"}).as_object().unwrap().clone(), suggestions: sug.clone(), tool_use_id: None, agent_id: None };
+    assert_eq!(resposta_da_decisao(&DecisaoTomada::Aprovar { sugestao: None }, &write), json!({"behavior": "allow", "updatedInput": {"file_path": "a", "content": "b"}}));
+    assert_eq!(
+        resposta_da_decisao(&DecisaoTomada::Aprovar { sugestao: Some(0) }, &write),
+        json!({"behavior": "allow", "updatedInput": {"file_path": "a", "content": "b"}, "updatedPermissions": [sug[0]]})
+    );
+    let pergunta = PedidoNativo { request_id: "q".into(), tool: "AskUserQuestion".into(), input: ask(), suggestions: Value::Null, tool_use_id: None, agent_id: None };
+    let mut esperado = Value::Object(ask());
+    esperado["answers"] = json!({"Cor?": "Azul", "Quais?": "B"});
+    assert_eq!(resposta_da_decisao(&DecisaoTomada::Responder(vec![r(0, &[0], None), r(1, &[1], None)]), &pergunta), json!({"behavior": "allow", "updatedInput": esperado}));
+    assert_eq!(
+        resposta_da_decisao(&DecisaoTomada::Recusar { motivo: Some(" use pnpm ".into()), interromper: true }, &write),
+        json!({"behavior": "deny", "message": "Recusado pelo usuário no Escritório: use pnpm", "interrupt": true})
+    );
+    assert_eq!(resposta_da_decisao(&DecisaoTomada::Recusar { motivo: None, interromper: false }, &write), json!({"behavior": "deny", "message": "Recusado pelo usuário no Escritório."}));
+}
+
+#[test]
+fn diario_guarda_inicio_modo_turno_e_o_que_nao_foi_lido() {
+    let mut d = Diario::novo();
+    d.saida(&init());
+    d.saida(&inicio());
+    d.saida(&j(json!({"type": "system", "subtype": "status", "status": null, "permissionMode": "plan"})));
+    d.entrada(&j(mensagem_do_usuario("oi", &[])));
+    d.saida(&replay("oi"));
+    d.saida(&requesting());
+    d.saida(&se(json!({"type": "message_start", "message": {"id": "m"}})));
+    d.saida(&can_use("r1", "Bash", json!({"command": "rm -rf build"}), json!({})));
+    d.saida(&can_use("r2", "Write", json!({"file_path": "x", "content": ""}), json!({})));
+    d.entrada(&j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": "r2", "response": {"behavior": "allow"}}})));
+    d.entrada(&j(mensagem_do_usuario("do meio", &[])));
+
+    // o app reabre: um leitor novo remonta o estado pelo diário
+    let mut l = leitor();
+    let efeitos: Vec<Efeito> = d.linhas().iter().flat_map(|x| l.linha(x)).collect();
+    let e = l.estado();
+    assert!(e.ocupado);
+    assert_eq!(e.modo, "plan");
+    assert_eq!(e.modelo.as_deref(), Some("claude-haiku-5-5"));
+    assert_eq!(e.fila.iter().map(|f| f.texto.as_str()).collect::<Vec<_>>(), ["do meio"]);
+    assert_eq!(l.comandos.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["compact", "review"]);
+    let pedidos: Vec<&str> = efeitos
+        .iter()
+        .filter_map(|e| match e {
+            Efeito::Pedido(p) => Some(p.request_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pedidos, ["r1"]);
+    assert!(!d.linhas().iter().any(|x| x.contains("stream_event")));
+
+    d.saida(&result(json!({})));
+    assert!(!d.linhas().iter().any(|x| x.contains("\"r1\"")));
+    // a do meio continua (é o próximo turno); depois do replay, some
+    assert_eq!(d.linhas().iter().filter(|x| x.contains("escritorio_in")).count(), 1);
+    d.saida(&replay("do meio"));
+    d.saida(&result(json!({})));
+    assert_eq!(d.linhas().iter().filter(|x| x.contains("escritorio_in")).count(), 0);
+    let linhas = d.linhas();
+    assert_eq!(linhas.len(), 3);
+    assert_eq!(linhas[0], init());
+    assert_eq!(linhas[1], inicio());
+    assert!(linhas[2].contains("\"plan\""));
+}
+
+#[test]
+fn diario_comando_local_que_abriu_o_turno_sai_no_fim_dele() {
+    let mut d = Diario::novo();
+    d.entrada(&j(mensagem_do_usuario("/context", &[])));
+    d.saida(&result(json!({"num_turns": 0})));
+    assert!(d.linhas().is_empty());
+}

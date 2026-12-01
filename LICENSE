@@ -1,6 +1,7 @@
 MIT License
 
-Copyright (c) 2026 Márcio Junior
+Copyright (c) 2026 Márcio Junior (Habblaud, o projeto original)
+Copyright (c) 2026 Lucas Lomiento (a reescrita em Rust)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

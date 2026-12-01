@@ -1,0 +1,19 @@
+{
+  "name": "escritorio",
+  "displayName": "Escritório",
+  "version": "0.1.0",
+  "description": "Liga a sessão ao Escritório: grava o uso do plano (5h e semanal) para o escritório, avisa embaixo do prompt quando outra sessão precisa de você e adiciona o comando /escritorio.",
+  "author": {
+    "name": "Lucas Lomiento",
+    "url": "https://github.com/LucasLomiento"
+  },
+  "homepage": "https://github.com/LucasLomiento/escritorio#readme",
+  "repository": "https://github.com/LucasLomiento/escritorio",
+  "license": "MIT",
+  "keywords": [
+    "escritorio",
+    "uso",
+    "rate-limits",
+    "status"
+  ]
+}

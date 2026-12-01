@@ -1,0 +1,184 @@
+//! Escrita da IDE (port de `server/ide/escrita.ts`): salvar um arquivo, criar arquivo ou pasta, renomear/mover e mandar
+//! para a lixeira. Tudo parte da pasta da sala e passa pela mesma trava (nada de caminho absoluto, "..", NUL ou link que
+//! aponte para fora). Nada dentro de .git é tocado, a pasta da sala em si não muda e nada é apagado de vez: o que sai
+//! vai para a lixeira do sistema (`gio trash`, a mesma do gerenciador de arquivos).
+
+use super::{relativo_seguro, resolver_aba, resolver_dentro, MAX_TEXT_BYTES};
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+
+/// Identifica o conteúdo que o editor abriu: salvar por cima de outra versão pede confirmação.
+pub fn versao_de(conteudo: &[u8]) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    conteudo.hash(&mut h);
+    format!("{:016x}{:x}", h.finish(), conteudo.len())
+}
+
+/// A versão do arquivo no disco agora (None se não existe ou não dá para ler).
+pub fn versao_no_disco(raiz: &Path, rel: &str) -> Option<String> {
+    let real = resolver_aba(raiz, rel)?;
+    std::fs::read(real).ok().map(|b| versao_de(&b))
+}
+
+fn sem_git(rel: &str) -> Result<(), String> {
+    if rel.split('/').any(|p| p == ".git") {
+        return Err("a pasta .git não é alterada pela IDE".into());
+    }
+    Ok(())
+}
+
+fn nome_valido(nome: &str) -> Result<(), String> {
+    if nome.is_empty() || nome == "." || nome == ".." || nome.contains('\0') || nome.len() > 255 {
+        return Err(format!("nome inválido: {nome}"));
+    }
+    Ok(())
+}
+
+pub enum Salvar {
+    Ok { versao: String },
+    /// O arquivo mudou no disco desde que foi aberto.
+    Mudou,
+}
+
+/// Grava o texto num arquivo que já existe. `versao` é a que o editor abriu: se o arquivo mudou no disco desde então
+/// (um agente mexeu), devolve `Mudou`, a não ser que `forcar`. Grava no lugar (mesmo inode: permissões e links ficam).
+pub fn salvar(raiz: &Path, rel: &str, texto: &str, versao: Option<&str>, forcar: bool) -> Result<Salvar, String> {
+    if texto.len() as u64 > MAX_TEXT_BYTES {
+        return Err("arquivo grande demais para o editor".into());
+    }
+    // arquivo avulso (aberto por um link de fora da sala): o próprio caminho; senão, dentro da sala
+    let real = if rel.starts_with('/') {
+        resolver_aba(raiz, rel).ok_or("não encontrado")?
+    } else {
+        let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or("caminho ausente")?;
+        resolver_dentro(raiz, &r).ok_or("não encontrado")?
+    };
+    sem_git(&real.to_string_lossy())?;
+    if !real.is_file() {
+        return Err("não é um arquivo".into());
+    }
+    if !forcar {
+        let atual = std::fs::read(&real).map(|b| versao_de(&b)).map_err(|e| e.to_string())?;
+        if versao != Some(atual.as_str()) {
+            return Ok(Salvar::Mudou);
+        }
+    }
+    std::fs::write(&real, texto.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(Salvar::Ok { versao: versao_de(texto.as_bytes()) })
+}
+
+/// Onde fica um item novo: a parte que já existe é resolvida (e conferida dentro da sala); o resto são nomes novos,
+/// criados como pastas no meio do caminho (como no Zed: "pasta/nova/arquivo.ts" cria as pastas).
+fn novo_local(raiz: &Path, rel: &str) -> Result<(String, PathBuf), String> {
+    let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or("caminho ausente")?;
+    sem_git(&r)?;
+    let partes: Vec<&str> = r.split('/').collect();
+    for p in &partes {
+        nome_valido(p)?;
+    }
+    for k in (0..=partes.len()).rev() {
+        let Some(real) = resolver_dentro(raiz, &partes[..k].join("/")) else { continue };
+        if k == partes.len() {
+            return Err(format!("já existe: {r}"));
+        }
+        if !real.is_dir() {
+            return Err(format!("{} não é uma pasta", partes[..k].join("/")));
+        }
+        let primeiro = real.join(partes[k]);
+        if primeiro.symlink_metadata().is_ok() {
+            return Err(format!("já existe: {}", partes[..=k].join("/")));
+        }
+        let meio: PathBuf = partes[k..partes.len() - 1].iter().fold(real.clone(), |p, n| p.join(n));
+        if k + 1 < partes.len() {
+            std::fs::create_dir_all(&meio).map_err(|e| e.to_string())?;
+        }
+        return Ok((r.clone(), meio.join(partes[partes.len() - 1])));
+    }
+    Err("pasta do projeto não encontrada".into())
+}
+
+/// Cria um arquivo vazio ou uma pasta (com as pastas do meio do caminho).
+pub fn criar(raiz: &Path, rel: &str, pasta: bool) -> Result<String, String> {
+    let (r, alvo) = novo_local(raiz, rel)?;
+    if pasta {
+        std::fs::create_dir(&alvo).map_err(|e| e.to_string())?;
+    } else {
+        std::fs::OpenOptions::new().write(true).create_new(true).open(&alvo).map_err(|e| e.to_string())?;
+    }
+    Ok(r)
+}
+
+/// O lugar de um item que já existe, sem seguir o próprio item (um link é renomeado ou apagado como link).
+fn local_de(raiz: &Path, rel: &str) -> Result<(String, PathBuf), String> {
+    let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or("a pasta da sala não pode ser alterada")?;
+    sem_git(&r)?;
+    let (pai, nome) = match r.rsplit_once('/') {
+        Some((p, n)) => (p.to_string(), n.to_string()),
+        None => (String::new(), r.clone()),
+    };
+    nome_valido(&nome)?;
+    let pai_real = resolver_dentro(raiz, &pai).ok_or("não encontrado")?;
+    Ok((r, pai_real.join(nome)))
+}
+
+/// Renomeia ou move (para outra pasta da sala). O destino não pode existir.
+pub fn renomear(raiz: &Path, de: &str, para: &str) -> Result<String, String> {
+    let (origem, full) = local_de(raiz, de)?;
+    if full.symlink_metadata().is_err() {
+        return Err("não encontrado".into());
+    }
+    let destino = relativo_seguro(para).ok_or("caminho inválido")?;
+    if destino == origem {
+        return Ok(destino);
+    }
+    if destino.starts_with(&format!("{origem}/")) {
+        return Err("não dá para mover uma pasta para dentro dela mesma".into());
+    }
+    let (r, alvo) = novo_local(raiz, &destino)?;
+    std::fs::rename(&full, &alvo).map_err(|e| e.to_string())?;
+    Ok(r)
+}
+
+/// Manda itens da sala para a lixeira (não apaga de vez). Devolve os que foram.
+pub fn para_lixeira(raiz: &Path, rels: &[String]) -> Result<Vec<String>, String> {
+    let mut foram = Vec::new();
+    for rel in rels {
+        let (r, full) = local_de(raiz, rel)?;
+        let ok = std::process::Command::new("gio").arg("trash").arg("--").arg(&full).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+        if !ok {
+            return Err(format!("não deu para mandar para a lixeira: {r}"));
+        }
+        foram.push(r);
+    }
+    Ok(foram)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn pasta_de_teste(nome: &str) -> PathBuf {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/teste/ide").join(nome);
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn criar_renomear_e_salvar_com_versao() {
+        let raiz = pasta_de_teste("escrita");
+        assert_eq!(criar(&raiz, "a/b/c.txt", false).unwrap(), "a/b/c.txt");
+        assert!(raiz.join("a/b/c.txt").is_file());
+        assert!(criar(&raiz, "a/b/c.txt", false).is_err());
+        assert!(criar(&raiz, "../fora.txt", false).is_err());
+        assert!(criar(&raiz, ".git/x", false).is_err());
+        assert_eq!(renomear(&raiz, "a/b/c.txt", "d.txt").unwrap(), "d.txt");
+        assert!(renomear(&raiz, "a", "a/dentro").is_err());
+        let v = versao_no_disco(&raiz, "d.txt").unwrap();
+        assert!(matches!(salvar(&raiz, "d.txt", "oi", Some(&v), false).unwrap(), Salvar::Ok { .. }));
+        // a versão antiga já não vale: o arquivo mudou
+        assert!(matches!(salvar(&raiz, "d.txt", "tchau", Some(&v), false).unwrap(), Salvar::Mudou));
+        assert!(matches!(salvar(&raiz, "d.txt", "tchau", None, true).unwrap(), Salvar::Ok { .. }));
+        assert_eq!(std::fs::read_to_string(raiz.join("d.txt")).unwrap(), "tchau");
+    }
+}

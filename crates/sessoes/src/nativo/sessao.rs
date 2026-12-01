@@ -1,0 +1,291 @@
+//! Uma sessão nativa no app: lê as linhas do Claude ([`super::protocolo`]), manda o que a interface pede (mensagem,
+//! interromper, modo, modelo) e liga os pedidos de permissão ao registro ([`crate::permissoes`]): o pedido aparece no
+//! rodapé da conversa, na gaveta do agente e nos avisos, e a decisão volta para cá e daqui para o Claude. Port de
+//! `nativo/sessao.ts`; no lugar do SSE, [`crate::Evento::Estado`].
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+
+use nucleo::tipos::{Ms, NativoEstado, NativoNaFila};
+use serde_json::{Value, json};
+
+use super::protocolo::{Efeito, ID_INICIO, Imagem, Leitor, PedidoNativo, TIPOS_IMAGEM, mensagem_do_usuario, pedido_de_controle, resposta_da_decisao, resposta_de_controle};
+use crate::eventos::{Evento, Eventos};
+use crate::js::{len16, trim};
+use crate::permissoes::{Desfecho, Dono, MODES, PedidoDaSessao, Registrado, Registro};
+use crate::processo::{Erro, Processo};
+
+pub const TEXTO_MAX: usize = 100_000;
+pub const IMAGENS_MAX: usize = 8;
+/// Uma imagem em base64 (≈ 7,5 MB de arquivo).
+pub const IMAGEM_MAX: usize = 10 * 1024 * 1024;
+
+fn modelo_valido(m: &str) -> bool {
+    (1..=80).contains(&m.chars().count()) && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '[' | ']' | '-'))
+}
+
+fn validar_imagens(imagens: Vec<Imagem>) -> Result<Vec<Imagem>, Erro> {
+    if imagens.len() > IMAGENS_MAX {
+        return Err(Erro::novo(400, "imagens inválidas"));
+    }
+    for i in &imagens {
+        let ok = TIPOS_IMAGEM.contains(&i.media_type.as_str())
+            && !i.data.is_empty()
+            && i.data.len() <= IMAGEM_MAX
+            && i.data.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+        if !ok {
+            return Err(Erro::novo(400, "imagem inválida (PNG, JPEG, GIF ou WebP, até 7 MB)"));
+        }
+    }
+    Ok(imagens)
+}
+
+pub struct SessaoNativa {
+    pub leitor: Leitor,
+    resto: String,
+    seq: u64,
+    /// request_id do Claude → id do pedido no registro.
+    registrados: HashMap<String, String>,
+    /// Pedidos que o registro ainda não aceitou (sem o id da sessão ainda, ou pedidos demais).
+    a_registrar: BTreeSet<String>,
+    fechada: bool,
+    proc: Arc<dyn Processo>,
+    pty: String,
+    agente: String,
+    cwd: String,
+    registro: Arc<Mutex<Registro>>,
+    eventos: Eventos,
+    agora: Arc<dyn Fn() -> Ms + Send + Sync>,
+}
+
+impl SessaoNativa {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn nova(proc: Arc<dyn Processo>, pty: String, agente: String, cwd: String, registro: Arc<Mutex<Registro>>, eventos: Eventos, agora: Arc<dyn Fn() -> Ms + Send + Sync>) -> SessaoNativa {
+        let relogio = agora.clone();
+        SessaoNativa {
+            leitor: Leitor::novo(Box::new(move || relogio())),
+            resto: String::new(),
+            seq: 0,
+            registrados: HashMap::new(),
+            a_registrar: BTreeSet::new(),
+            fechada: false,
+            proc,
+            pty,
+            agente,
+            cwd,
+            registro,
+            eventos,
+            agora,
+        }
+    }
+
+    /// Pede ao Claude os comandos, os modelos e o modo (a resposta vai para o estado).
+    pub fn iniciar(&mut self) {
+        self.mandar(&pedido_de_controle(ID_INICIO, json!({"subtype": "initialize", "hooks": null})));
+    }
+
+    /// Saída do Claude (pedaços quaisquer: junta em linhas).
+    pub fn dados(&mut self, pedaco: &str) {
+        self.resto.push_str(pedaco);
+        let mut mudou = false;
+        while let Some(i) = self.resto.find('\n') {
+            let linha: String = self.resto.drain(..=i).collect();
+            let linha = &linha[..linha.len() - 1];
+            if trim(linha).is_empty() {
+                continue;
+            }
+            for e in self.leitor.linha(linha) {
+                self.efeito(e);
+            }
+            mudou = true;
+        }
+        if mudou {
+            self.tentar_de_novo();
+            self.avisar();
+        }
+    }
+
+    pub fn estado(&self) -> NativoEstado {
+        self.leitor.estado()
+    }
+
+    pub fn encerrada(&self) -> bool {
+        self.leitor.encerrado.is_some()
+    }
+
+    /// Mensagem sua ao Claude (com ele trabalhando, fica na fila até ele ler).
+    pub fn enviar(&mut self, texto: &str, imagens: Vec<Imagem>) -> Result<NativoNaFila, Erro> {
+        self.vivo()?;
+        if len16(texto) > TEXTO_MAX || texto.contains('\0') {
+            return Err(Erro::novo(400, "mensagem inválida"));
+        }
+        let lista = validar_imagens(imagens)?;
+        let t = texto.replace("\r\n", "\n").replace('\r', "\n");
+        if trim(&t).is_empty() && lista.is_empty() {
+            return Err(Erro::novo(400, "mensagem vazia"));
+        }
+        self.mandar(&mensagem_do_usuario(&t, &lista));
+        let item = self.leitor.enviada(&t, lista.len() as u32);
+        self.avisar();
+        Ok(item)
+    }
+
+    /// Esc: para o que ele está fazendo (a mensagem na fila continua).
+    pub fn interromper(&mut self) -> Result<(), Erro> {
+        self.vivo()?;
+        let id = self.novo_id("parar");
+        self.mandar(&pedido_de_controle(&id, json!({"subtype": "interrupt"})));
+        Ok(())
+    }
+
+    pub fn mudar_modo(&mut self, modo: &str) -> Result<(), Erro> {
+        self.vivo()?;
+        if !MODES.contains(&modo) {
+            return Err(Erro::novo(400, "modo desconhecido"));
+        }
+        let id = self.novo_id("modo");
+        self.mandar(&pedido_de_controle(&id, json!({"subtype": "set_permission_mode", "mode": modo})));
+        self.leitor.modo = modo.to_string();
+        self.avisar();
+        Ok(())
+    }
+
+    pub fn mudar_modelo(&mut self, modelo: &str) -> Result<(), Erro> {
+        self.vivo()?;
+        if !modelo_valido(modelo) {
+            return Err(Erro::novo(400, "modelo inválido"));
+        }
+        let id = self.novo_id("modelo");
+        self.mandar(&pedido_de_controle(&id, json!({"subtype": "set_model", "model": modelo})));
+        self.leitor.modelo = Some(modelo.to_string());
+        self.avisar();
+        Ok(())
+    }
+
+    /// O processo saiu: tira os pedidos do Escritório e avisa a interface.
+    pub fn saiu(&mut self, code: i32) {
+        let ids: Vec<String> = self.registrados.drain().map(|(_, id)| id).collect();
+        if !ids.is_empty() {
+            let mut reg = self.registro.lock().unwrap_or_else(|e| e.into_inner());
+            for id in ids {
+                reg.cancelar(&id);
+            }
+        }
+        self.a_registrar.clear();
+        self.leitor.saiu(code);
+        self.avisar();
+    }
+
+    /// App fechando: a sessão continua no guardião.
+    pub fn soltar(&mut self) {
+        self.fechada = true;
+    }
+
+    /// Decisão do Escritório (ou o pedido saiu do registro sem decisão).
+    pub(crate) fn decidido(&mut self, request_id: &str, d: Desfecho) {
+        self.registrados.remove(request_id);
+        let Some(pedido) = self.leitor.pedidos.get(request_id).cloned() else { return };
+        if self.fechada {
+            return;
+        }
+        if let Desfecho::Decidido(t) = d {
+            let r = resposta_da_decisao(&t, &pedido);
+            self.responder(&pedido, r);
+        }
+        // Liberado (cancelado ou encerrando): o Claude cancelou, ou o app fecha; nada a responder.
+    }
+
+    /// Tenta de novo os pedidos que o registro ainda não aceitou.
+    pub(crate) fn tentar_de_novo(&mut self) {
+        let ids: Vec<String> = self.a_registrar.iter().cloned().collect();
+        for id in ids {
+            if self.leitor.pedidos.contains_key(&id) {
+                self.registrar(&id);
+            } else {
+                self.a_registrar.remove(&id);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- internos
+
+    fn vivo(&self) -> Result<(), Erro> {
+        if self.leitor.encerrado.is_some() {
+            return Err(Erro::novo(409, "a sessão já foi encerrada"));
+        }
+        Ok(())
+    }
+
+    fn novo_id(&mut self, tipo: &str) -> String {
+        self.seq += 1;
+        format!("escritorio-{tipo}-{}", self.seq)
+    }
+
+    fn mandar(&self, msg: &Value) {
+        let mut s = msg.to_string();
+        s.push('\n');
+        self.proc.escrever(&s);
+    }
+
+    fn efeito(&mut self, e: Efeito) {
+        match e {
+            Efeito::Pedido(p) => self.registrar(&p.request_id),
+            Efeito::Cancelado(request_id) => {
+                self.a_registrar.remove(&request_id);
+                if let Some(id) = self.registrados.remove(&request_id) {
+                    self.registro.lock().unwrap_or_else(|e| e.into_inner()).cancelar(&id);
+                }
+            }
+            Efeito::FimDoTurno => {}
+        }
+    }
+
+    /// Põe o pedido no registro de permissões (sem o id da sessão ainda: tenta de novo na próxima linha).
+    fn registrar(&mut self, request_id: &str) {
+        if self.registrados.contains_key(request_id) {
+            return;
+        }
+        let Some(pedido) = self.leitor.pedidos.get(request_id).cloned() else { return };
+        let Some(session_id) = self.leitor.session_id.clone() else {
+            self.a_registrar.insert(request_id.to_string());
+            return;
+        };
+        let req = PedidoDaSessao {
+            session_id,
+            tool: pedido.tool.clone(),
+            input: pedido.input.clone(),
+            suggestions: pedido.suggestions.clone(),
+            agent_id: pedido.agent_id.clone(),
+            cwd: Some(self.cwd.clone()),
+            agente: self.agente.clone(),
+        };
+        let dono = Dono { pty: self.pty.clone(), request_id: request_id.to_string() };
+        let r = self.registro.lock().unwrap_or_else(|e| e.into_inner()).registrar(&req, dono, (self.agora)());
+        match r {
+            Registrado::Id(id) => {
+                self.a_registrar.remove(request_id);
+                self.registrados.insert(request_id.to_string(), id);
+            }
+            Registrado::FerramentaNaoSuportada => {
+                self.responder(&pedido, json!({"behavior": "deny", "message": "O Escritório não conseguiu mostrar esta pergunta. Pergunte de outro jeito, em texto."}));
+            }
+            Registrado::Invalido => {
+                self.responder(&pedido, json!({"behavior": "deny", "message": "O Escritório não conseguiu mostrar este pedido."}));
+            }
+            Registrado::Demais => {
+                self.a_registrar.insert(request_id.to_string());
+            }
+        }
+    }
+
+    fn responder(&mut self, pedido: &PedidoNativo, resposta: Value) {
+        self.leitor.pedidos.remove(&pedido.request_id);
+        self.a_registrar.remove(&pedido.request_id);
+        self.mandar(&resposta_de_controle(&pedido.request_id, resposta));
+        self.avisar();
+    }
+
+    fn avisar(&self) {
+        self.eventos.emitir(Evento::Estado { id: self.pty.clone() });
+    }
+}

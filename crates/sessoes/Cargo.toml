@@ -1,0 +1,18 @@
+[package]
+name = "sessoes"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+nucleo = { path = "../nucleo" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+libc = "0.2"
+rustix = { version = "1", features = ["pty", "termios", "process", "fs", "stdio", "rand"] }
+alacritty_terminal = "0.26"
+sha1_smol = "1"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,72 @@
+# Escritório em Rust: como é feito
+
+Reescrita, do zero e em Rust, de um app em TypeScript + Electron (baseado no Habblaud, de Márcio Junior). A ideia
+continua a mesma: um escritório em pixel art com os agentes do Claude Code, uma IDE e o terminal de cada sessão na mesma
+janela, lendo tudo direto do `~/.claude`, sem servidor e sem nada sair do computador.
+
+## Base
+
+- **Interface:** GPUI (o motor do Zed) com o gpui-kit (componentes, editor com tree-sitter, ícones Lucide). Desenha
+  direto na GPU (Vulkan), sem navegador; roda no Wayland e no X11.
+- **Terminal:** `alacritty_terminal` (o mesmo que o Zed usa) desenhado pelo GPUI.
+- **Um processo para o app:** a interface e a lógica moram juntas (sem servidor HTTP). Os terminais ficam em processos
+  guardiões separados (o mesmo binário, `escritorio-rs guardiao`), que sobrevivem ao app fechar; ao abrir de novo, o
+  app reencontra os guardiões e retoma a tela.
+- **Abertura instantânea:** a última tela fica guardada (`ultima-tela.json`) e é desenhada já; o leitor das sessões
+  nasce numa thread de fundo e assume em seguida.
+
+## Crates
+
+| Crate | O que faz |
+| --- | --- |
+| `app` | A janela: barra lateral, IDE, terminal, painéis, configurações, a portinha dos plugins |
+| `nucleo` | Lê o `~/.claude*` (sessões, transcripts, subagentes, shells, uso) e monta o escritório |
+| `sessoes` | Abre e guarda as sessões: guardião, pty, retomar, bifurcar, encerrar |
+| `terminal` | O terminal (`alacritty_terminal` + GPUI), links, seleção, a parte viva da tela do Claude |
+| `arte` | Os bonecos e a mobília em pixel art, desenhados por código |
+
+## Regras
+
+- Pastas próprias: dados em `~/.local/share/escritorio-rs`, guardiões em `$XDG_RUNTIME_DIR/escritorio-rs`.
+- `~/.claude` só é lido (sessões, transcripts), nunca escrito nem apagado; o app não instala hook no Claude Code.
+- Nada sai do computador: sem telemetria, sem checagem de versão, sem login. A portinha dos plugins só atende em
+  127.0.0.1 e recusa pedidos vindos de navegador.
+
+## Sessões só no terminal
+
+Toda sessão abre no Claude Code de verdade, num terminal do app, e a tela dele ocupa a janela. Os filtros da conversa
+("Só prompts", "Sem ferramentas") mostram a conversa filtrada, lida do transcript, em cima, e embaixo só a parte viva da
+tela do Claude (`crates/terminal/src/claude.rs`: "trabalhando…", caixa de digitar, perguntas, pedidos de permissão). O
+Claude Code 2.1 roda na tela alternativa, então o terminal não guarda o histórico para filtrar: por isso o filtro vem do
+transcript. Painéis de tela cheia (como o `/config`) aparecem inteiros.
+
+## Plugins do Claude Code (opcionais)
+
+Em `plugins/`, num catálogo próprio (`escritorio-rs`): o uso do plano (5 h e semana) para os cartões da barra de cima, o
+aviso embaixo do prompt quando outra sessão precisa de você, a caixa "Mandar mensagem" do painel do agente e o hook de
+permissões (que, nas sessões abertas pelo app, devolve `skip`: o pedido fica no próprio terminal). Eles falam com
+`127.0.0.1:$ESCRITORIO_PORT` (padrão 4747); as sessões abertas pelo app levam a porta que a janela conseguiu abrir.
+
+## Desenvolvimento
+
+- `cargo run -p escritorio` (ou `bin/escritorio-rs`, que prefere o `target/release`).
+- `cargo test`, `cargo clippy`.
+- Telas fixas para fotos: `ESCRITORIO_RS_SNAPSHOT=<snapshot.json>` e `ESCRITORIO_RS_CONVERSA=<conversa.json>`;
+  `ESCRITORIO_RS_ABRIR=<agente>`, `ESCRITORIO_RS_ARQUIVO=<arquivo>` e `ESCRITORIO_RS_GAVETA=1` abrem telas ao iniciar.
+- Ferramentas de teste em `ferramentas/`: `xtest.c` (clique, arrasto e digitação num Xvfb), `claude-tui-falso.mjs` (a
+  tela do Claude Code, falsa, com o plugin de mensagens), `claude-sem-rede.sh` (o Claude Code de verdade sem rede) e
+  `ditado-falso/`. Dados de teste em `target/teste/`.
+- Uma pasta de dados separada para testar sem mexer na sua: `XDG_DATA_HOME=target/teste/dados`.
+
+## Andamento
+
+- **30/11/2026:** base GPUI, barra lateral, avatares em pixel art, conversa, IDE, painel do agente; leitor das sessões
+  portado (crate `nucleo`).
+- **30/11/2026 (tarde e noite):** terminal de verdade, Novo agente, sessões de fora, projetos, sino, várias janelas, IDE
+  com git e diff, Ctrl+P, Meu dia, Histórico de sessões, uso das contas, anexos e ditado (Whisper local), "Mandar
+  mensagem".
+- **01/12/2026:** sessões só no terminal, filtros sobre a tela do Claude, seleção e links com o Claude pedindo o mouse,
+  Ctrl+C copia com seleção, caminhos clicáveis em qualquer lugar, arrastar da IDE para outros programas, abertura
+  instantânea, instalador e primeira versão pública (0.1.0).
+
+O que falta está em `docs/INVENTARIO.md` (`[ ]` e `[~]`).
