@@ -21,7 +21,8 @@ impl Ide {
         let repo = self.git.clone().is_some();
         let foco = self.pasta_foco();
         let n = self.git.clone().map(|g| g.mudancas.iter().filter(|m| na_pasta(&foco, &m.caminho)).count()).unwrap_or(0);
-        let painel = |id: &'static str, rotulo: &'static str, p: Painel, contador: Option<usize>| {
+        let (abertas, urgentes) = { let v = self.tarefas.read(cx); (v.abertas(), v.urgentes()) };
+        let painel = |id: &'static str, rotulo: &'static str, p: Painel, contador: Option<usize>, urgente: bool| {
             let on = self.painel == p;
             div()
                 .id(id)
@@ -37,7 +38,8 @@ impl Ide {
                 .on_click(cx.listener(move |this, _, _, cx| this.trocar_painel(p, cx)))
                 .child(rotulo)
                 .children(contador.filter(|n| *n > 0).map(|n| {
-                    div().min_w(px(18.)).px(px(5.)).rounded(px(9.)).bg(t.vc_modificado_fundo).text_color(t.vc_modificado).text_size(px(11.)).flex().justify_center().child(n.to_string())
+                    let (fundo, cor) = if urgente { (t.erro.opacity(0.18), t.erro) } else { (t.vc_modificado_fundo, t.vc_modificado) };
+                    div().min_w(px(18.)).px(px(5.)).rounded(px(9.)).bg(fundo).text_color(cor).text_size(px(11.)).flex().justify_center().child(n.to_string())
                 }))
         };
         let branch = self.git.clone().and_then(|g| {
@@ -66,8 +68,9 @@ impl Ide {
                 div()
                     .flex()
                     .gap(px(2.))
-                    .child(painel("ide-p-arquivos", "Arquivos", Painel::Arquivos, None))
-                    .when(repo, |d| d.child(painel("ide-p-alteracoes", "Alterações", Painel::Alteracoes, Some(n))).child(painel("ide-p-historico", "Histórico", Painel::Historico, None))),
+                    .child(painel("ide-p-arquivos", "Arquivos", Painel::Arquivos, None, false))
+                    .when(repo, |d| d.child(painel("ide-p-alteracoes", "Alterações", Painel::Alteracoes, Some(n), false)).child(painel("ide-p-historico", "Histórico", Painel::Historico, None, false)))
+                    .child(painel("ide-p-tarefas", "Tarefas", Painel::Tarefas, Some(if urgentes > 0 { urgentes } else { abertas }), urgentes > 0)),
             )
             .child(
                 div()
@@ -755,7 +758,9 @@ impl Render for Ide {
             Painel::Arquivos => self.arvore(&t, cx),
             Painel::Alteracoes => vec![self.alteracoes(&t, cx)],
             Painel::Historico => vec![self.historico_el(&t, cx)],
+            Painel::Tarefas => Vec::new(),
         };
+        let em_tarefas = self.painel == Painel::Tarefas;
         let em_arvore = self.painel == Painel::Arquivos;
         let tem_abas = !&self.abas.is_empty();
         let v = window.viewport_size();
@@ -796,7 +801,8 @@ impl Render for Ide {
             .flex()
             .flex_col()
             .child(self.cabecalho(&t, cx))
-            .child(
+            .when(em_tarefas, |d| d.child(div().flex_1().min_h_0().child(self.tarefas.clone())))
+            .when(!em_tarefas, |d| d.child(
                 div()
                     .flex()
                     .flex_1()
@@ -819,7 +825,7 @@ impl Render for Ide {
                             .children(lado),
                     )
                     .child(div().flex_1().min_w_0().h_full().flex().flex_col().when(tem_abas, |d| d.child(self.abas_el(&t, cx))).child(div().flex_1().min_h_0().child(self.corpo(&t, cx)))),
-            )
+            ))
             .children(self.busca_el(&t, cx))
             .children(self.confirmacao_el(&t, cx))
             .children(nota)

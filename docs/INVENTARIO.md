@@ -72,7 +72,16 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 ## Terminal do Claude (01/12/2026)
 - [x] Com o Claude pedindo o mouse: arrastar seleciona aqui (Ctrl+Shift+C copia), clique duplo/triplo seleciona palavra/linha, clique num link abre o link, clique simples no resto vai ao Claude; roda e botão direito vão ao Claude
 - [x] Caminhos clicáveis em qualquer lugar do sistema: dentro de uma sala, na IDE dela; fora, numa aba avulsa da IDE (só a aba sai da sala; criar/renomear/apagar/mover continuam presos a ela); pasta de fora, no gerenciador de arquivos
-- [ ] Texto da conversa filtrada (lista) selecionável: com filtro ligado, para selecionar, voltar a "Tudo"
+- [x] Texto da conversa filtrada (Só prompts / Sem ferramentas) selecionável: arrastar atravessa as linhas, Ctrl+C copia sem interromper o Claude (`app/src/selecao.rs`, a seleção da janela do gpui_base)
+- [x] Mouse com filtro ligado: a linha mandada ao Claude é a da tela dele (antes, com linhas em branco embaixo da pergunta, a opção marcada ficava abaixo do ponteiro)
+- [x] Abas na barra da janela do terminal: os terminais da sala (a bifurcação com o mesmo título ganha um número) e o "›_ Terminal"
+
+## Tarefas dos projetos (01/12/2026)
+- [x] Aba Tarefas na IDE (ao lado de Arquivos), com o número de abertas (vermelho com atrasada ou para hoje): seções (`## Área`), checkpoints, notas, prazo em palavras, repetição (todo dia, toda semana, todo mês: a feita gera a próxima), "anotada há…" / "feita…", mostrar ou esconder as feitas, "Abrir o .md"
+- [x] Caixa de tarefa nova com `#seção`, `@prazo` (hoje, amanhã, sexta, +3, 05/12) e `!semana`; clique duplo edita; + junta checkpoint; botão direito / ⋯: editar, checkpoint, repetir, apagar; menu de prazo (hoje, amanhã, sexta, segunda, uma semana, outra data)
+- [x] Um Markdown por projeto em `~/.local/share/escritorio-rs/tarefas` (fora do repositório), no formato do plugin Tasks do Obsidian (📅 ➕ ✅ 🔁, 🤖 = feito pelo Claude); relido a cada 1 s (o Claude edita) e regravado linha a linha
+- [x] O Claude das sessões abertas pelo app recebe `--add-dir` da pasta das tarefas e `--append-system-prompt` com o arquivo, o formato, como marcar/anotar e as abertas (sem hook, nada instalado no Claude Code)
+- [x] Tarefas de todos os projetos (botão de lista na barra de cima, com o número de atrasadas e de hoje): por prazo, marcar direto, o projeto leva à aba dele
 
 ## Outros
 - [x] Entregas: não se aplica (no app original só aparece na página do celular, com o acesso remoto)

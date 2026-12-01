@@ -7,6 +7,7 @@ mod menus;
 mod uso_ui;
 mod mensagem_ui;
 mod meu_dia_ui;
+mod tarefas_ui;
 mod personagem_ui;
 
 use crate::escritorio::Escritorio;
@@ -112,6 +113,9 @@ pub struct Principal {
     historico: Option<historico_ui::HistoricoAberto>,
     /// A janela "Meu dia" aberta (e o estado dela).
     meu_dia: Option<meu_dia_ui::MeuDia>,
+    /// As tarefas de todos os projetos (o botão de lista) e quantas estão atrasadas ou são para hoje.
+    todas_tarefas: Option<tarefas_ui::TodasTarefas>,
+    tarefas_urgentes: usize,
     /// O editor de personagem (lápis do painel do agente) aberto.
     personagem: Option<crate::personagem::EditorPersonagem>,
     /// A caixa guardada da janela da conversa solta (arrastada ou redimensionada).
@@ -249,6 +253,8 @@ impl Principal {
             projeto_ativo: None,
             personagem: None,
             meu_dia: None,
+            todas_tarefas: None,
+            tarefas_urgentes: 0,
             historico: None,
             gaveta: None,
             estado_gaveta: Default::default(),
@@ -276,6 +282,7 @@ impl Principal {
             titulo: String::new(),
             _subs: { let mut subs = subs; subs.push(sub_volume); subs },
         };
+        p.vigiar_tarefas(cx);
         if let Ok(sala) = std::env::var("ESCRITORIO_RS_NOVA") {
             let fraca = cx.entity().downgrade();
             cx.spawn(async move |_, cx| {
@@ -416,6 +423,32 @@ impl Principal {
                     .flex()
                     .items_center()
                     .gap(px(2.))
+                    .child(
+                        botao("tarefas", "list-checks", self.todas_tarefas.is_some())
+                            .relative()
+                            .tooltip(crate::dica::dica("Tarefas de todos os projetos"))
+                            .on_click(cx.listener(|this, _, _, cx| this.alternar_todas_tarefas(cx)))
+                            .when(self.tarefas_urgentes > 0, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(1.))
+                                        .right(px(0.))
+                                        .min_w(px(14.))
+                                        .h(px(14.))
+                                        .px(px(3.))
+                                        .rounded(px(7.))
+                                        .bg(t.erro)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(9.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(t.elevado)
+                                        .child(self.tarefas_urgentes.to_string()),
+                                )
+                            }),
+                    )
                     .child(botao("estatisticas", "chart-column", self.meu_dia.is_some()).tooltip(crate::dica::dica("Meu dia: para onde foi o tempo (D)")).on_click(cx.listener(|this, _, _, cx| this.alternar_meu_dia(cx))))
                     .child(botao("historico", "rotate-ccw-clock", self.historico.is_some()).tooltip(crate::dica::dica("Histórico de sessões")).on_click(cx.listener(|this, _, window, cx| this.alternar_historico(window, cx))))
                     .children(self.botao_externos(snap, &t, cx))
@@ -1824,6 +1857,8 @@ impl Principal {
                 }
             } else if self.meu_dia.is_some() {
                 self.meu_dia = None;
+            } else if self.todas_tarefas.is_some() {
+                self.todas_tarefas = None;
             } else if self.historico.is_some() {
                 if !self.limpar_busca_do_historico(window, cx) {
                     self.historico = None;
@@ -2059,6 +2094,7 @@ impl Render for Principal {
         let form = self.render_form(window, cx);
         let menu = self.render_menu(window, cx);
         let meu_dia = self.render_meu_dia(window, cx);
+        let todas_tarefas = self.render_todas_tarefas(window, cx);
         let historico = self.render_historico(window, cx);
         // a janela da conversa: no lugar (no meio da área livre, até 920×719, encolhendo com a janela), solta (arrastada
         // ou redimensionada; pode ir por cima da barra lateral) ou na tela toda (abaixo da barra de cima)
@@ -2280,6 +2316,7 @@ impl Render for Principal {
                 .child(self.popover_externos(&snap, agora, cx))
             })
             .children(meu_dia)
+            .children(todas_tarefas)
             .children(historico)
             .children(toasts)
             .children(form)

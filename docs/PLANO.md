@@ -68,5 +68,8 @@ permissões (que, nas sessões abertas pelo app, devolve `skip`: o pedido fica n
 - **01/12/2026:** sessões só no terminal, filtros sobre a tela do Claude, seleção e links com o Claude pedindo o mouse,
   Ctrl+C copia com seleção, caminhos clicáveis em qualquer lugar, arrastar da IDE para outros programas, abertura
   instantânea, instalador e primeira versão pública (0.1.0).
+- **01/12/2026 (0.1.1):** tarefas por projeto (aba Tarefas na IDE, Markdown fora do repositório no formato do Tasks do
+  Obsidian, o Claude das sessões abertas aqui sabe da lista), abas dos terminais da sala na janela, seleção e cópia da
+  conversa filtrada, e o mouse com filtro ligado mandando ao Claude a linha certa.
 
 O que falta está em `docs/INVENTARIO.md` (`[ ]` e `[~]`).

@@ -95,8 +95,15 @@ function desenhar() {
   const fim = historico.length - rolado;
   const cima = historico.slice(Math.max(0, fim - espaco), fim);
   const linhas = [...cima, ...baixo].slice(0, rows());
-  w('\x1b[?2026h\x1b[H\x1b[2J' + linhas.join('\r\n') + '\x1b[?2026l');
+  // a linha da tela (1 = a de cima) onde começa a parte de baixo: a pergunta acha a opção sob o mouse por ela
+  inicioBaixo = cima.length + 1;
+  // numa pergunta, o cursor fica no topo dela (como no Claude Code): as linhas em branco de baixo ficam fora da parte viva
+  const cursor = perguntando ? `\x1b[${inicioBaixo};1H` : '';
+  w('\x1b[?2026h\x1b[H\x1b[2J' + linhas.join('\r\n') + cursor + '\x1b[?2026l');
 }
+let inicioBaixo = 1;
+// a pergunta aberta: recebe o mouse (linha da tela, apertou?) como o Claude Code, que marca a opção sob o ponteiro
+let mousePergunta = null;
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 async function girar(texto, ms, extra = []) {
@@ -131,14 +138,29 @@ async function turno(texto) {
   escrever(`  ${CINZA}Ran ${'\x1b[1m'}1${R}${CINZA} shell command${R}`, '');
   if (texto.includes('pergunta')) {
     const reg = `${CINZA}${'─'.repeat(cols())}${R}`;
-    vivo = [reg, ` ☐ Código  ☐ Conversas  ${VERDE}✔ Submit${R} →`, '', ' O que faço com o código do app antigo?', ''];
-    ['Guardar um .tar.gz', 'Apagar de vez', 'Deixa rodando', 'Type something.'].forEach((o, i) => vivo.push(`${i ? '  ' : `${AZUL}❯ `}${i + 1}. ${o}${R}`, `     ${CINZA}explicação da opção ${i + 1}${R}`));
-    vivo.push(reg, '  5. Chat about this', '', ` ${CINZA}Enter to select · Tab/Arrow keys to navigate · Esc to cancel${R}`);
+    const opcoes = ['Guardar um .tar.gz', 'Apagar de vez', 'Deixa rodando', 'Type something.'];
+    let sel = 0;
+    // o Claude Code deixa linhas em branco embaixo da pergunta: é o que desloca a parte viva no filtro
+    const montar = () => {
+      vivo = [reg, ` ☐ Código  ☐ Conversas  ${VERDE}✔ Submit${R} →`, '', ' O que faço com o código do app antigo?', ''];
+      opcoes.forEach((o, i) => vivo.push(`${i === sel ? `${AZUL}❯ ` : '  '}${i + 1}. ${o}${R}`, `     ${CINZA}explicação da opção ${i + 1}${R}`));
+      vivo.push(reg, '  5. Chat about this', '', ` ${CINZA}Enter to select · Tab/Arrow keys to navigate · Esc to cancel${R}`, '', '');
+    };
+    montar();
     registro('waiting', 'question');
     await new Promise((ok) => {
       perguntando = ok;
+      mousePergunta = (linha, apertou) => {
+        const i = Math.floor((linha - inicioBaixo - 5) / 2);
+        if (linha - inicioBaixo < 5 || i >= opcoes.length) return;
+        sel = i;
+        montar();
+        if (apertou) ok(String(i + 1));
+        else desenhar();
+      };
       desenhar();
     });
+    mousePergunta = null;
     perguntando = null;
     vivo = [];
     registro('busy');
@@ -167,6 +189,11 @@ async function turno(texto) {
 }
 
 function tecla(s) {
+  const sgr = /^\x1b\[<(\d+);\d+;(\d+)([Mm])/.exec(s);
+  if (sgr && mousePergunta && (Number(sgr[1]) === 35 || (Number(sgr[1]) === 0 && sgr[3] === 'M'))) {
+    // movimento sem botão (35) marca a opção; apertar o esquerdo (0) escolhe
+    return mousePergunta(Number(sgr[2]), Number(sgr[1]) === 0);
+  }
   if (perguntando) {
     if ('12345'.includes(s) && s.length === 1) perguntando(s);
     else if (s === '\r') perguntando('1');
@@ -211,7 +238,6 @@ function tecla(s) {
     entrada = [...entrada].slice(0, -1).join('');
     return desenhar();
   }
-  const sgr = /^\x1b\[<(\d+);\d+;\d+[Mm]/.exec(s);
   if (sgr) {
     const b = Number(sgr[1]);
     if (b === 64) rolado += 3;

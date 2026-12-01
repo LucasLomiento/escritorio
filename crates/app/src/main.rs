@@ -25,6 +25,8 @@ mod plugins;
 mod novo_agente;
 mod preferencias;
 mod principal;
+mod selecao;
+mod tarefas;
 mod tema;
 mod terminal_ui;
 

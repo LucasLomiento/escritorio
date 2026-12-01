@@ -26,6 +26,8 @@ pub enum Painel {
     Arquivos,
     Alteracoes,
     Historico,
+    /// As tarefas do projeto (ocupa a IDE inteira, no lugar da árvore e do editor).
+    Tarefas,
 }
 
 pub enum Vista {
@@ -128,6 +130,9 @@ pub struct Ide {
     lendo_git: bool,
     /// Abas que mudaram no disco sem nada digitado aqui: recarregam no próximo desenho (precisa da janela).
     pendente_recarga: Vec<String>,
+    /// As tarefas do projeto (a aba Tarefas).
+    pub tarefas: Entity<crate::tarefas::vista::VistaTarefas>,
+    _subs_tarefas: Vec<gpui::Subscription>,
 }
 
 fn pai(c: &str) -> String {
@@ -239,6 +244,16 @@ impl Ide {
     pub fn nova(raiz: PathBuf, nome: String, caminho_curto: String, cx: &mut Context<Self>) -> Self {
         // desenvolvimento: ESCRITORIO_RS_ARQUIVO abre um arquivo ao iniciar (para as fotos de comparação)
         let pendente = std::env::var("ESCRITORIO_RS_ARQUIVO").ok().map(|a| (a, None));
+        let tarefas = cx.new(|cx| crate::tarefas::vista::VistaTarefas::nova(raiz.clone(), nome.clone(), cx));
+        let subs_tarefas = vec![
+            cx.subscribe(&tarefas, |ide: &mut Ide, _, ev: &crate::tarefas::vista::EventoTarefas, cx| match ev {
+                crate::tarefas::vista::EventoTarefas::AbrirArquivo(arq) => {
+                    ide.painel = Painel::Arquivos;
+                    ide.abrir_caminho(&arq.to_string_lossy(), None, cx);
+                }
+            }),
+            cx.observe(&tarefas, |_, _, cx| cx.notify()),
+        ];
         let mut ide = Ide {
             raiz,
             nome,
@@ -272,6 +287,8 @@ impl Ide {
             ao_mencionar: None,
             lendo_git: false,
             pendente_recarga: Vec::new(),
+            tarefas,
+            _subs_tarefas: subs_tarefas,
         };
         ide.carregar_pasta("", cx);
         ide.reler_git(cx);
@@ -457,6 +474,11 @@ impl Ide {
             });
         })
         .detach();
+    }
+
+    /// Mostra a aba Tarefas (a visão de todos os projetos leva até aqui).
+    pub fn mostrar_tarefas(&mut self, cx: &mut Context<Self>) {
+        self.trocar_painel(Painel::Tarefas, cx);
     }
 
     fn trocar_painel(&mut self, p: Painel, cx: &mut Context<Self>) {

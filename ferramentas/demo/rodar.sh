@@ -5,6 +5,7 @@
 #
 #   ferramentas/demo/rodar.sh :143 [binário]
 #   TEMA_ZED=~/.config/zed/themes/x.json ferramentas/demo/rodar.sh :143   (um tema do Zed para as cores)
+#   ROTEIRO= PEDIDO=pergunta ferramentas/demo/rodar.sh :143   (o Claude falso sem a conversa pronta, com um pedido)
 #
 # O mundo é recriado em target/demo. No fim, encerre pelo PID: o do app (o deste script), os `sleep` de
 # target/demo/pids e os guardiões dos terminais (processos com XDG_RUNTIME_DIR=/mnt/repo/target/demo/run).
@@ -31,7 +32,8 @@ exec unshare --user --map-root-user --mount --propagation private sh -eu -c '
   exec unshare --user --map-user=1000 --map-group=1000 env -i PATH="/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 DISPLAY="$2" HOME="$HOME" USER=ana LOGNAME=ana \
     XDG_DATA_HOME="$XDG_DATA_HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
     ESCRITORIO_CLAUDE_DIRS="$ESCRITORIO_CLAUDE_DIRS" ESCRITORIO_ACCOUNTS="$ESCRITORIO_ACCOUNTS" ESCRITORIO_RS_PORTA="$ESCRITORIO_RS_PORTA" \
-    ESCRITORIO_CLAUDE_BIN=/mnt/repo/ferramentas/claude-tui-falso.mjs CLAUDE_FALSO_ROTEIRO=/mnt/repo/ferramentas/demo/roteiro-pix.mjs \
+    ESCRITORIO_CLAUDE_BIN=/mnt/repo/ferramentas/claude-tui-falso.mjs CLAUDE_FALSO_ROTEIRO="${ROTEIRO-/mnt/repo/ferramentas/demo/roteiro-pix.mjs}" \
+    ESCRITORIO_RS_PROMPT="${PEDIDO:-}" \
     CLAUDE_FALSO_SESSAO=3d0f5b8e-2c41-4e6a-9b7d-5a1e0c9f4b21 \
     ESCRITORIO_RS_NOVA=/home/ana/projetos/loja-virtual \
     "/mnt/repo/$3"

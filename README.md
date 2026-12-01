@@ -55,6 +55,7 @@ digitar do Claude.
   <img src="docs/imagens/filtros.png" alt="O mesmo terminal em Tudo e em Sem ferramentas">
 </p>
 
+- A conversa filtrada também se seleciona e copia (`Ctrl+C`), sem interromper o Claude.
 - Caminhos de arquivo no terminal viram link: o clique abre o arquivo na IDE, já na linha.
 - Selecionar com o mouse e `Ctrl+C` copiam, mesmo com o Claude pedindo o mouse.
 - Arrastar um arquivo (da IDE ou do gerenciador de arquivos) para o terminal cola o caminho.
@@ -71,7 +72,12 @@ digitar do Claude.
   prévia de Markdown e "abrir no Zed". Mande um trecho do código para o terminal com `Ctrl+>`.
 - **Painel do agente** (botão direito num agente): o que ele está fazendo agora, a linha do tempo, os subagentes, os
   tokens e as linhas mexidas, e a caixa **Mandar mensagem**, que entra na sessão como se você tivesse digitado.
-- **Bifurcar**, **Assumir daqui** e **Encerrar** uma conversa; **Continuar** a última sessão da sala.
+- **Tarefas** de cada projeto, numa aba da IDE: seções, checkpoints, prazos em palavras ("amanhã", "sexta") e
+  repetição. Ficam num Markdown fora do repositório, no formato do Tasks do Obsidian, e o Claude das sessões abertas
+  pelo Escritório sabe onde está a lista e marca o que fez. Um botão na barra de cima junta as de todos os projetos, por
+  prazo.
+- **Bifurcar**, **Assumir daqui** e **Encerrar** uma conversa; **Continuar** a última sessão da sala. Com mais de um
+  terminal na sala (uma bifurcação, por exemplo), cada um ganha uma aba na janela.
 
 ### Meu dia
 
@@ -211,7 +217,7 @@ O Escritório não é afiliado à Anthropic. "Claude" e "Claude Code" são marca
 **Escritório** ("office") is a native Linux app that shows your Claude Code agents as pixel-art characters in an office:
 each project is a room, each session a character that tells you in plain words what it is doing (working, running
 tests, waiting on a shell, **waiting for you**). Click an agent and its project opens in a built-in IDE (git colors,
-side-by-side diffs, commit history, quick open) next to the real Claude Code running in the app's own terminal, with
+side-by-side diffs, commit history, quick open, per-project task lists) next to the real Claude Code running in the app's own terminal, with
 optional filters that show the clean conversation from the transcript. It also tracks subagents, multiple accounts with
 plan usage (5-hour and weekly limits), a "My day" report of how long agents waited for you, desktop notifications and a
 character editor. Written in Rust with GPUI; no server, no telemetry, `~/.claude` is only ever read.

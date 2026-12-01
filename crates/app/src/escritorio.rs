@@ -279,6 +279,8 @@ fn criar_sessoes(casa: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: O
     if let Some(p) = porta_plugins {
         cfg.env_extra.insert("ESCRITORIO_PORT".into(), p.to_string());
     }
+    // as tarefas do projeto: o Claude recebe onde fica a lista, o formato e as abertas (ver tarefas.rs)
+    cfg.args_claude = Some(Arc::new(crate::tarefas::args_do_claude));
     let s1 = snap.clone();
     cfg.agente = Some(Arc::new(move |id: &str| {
         let s = s1.lock().ok()?;

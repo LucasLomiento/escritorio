@@ -556,7 +556,9 @@ fn com_links(s: String, mut r: Vec<(Range<usize>, HighlightStyle)>, md: Vec<(Ran
         }
     }
     if links.is_empty() {
-        return StyledText::new(SharedString::from(s)).with_highlights(r).into_any_element();
+        let st = StyledText::new(SharedString::from(s.clone())).with_highlights(r);
+        let layout = st.layout().clone();
+        return crate::selecao::envolver(st.into_any_element(), s.into(), layout);
     }
     links.sort_by_key(|(rg, _, _)| rg.start);
     let id = {
@@ -576,7 +578,9 @@ fn com_links(s: String, mut r: Vec<(Range<usize>, HighlightStyle)>, md: Vec<(Ran
     let faixas: Vec<Range<usize>> = links.iter().map(|(rg, _, _)| rg.clone()).collect();
     let faixas2 = faixas.clone();
     let cwd = ctx.clone();
-    gpui::InteractiveText::new(gpui::ElementId::Name(SharedString::from(format!("md:{id:x}"))), StyledText::new(SharedString::from(s)).with_highlights(r))
+    let st = StyledText::new(SharedString::from(s.clone())).with_highlights(r);
+    let layout = st.layout().clone();
+    let el = gpui::InteractiveText::new(gpui::ElementId::Name(SharedString::from(format!("md:{id:x}"))), st)
         .on_click(faixas, move |ix, _, cx| {
             if let Some((_, alvo, web)) = links.get(ix) {
                 crate::links_ui::abrir(alvo, *web, cwd.as_deref().map(|p| p.as_path()), cx);
@@ -588,7 +592,8 @@ fn com_links(s: String, mut r: Vec<(Range<usize>, HighlightStyle)>, md: Vec<(Ran
                 crate::links_ui::definir_sob_mouse(sob, window);
             }
         })
-        .into_any_element()
+        .into_any_element();
+    crate::selecao::envolver(el, s.into(), layout)
 }
 
 const BULLETS: [&str; 4] = ["•", "◦", "▪", "▫"];

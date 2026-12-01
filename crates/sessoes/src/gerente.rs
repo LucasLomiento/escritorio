@@ -115,6 +115,9 @@ type Fn0<T> = Arc<dyn Fn() -> T + Send + Sync>;
 /// Acha um agente do Escritório pelo id.
 pub type BuscaAgente = Arc<dyn Fn(&str) -> Option<AgenteRef> + Send + Sync>;
 
+/// Os argumentos a mais do `claude` de uma sessão, pela pasta dela.
+pub type ArgsClaude = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
+
 /// Configuração das sessões.
 #[derive(Clone)]
 pub struct Config {
@@ -132,6 +135,9 @@ pub struct Config {
     pub nativo: bool,
     /// Variáveis a mais no ambiente das sessões (ex.: `ESCRITORIO_PORT` da portinha dos plugins deste app).
     pub env_extra: BTreeMap<String, String>,
+    /// Argumentos a mais do `claude` nas sessões no terminal, pela pasta da sessão (ex.: o contexto das tarefas do
+    /// projeto). Vão antes do resto (o `--resume` e o pedido).
+    pub args_claude: Option<ArgsClaude>,
     /// Os agentes do Escritório (para retomar, copiar, encerrar e assumir).
     pub agente: Option<BuscaAgente>,
     /// Sessões abertas agora (ficam de fora do "continuar conversa").
@@ -167,6 +173,7 @@ impl Config {
             shell: None,
             nativo: true,
             env_extra: BTreeMap::new(),
+            args_claude: None,
             agente: None,
             sessoes_vivas: None,
             subagente_visivel: None,
@@ -564,7 +571,8 @@ impl Sessoes {
         }
         let env = self.ambiente(&plano.conta);
         // o pedido vai depois de `--`: um pedido "doctor" ou "-x" continua sendo pedido
-        let args: Vec<String> = match &p.resume {
+        let mut args: Vec<String> = self.int.cfg.args_claude.as_ref().map(|f| f(&plano.cwd)).unwrap_or_default();
+        args.extend(match &p.resume {
             Some(r) => {
                 let mut a = vec!["--resume".to_string(), r.clone()];
                 if p.fork {
@@ -582,7 +590,7 @@ impl Sessoes {
                 }
                 a
             }
-        };
+        });
         let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
         let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, format!("não consegui abrir o Claude Code: {e}")))?;
         let info = self.info_nova(&plano, proc.pid(), &p, false);

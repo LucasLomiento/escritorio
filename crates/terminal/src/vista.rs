@@ -523,7 +523,11 @@ impl TerminalView {
         self.rolar(alvo - atual as i32);
     }
 
+    /// Manda o mouse ao programa. `linha` é a linha da VISTA; o programa conta as linhas da tela dele: no modo "só a parte
+    /// viva" a vista mostra um pedaço da tela encostado embaixo (as linhas em branco de baixo da tela não aparecem), e
+    /// rolado para o histórico a vista começa acima da tela. Sem converter, o Claude marcava a opção abaixo do ponteiro.
     fn relatar(&mut self, botao: Botao, acao: Acao, col: usize, linha: usize, mods: gpui::Modifiers, cx: &mut Context<Self>) {
+        let linha = self.ponto_da_grade(col, linha).line.0.max(0) as usize;
         if let Some(s) = mouse::relato(botao, acao, col, linha, mods, *self.motor.term.mode()) {
             cx.emit(EventoTerminal::Entrada(s));
         }

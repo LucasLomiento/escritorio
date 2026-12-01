@@ -34,7 +34,7 @@ const ICONES: [(&str, &str); 16] = [
 
 const INTRO: &str = "À esquerda, cada projeto é uma sala e cada sessão do Claude Code é um personagem, com o que está fazendo agora e os subagentes logo abaixo. No centro, os arquivos do projeto escolhido; à direita, os detalhes da sala ou do agente. Tudo roda neste computador.";
 
-const IDE: [&str; 9] = [
+const IDE: [&str; 11] = [
     "Clique numa sala ou num agente para abrir o projeto dele no centro. Clicar num agente abre também o terminal dele; o botão direito mostra os detalhes à direita.",
     "Arquivos: a árvore do projeto. Amarelo mudou, verde é novo, riscado em vermelho foi apagado; pastas com alteração ganham um ponto.",
     "Alterações: o que mudou desde o último commit, com as linhas a mais e a menos. Clique para ver o diff, lado a lado ou numa coluna só (botão no canto das abas).",
@@ -44,6 +44,8 @@ const IDE: [&str; 9] = [
     "O arquivo aberto é editável: Ctrl+S salva (a aba com ● tem mudança sem salvar). Se um agente mexer no arquivo enquanto você edita, a aba avisa e você escolhe com qual ficar. Sem mudança sua, ela acompanha o disco sozinha.",
     "Na árvore, o botão direito cria arquivos e pastas, renomeia (F2), recorta e cola para mover (Ctrl+X, Ctrl+V) e manda para a lixeira (Delete). Nada é apagado de vez.",
     "Num .md, o botão Prévia, no canto das abas, mostra o texto formatado ao lado enquanto você escreve.",
+    "Tarefas: cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). Escreva e aperte Enter; #seção agrupa por área, @sexta (ou @05/12, @amanhã, @+3) põe prazo e !semana repete (também !dia e !mes). Clique duplo edita, o + junta checkpoints, o botão direito tem o resto. O botão de lista na barra de cima mostra as de todos os projetos por prazo.",
+    "O Claude das sessões abertas pelo Escritório recebe a lista do projeto: lê o que falta, anota quando você pedir (“anota como tarefa…”) e marca o que terminar (aparece com o ícone de robô). A lista é um Markdown em ~/.local/share/escritorio-rs/tarefas, fora do repositório.",
 ];
 
 const TERMINAL: [&str; 19] = [
@@ -63,8 +65,8 @@ const TERMINAL: [&str; 19] = [
     "Sessões do Claude abertas fora do Escritório (num terminal do sistema) não entram sozinhas na barra lateral: o ícone no canto de cima, à direita, mostra quantas há e pergunta se importa cada uma. Configurações > Barra lateral volta ao jeito antigo.",
     "O nome de cada agente é o da conversa (o título que o Claude dá). Para trocar: botão direito no agente, Renomear…, ou clique duplo no nome no painel do agente.",
     "Quando outro terminal precisa de você, um sino aparece no canto de cima da janela de terminal: o clique leva até ele. O botão de janela na barra do terminal (ou \"Abrir em outra janela\" no botão direito do agente) abre mais uma janela de terminal.",
-    "O botão “Terminal”, na barra do terminal de um agente, abre um terminal comum (sem o Claude) na pasta em que ele roda, numa aba ao lado das dos agentes. “exit” fecha e volta para a conversa.",
-    "As sessões abertas aqui rodam no Claude Code de verdade, num terminal do Escritório: a tela dele aparece inteira (permissões, perguntas, planos, /config, /usage, Shift+Tab para o modo, Esc para interromper, Ctrl+V cola imagem). Só prompts e Sem ferramentas mostram a conversa filtrada em cima e, embaixo, a caixa de digitar do Claude; Tudo volta à tela inteira.",
+    "Com mais de um terminal na sala (uma bifurcação, por exemplo), a barra da janela ganha uma aba para cada um. O botão “Terminal” abre um terminal comum (sem o Claude) na pasta em que o agente roda, numa aba ao lado das dos agentes. “exit” fecha e volta para a conversa.",
+    "As sessões abertas aqui rodam no Claude Code de verdade, num terminal do Escritório: a tela dele aparece inteira (permissões, perguntas, planos, /config, /usage, Shift+Tab para o modo, Esc para interromper, Ctrl+V cola imagem). Só prompts e Sem ferramentas mostram a conversa filtrada em cima (dá para selecionar e copiar com Ctrl+C) e, embaixo, a caixa de digitar do Claude; Tudo volta à tela inteira.",
     "Quando o limite de 5 horas ou da semana acaba, a sessão no terminal continua aberta: assim que o limite renova, é só mandar a próxima mensagem nela.",
 ];
 
