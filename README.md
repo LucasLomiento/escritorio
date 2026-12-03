@@ -217,6 +217,11 @@ arquivo) e colar no Explorador, no Slack ou num e-mail cola o próprio arquivo. 
 (ficam o som e o aviso na janela) e as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o `whisper-cli` para o
 ditado.
 
+Os erros sublinhados, o autocompletar e o "ir para a definição" da IDE vêm dos servidores de linguagem instalados no
+computador (o app não baixa nenhum): `rustup component add rust-analyzer` para Rust e, para JavaScript/TypeScript e
+Python, `npm i -g typescript-language-server typescript@5 pyright` (o TypeScript 7, nativo, ainda não traz o
+`tsserver` que o typescript-language-server usa). Outros servidores entram em `linguagens.json`, na pasta de dados.
+
 ## Créditos
 
 O Escritório é uma reescrita, do zero e em Rust, do [**Habblaud**](https://github.com/marmottajr/habblaud), de
