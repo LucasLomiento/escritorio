@@ -32,6 +32,8 @@ pub struct AnexoNovo {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AcaoNovo {
     Anexar,
+    /// Escolher a pasta do projeto no seletor de pastas do sistema.
+    Procurar,
     Tirar(usize),
     Ditar,
 }
@@ -252,6 +254,17 @@ impl NovoAgente {
         }
     }
 
+    /// A pasta escolhida no seletor do sistema vai para o campo do caminho (que continua lá para mexer à mão).
+    pub fn usar_pasta(&mut self, pasta: &Path, window: &mut Window, cx: &mut App) {
+        self.garantir_campos(window, cx);
+        self.outra = true;
+        self.status = None;
+        if let Some(c) = self.caminho.clone() {
+            let v = pasta.to_string_lossy().to_string();
+            c.update(cx, |c, cx| c.set_value(v, window, cx));
+        }
+    }
+
     /// A pasta e o pedido escolhidos (`None` se falta a pasta).
     pub fn pedido(&self, cx: &App) -> Option<(String, Option<String>)> {
         let pasta = if self.outra {
@@ -315,6 +328,8 @@ impl NovoAgente {
             })
             .collect();
         let esc_outra = ao_escolher.clone();
+        let (procurar1, procurar2) = (ao_agir.clone(), ao_agir.clone());
+        let link = |id: &'static str, texto: &'static str| div().id(id).flex_none().px(px(8.)).py(px(4.)).rounded(px(6.)).text_color(t.destaque).hover(|d| d.bg(t.hover)).child(texto);
         let caminho = self.caminho.clone().expect("criado acima");
         let pedido = self.pedido.clone().expect("criado acima");
         div()
@@ -356,18 +371,22 @@ impl NovoAgente {
             )
             .child(rotulo("Projeto"))
             .child(div().id("novo-pastas").flex().flex_col().max_h(px(220.)).overflow_y_scroll().children(itens))
+            // outra pasta: o seletor de pastas do sistema, ou o caminho digitado
             .child(if self.outra {
-                div().px(px(8.)).py(px(4.)).rounded(px(6.)).border_1().border_color(t.linha).child(Input::new(&caminho).appearance(false).bordered(false)).into_any_element()
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().flex_1().min_w_0().px(px(8.)).py(px(4.)).rounded(px(6.)).border_1().border_color(t.linha).child(Input::new(&caminho).appearance(false).bordered(false)))
+                    .child(link("novo-procurar", "Procurar…").on_click(cx.listener(move |v, _, w, cx| procurar1(v, AcaoNovo::Procurar, w, cx))))
+                    .into_any_element()
             } else {
                 div()
-                    .id("novo-outra")
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(px(6.))
-                    .text_color(t.destaque)
-                    .hover(|d| d.bg(t.hover))
-                    .on_click(cx.listener(move |v, _, w, cx| esc_outra(v, None, w, cx)))
-                    .child("+ Outra pasta")
+                    .flex()
+                    .items_center()
+                    .child(link("novo-outra", "+ Outra pasta…").on_click(cx.listener(move |v, _, w, cx| procurar2(v, AcaoNovo::Procurar, w, cx))))
+                    .child(div().flex_1())
+                    .child(link("novo-digitar", "Digitar o caminho").text_size(px(12.)).on_click(cx.listener(move |v, _, w, cx| esc_outra(v, None, w, cx))))
                     .into_any_element()
             })
             .child(rotulo("Pedido"))

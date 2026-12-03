@@ -5,6 +5,7 @@ use crate::preferencias::Preferencias;
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
 use gpui::{div, px, svg, AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::slider::SliderState;
 
@@ -54,6 +55,39 @@ fn secao(t: &Tema, nome: &str, primeira: bool) -> gpui::Div {
         .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(nome.to_string()))
 }
 
+/// Botões lado a lado, um aceso (o idioma, o editor externo).
+fn escolhas(t: &Tema, grupo: &str, opcoes: &[(&str, &str)], atual: &str, ao: impl Fn(&str, &mut App) + Clone + 'static) -> impl IntoElement {
+    div().flex().flex_wrap().gap(px(2.)).p(px(2.)).rounded(px(6.)).border_1().border_color(t.linha).children(opcoes.iter().map(|(k, nome)| {
+        let ativo = atual == *k;
+        let (k2, ao) = (k.to_string(), ao.clone());
+        div()
+            .id(SharedString::from(format!("{grupo}:{k}")))
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(4.))
+            .when(ativo, |d| d.bg(t.selecionado).font_weight(FontWeight::SEMIBOLD))
+            .hover(|d| d.bg(t.hover))
+            .text_color(if ativo { t.texto } else { t.apagado })
+            .on_click(move |_, _, cx| ao(&k2, cx))
+            .child(nome.to_string())
+    }))
+}
+
+/// Embaixo da escolha do editor: com que programa o botão da IDE abre (ou por que não abre).
+fn dica_do_editor(editor: crate::editor_externo::Editor, livre: &str) -> String {
+    use crate::editor_externo as ee;
+    let s = ee::Sistema::deste_computador();
+    if let Some(v) = ee::da_variavel(&s) {
+        return format!("A variável ESCRITORIO_EDITOR ({}) está definida e vale no lugar desta escolha.", v.trim());
+    }
+    match ee::comando(editor, livre, &s) {
+        None => "O comando do editor; a pasta vai no fim. Ex.: subl -n".into(),
+        Some(c) if c.achado => format!("O botão da barra da IDE abre a pasta com {}.", c.programa.display()),
+        Some(_) if editor == ee::Editor::Outro => "Não achei esse programa: confira o comando.".into(),
+        Some(_) => format!("Não achei o {} neste computador: instale ou escolha outro.", editor.nome()),
+    }
+}
+
 /// O painel. `mostrar_todas` = as sessões de fora entram sozinhas (fica no núcleo; `ao_mostrar_todas` muda lá).
 #[allow(clippy::too_many_arguments)]
 pub fn render(
@@ -61,9 +95,11 @@ pub fn render(
     p: &Preferencias,
     mostrar_todas: Option<bool>,
     volume: &Entity<SliderState>,
+    comando_editor: &Entity<InputState>,
     ao_fechar: impl Fn(&mut Window, &mut App) + 'static,
     ao_mostrar_todas: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let editor = crate::editor_externo::Editor::da_chave(&p.editor);
     let idiomas = [("auto", "Automático"), ("pt", "Português"), ("en", "English"), ("es", "Español"), ("fr", "Français")];
     div()
         .id("configuracoes")
@@ -120,14 +156,24 @@ pub fn render(
                 ao_mostrar_todas,
             )))
         })
-        .child(secao(t, "Editor", false).child(linha(
-            "quebra",
-            "Quebra de linha automática",
-            "Linhas compridas continuam embaixo, no mesmo recuo, em vez de rolar para o lado. Alt+Z liga e desliga.",
-            p.quebra_de_linha,
-            t,
-            |_, cx| Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha),
-        )))
+        .child(
+            secao(t, "Editor", false)
+                .child(linha(
+                    "quebra",
+                    "Quebra de linha automática",
+                    "Linhas compridas continuam embaixo, no mesmo recuo, em vez de rolar para o lado. Alt+Z liga e desliga.",
+                    p.quebra_de_linha,
+                    t,
+                    |_, cx| Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha),
+                ))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("Editor externo"))
+                .child(escolhas(t, "editor", crate::editor_externo::Editor::TODOS.map(|e| (e.chave(), e.nome())).as_slice(), editor.chave(), |k, cx| {
+                    let k = k.to_string();
+                    Preferencias::mudar(cx, move |p| p.editor = k)
+                }))
+                .when(editor == crate::editor_externo::Editor::Outro, |d| d.child(Input::new(comando_editor)))
+                .child(div().text_size(px(11.5)).text_color(t.apagado).child(dica_do_editor(editor, &p.editor_comando))),
+        )
         .child(secao(t, "Avisos", false).child(linha(
             "notif",
             "Notificações do sistema",
@@ -155,23 +201,10 @@ pub fn render(
         .child(
             secao(t, "Idioma", false)
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Idioma da interface"))
-                .child(div().flex().flex_wrap().gap(px(2.)).p(px(2.)).rounded(px(6.)).border_1().border_color(t.linha).children(idiomas.iter().map(|(k, nome)| {
-                    let ativo = p.idioma == *k;
-                    let k2 = k.to_string();
-                    div()
-                        .id(SharedString::from(format!("idioma:{k}")))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .rounded(px(4.))
-                        .when(ativo, |d| d.bg(t.selecionado).font_weight(FontWeight::SEMIBOLD))
-                        .hover(|d| d.bg(t.hover))
-                        .text_color(if ativo { t.texto } else { t.apagado })
-                        .on_click(move |_, _, cx| {
-                            let k = k2.clone();
-                            Preferencias::mudar(cx, move |p| p.idioma = k);
-                        })
-                        .child(nome.to_string())
-                })))
+                .child(escolhas(t, "idioma", &idiomas, &p.idioma, |k, cx| {
+                    let k = k.to_string();
+                    Preferencias::mudar(cx, move |p| p.idioma = k)
+                }))
                 .child(div().text_size(px(11.5)).text_color(t.apagado).child("Vale para os menus e botões.")),
         )
         .child(
