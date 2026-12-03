@@ -46,7 +46,7 @@ fn def(nome: &str, ext: &[(&str, &str)], comandos: &[&[&str]], marcadores: &[&st
 
 pub fn conhecidos() -> Vec<Definicao> {
     vec![
-        def("rust-analyzer", &[("rs", "rust")], &[&["rust-analyzer"]], &["Cargo.toml"], true),
+        def("rust-analyzer", &[("rs", "rust")], &[&["rust-analyzer"]], &["Cargo.toml"], false),
         def(
             "typescript-language-server",
             &[
@@ -151,6 +151,9 @@ pub fn para_arquivo<'a>(defs: &'a [Definicao], arquivo: &Path) -> Option<(&'a De
 /// A raiz do projeto do arquivo: a pasta com um marcador, do arquivo para cima, sem passar de `limite` (a pasta da
 /// sala). Sem marcador, o próprio limite.
 pub fn raiz_para(d: &Definicao, arquivo: &Path, limite: &Path) -> PathBuf {
+    if d.marcadores.iter().any(|m| m == "Cargo.toml") {
+        return raiz_cargo(arquivo, limite);
+    }
     let mut achadas = Vec::new();
     let mut p = arquivo.parent();
     while let Some(dir) = p {
@@ -169,6 +172,68 @@ pub fn raiz_para(d: &Definicao, arquivo: &Path, limite: &Path) -> PathBuf {
         p = dir.parent();
     }
     achadas.pop().unwrap_or_else(|| limite.to_path_buf())
+}
+
+/// No Rust: o pacote mais perto do arquivo, ou o workspace de cima que o inclui (`members`). Um projeto solto dentro
+/// da pasta de outro workspace (um exemplo, um teste) fica com a raiz dele: senão o rust-analyzer analisaria o
+/// workspace errado e rodaria o `cargo check` lá.
+fn raiz_cargo(arquivo: &Path, limite: &Path) -> PathBuf {
+    let dentro = |d: &Path| d.starts_with(limite);
+    let Some(pacote) = arquivo.ancestors().skip(1).take_while(|d| dentro(d)).find(|d| d.join("Cargo.toml").is_file()) else {
+        return limite.to_path_buf();
+    };
+    let toml = |d: &Path| std::fs::read_to_string(d.join("Cargo.toml")).unwrap_or_default();
+    if toml(pacote).contains("[workspace]") {
+        return pacote.to_path_buf();
+    }
+    for d in pacote.ancestors().skip(1).take_while(|d| dentro(d)) {
+        let t = toml(d);
+        if t.contains("[workspace]") {
+            let rel = pacote.strip_prefix(d).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            return if membro_do_workspace(&t, &rel) { d.to_path_buf() } else { pacote.to_path_buf() };
+        }
+    }
+    pacote.to_path_buf()
+}
+
+/// O pacote em `rel` (relativo à pasta do workspace, com "/") está nos `members` (e não no `exclude`)?
+pub fn membro_do_workspace(toml: &str, rel: &str) -> bool {
+    let lista = |chave: &str| -> Vec<String> {
+        let Some(i) = toml.find("[workspace]") else { return Vec::new() };
+        let resto = &toml[i..];
+        let Some(j) = resto.find(&format!("{chave} =")).or_else(|| resto.find(&format!("{chave}="))) else { return Vec::new() };
+        let resto = &resto[j..];
+        let (Some(a), Some(b)) = (resto.find('['), resto.find(']')) else { return Vec::new() };
+        if b < a {
+            return Vec::new();
+        }
+        resto[a + 1..b].split(',').map(|s| s.trim().trim_matches(['"', '\'']).trim_end_matches('/').to_string()).filter(|s| !s.is_empty()).collect()
+    };
+    let casa = |padrao: &str| {
+        let (p, r): (Vec<&str>, Vec<&str>) = (padrao.split('/').collect(), rel.split('/').collect());
+        p.len() == r.len() && p.iter().zip(&r).all(|(p, r)| segmento_casa(p, r))
+    };
+    lista("members").iter().any(|m| casa(m)) && !lista("exclude").iter().any(|m| casa(m))
+}
+
+/// `*` vale qualquer trecho dentro do nome (o glob dos `members` do Cargo, sem `**`).
+fn segmento_casa(padrao: &str, nome: &str) -> bool {
+    let partes: Vec<&str> = padrao.split('*').collect();
+    if partes.len() == 1 {
+        return padrao == nome;
+    }
+    let (primeira, ultima) = (partes[0], partes[partes.len() - 1]);
+    if !nome.starts_with(primeira) || !nome[primeira.len()..].ends_with(ultima) || nome.len() < primeira.len() + ultima.len() {
+        return false;
+    }
+    let mut resto = &nome[primeira.len()..nome.len() - ultima.len()];
+    for meio in &partes[1..partes.len() - 1] {
+        match resto.find(meio) {
+            Some(i) => resto = &resto[i + meio.len()..],
+            None => return false,
+        }
+    }
+    true
 }
 
 // ---------------------------------------------------------------- achar o programa
@@ -384,15 +449,24 @@ mod testes {
         let d = pasta_de_teste("raiz");
         let crate_ = d.join("ws").join("crates").join("a");
         std::fs::create_dir_all(crate_.join("src")).unwrap();
-        std::fs::write(d.join("ws").join("Cargo.toml"), "[workspace]").unwrap();
+        std::fs::write(d.join("ws").join("Cargo.toml"), "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/fora\"]\n").unwrap();
         std::fs::write(crate_.join("Cargo.toml"), "[package]").unwrap();
         std::fs::create_dir_all(d.join("web").join("src")).unwrap();
         std::fs::write(d.join("web").join("package.json"), "{}").unwrap();
         let defs = conhecidos();
         let (rust, lang) = para_arquivo(&defs, &crate_.join("src").join("lib.rs")).unwrap();
         assert_eq!(lang, "rust");
-        // o Rust sobe até o workspace
+        // o Rust sobe até o workspace que inclui o pacote; um pacote solto lá dentro fica com a raiz dele
         assert_eq!(raiz_para(rust, &crate_.join("src").join("lib.rs"), &d), d.join("ws"));
+        let solto = d.join("ws").join("exemplos").join("b");
+        std::fs::create_dir_all(solto.join("src")).unwrap();
+        std::fs::write(solto.join("Cargo.toml"), "[package]").unwrap();
+        assert_eq!(raiz_para(rust, &solto.join("src").join("main.rs"), &d), solto);
+        assert!(membro_do_workspace("[workspace]\nmembers = [\n  \"crates/*\",\n  \"app\",\n]\n", "crates/x"));
+        assert!(membro_do_workspace("[workspace]\nmembers = [\"app\"]", "app"));
+        assert!(!membro_do_workspace("[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/fora\"]", "crates/fora"));
+        assert!(!membro_do_workspace("[workspace]\nmembers = [\"crates/a*\"]", "crates/b"));
+        assert!(membro_do_workspace("[workspace]\nmembers = [\"crates/a*z\"]", "crates/abcz"));
         let (ts, lang) = para_arquivo(&defs, &d.join("web").join("src").join("App.TSX")).unwrap();
         assert_eq!(lang, "typescriptreact");
         assert_eq!(raiz_para(ts, &d.join("web").join("src").join("App.tsx"), &d), d.join("web"));

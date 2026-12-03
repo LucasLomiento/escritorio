@@ -1593,13 +1593,16 @@ dependencies = [
 name = "escritorio"
 version = "0.1.2"
 dependencies = [
+ "anyhow",
  "arte",
  "base64 0.22.1",
  "chrono",
  "embed-resource",
+ "futures",
  "gpui-kit",
  "gpui-pre",
  "image",
+ "linguagens",
  "log",
  "nucleo",
  "regex",
