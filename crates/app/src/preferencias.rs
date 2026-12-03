@@ -22,12 +22,14 @@ pub struct Preferencias {
     pub editor: String,
     /// O comando do editor "outro" (a pasta vai no fim).
     pub editor_comando: String,
+    /// Terminal encaixado embaixo da IDE, com uma aba por terminal (como o VS Code); desligado, janela flutuante.
+    pub terminal_embaixo: bool,
 }
 
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true }
     }
 }
 

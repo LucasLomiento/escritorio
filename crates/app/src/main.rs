@@ -28,6 +28,7 @@ mod nativo_ui;
 mod personagem;
 mod plugins;
 mod novo_agente;
+mod painel;
 mod preferencias;
 mod principal;
 mod selecao;
