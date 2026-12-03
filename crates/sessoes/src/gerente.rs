@@ -1070,7 +1070,7 @@ impl Sessoes {
     }
 
     fn parar_fundo(&self, job: &str, conta: &Conta) -> Result<(), String> {
-        let mut filho = Command::new(&self.int.cfg.claude_bin)
+        let mut filho = crate::sem_janela(&mut Command::new(&self.int.cfg.claude_bin))
             .args(["stop", job])
             .env_clear()
             .envs(self.ambiente(conta))

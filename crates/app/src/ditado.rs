@@ -83,7 +83,7 @@ pub fn ler_json(raw: &str) -> Option<(String, String)> {
 }
 
 fn rodar(bin: &Path, args: &[&std::ffi::OsStr]) -> Result<(), String> {
-    let out = Command::new(bin).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).output().map_err(|e| e.to_string())?;
+    let out = sessoes::sem_janela(&mut Command::new(bin)).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).output().map_err(|e| e.to_string())?;
     if out.status.success() {
         return Ok(());
     }
@@ -185,11 +185,7 @@ impl Gravacao {
                 c
             }
         };
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
+        sessoes::sem_janela(&mut cmd);
         // no Windows a entrada fica aberta: é por ela que o ffmpeg recebe o "q" de parar
         let entrada = if cfg!(windows) { Stdio::piped() } else { Stdio::null() };
         let filho = cmd.stdin(entrada).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| {
@@ -238,15 +234,10 @@ impl Gravacao {
     }
 }
 
-/// Sem janela de console para os programas que o app chama (no Windows).
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 /// O primeiro microfone que o DirectShow lista (`ffmpeg -list_devices true -f dshow -i dummy`).
 #[cfg(windows)]
 fn microfone_do_windows(ffmpeg: &Path) -> Option<String> {
-    use std::os::windows::process::CommandExt;
-    let out = Command::new(ffmpeg).args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output().ok()?;
+    let out = sessoes::sem_janela(&mut Command::new(ffmpeg)).args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]).stdin(Stdio::null()).output().ok()?;
     primeiro_microfone(&String::from_utf8_lossy(&out.stderr))
 }
 

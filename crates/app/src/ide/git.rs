@@ -85,7 +85,7 @@ pub enum Lados {
 }
 
 fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let o = Command::new("git")
+    let o = sessoes::sem_janela(&mut Command::new("git"))
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "-c", "color.ui=false"])
         .args(args)
         .current_dir(cwd)
@@ -382,7 +382,7 @@ pub fn ignorados(cwd: &Path, caminhos: &[String]) -> HashSet<String> {
     if caminhos.is_empty() {
         return HashSet::new();
     }
-    let Ok(mut filho) = Command::new("git")
+    let Ok(mut filho) = sessoes::sem_janela(&mut Command::new("git"))
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "check-ignore", "-z", "--stdin"])
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")

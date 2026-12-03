@@ -1059,7 +1059,7 @@ impl Ide {
             Some((p, _)) => self.raiz.join(p),
             None => self.raiz.clone(),
         };
-        if std::process::Command::new(&editor).arg(&alvo).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_err() {
+        if sessoes::sem_janela(&mut std::process::Command::new(&editor)).arg(&alvo).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_err() {
             self.aviso(format!("Não deu para abrir o {editor}."));
         }
     }
