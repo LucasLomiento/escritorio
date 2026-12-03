@@ -212,8 +212,10 @@ cargo run -p escritorio
 No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object, e o terminal comum abre o PowerShell
 (o `pwsh`, se tiver; senão o Windows PowerShell). Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os
 guardiões das sessões em `%TEMP%\escritorio-rs`. O app abre sem console; para ver as mensagens de diagnóstico, rode-o
-de um terminal depois de `$env:ESCRITORIO_RS_LOG = "warn"`. Ainda faltam as notificações do sistema (ficam o som e o aviso na janela),
-copiar arquivos como arquivos (vão como caminhos) e as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o `whisper-cli` para o ditado.
+de um terminal depois de `$env:ESCRITORIO_RS_LOG = "warn"`. Copiar um arquivo na árvore da IDE (Ctrl+C ou Copiar
+arquivo) e colar no Explorador, no Slack ou num e-mail cola o próprio arquivo. Ainda faltam as notificações do sistema
+(ficam o som e o aviso na janela) e as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o `whisper-cli` para o
+ditado.
 
 ## Créditos
 

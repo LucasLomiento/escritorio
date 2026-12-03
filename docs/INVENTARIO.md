@@ -94,8 +94,8 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] `claude.exe` do PATH ou de `~\.local\bin`; o `claude.cmd` do npm vira o `claude.exe` do pacote (sem `cmd.exe`)
 - [x] Shell: `pwsh`, Windows PowerShell, `COMSPEC`; abrir no sistema pelo `ShellExecuteW`; lixeira do Windows; Explorador com o item selecionado; sons pelo `PlaySoundW`; ditado com o ffmpeg (DirectShow); Zed em `%APPDATA%\Zed`; fontes do terminal do sistema (Cascadia/Consolas, Segoe UI Symbol e Segoe UI Emoji)
 - [x] Programa de janela (`windows_subsystem = "windows"`): abrir o app não abre um console junto, e os programas de console que ele chama (git, ffmpeg, o editor, `claude` para parar o trabalho em segundo plano) rodam com `CREATE_NO_WINDOW` (`sessoes::sem_janela`); com `ESCRITORIO_RS_LOG`, as mensagens vão para o terminal de onde o app foi aberto
+- [x] Copiar arquivos como arquivos: Copiar arquivo e Ctrl+C na árvore põem um `CF_HDROP` com "Preferred DropEffect" de cópia (`terminal/src/area_de_transferencia.rs`), para colar no Explorador, na área de trabalho, no Slack ou num e-mail
 - [ ] Notificações do sistema (ficam o som e o aviso na janela)
-- [ ] Copiar arquivos como arquivos (vão como caminhos em texto)
 - [ ] Instalador e pacote de lançamento
 
 ## Outros

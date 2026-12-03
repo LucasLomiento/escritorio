@@ -16,6 +16,8 @@
 //! vista.update(cx, |v, cx| { v.limpar(cx); v.redimensionar_para(a.cols, a.rows, cx); v.alimentar(a.tela.as_bytes(), cx) });
 //! ```
 
+#[cfg(windows)]
+pub mod area_de_transferencia;
 pub mod caixas;
 pub mod claude;
 pub mod links;
