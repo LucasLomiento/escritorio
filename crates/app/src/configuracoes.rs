@@ -128,6 +128,14 @@ pub fn render(
             t,
             |_, cx| Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha),
         )))
+        .child(secao(t, "Terminal", false).child(linha(
+            "terminal-embaixo",
+            "Terminal encaixado embaixo da IDE",
+            "Como no VS Code: um painel embaixo do editor, com uma aba para cada terminal. Desligado, o terminal abre numa janela flutuante por cima da IDE. Ctrl+` abre e fecha.",
+            p.terminal_embaixo,
+            t,
+            |_, cx| Preferencias::mudar(cx, |p| p.terminal_embaixo = !p.terminal_embaixo),
+        )))
         .child(secao(t, "Avisos", false).child(linha(
             "notif",
             "Notificações do sistema",
