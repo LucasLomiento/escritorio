@@ -179,7 +179,7 @@ impl Ide {
                         .pr(px(8.))
                         .text_color(t.vc_apagado)
                         .hover(|d| d.bg(t.hover))
-                        .on_click(cx.listener(move |this, _, _, cx| this.abrir_diff(&c2, None, cx)))
+                        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.abrir_diff(&c2, None, ev.click_count() < 2, cx)))
                         .child(icones::de_arquivo(&c.caminho, 16., t.escuro).opacity(0.6))
                         .child(div().min_w_0().truncate().line_through().child(c.caminho.clone()))
                         .child(div().ml_auto().pl(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child("D"))
@@ -255,10 +255,7 @@ impl Ide {
                             cx.stop_propagation();
                         }),
                     )
-                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
-                        let m = ev.modifiers();
-                        this.clique_item(&c2, tipo, m.control || m.platform, m.shift, window, cx);
-                    }))
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| this.clique_item(&c2, tipo, ev, window, cx)))
                     .on_drag(
                         crate::ide::ArrastoArquivo {
                             caminho: self.raiz.join(&e.caminho),
@@ -347,7 +344,7 @@ impl Ide {
             .overflow_hidden()
             .when(ativa, |d| d.bg(t.selecionado))
             .when(!ativa, |d| d.hover(|d| d.bg(t.hover)))
-            .on_click(cx.listener(move |this, _, _, cx| this.abrir_diff(&m1, r1.clone(), cx)))
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.abrir_diff(&m1, r1.clone(), ev.click_count() < 2, cx)))
             .when(!apagado && r.is_none(), |d| {
                 let abs = self.raiz.join(&m.caminho);
                 let nome_arrasto = nome.clone();
@@ -476,13 +473,22 @@ impl Ide {
                     .text_size(px(t.fontes.ui_tamanho * 0.875))
                     .text_color(if on { t.texto } else { t.apagado })
                     .hover(|d| d.text_color(t.texto))
-                    .on_click(cx.listener(move |this, _, _, cx| this.ativar_aba(i, cx)))
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| this.fechar_aba(i, false, f32::from(ev.position.x), f32::from(ev.position.y), cx)),
-                    )
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                        this.ativar_aba(i, cx);
+                        // clique duplo fixa a aba provisória
+                        if ev.click_count() >= 2 {
+                            this.fixar_aba(i, cx);
+                        }
+                    }))
+                    // botão do meio fecha (no soltar, sobre a mesma aba, como no VS Code), como o "×"
+                    .on_aux_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                        if ev.is_middle_click() {
+                            let p = ev.position();
+                            this.fechar_aba(i, false, f32::from(p.x), f32::from(p.y) + 14., cx);
+                        }
+                    }))
                     .child(icones::de_arquivo(&nome, 16., t.escuro).when(!on, |s| s.opacity(0.75)))
-                    .child(div().text_color(if eh_diff { t.vc_modificado } else if on { t.texto } else { t.apagado }).child(nome))
+                    .child(div().text_color(if eh_diff { t.vc_modificado } else if on { t.texto } else { t.apagado }).when(a.provisoria, |d| d.italic()).child(nome))
                     .child(
                         div()
                             .id(SharedString::from(format!("fechar:{}", a.id)))

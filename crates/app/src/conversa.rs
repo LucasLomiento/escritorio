@@ -1153,6 +1153,16 @@ impl Conversa {
         cx.notify();
     }
 
+    /// O botão do meio na aba faz o mesmo que o "×" (no soltar, sobre a mesma aba, como no VS Code).
+    fn fechar_no_meio(qual: crate::painel::Aba, cx: &mut Context<Self>) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this: &mut Self, ev: &gpui::ClickEvent, window, cx| {
+            if ev.is_middle_click() {
+                cx.stop_propagation();
+                this.fechar_aba(qual.clone(), window, cx);
+            }
+        })
+    }
+
     /// Fecha a aba: a de uma sessão do Claude só sai do painel (a sessão continua); a de um shell encerra o shell.
     /// Sem aba nenhuma, o painel fecha.
     fn fechar_aba(&mut self, aba: crate::painel::Aba, window: &mut Window, cx: &mut Context<Self>) {
@@ -1845,7 +1855,8 @@ impl Conversa {
                                 .when_some(numero, |d, n| d.child(div().flex_none().text_size(px(11.5)).text_color(t.apagado).child(n.to_string())))
                                 .child(fechar(SharedString::from(format!("fechar-shell:{id}")), qual.clone(), "Fechar o terminal (encerra o shell)", cx)),
                         };
-                        el.on_click(cx.listener(move |this, _, _, cx| this.ativar(qual.clone(), cx))).into_any_element()
+                        let q2 = qual.clone();
+                        el.on_click(cx.listener(move |this, _, _, cx| this.ativar(qual.clone(), cx))).on_aux_click(Self::fechar_no_meio(q2, cx)).into_any_element()
                     })
                     .collect();
                 faixa.children(itens).child(
@@ -1895,6 +1906,7 @@ impl Conversa {
                             .tooltip(crate::dica::dica(s.cwd.clone()))
                             .child(format!("›_ {}", s.nome))
                             .on_click(cx.listener(move |this, _, _, cx| this.ativar(q2.clone(), cx)))
+                            .on_aux_click(Self::fechar_no_meio(qual.clone(), cx))
                             .child(fechar(SharedString::from(format!("fechar-shell:{}", s.id)), qual, "Fechar o terminal (encerra o shell)", cx))
                     }))
             }
