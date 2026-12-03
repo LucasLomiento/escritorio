@@ -223,7 +223,9 @@ O Escritório é uma reescrita, do zero e em Rust, do [**Habblaud**](https://git
 **Márcio Junior**: a ideia, o desenho do escritório, os personagens em pixel art (aqui redesenhados por código) e os
 plugins do Claude Code vêm de lá. Interface em [GPUI](https://github.com/zed-industries/zed) com o
 [gpui-component](https://github.com/longbridge/gpui-kit), terminal com o `alacritty_terminal`, fontes IBM Plex
-Sans, Lilex e Noto Sans Symbols. Detalhes em [`NOTICE.md`](NOTICE.md).
+Sans, Lilex e Noto Sans Symbols, ícones de arquivos do
+[Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT). Detalhes em
+[`NOTICE.md`](NOTICE.md).
 
 O Escritório não é afiliado à Anthropic. "Claude" e "Claude Code" são marcas da Anthropic.
 
