@@ -2,6 +2,7 @@
 //! corpo (editor, prévia, diff, imagem), a busca rápida, a confirmação, o menu e os avisos.
 
 use super::*;
+use crate::ide::icones;
 
 fn cor_do_git(t: &Tema, tipo: TipoGit) -> gpui::Hsla {
     match tipo {
@@ -174,7 +175,7 @@ impl Ide {
                         .text_color(t.vc_apagado)
                         .hover(|d| d.bg(t.hover))
                         .on_click(cx.listener(move |this, _, _, cx| this.abrir_diff(&c2, None, cx)))
-                        .child(ico(icone_do_arquivo(&c.caminho)).flex_none().size(px(16.)).text_color(t.apagado))
+                        .child(icones::de_arquivo(&c.caminho, 16., t.escuro).opacity(0.6))
                         .child(div().min_w_0().truncate().line_through().child(c.caminho.clone()))
                         .child(div().ml_auto().pl(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child("D"))
                         .into_any_element(),
@@ -217,11 +218,11 @@ impl Ide {
                 None => t.texto,
             };
             let cor_nome = if c.is_none() && e.tipo == Tipo::Pasta && pastas_mudadas.contains(&e.caminho) { t.vc_modificado } else { cor };
+            // ícones coloridos por tipo (como no VS Code); o link fica no traço do tema
             let icone = match e.tipo {
-                Tipo::Pasta if aberta => "folder-open",
-                Tipo::Pasta => "folder",
-                Tipo::Link => "link",
-                Tipo::Arquivo => icone_do_arquivo(&e.nome),
+                Tipo::Pasta => icones::icone(icones::da_pasta(&e.nome, aberta), 16., t.escuro).into_any_element(),
+                Tipo::Arquivo => icones::de_arquivo(&e.nome, 16., t.escuro).into_any_element(),
+                Tipo::Link => ico("link").flex_none().size(px(16.)).text_color(t.icone).into_any_element(),
             };
             let (c1, c2) = (e.caminho.clone(), e.caminho.clone());
             let tipo = e.tipo;
@@ -239,7 +240,7 @@ impl Ide {
                     .when(!selecionado && !eh_ativo, |d| d.hover(|d| d.bg(t.hover)))
                     .when(recortado, |d| d.opacity(0.5))
                     .when(e.tipo == Tipo::Link, |d| d.italic())
-                    .child(ico(icone).flex_none().size(px(16.)).text_color(t.apagado).when(e.pesada || ignorado, |s| s.opacity(0.7)))
+                    .child(div().flex_none().flex().when(e.pesada || ignorado, |s| s.opacity(0.6)).child(icone))
                     .child(div().min_w_0().truncate().text_size(px(t.fontes.ui_tamanho)).text_color(cor_nome).child(e.nome.clone()))
                     .children(c.map(|m| div().ml_auto().pl(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(cor).child(m.tipo.letra())))
                     .on_mouse_down(
@@ -356,6 +357,7 @@ impl Ide {
                 .external_drag_payload(|a: &crate::ide::ArrastoArquivo, _, _| Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(a.todos.iter().map(|p| (p.clone(), p.is_dir()))))))
             })
             .child(div().w(px(12.)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(cor).flex().justify_center().child(m.tipo.letra()))
+            .child(icones::de_arquivo(&nome, 16., t.escuro).when(apagado, |s| s.opacity(0.6)))
             .child(div().flex_shrink(1.).min_w_0().truncate().text_color(cor_nome).child(nome))
             .child(div().flex_1().min_w_0().truncate().text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child(pasta))
             .children(m.mais.map(|n| div().flex_none().text_color(t.vc_criado).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.)).child(format!("+{n}"))))
@@ -474,7 +476,7 @@ impl Ide {
                         MouseButton::Middle,
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| this.fechar_aba(i, false, f32::from(ev.position.x), f32::from(ev.position.y), cx)),
                     )
-                    .child(ico(icone_do_arquivo(&nome)).size(px(15.)).text_color(if on { t.icone } else { t.apagado }))
+                    .child(icones::de_arquivo(&nome, 16., t.escuro).when(!on, |s| s.opacity(0.75)))
                     .child(div().text_color(if eh_diff { t.vc_modificado } else if on { t.texto } else { t.apagado }).child(nome))
                     .child(
                         div()
@@ -698,6 +700,7 @@ impl Ide {
                                         .when(i == sel, |d| d.bg(t.selecionado))
                                         .hover(|d| d.bg(t.hover))
                                         .on_click(cx.listener(move |this, _, window, cx| this.escolher_busca(&f2, window, cx)))
+                                        .child(icones::de_arquivo(&nome, 16., t.escuro))
                                         .child(div().flex_none().text_color(cor).child(nome))
                                         .child(div().min_w_0().truncate().text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child(pasta))
                                 })),
