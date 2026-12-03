@@ -303,10 +303,14 @@ impl FileTail {
     /// mudança do birthtime só vale se o começo do arquivo também mudou. O mesmo vale para o mtime: reescrever o
     /// arquivo no mesmo inode não muda o inode nem o birthtime, e com o mesmo tamanho (ou maior) o `size < offset`
     /// também não pega. Acrescentar linhas muda o mtime sem mexer no começo, então só uma mudança no começo conta.
+    /// Sem inode (Windows), só o começo do arquivo decide (o Windows também devolve a data de criação antiga a um
+    /// arquivo recriado com o mesmo nome logo depois de apagado).
     fn replaced(&self, f: &File, st: &Stat) -> io::Result<bool> {
-        let Some(ino) = self.ino else { return Ok(false) };
-        if st.ino != Some(ino) {
-            return Ok(true);
+        match self.ino {
+            Some(ino) if st.ino != Some(ino) => return Ok(true),
+            Some(_) => {}
+            None if cfg!(unix) => return Ok(false),
+            None => {}
         }
         let born = self.birthtime_ms > 0.0 && st.birthtime_ms > 0.0 && st.birthtime_ms != self.birthtime_ms;
         let written = st.mtime_ms != self.mtime_ms;

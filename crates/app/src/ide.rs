@@ -72,7 +72,7 @@ fn dentro(raiz: &Path, p: &Path) -> bool {
 /// existe, aberto por um link de fora da sala). Só a aba usa isto (ler, salvar, a versão no disco); criar, renomear,
 /// apagar e mover continuam presos à pasta da sala.
 pub fn resolver_aba(raiz: &Path, caminho: &str) -> Option<PathBuf> {
-    if caminho.starts_with('/') && !caminho.contains('\0') {
+    if nucleo::caminhos::e_absoluto(caminho) && !caminho.contains('\0') {
         let real = std::fs::canonicalize(caminho).ok()?;
         return real.is_file().then_some(real);
     }

@@ -133,7 +133,7 @@ fn banco(com: impl FnOnce(&mut Config)) -> Banco {
     let proximo = Arc::new(AtomicU32::new(900_000_000));
     let conta = tmp.path().join("conta");
     std::fs::create_dir_all(&conta).unwrap();
-    let mut cfg = Config::novo("/bin/sh", vec![Conta { id: "acc".into(), dir: conta, padrao: false }]);
+    let mut cfg = Config::novo(executavel(), vec![Conta { id: "acc".into(), dir: conta, padrao: false }]);
     cfg.pasta = tmp.path().join("g");
     cfg.env = Some(BTreeMap::from([
         ("PATH".to_string(), std::env::var("PATH").unwrap_or_default()),
@@ -156,6 +156,11 @@ fn banco(com: impl FnOnce(&mut Config)) -> Banco {
     cfg.agora = Some(Arc::new(move || r2.load(Ordering::SeqCst)));
     com(&mut cfg);
     Banco { sessoes: Sessoes::novo(cfg), procs, specs, agentes, vivas, relogio, tmp }
+}
+
+/// Um executável que existe, para o "Claude" dos testes (os processos são falsos: nunca roda).
+fn executavel() -> PathBuf {
+    if cfg!(windows) { std::env::current_exe().unwrap() } else { PathBuf::from("/bin/sh") }
 }
 
 fn nova(b: &Banco) -> NovaSessao {
@@ -474,8 +479,11 @@ fn shell_na_pasta_pedida_sem_argumentos_e_sem_as_variaveis_de_sessao() {
     let b = banco(|_| {});
     let info = b.sessoes.criar_shell(&b.cwd(), None, Some(120), Some(40)).unwrap();
     let s = b.spec(0);
-    // $SHELL inválido: cai no /bin/bash (ou /bin/sh)
+    // $SHELL inválido: cai no /bin/bash (ou /bin/sh); no Windows, no PowerShell (ou no cmd.exe)
+    #[cfg(unix)]
     assert!(s.file == "/bin/bash" || s.file == "/bin/sh", "{}", s.file);
+    #[cfg(windows)]
+    assert!(["pwsh.exe", "powershell.exe", "cmd.exe"].iter().any(|n| s.file.to_ascii_lowercase().ends_with(n)), "{}", s.file);
     assert!(s.args.is_empty());
     assert_eq!(s.cwd, b.cwd());
     assert_eq!((s.cols, s.rows), (120, 40));
@@ -484,9 +492,9 @@ fn shell_na_pasta_pedida_sem_argumentos_e_sem_as_variaveis_de_sessao() {
     assert!(info.shell);
     assert!(!info.nativo);
     assert_eq!(info.agent_id, format!("shell:{}", info.pid));
-    let b2 = banco(|c| c.shell = Some("/bin/sh".into()));
+    let b2 = banco(|c| c.shell = Some(executavel()));
     b2.sessoes.criar_shell(&b2.cwd(), Some("acc"), None, None).unwrap();
-    assert_eq!(b2.spec(0).file, "/bin/sh");
+    assert_eq!(PathBuf::from(&b2.spec(0).file), executavel());
     assert_eq!((b2.spec(0).cols, b2.spec(0).rows), (100, 30));
 }
 

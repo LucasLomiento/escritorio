@@ -45,7 +45,7 @@ fn valido(p: &Value) -> Option<Projeto> {
         return None;
     }
     let sala = p.get("sala")?.as_str()?;
-    if !sala.starts_with('/') {
+    if !crate::js::e_absoluto(sala) {
         return None;
     }
     let nome = p.get("nome")?.as_str()?;
@@ -56,7 +56,8 @@ fn valido(p: &Value) -> Option<Projeto> {
         None => None,
         Some(v) => {
             let s = v.as_str()?;
-            if s.starts_with('/') || s.split('/').any(|x| x == "..") {
+            // relativa à sala, sem subir (no Windows, sem disco: `C:x`)
+            if crate::js::e_absoluto(s) || s.split(crate::js::SEPARADORES).any(|x| x == "..") || (cfg!(windows) && s.contains(':')) {
                 return None;
             }
             Some(s.to_string())

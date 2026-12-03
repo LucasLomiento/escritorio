@@ -66,8 +66,7 @@ pub fn nome_seguro(raw: &str) -> String {
 
 /// A pasta dos anexos deste app (`$XDG_DATA_HOME/escritorio-rs/anexos`).
 pub fn pasta_dos_anexos() -> PathBuf {
-    let base = std::env::var("XDG_DATA_HOME").ok().filter(|x| x.starts_with('/')).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())).join(".local/share"));
-    base.join("escritorio-rs").join("anexos")
+    nucleo::Config::padrao().dados.join("anexos")
 }
 
 /// Copia os anexos para uma pasta nova (700; arquivos 600), com nomes únicos. Devolve os caminhos, na ordem.
@@ -141,7 +140,7 @@ pub fn pastas(snap: &OfficeSnapshot) -> Vec<Pasta> {
         let e = ultima.entry(a.room_id.as_str()).or_default();
         *e = (*e).max(a.last_event_at);
     }
-    let mut salas: Vec<_> = snap.rooms.iter().filter(|r| r.path.starts_with('/')).collect();
+    let mut salas: Vec<_> = snap.rooms.iter().filter(|r| nucleo::caminhos::e_absoluto(&r.path)).collect();
     salas.sort_by_key(|r| std::cmp::Reverse(ultima.get(r.id.as_str()).copied().unwrap_or(0)));
     let mut vistas = std::collections::HashSet::new();
     salas
@@ -257,8 +256,9 @@ impl NovoAgente {
     pub fn pedido(&self, cx: &App) -> Option<(String, Option<String>)> {
         let pasta = if self.outra {
             let c = self.caminho.as_ref()?.read(cx).value().trim().to_string();
-            let casa = std::env::var("HOME").unwrap_or_default();
-            if let Some(r) = c.strip_prefix("~/") { format!("{casa}/{r}") } else { c }
+            let casa = nucleo::caminhos::casa();
+            let da_casa = c.strip_prefix('~').filter(|r| r.starts_with(nucleo::caminhos::SEPARADORES)).map(|r| r[1..].to_string());
+            if let Some(r) = da_casa { Path::new(&casa).join(r).to_string_lossy().into_owned() } else { c }
         } else {
             self.escolhida.clone()?
         };
@@ -289,7 +289,7 @@ impl NovoAgente {
         if self.escolhida.is_none() && !self.outra {
             self.escolhida = lista.first().map(|p| p.caminho.clone());
         }
-        let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+        let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
         let rotulo = |s: &str| div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(s.to_string());
         let itens: Vec<AnyElement> = lista
             .iter()

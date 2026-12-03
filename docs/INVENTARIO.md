@@ -84,6 +84,19 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Tarefas de todos os projetos (botão de lista na barra de cima, com o número de atrasadas e de hoje): por prazo, marcar direto, o projeto leva à aba dele
 - [x] Abertas | Feitas (na aba e na visão de todos): as feitas separadas por dia (Hoje, Ontem, "sexta, 27/11"), com quantas foram pelo Claude; dentro do dia, por projeto (na visão de todos) e por seção, cada checkpoint embaixo da tarefa dele; o clique na caixa desmarca
 
+## Windows (branch `windows`, 03/12/2026)
+- [x] Compila e roda no Windows 10/11 (GPUI com DirectX); `cargo build`, `cargo test` e `cargo clippy` passam lá; `nucleo` e `sessoes` conferidos também para Linux (`--target x86_64-unknown-linux-gnu`)
+- [x] Sessões: ConPTY próprio (`sessoes/src/filho_windows.rs`, sem herdar o cursor), processo suspenso até entrar num Job Object (cair o guardião encerra tudo, o papel do SIGHUP); Encerrar fecha o pseudoconsole primeiro (CTRL_CLOSE_EVENT: o Claude sai sozinho e apaga o registro) e encerra o job 3 s depois; socket AF_UNIX (`uds_windows`) em `%TEMP%\escritorio-rs`; o guardião sai do job do app (sobrevive ao app fechar) e o app reconecta
+- [x] O guardião roda de uma cópia do programa (`%TEMP%\escritorio-rs\guardiao-<versão>.exe`): o `escritorio-rs.exe` pode ser trocado (atualizar, recompilar) com sessões abertas; as cópias de versões sem uso são apagadas
+- [x] Ícone do programa (a logo, `assets/brand/escritorio.ico`, gerado por `ferramentas/icone-windows.ps1`) no executável, na janela e na barra de tarefas, com nome e versão ("Escritório") nas propriedades do arquivo (`crates/app/build.rs`)
+- [x] Conferido por foto: Novo agente com o Claude Code de verdade (pergunta de confiança, teclado, pedido com aspas, acento, `&` e `%` chegando intacto), Claude trabalhando com ferramenta, título e "Concluiu em 5s" lidos do transcript, conversa filtrada (marca ⏺ em preto e branco), sala e agente na barra lateral, avisos, Encerrar, terminal comum (PowerShell 7), reconexão a uma sessão do Claude e a um shell depois de fechar o app, IDE com a árvore e o git (ramo, Alterações, arquivo novo)
+- [x] Leitura do `~/.claude` no Windows: `%USERPROFILE%`, PID vivo (OpenProcess), `procStart` em FILETIME, caminhos `C:\` (salas, projetos, links do terminal, `file:///C:/`), sessões de fora (VS Code) aparecem para importar
+- [x] `claude.exe` do PATH ou de `~\.local\bin`; o `claude.cmd` do npm vira o `claude.exe` do pacote (sem `cmd.exe`)
+- [x] Shell: `pwsh`, Windows PowerShell, `COMSPEC`; abrir no sistema pelo `ShellExecuteW`; lixeira do Windows; Explorador com o item selecionado; sons pelo `PlaySoundW`; ditado com o ffmpeg (DirectShow); Zed em `%APPDATA%\Zed`; fontes do terminal do sistema (Cascadia/Consolas, Segoe UI Symbol e Segoe UI Emoji)
+- [ ] Notificações do sistema (ficam o som e o aviso na janela)
+- [ ] Copiar arquivos como arquivos (vão como caminhos em texto)
+- [ ] Instalador e pacote de lançamento
+
 ## Outros
 - [x] Entregas: não se aplica (no app original só aparece na página do celular, com o acesso remoto)
 - [ ] Codex

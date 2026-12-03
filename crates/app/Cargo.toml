@@ -25,4 +25,13 @@ image = { version = "0.25", default-features = false }
 smallvec = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
+
+# o ícone e a versão no executável do Windows (o build.rs não faz nada nos outros sistemas)
+[build-dependencies]
+embed-resource = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Media_Audio"] }

@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Os seus agentes do Claude Code num escritório em pixel art</b>, com uma IDE e o terminal de cada sessão na mesma janela.<br>
-  Nativo para Linux, escrito em Rust. Nada sai do seu computador.
+  Nativo para Linux (e, em teste, Windows), escrito em Rust. Nada sai do seu computador.
 </p>
 
 <p align="center">
@@ -197,6 +197,24 @@ cargo run -p escritorio
 `ferramentas/empacotar.sh` gera o pacote de lançamento num Ubuntu 22.04 (via Docker), para a glibc mínima ficar baixa.
 Como o código está organizado em [`docs/PLANO.md`](docs/PLANO.md).
 
+### Windows (em teste, só compilando)
+
+O Escritório também roda no Windows 10 (1809 ou mais novo) e no Windows 11, ainda sem instalador. Precisa do Rust
+(estável, com as ferramentas de build do Visual Studio) e do Claude Code (o `claude.exe` do instalador nativo, em
+`~\.local\bin`, ou o do npm; outro lugar: `ESCRITORIO_CLAUDE_BIN`).
+
+```powershell
+git clone https://github.com/LucasLomiento/escritorio
+cd escritorio
+cargo run -p escritorio
+```
+
+No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object, e o terminal comum abre o PowerShell
+(o `pwsh`, se tiver; senão o Windows PowerShell). Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os
+guardiões das sessões em `%TEMP%\escritorio-rs`. Ainda faltam as notificações do sistema (ficam o som e o aviso na
+janela), copiar arquivos como arquivos (vão como caminhos) e as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o
+`whisper-cli` para o ditado.
+
 ## Créditos
 
 O Escritório é uma reescrita, do zero e em Rust, do [**Habblaud**](https://github.com/marmottajr/habblaud), de
@@ -228,6 +246,9 @@ Install (x86_64, glibc 2.35+, a recent Vulkan driver such as Mesa 24+, Claude Co
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LucasLomiento/escritorio/main/instalar.sh | sh
 ```
+
+Windows 10 (1809+) and 11 are supported from source for now (`cargo run -p escritorio`); see
+[Windows](#windows-em-teste-só-compilando).
 
 The UI is in Brazilian Portuguese for now. A from-scratch Rust rewrite of [Habblaud](https://github.com/marmottajr/habblaud)
 by Márcio Junior. MIT licensed.

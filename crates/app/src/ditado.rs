@@ -2,7 +2,8 @@
 //! o Whisper LOCAL (whisper.cpp: `whisper-cli`), sem mandar a voz a serviço nenhum. O idioma é detectado sozinho
 //! (`-l auto`); um resultado fora da lista (o Whisper às vezes confunde português com espanhol) é refeito no idioma
 //! principal. Precisa do whisper-cli, do ffmpeg e de um modelo multilíngue `ggml-*.bin`; sem eles, o botão some (como
-//! no app original). A gravação é do PipeWire (`pw-record`), num arquivo da pasta de execução do app, apagada no fim.
+//! no app original). A gravação é do PipeWire (`pw-record`; no Windows, do ffmpeg pelo DirectShow, no primeiro
+//! microfone), num arquivo da pasta de execução do app, apagada no fim.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -24,7 +25,12 @@ pub struct Whisper {
 }
 
 fn no_path(nome: &str, path: Option<&str>, existe: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
-    path?.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join(nome)).find(|p| existe(p))
+    // no Windows o PATH separa com ";" (o ":" é do disco, `C:\`) e o programa tem `.exe`
+    #[cfg(windows)]
+    let (sep, nomes) = (';', [format!("{nome}.exe"), nome.to_string()]);
+    #[cfg(not(windows))]
+    let (sep, nomes) = (':', [nome.to_string()]);
+    path?.split(sep).filter(|d| !d.is_empty()).flat_map(|d| nomes.iter().map(move |n| Path::new(d).join(n))).find(|p| existe(p))
 }
 
 fn var(env: &dyn Fn(&str) -> Option<String>, k: &str) -> Option<String> {
@@ -33,7 +39,7 @@ fn var(env: &dyn Fn(&str) -> Option<String>, k: &str) -> Option<String> {
 
 /// Acha o whisper-cli, o ffmpeg e o melhor modelo multilíngue; `Err` com o que falta.
 pub fn achar_whisper(env: &dyn Fn(&str) -> Option<String>, existe: &dyn Fn(&Path) -> bool) -> Result<Whisper, String> {
-    let casa = var(env, "HOME").unwrap_or_default();
+    let casa = var(env, "HOME").or_else(|| var(env, "USERPROFILE")).unwrap_or_default();
     let path = env("PATH");
     let achar = |var_nome: &str, nome: &str| -> Option<PathBuf> {
         var(env, var_nome)
@@ -159,25 +165,52 @@ impl Gravacao {
                 c.arg(&arquivo);
                 c
             }
+            #[cfg(not(windows))]
             None => {
                 let mut c = Command::new("pw-record");
                 c.args(["--rate", "16000", "--channels", "1"]).arg(&arquivo);
                 c
             }
+            #[cfg(windows)]
+            None => {
+                let falhou = |motivo: &str| {
+                    let _ = std::fs::remove_dir_all(&pasta);
+                    motivo.to_string()
+                };
+                let ffmpeg = whisper().map(|w| w.ffmpeg).ok_or_else(|| falhou("o ditado precisa do ffmpeg"))?;
+                let microfone = microfone_do_windows(&ffmpeg).ok_or_else(|| falhou("não achei um microfone"))?;
+                // sem `-nostdin`: o ffmpeg para com "q" na entrada e fecha o WAV direito
+                let mut c = Command::new(ffmpeg);
+                c.args(["-hide_banner", "-loglevel", "error", "-f", "dshow", "-i"]).arg(format!("audio={microfone}")).args(["-ar", "16000", "-ac", "1", "-y"]).arg(&arquivo);
+                c
+            }
         };
-        let filho = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        // no Windows a entrada fica aberta: é por ela que o ffmpeg recebe o "q" de parar
+        let entrada = if cfg!(windows) { Stdio::piped() } else { Stdio::null() };
+        let filho = cmd.stdin(entrada).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| {
             let _ = std::fs::remove_dir_all(&pasta);
             format!("não deu para abrir o microfone ({e})")
         })?;
         Ok(Gravacao { filho: Some(filho), arquivo, pasta, inicio: Instant::now() })
     }
 
-    /// Encerra o gravador (SIGTERM no próprio processo, pelo PID: o SIGINT pode vir ignorado de quem abriu o app; sem
-    /// resposta em 3 s, SIGKILL) e espera ele sair.
+    /// Encerra o gravador (SIGTERM no próprio processo, pelo PID: o SIGINT pode vir ignorado de quem abriu o app; no
+    /// Windows, "q" na entrada do ffmpeg; sem resposta em 3 s, à força) e espera ele sair.
     fn encerrar(&mut self) {
         let Some(mut filho) = self.filho.take() else { return };
+        #[cfg(unix)]
         if let Some(p) = rustix::process::Pid::from_raw(filho.id() as i32) {
             let _ = rustix::process::kill_process(p, rustix::process::Signal::TERM);
+        }
+        #[cfg(windows)]
+        if let Some(mut entrada) = filho.stdin.take() {
+            use std::io::Write;
+            let _ = entrada.write_all(b"q");
         }
         let fim = Instant::now() + Duration::from_secs(3);
         loop {
@@ -205,6 +238,28 @@ impl Gravacao {
     }
 }
 
+/// Sem janela de console para os programas que o app chama (no Windows).
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// O primeiro microfone que o DirectShow lista (`ffmpeg -list_devices true -f dshow -i dummy`).
+#[cfg(windows)]
+fn microfone_do_windows(ffmpeg: &Path) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    let out = Command::new(ffmpeg).args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output().ok()?;
+    primeiro_microfone(&String::from_utf8_lossy(&out.stderr))
+}
+
+/// Na lista do DirectShow, as linhas com `(audio)` trazem o nome do microfone entre aspas.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn primeiro_microfone(lista: &str) -> Option<String> {
+    lista.lines().filter(|l| l.contains("(audio)")).find_map(|l| {
+        let ini = l.find('"')? + 1;
+        let fim = ini + l[ini..].find('"')?;
+        Some(l[ini..fim].to_string()).filter(|n| !n.is_empty())
+    })
+}
+
 /// Painel fechado no meio da gravação: o gravador para e a pasta some.
 impl Drop for Gravacao {
     fn drop(&mut self) {
@@ -225,6 +280,28 @@ pub fn tempo(d: Duration) -> String {
 mod testes {
     use super::*;
 
+    #[test]
+    fn microfone_da_lista_do_directshow() {
+        let lista = "[dshow @ 0001] \"Câmera HD\" (video)\n[dshow @ 0001]   Alternative name \"@device_pnp_x\"\n[dshow @ 0001] \"Microfone (Realtek(R) Audio)\" (audio)\n";
+        assert_eq!(primeiro_microfone(lista).as_deref(), Some("Microfone (Realtek(R) Audio)"));
+        assert_eq!(primeiro_microfone("nada aqui"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn acha_o_whisper_no_windows() {
+        let env = |k: &str| match k {
+            "USERPROFILE" => Some(r"C:\Users\eu".to_string()),
+            "PATH" => Some(r"C:\Windows;C:\ferramentas".to_string()),
+            _ => None,
+        };
+        let existe = |p: &Path| [r"C:\ferramentas\whisper-cli.exe", r"C:\ferramentas\ffmpeg.exe", r"C:\Users\eu/.local/share/whisper\ggml-base.bin"].contains(&p.to_str().unwrap());
+        let w = achar_whisper(&env, &existe).unwrap();
+        assert_eq!(w.bin, PathBuf::from(r"C:\ferramentas\whisper-cli.exe"));
+        assert_eq!(w.ffmpeg, PathBuf::from(r"C:\ferramentas\ffmpeg.exe"));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn acha_o_whisper() {
         let env = |k: &str| match k {

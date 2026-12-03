@@ -200,7 +200,25 @@ pub fn wav(som: Som, ganho: f32) -> Vec<u8> {
     w
 }
 
+/// Toca o som (numa thread, direto da memória, pelo `PlaySoundW` do Windows).
+#[cfg(windows)]
+pub fn tocar(som: Som, ganho: f32) {
+    std::thread::spawn(move || {
+        use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
+        let dados = wav(som, ganho);
+        // SAFETY: `dados` é um WAV inteiro na memória e vive até o fim da chamada (síncrona).
+        unsafe { PlaySoundW(dados.as_ptr() as *const u16, std::ptr::null_mut(), SND_MEMORY | SND_SYNC | SND_NODEFAULT) };
+    });
+}
+
+/// Notificação do sistema: no Windows ainda não (o aviso fica no som e na própria janela).
+#[cfg(windows)]
+pub fn notificar(_texto: &str, _icone: Option<&str>) -> bool {
+    false
+}
+
 /// Toca o som (numa thread: grava o WAV na pasta do app em `$XDG_RUNTIME_DIR` e chama o `pw-play`, ou o `paplay`).
+#[cfg(not(windows))]
 pub fn tocar(som: Som, ganho: f32) {
     std::thread::spawn(move || {
         let pasta = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("escritorio-rs");
@@ -221,6 +239,7 @@ pub fn tocar(som: Som, ganho: f32) {
 
 /// Notificação do sistema ("Escritório — precisa de você"); `true` se a pessoa clicou nela (bloqueia até ela sumir:
 /// chamar fora da thread da interface).
+#[cfg(not(windows))]
 pub fn notificar(texto: &str, icone: Option<&str>) -> bool {
     let mut c = std::process::Command::new("notify-send");
     c.args(["-a", "Escritório", "-A", "default=Abrir"]);

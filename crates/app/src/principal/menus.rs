@@ -300,7 +300,7 @@ impl Principal {
                     if f.nome_mexido || !matches!(f.modo, ModoProjeto::Criar { .. }) {
                         return;
                     }
-                    let base = v.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
+                    let base = nucleo::caminhos::basename(&v).to_string();
                     let mut cs = base.chars();
                     let sugerido = cs.next().map(|c| c.to_uppercase().collect::<String>() + cs.as_str()).unwrap_or_default();
                     let nome = f.nome.clone();

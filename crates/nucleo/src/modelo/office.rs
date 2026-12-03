@@ -488,7 +488,7 @@ impl Office {
         if let Some(n) = self.room_names.get(room_id) {
             return n.clone();
         }
-        room_id.split('/').rfind(|s| !s.is_empty()).unwrap_or(room_id).to_string()
+        room_id.split(crate::js::SEPARADORES).rfind(|s| !s.is_empty()).unwrap_or(room_id).to_string()
     }
 
     /// O agente (com o nome exibido) e a linha do tempo longa.

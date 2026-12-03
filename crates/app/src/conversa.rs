@@ -33,7 +33,23 @@ fn ctx_links() -> markdown::CtxLinks {
     CTX_LINKS.with(|c| c.borrow().clone())
 }
 /// A fonte monoespaçada do sistema (o `ui-monospace` do app original): é dela que vêm as marcas ⏺ ✻ e o rodapé.
-const MONO_SISTEMA: &str = "Adwaita Mono";
+#[cfg(not(windows))]
+fn mono_sistema<E: Styled>(e: E) -> E {
+    e.font_family("Adwaita Mono")
+}
+
+/// No Windows, a Consolas não tem as marcas (⏺ ⎿ ✻): sem reservas, o substituto automático pega a fonte de emoji e o ⏺
+/// vira o ícone colorido de "gravar". A Segoe UI Symbol tem as marcas em preto e branco.
+#[cfg(windows)]
+fn mono_sistema<E: Styled>(e: E) -> E {
+    e.font(gpui::Font {
+        family: "Consolas".into(),
+        features: gpui::FontFeatures::default(),
+        fallbacks: Some(gpui::FontFallbacks::from_fonts(vec!["Cascadia Mono".into(), "Segoe UI Symbol".into()])),
+        weight: FontWeight::NORMAL,
+        style: gpui::FontStyle::Normal,
+    })
+}
 
 // ---------------------------------------------------------------- modelo (puro)
 
@@ -2323,7 +2339,7 @@ fn celula() -> f32 {
 }
 
 fn marca(texto: &str, cor: Hsla) -> impl IntoElement {
-    div().flex_none().w(px(celula())).font_family(MONO_SISTEMA).text_color(cor).child(texto.to_string())
+    mono_sistema(div().flex_none().w(px(celula()))).text_color(cor).child(texto.to_string())
 }
 
 fn linha(marca_el: impl IntoElement, corpo: impl IntoElement) -> gpui::Div {
@@ -2791,11 +2807,10 @@ impl Render for Conversa {
                 div().into_any_element()
             } else if self.nativa().is_some() {
                 let pe = self.pe_nativo(&t, &c, window, cx);
-                div().flex().flex_col().bg(gpui::rgba(0xffffff05)).child(div().font_family(MONO_SISTEMA).child(self.status_nativo(&t, &c))).child(pe).into_any_element()
+                div().flex().flex_col().bg(gpui::rgba(0xffffff05)).child(mono_sistema(div()).child(self.status_nativo(&t, &c))).child(pe).into_any_element()
             } else if let Some(h) = &self.sessao_historico {
                 let texto = texto_encerrada(h.fim.max(0), crate::escritorio::agora_ms());
-                div()
-                    .font_family(MONO_SISTEMA)
+                mono_sistema(div())
                     .flex()
                     .items_center()
                     .gap(px(7.5))
@@ -2809,7 +2824,7 @@ impl Render for Conversa {
                     .child(texto)
                     .into_any_element()
             } else {
-                div().font_family(MONO_SISTEMA).child(self.pe(&t, &c)).into_any_element()
+                mono_sistema(div()).child(self.pe(&t, &c)).into_any_element()
             })
             .children(self.menu_sino(&t, cx))
     }

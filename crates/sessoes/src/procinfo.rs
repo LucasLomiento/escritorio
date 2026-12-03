@@ -1,8 +1,9 @@
-//! Conferir que um PID ainda é aquele Claude Code antes de encerrá-lo ou assumi-lo (port de `pty/procinfo.ts`, só a parte
-//! do Linux). O registro de sessões (`<conta>/sessions/<pid>.json`) pode ficar para trás depois de um crash ou de
+//! Conferir que um PID ainda é aquele Claude Code antes de encerrá-lo ou assumi-lo (port de `pty/procinfo.ts`: no Linux
+//! pelo `/proc`, no Windows pela API de processos). O registro de sessões (`<conta>/sessions/<pid>.json`) pode ficar para trás depois de um crash ou de
 //! reiniciar o computador, e o PID pode ter sido reaproveitado por outro processo do usuário: aí "Encerrar" mandaria o
 //! sinal para ele. Compara o início real do processo (do `/proc`) com o do registro e o nome do executável.
 
+#[cfg(unix)]
 use std::fs;
 
 use nucleo::tipos::Ms;
@@ -42,10 +43,20 @@ pub fn looks_like_claude(name: &str) -> bool {
     digitos(a) && digitos(b) && c.bytes().next().is_some_and(|x| x.is_ascii_digit())
 }
 
+/// FILETIME (intervalos de 100 ns desde 1601) em ms desde 1970.
+pub fn filetime_em_ms(ft: u64) -> Ms {
+    (ft / 10_000) as Ms - 11_644_473_600_000
+}
+
 /// O processo vivo `info` é o mesmo que gravou `reg`?
 pub fn same_process(reg: &RegisteredProc, info: &ProcInfo) -> bool {
     if !looks_like_claude(&info.name) {
         return false;
+    }
+    // Windows: o registro traz o início exato do processo (FILETIME)
+    #[cfg(windows)]
+    if let Some(ft) = reg.proc_start.as_deref().and_then(|s| s.trim().parse::<u64>().ok()) {
+        return filetime_em_ms(ft) == info.start_ms;
     }
     let Some(inicio) = reg.started_at.filter(|n| n.is_finite()) else { return false };
     let s = info.start_ms as f64;
@@ -53,6 +64,39 @@ pub fn same_process(reg: &RegisteredProc, info: &ProcInfo) -> bool {
 }
 
 /// Início e nome de um processo vivo (None se ele não existe ou não deu para saber).
+#[cfg(windows)]
+pub fn read_proc_info(pid: u32) -> Option<ProcInfo> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    if pid == 0 || !pid_alive(pid) {
+        return None;
+    }
+    // SAFETY: abre o processo só para consultar; as estruturas são só saída; o handle fecha antes de sair.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut criado, mut saiu, mut nucleo, mut usuario) = (zero, zero, zero, zero);
+        let tempos = GetProcessTimes(h, &mut criado, &mut saiu, &mut nucleo, &mut usuario) != 0;
+        let mut buf = vec![0u16; 32_768];
+        let mut tam = buf.len() as u32;
+        let nome = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut tam) != 0;
+        CloseHandle(h);
+        if !tempos || !nome {
+            return None;
+        }
+        let ft = ((criado.dwHighDateTime as u64) << 32) | criado.dwLowDateTime as u64;
+        let caminho = std::path::PathBuf::from(std::ffi::OsString::from_wide(&buf[..tam as usize]));
+        let name = caminho.file_name()?.to_string_lossy().into_owned();
+        Some(ProcInfo { start_ms: filetime_em_ms(ft), name })
+    }
+}
+
+/// Início e nome de um processo vivo (None se ele não existe ou não deu para saber).
+#[cfg(unix)]
 pub fn read_proc_info(pid: u32) -> Option<ProcInfo> {
     if pid == 0 {
         return None;
@@ -76,7 +120,14 @@ pub fn read_proc_info(pid: u32) -> Option<ProcInfo> {
     Some(ProcInfo { start_ms: (btime * 1000 + ticks * 1000 / hz) as Ms, name })
 }
 
+/// O processo existe (mesmo que seja de outro usuário) e não saiu?
+#[cfg(windows)]
+pub fn pid_alive(pid: u32) -> bool {
+    nucleo::registro::pid_alive(pid as i64)
+}
+
 /// O processo existe (mesmo que seja de outro usuário)? Um zumbi (já saiu, esperando o pai colher) conta como encerrado.
+#[cfg(unix)]
 pub fn pid_alive(pid: u32) -> bool {
     let Some(p) = rustix::process::Pid::from_raw(pid as i32) else { return false };
     let existe = match rustix::process::test_kill_process(p) {
@@ -86,6 +137,7 @@ pub fn pid_alive(pid: u32) -> bool {
     existe && !zumbi(pid)
 }
 
+#[cfg(unix)]
 fn zumbi(pid: u32) -> bool {
     let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
     stat.rfind(')').and_then(|i| stat[i + 1..].split_whitespace().next()).is_some_and(|estado| estado == "Z" || estado == "X")

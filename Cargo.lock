@@ -1596,6 +1596,7 @@ dependencies = [
  "arte",
  "base64 0.22.1",
  "chrono",
+ "embed-resource",
  "gpui-kit",
  "gpui-pre",
  "image",
@@ -1610,6 +1611,7 @@ dependencies = [
  "smallvec",
  "terminal",
  "unicode-normalization",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4429,6 +4431,7 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6308,6 +6311,8 @@ dependencies = [
  "serde_json",
  "sha1_smol",
  "tempfile",
+ "uds_windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6800,6 +6805,7 @@ dependencies = [
  "gpui-pre-platform",
  "regex",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

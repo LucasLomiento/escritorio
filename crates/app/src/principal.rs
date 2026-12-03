@@ -1275,7 +1275,7 @@ impl Principal {
         if self.ide.as_ref().is_some_and(|(id, _)| *id == sala.id) {
             return;
         }
-        let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+        let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
         let curto = modelo::caminho_curto(&sala.path, casa.as_deref());
         let (raiz, nome) = (std::path::PathBuf::from(&sala.path), sala.name.clone());
         let ide = cx.new(|cx| crate::ide::Ide::nova(raiz, nome, curto, cx));
@@ -1318,7 +1318,7 @@ impl Principal {
             // fora de todas as salas: pasta no gerenciador de arquivos; arquivo numa aba avulsa da IDE aberta (ou da sala
             // do agente selecionado)
             if abs.is_dir() {
-                return std::process::Command::new("xdg-open").arg(abs).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok();
+                return terminal::links::abrir_no_sistema(abs.as_os_str());
             }
             if self.ide.is_none() {
                 let sala_do_agente = self.selecionado.as_ref().and_then(|id| snap.agents.iter().find(|a| &a.id == id)).and_then(|a| snap.rooms.iter().find(|r| r.id == a.room_id)).cloned();
@@ -1792,7 +1792,7 @@ impl Principal {
 
     fn centro(&self, snap: &OfficeSnapshot, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tema::global(cx).clone();
-        let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+        let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
         let mut salas: Vec<_> = snap.rooms.iter().collect();
         salas.sort_by_key(|r| r.slot);
         let linhas: Vec<AnyElement> = salas

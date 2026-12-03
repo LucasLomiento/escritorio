@@ -24,6 +24,7 @@ pub mod processo;
 pub mod tela;
 pub mod ultima;
 
+#[cfg_attr(windows, path = "filho_windows.rs")]
 mod filho;
 mod js;
 #[cfg(test)]

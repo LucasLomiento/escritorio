@@ -60,8 +60,8 @@ impl Config {
     /// O padrão: `~/.local/share/escritorio-rs` (ou `$XDG_DATA_HOME/escritorio-rs`), contas descobertas no `$HOME`.
     pub fn padrao() -> Self {
         let ambiente = ambiente_do_processo();
-        let casa = PathBuf::from(ambiente.get("HOME").cloned().unwrap_or_else(|| "/".into()));
-        let base = ambiente.get("XDG_DATA_HOME").filter(|x| x.starts_with('/')).map(PathBuf::from).unwrap_or_else(|| casa.join(".local/share"));
+        let casa = PathBuf::from(crate::contas::casa_do_ambiente(&ambiente));
+        let base = ambiente.get("XDG_DATA_HOME").filter(|x| crate::js::e_absoluto(x)).map(PathBuf::from).unwrap_or_else(|| casa.join(".local").join("share"));
         Self {
             dados: base.join("escritorio-rs"),
             casa,

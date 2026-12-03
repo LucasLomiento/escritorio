@@ -19,6 +19,18 @@ pub mod watcher;
 
 pub use fachada::{Config, Escritorio};
 
+/// Caminhos como o `path` do Node (no Windows, o `path.win32`: `C:\`, as duas barras): para o app tratar os caminhos
+/// do mesmo jeito que o núcleo.
+pub mod caminhos {
+    pub use crate::contas::casa_do_ambiente;
+    pub use crate::js::{SEP, SEPARADORES, basename, e_absoluto, e_separador, resolve};
+
+    /// A pasta do usuário (`$HOME`; no Windows, `%USERPROFILE%` quando ele falta).
+    pub fn casa() -> String {
+        casa_do_ambiente(&crate::contas::ambiente_do_processo())
+    }
+}
+
 mod js;
 mod log;
 #[cfg(test)]

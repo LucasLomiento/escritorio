@@ -508,7 +508,7 @@ impl Ide {
     /// Abre um arquivo (e vai para a linha, se pedido). Usado também pelos caminhos clicados na conversa.
     pub fn abrir_caminho(&mut self, rel: &str, ir_para: Option<(u32, u32)>, cx: &mut Context<Self>) {
         // arquivo avulso, de fora da sala (um link do terminal ou da conversa): abre numa aba, sem mexer na árvore
-        if rel.starts_with('/') {
+        if nucleo::caminhos::e_absoluto(rel) {
             if crate::ide::resolver_aba(&self.raiz, rel).is_some() {
                 self.pendente = Some((rel.to_string(), ir_para));
                 cx.notify();
@@ -993,7 +993,9 @@ impl Ide {
 
     fn copiar_caminhos(&mut self, caminhos: &[String], relativo: bool, cx: &mut Context<Self>) {
         let raiz = self.raiz.to_string_lossy().to_string();
-        let texto: Vec<String> = caminhos.iter().map(|c| if relativo { if c.is_empty() { ".".into() } else { c.clone() } } else if c.is_empty() { raiz.clone() } else { format!("{raiz}/{c}") }).collect();
+        // os caminhos da sala vão com "/"; o absoluto sai com o separador do sistema
+        let absoluto = |c: &str| self.raiz.join(c).to_string_lossy().replace('/', &nucleo::caminhos::SEP.to_string());
+        let texto: Vec<String> = caminhos.iter().map(|c| if relativo { if c.is_empty() { ".".into() } else { c.clone() } } else if c.is_empty() { raiz.clone() } else { absoluto(c) }).collect();
         let texto = texto.join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()));
         self.nota(if caminhos.len() > 1 { format!("{} caminhos copiados.", caminhos.len()) } else { format!("Caminho copiado: {texto}") });
@@ -1050,7 +1052,9 @@ impl Ide {
     }
 
     fn abrir_no_zed(&mut self) {
-        let editor = std::env::var("ESCRITORIO_EDITOR").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "zeditor".into());
+        // a linha de comando do Zed: `zeditor` nos pacotes do Linux, `zed` (zed.exe) no Windows
+        let padrao = if cfg!(windows) { "zed" } else { "zeditor" };
+        let editor = std::env::var("ESCRITORIO_EDITOR").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| padrao.into());
         let alvo = match &self.foco_proj {
             Some((p, _)) => self.raiz.join(p),
             None => self.raiz.clone(),
@@ -1060,6 +1064,20 @@ impl Ide {
         }
     }
 
+    /// No Windows: o Explorador de Arquivos com o item selecionado.
+    #[cfg(windows)]
+    fn mostrar_na_pasta(&mut self, caminho: &str) {
+        use std::os::windows::process::CommandExt;
+        let Some(p) = resolver_dentro(&self.raiz, caminho) else { return };
+        // `/select,"C:\pasta com espaço\x"`: o Explorador quer as aspas só no caminho (um caminho do Windows não tem aspas)
+        let p = p.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        let ok = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{p}\"")).spawn().is_ok();
+        if !ok {
+            terminal::links::abrir_no_sistema(std::path::Path::new(&p).parent().unwrap_or(std::path::Path::new(&p)).as_os_str());
+        }
+    }
+
+    #[cfg(not(windows))]
     fn mostrar_na_pasta(&mut self, caminho: &str) {
         let Some(p) = resolver_dentro(&self.raiz, caminho) else { return };
         let uri = format!("file://{}", p.to_string_lossy());
@@ -1071,7 +1089,7 @@ impl Ide {
             .status()
             .is_ok_and(|s| s.success());
         if !ok {
-            let _ = std::process::Command::new("xdg-open").arg(p.parent().unwrap_or(&p)).spawn();
+            terminal::links::abrir_no_sistema(p.parent().unwrap_or(&p).as_os_str());
         }
     }
 

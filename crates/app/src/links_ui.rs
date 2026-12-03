@@ -23,7 +23,7 @@ pub fn abrir_caminho(abs: PathBuf, pos: Option<(u32, u32)>, cx: &mut App) -> boo
 }
 
 pub fn casa() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    Some(PathBuf::from(nucleo::caminhos::casa()))
 }
 
 thread_local! {

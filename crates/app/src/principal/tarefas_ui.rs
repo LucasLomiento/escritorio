@@ -149,7 +149,7 @@ impl Principal {
     fn ir_para_tarefas(&mut self, sala: PathBuf, nome: String, cx: &mut Context<Self>) {
         let snap = self.escritorio.read(cx).snapshot.clone();
         let caminho = sala.to_string_lossy().to_string();
-        let room = snap.rooms.iter().find(|r| r.path.trim_end_matches('/') == caminho.trim_end_matches('/')).cloned().or_else(|| {
+        let room = snap.rooms.iter().find(|r| r.path.trim_end_matches(nucleo::caminhos::SEPARADORES) == caminho.trim_end_matches(nucleo::caminhos::SEPARADORES)).cloned().or_else(|| {
             serde_json::from_value::<nucleo::tipos::RoomInfo>(serde_json::json!({ "id": caminho, "name": nome, "path": caminho })).ok()
         });
         let Some(room) = room else { return };
@@ -168,7 +168,7 @@ impl Principal {
     /// As feitas de todos os projetos por dia; dentro do dia, por projeto (o nome leva às tarefas dele) e por seção.
     fn feitas_de_todos(&self, tt: &TodasTarefas, t: &Tema, ui: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hoje = tf::hoje();
-        let cores: Vec<(String, gpui::Hsla)> = self.escritorio.read(cx).snapshot.rooms.iter().map(|r| (r.path.trim_end_matches('/').to_string(), cor_da_sala(r.seed))).collect();
+        let cores: Vec<(String, gpui::Hsla)> = self.escritorio.read(cx).snapshot.rooms.iter().map(|r| (r.path.trim_end_matches(nucleo::caminhos::SEPARADORES).to_string(), cor_da_sala(r.seed))).collect();
         let mut out = Vec::new();
         let grupos = tf::feitas_por_dia(tt.projetos.iter().enumerate().flat_map(|(k, p)| p.lista.tarefas.iter().enumerate().map(move |(i, t)| ((k, i), t))));
         for (dia, itens) in grupos {
@@ -181,7 +181,7 @@ impl Principal {
                 let p = &tt.projetos[k];
                 let do_projeto: Vec<usize> = itens.iter().filter(|(x, _)| *x == k).map(|(_, i)| *i).collect();
                 let c = p.sala.to_string_lossy();
-                let cor = cores.iter().find(|(x, _)| x == c.trim_end_matches('/')).map(|(_, c)| *c).unwrap_or(t.apagado);
+                let cor = cores.iter().find(|(x, _)| x == c.trim_end_matches(nucleo::caminhos::SEPARADORES)).map(|(_, c)| *c).unwrap_or(t.apagado);
                 let (sala, nome) = (p.sala.clone(), p.nome.clone());
                 out.push(
                     div()
@@ -218,10 +218,10 @@ impl Principal {
         let largura = (f32::from(v.width) - 32.).min(820.);
         let altura = (f32::from(v.height) * 0.9).min(900.);
         let hoje = tf::hoje();
-        let cores: Vec<(String, gpui::Hsla)> = self.escritorio.read(cx).snapshot.rooms.iter().map(|r| (r.path.trim_end_matches('/').to_string(), cor_da_sala(r.seed))).collect();
+        let cores: Vec<(String, gpui::Hsla)> = self.escritorio.read(cx).snapshot.rooms.iter().map(|r| (r.path.trim_end_matches(nucleo::caminhos::SEPARADORES).to_string(), cor_da_sala(r.seed))).collect();
         let cor_do_projeto = |sala: &PathBuf| {
             let c = sala.to_string_lossy();
-            cores.iter().find(|(p, _)| p == c.trim_end_matches('/')).map(|(_, c)| *c).unwrap_or(t.apagado)
+            cores.iter().find(|(p, _)| p == c.trim_end_matches(nucleo::caminhos::SEPARADORES)).map(|(_, c)| *c).unwrap_or(t.apagado)
         };
         // (urgência ou sem prazo, prazo, projeto, tarefa)
         let mut itens: Vec<(Option<Urgencia>, Option<chrono::NaiveDate>, usize, usize)> = Vec::new();

@@ -81,7 +81,7 @@ fn valido(x: &Value) -> Option<Guardado> {
     let n = |k: &str| o.get(k).is_some_and(Value::is_number);
     let ok = s("account").is_some()
         && s("sessionId").is_some_and(super::projetos::sessao_valida)
-        && s("cwd").is_some_and(|c| c.starts_with('/'))
+        && s("cwd").is_some_and(crate::js::e_absoluto)
         && s("name").is_some()
         && matches!(s("look"), Some("f" | "m"))
         && n("seed")

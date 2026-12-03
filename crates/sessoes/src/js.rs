@@ -148,6 +148,26 @@ fn dias_desde_1970(ano: i64, mes: i64, dia: i64) -> i64 {
 }
 
 /// Bytes aleatórios do sistema.
+#[cfg(windows)]
+pub(crate) fn aleatorio(n: usize) -> Vec<u8> {
+    use windows_sys::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+    let mut v = vec![0u8; n];
+    for pedaco in v.chunks_mut(u32::MAX as usize) {
+        // SAFETY: o gerador do sistema escreve só no pedaço dado.
+        let r = unsafe { BCryptGenRandom(std::ptr::null_mut(), pedaco.as_mut_ptr(), pedaco.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+        if r < 0 {
+            // sem o gerador: o relógio e o PID (só nomes de arquivo e ids; nada de segurança depende disto)
+            let t = agora_ms() as u64 ^ (std::process::id() as u64).rotate_left(32);
+            for (i, b) in pedaco.iter_mut().enumerate() {
+                *b = (t >> ((i % 8) * 8)) as u8 ^ (i as u8).wrapping_mul(31);
+            }
+        }
+    }
+    v
+}
+
+/// Bytes aleatórios do sistema.
+#[cfg(unix)]
 pub(crate) fn aleatorio(n: usize) -> Vec<u8> {
     let mut v = vec![0u8; n];
     let mut feito = 0;

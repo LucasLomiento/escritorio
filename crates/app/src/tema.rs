@@ -153,7 +153,7 @@ pub fn ler_jsonc(texto: &str) -> Option<Value> {
 }
 
 fn modo_do_omarchy() -> Option<bool> {
-    let casa = std::env::var_os("HOME")?;
+    let casa = nucleo::caminhos::casa();
     let cores = std::fs::read_to_string(Path::new(&casa).join(".local/state/omarchy/current/theme/colors.toml")).ok()?;
     let claro = regex::Regex::new(r#"(?m)^\s*mode\s*=\s*"light""#).ok()?.is_match(&cores);
     Some(!claro)
@@ -274,10 +274,18 @@ pub fn montar(tema: Option<&Map<String, Value>>, escuro: bool, fontes: Fontes) -
     }
 }
 
+/// A pasta das configurações do Zed: `~/.config/zed`; no Windows, `%APPDATA%\Zed`.
+fn pasta_do_zed() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(dados) = std::env::var_os("APPDATA").filter(|d| Path::new(d).is_absolute()) {
+        return PathBuf::from(dados).join("Zed");
+    }
+    Path::new(&nucleo::caminhos::casa()).join(".config").join("zed")
+}
+
 /// Lê o Zed e põe o tema como global (e nos componentes do gpui-kit, para a busca e os menus combinarem).
 pub fn carregar(cx: &mut App) {
-    let pasta = std::env::var_os("HOME").map(|h| Path::new(&h).join(".config/zed")).unwrap_or_default();
-    let (tema, escuro, fontes) = ler_visual_zed(&pasta);
+    let (tema, escuro, fontes) = ler_visual_zed(&pasta_do_zed());
     let t = montar(tema.as_ref(), escuro, fontes);
     aplicar_nos_componentes(&t, cx);
     if let Some(estilo) = &tema {

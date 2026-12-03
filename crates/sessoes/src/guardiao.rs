@@ -1,6 +1,7 @@
 //! Guardião de uma sessão: um processo pequeno e separado do app (o mesmo binário, `escritorio-rs guardiao rodar`) que
 //! segura o processo (o Claude Code ou o shell num pty, ou a sessão nativa num tubo) e a tela dele. O app conversa com
-//! ele por um socket Unix em `<pasta>/<pid>.sock` (pasta 700, socket 600: só o seu usuário). Se o app fecha ou cai, o
+//! ele por um socket Unix em `<pasta>/<pid>.sock` (pasta 700, socket 600: só o seu usuário; no Windows, o AF_UNIX do
+//! sistema, na pasta temporária do usuário, e o pty é um pseudoconsole). Se o app fecha ou cai, o
 //! guardião continua, com o processo e a tela; o app que abrir depois acha o socket, reconecta e recebe a tela
 //! inteira. Encerrar a sessão (o botão Encerrar, ou o processo sair) encerra também o guardião. Port de
 //! `pty/guardiao.ts`.
@@ -12,19 +13,16 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::fd::OwnedFd;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-use rustix::process::Signal;
-
-use crate::comum::{self, DoGuardiao, MODO_TUBO, ParaGuardiao, Registro, Spec, Utf8};
-use crate::filho::{self, Aberto};
+use crate::comum::{self, DoGuardiao, MODO_TUBO, ParaGuardiao, Registro, Spec, UnixListener, UnixStream, Utf8};
+use crate::filho::{self, Aberto, Encerrador, Mestre};
 use crate::nativo::diario::Diario;
 use crate::tela::Tela;
 
@@ -57,7 +55,8 @@ struct Guardiao {
     estado: Mutex<Estado>,
     /// Entrada para o processo, escrita por uma thread própria: um processo que não lê não trava os comandos do app.
     escrita: Mutex<Sender<Vec<u8>>>,
-    mestre: Option<OwnedFd>,
+    mestre: Option<Mestre>,
+    encerrador: Encerrador,
 }
 
 impl Guardiao {
@@ -71,11 +70,11 @@ impl Guardiao {
         std::process::exit(0)
     }
 
-    /// Encerra o processo (no pty, SIGHUP como o node-pty; no tubo, SIGTERM). Só enquanto ele não saiu: depois disso o
-    /// PID pode ser de outro.
+    /// Encerra o processo (no pty, SIGHUP como o node-pty; no tubo, SIGTERM; no Windows, o job dele). Só enquanto ele
+    /// não saiu: depois disso o PID pode ser de outro.
     fn matar(&self, e: &Estado) {
         if !e.terminou {
-            filho::sinal(self.pid, if self.tubo { Signal::TERM } else { Signal::HUP });
+            self.encerrador.encerrar();
         }
     }
 }
@@ -116,14 +115,16 @@ fn falhar(motivo: &str) -> ! {
 fn iniciar(spec: Spec) -> io::Result<Arc<Guardiao>> {
     comum::criar_pasta(&spec.dir)?;
     let tubo = spec.tubo();
-    let Aberto { filho, leitura, escrita, mestre } = if tubo { filho::abrir_tubo(&spec)? } else { filho::abrir_pty(&spec)? };
+    let Aberto { filho, leitura, escrita, mestre, encerrador } = if tubo { filho::abrir_tubo(&spec)? } else { filho::abrir_pty(&spec)? };
     // SIGTERM fica para uma thread própria: bloqueado aqui, depois de abrir o processo (que não herda a máscara) e antes
     // de qualquer thread nascer (elas herdam)
+    #[cfg(unix)]
     bloquear_sigterm();
     let pid = filho.id();
     let sock = comum::socket_de(&spec.dir, pid);
     let _ = fs::remove_file(&sock);
     let ouvinte = UnixListener::bind(&sock)?;
+    #[cfg(unix)]
     fs::set_permissions(&sock, fs::Permissions::from_mode(0o600))?;
     let registro = Registro { pid, guardiao: std::process::id(), info: None, cols: spec.cols, rows: spec.rows, exit_code: None, modo: tubo.then(|| MODO_TUBO.to_string()) };
     comum::gravar_registro(&spec.dir, &registro)?;
@@ -149,6 +150,7 @@ fn iniciar(spec: Spec) -> io::Result<Arc<Guardiao>> {
         }),
         escrita: Mutex::new(entrada_tx),
         mestre,
+        encerrador,
     });
 
     let (fim_saida_tx, fim_saida_rx) = mpsc::channel::<()>();
@@ -163,6 +165,7 @@ fn iniciar(spec: Spec) -> io::Result<Arc<Guardiao>> {
         let g = g.clone();
         thread::spawn(move || esperar_fim(&g, filho, fim_saida_rx));
     }
+    #[cfg(unix)]
     {
         let g = g.clone();
         thread::spawn(move || esperar_sigterm(&g));
@@ -180,6 +183,8 @@ fn iniciar(spec: Spec) -> io::Result<Arc<Guardiao>> {
     let mut out = io::stdout();
     writeln!(out, "{pid}")?;
     out.flush()?;
+    // (no Windows não há SIGPIPE: escrever no stdout fechado só dá erro)
+    #[cfg(unix)]
     if let Ok(nulo) = fs::OpenOptions::new().read(true).write(true).open("/dev/null") {
         let _ = rustix::stdio::dup2_stdout(&nulo);
         let _ = rustix::stdio::dup2_stdin(&nulo);
@@ -243,8 +248,10 @@ fn ler_linhas(g: &Guardiao, leitura: fs::File) {
 
 /// Espera o processo sair (sem colher ainda, para o PID não ser reaproveitado antes de `terminou`), avisa o fim e sai
 /// quando o app confirmar (ou depois de ESPERA_FIM).
-fn esperar_fim(g: &Arc<Guardiao>, mut filho: std::process::Child, fim_saida: mpsc::Receiver<()>) {
-    esperar_sem_colher(g.pid);
+fn esperar_fim(g: &Arc<Guardiao>, mut filho: filho::Filho, fim_saida: mpsc::Receiver<()>) {
+    filho::esperar_sem_colher(&filho);
+    // no Windows, a leitura só vê o fim quando o pseudoconsole fecha
+    filho::depois_de_sair(g.mestre.as_ref());
     let _ = fim_saida.recv_timeout(ESPERA_SAIDA);
     let mut e = g.estado();
     e.terminou = true;
@@ -265,19 +272,7 @@ fn esperar_fim(g: &Arc<Guardiao>, mut filho: std::process::Child, fim_saida: mps
     g.sair();
 }
 
-fn esperar_sem_colher(pid: u32) {
-    loop {
-        // SAFETY: siginfo é só saída; WNOWAIT deixa o processo para o `wait` de depois.
-        let r = unsafe {
-            let mut info: libc::siginfo_t = std::mem::zeroed();
-            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT)
-        };
-        if r == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            return;
-        }
-    }
-}
-
+#[cfg(unix)]
 fn bloquear_sigterm() {
     // SAFETY: máscara de sinais da thread atual, com um conjunto montado aqui.
     unsafe {
@@ -289,6 +284,7 @@ fn bloquear_sigterm() {
 }
 
 /// SIGTERM no guardião: encerra o processo (o guardião sai depois, pelo fim dele).
+#[cfg(unix)]
 fn esperar_sigterm(g: &Guardiao) {
     loop {
         let mut sig: libc::c_int = 0;
