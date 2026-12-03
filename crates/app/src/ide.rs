@@ -282,6 +282,7 @@ pub fn icone_do_arquivo(nome: &str) -> &'static str {
 
 pub mod escrita;
 pub mod git;
+pub mod visor3d;
 mod vista;
 
 pub use vista::{pontuar, texto_da_mencao, Ide};

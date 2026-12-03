@@ -34,6 +34,8 @@ pub enum Vista {
     Editor(Entity<EditorState>),
     Diff(Entity<DiffState>, String, String),
     Imagem(PathBuf),
+    /// STL, 3MF e OBJ (`visor3d.rs`).
+    Modelo3d(Entity<super::visor3d::Visor3d>),
     Aviso(String),
 }
 
@@ -389,7 +391,13 @@ impl Ide {
         self.lendo_git = true;
         let raiz = self.raiz.clone();
         // as versões no disco das abas de arquivo (para ver se um agente mexeu nelas)
-        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none()).map(|a| a.caminho.clone()).collect();
+        // (os modelos 3D ficam de fora: são grandes para ler inteiros a cada vez; o visor confere tamanho e data)
+        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none() && !matches!(a.vista, Vista::Modelo3d(_))).map(|a| a.caminho.clone()).collect();
+        for a in &self.abas {
+            if let Vista::Modelo3d(v) = &a.vista {
+                v.update(cx, |v, cx| v.conferir_disco(cx));
+            }
+        }
         cx.spawn(async move |this, cx| {
             let raiz2 = raiz.clone();
             let (st, versoes) = cx
@@ -570,6 +578,12 @@ impl Ide {
                 aba.vista = Vista::Imagem(p);
                 return;
             }
+        }
+        if modelo3d::formato(&rel).is_some()
+            && let Some(p) = crate::ide::resolver_aba(&self.raiz, &rel)
+        {
+            aba.vista = Vista::Modelo3d(cx.new(|cx| super::visor3d::Visor3d::novo(p, cx)));
+            return;
         }
         match ler(&self.raiz, &rel) {
             Some(Conteudo::Texto(t)) => {
@@ -1512,6 +1526,7 @@ impl Ide {
         let info = match (&a.vista, &a.diff) {
             (Vista::Diff(_, ra, rd), _) => format!("{ra} → {rd} · {}", nome_da_linguagem(linguagem(&a.caminho))),
             (Vista::Editor(_), None) => format!("{} · {}", nome_da_linguagem(linguagem(&a.caminho)), tamanho(a.tamanho)),
+            (Vista::Modelo3d(v), _) => v.read(cx).resumo().map(|r| format!("{r} · {}", tamanho(a.tamanho))).unwrap_or_else(|| tamanho(a.tamanho)),
             _ => tamanho(a.tamanho),
         };
         let editavel = matches!((&a.vista, &a.diff), (Vista::Editor(_), None));
