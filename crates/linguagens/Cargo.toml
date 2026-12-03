@@ -1,0 +1,19 @@
+[package]
+name = "linguagens"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# O cliente do Language Server Protocol da IDE: o processo de cada servidor, o JSON-RPC, a tabela dos servidores
+# conhecidos e a sincronização dos documentos. Sem GPUI: o app liga isto aos ganchos do editor.
+[dependencies]
+sessoes = { path = "../sessoes" }
+# a mesma versão do gpui-kit, para os tipos baterem com os do editor
+lsp-types = { version = "0.97", features = ["proposed"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-channel = "0.3.31"
+log = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_Security"] }
