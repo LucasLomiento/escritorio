@@ -288,8 +288,14 @@ pub fn carregar(cx: &mut App) {
     let (tema, escuro, fontes) = ler_visual_zed(&pasta_do_zed());
     let t = montar(tema.as_ref(), escuro, fontes);
     aplicar_nos_componentes(&t, cx);
-    if let Some(estilo) = &tema {
-        aplicar_sintaxe(estilo, escuro, cx);
+    match &tema {
+        Some(estilo) => aplicar_sintaxe(estilo, escuro, cx),
+        // sem Zed (o caso comum no Windows): o realce padrão do gpui-kit é o claro, que deixava a margem dos números e a
+        // linha atual brancas no app escuro
+        None => {
+            use gpui_kit::component::highlighter::HighlightTheme;
+            gpui_kit::component::Theme::global_mut(cx).highlight_theme = if escuro { HighlightTheme::default_dark() } else { HighlightTheme::default_light() };
+        }
     }
     cx.set_global(t);
 }
