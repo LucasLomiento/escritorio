@@ -34,7 +34,7 @@ const ICONES: [(&str, &str); 16] = [
 
 const INTRO: &str = "À esquerda, cada projeto é uma sala e cada sessão do Claude Code é um personagem, com o que está fazendo agora e os subagentes logo abaixo. No centro, os arquivos do projeto escolhido; à direita, os detalhes da sala ou do agente. Tudo roda neste computador.";
 
-const IDE: [&str; 11] = [
+const IDE: [&str; 12] = [
     "Clique numa sala ou num agente para abrir o projeto dele no centro. Clicar num agente abre também o terminal dele; o botão direito mostra os detalhes à direita.",
     "Arquivos: a árvore do projeto. Amarelo mudou, verde é novo, riscado em vermelho foi apagado; pastas com alteração ganham um ponto.",
     "Alterações: o que mudou desde o último commit, com as linhas a mais e a menos. Clique para ver o diff, lado a lado ou numa coluna só (botão no canto das abas).",
@@ -42,6 +42,7 @@ const IDE: [&str; 11] = [
     "Ctrl+P busca um arquivo pelo nome; dentro de um arquivo, Ctrl+F procura no texto.",
     "Para mandar um arquivo para outro programa (Slack, gerenciador de arquivos), arraste da árvore para lá, ou selecione e use Ctrl+C e cole no outro programa. Ctrl+clique e Shift+clique selecionam vários; o botão direito tem Copiar caminho e Mostrar na pasta.",
     "O arquivo aberto é editável: Ctrl+S salva (a aba com ● tem mudança sem salvar). Se um agente mexer no arquivo enquanto você edita, a aba avisa e você escolhe com qual ficar. Sem mudança sua, ela acompanha o disco sozinha.",
+    "Como no VS Code, um clique na árvore (ou o Ctrl+P, as Alterações e os links do terminal) abre o arquivo numa aba provisória, de nome em itálico, que o próximo clique reaproveita. Ela fica quando você edita ou salva, ou com clique duplo no arquivo ou na própria aba. O botão do meio do mouse numa aba a fecha, como o “×”.",
     "Na árvore, o botão direito cria arquivos e pastas, renomeia (F2), recorta e cola para mover (Ctrl+X, Ctrl+V) e manda para a lixeira (Delete). Nada é apagado de vez.",
     "Num .md, o botão Prévia, no canto das abas, mostra o texto formatado ao lado enquanto você escreve.",
     "Tarefas: cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). Escreva e aperte Enter; #seção agrupa por área, @sexta (ou @05/12, @amanhã, @+3) põe prazo e !semana repete (também !dia e !mes). Clique duplo edita, o + junta checkpoints, o botão direito tem o resto. O botão de lista na barra de cima mostra as de todos os projetos por prazo; em Feitas (lá e na aba), o que foi feito em cada dia: hoje, ontem e antes.",
@@ -54,7 +55,7 @@ const TERMINAL: [&str; 21] = [
     "Sessão aberta em outro terminal: “Assumir daqui” fecha a sessão lá e continua a mesma conversa aqui.",
     "As teclas são as do foot: Shift+Enter quebra a linha, Ctrl+Shift+C e Ctrl+Shift+V (ou Ctrl+Insert e Shift+Insert) copiam e colam, Esc interrompe o Claude.",
     "Fechar a janela do terminal não encerra a sessão; “Encerrar” encerra (a conversa fica salva).",
-    "O terminal fica encaixado embaixo da IDE, como no VS Code: uma aba para cada terminal aberto (as sessões do Claude, com o boneco e o estado, e os terminais comuns). A borda de cima muda a altura; o botão de maximizar ocupa a área toda. O “×” de uma sessão do Claude só a tira do painel (ela continua); o de um terminal comum o encerra. O “+” abre um terminal comum na pasta do projeto aberto na IDE, sem precisar de agente.",
+    "O terminal fica encaixado embaixo da IDE, como no VS Code: uma aba para cada terminal aberto (as sessões do Claude, com o boneco e o estado, e os terminais comuns). A borda de cima muda a altura; o botão de maximizar ocupa a área toda. O “×” de uma sessão do Claude (ou o botão do meio do mouse na aba) só a tira do painel (ela continua); o de um terminal comum o encerra. O “+” abre um terminal comum na pasta do projeto aberto na IDE, sem precisar de agente.",
     "Ctrl+` (no teclado ABNT2, Ctrl e a tecla à esquerda do 1) ou Ctrl+J abre e fecha o terminal de qualquer lugar, até de dentro dele. Sem terminal aberto, abre um terminal comum na pasta do projeto. O botão de soltar, na barra do terminal, volta à janela flutuante por cima da IDE (e o de encaixar, nela, traz de volta); fica gravado em Configurações > Terminal.",
     "Os agentes ficam na sala depois que a sessão acaba (inclusive depois de reiniciar o computador), parados. Clique num deles: “Continuar conversa” retoma de onde parou. “Demitir”, no topo do painel do agente, tira do escritório (se ele estiver trabalhando, encerra a sessão antes; a conversa continua salva).",
     "Projetos: separe as conversas de trabalhos diferentes que partem da mesma sala. O ícone de pasta com + no nome da sala (ou o botão direito nela) cria um, com uma subpasta opcional. Arraste um agente para o projeto (ou use o botão direito nele); o + do projeto abre uma sessão nova já dentro dele, na pasta da sala. Clicar no projeto abre a IDE na subpasta dele; o ▾ recolhe. Apagar um projeto não apaga nenhuma conversa.",

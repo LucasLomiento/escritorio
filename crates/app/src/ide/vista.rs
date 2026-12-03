@@ -7,8 +7,10 @@
 
 mod desenho;
 mod lsp;
+mod provisoria;
 
 pub use lsp::{iniciar as iniciar_linguagens, StatusLsp};
+use provisoria::Destino;
 
 use super::escrita::{self, Salvar};
 use super::git::{self, Mudanca, Tipo as TipoGit};
@@ -51,7 +53,10 @@ pub struct Aba {
     pub texto_salvo: String,
     /// A versão do disco que o editor abriu ou salvou por último.
     pub versao: Option<String>,
+    /// A prévia do Markdown ao lado do editor (não confundir com `provisoria`).
     pub previa: bool,
+    /// A aba de um clique só (título em itálico): o próximo arquivo aberto com um clique entra no lugar dela.
+    pub provisoria: bool,
     pub sujo: bool,
     /// O arquivo mudou no disco enquanto havia mudança sem salvar aqui.
     pub conflito: bool,
@@ -59,6 +64,13 @@ pub struct Aba {
     /// Linha e coluna para onde ir assim que o editor nascer.
     pub ir_para: Option<(u32, u32)>,
     _sub: Option<Subscription>,
+}
+
+impl Aba {
+    /// A aba ainda sem conteúdo (o editor, o diff... entram depois).
+    fn vazia(id: String, caminho: String) -> Aba {
+        Aba { id, caminho, diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, provisoria: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, _sub: None }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -547,19 +559,57 @@ impl Ide {
         cx.notify();
     }
 
-    fn abrir_arquivo(&mut self, rel: &str, ir_para: Option<(u32, u32)>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Abre um arquivo numa aba. `provisoria`: aberto com um clique (entra no lugar da aba provisória, se houver).
+    fn abrir_arquivo(&mut self, rel: &str, ir_para: Option<(u32, u32)>, provisoria: bool, window: &mut Window, cx: &mut Context<Self>) {
         let id = format!("arquivo:{rel}");
-        if let Some(i) = self.abas.iter().position(|a| a.id == id) {
-            self.ativa = Some(i);
+        let destino = self.destino(&id, provisoria);
+        if let Destino::Ativar(i) = destino {
+            self.ativar_aberta(i, provisoria);
             if let (Some((l, c)), Vista::Editor(ed)) = (ir_para, &self.abas[i].vista) {
                 ed.update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(l.saturating_sub(1), c.saturating_sub(1)), window, cx));
             }
             return;
         }
-        let tam = crate::ide::resolver_aba(&self.raiz, rel).and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
-        let mut aba = Aba { id, caminho: rel.to_string(), diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, sujo: false, conflito: false, tamanho: tam, ir_para, _sub: None };
+        let mut aba = Aba::vazia(id, rel.to_string());
+        aba.tamanho = crate::ide::resolver_aba(&self.raiz, rel).and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
+        aba.ir_para = ir_para;
+        aba.provisoria = provisoria;
         self.encher_arquivo(&mut aba, window, cx);
-        self.empurrar_aba(aba);
+        self.colocar_aba(aba, destino, cx);
+    }
+
+    /// Onde abrir a aba `id` (a provisória com mudança sem salvar não é reaproveitada).
+    fn destino(&self, id: &str, provisoria: bool) -> Destino {
+        provisoria::destino(self.abas.iter().map(|a| (a.id.as_str(), a.provisoria && !a.sujo)), id, provisoria)
+    }
+
+    /// Mostra a aba que já estava aberta; um pedido fixo (clique duplo) a fixa.
+    fn ativar_aberta(&mut self, i: usize, provisoria: bool) {
+        self.ativa = Some(i);
+        let a = &mut self.abas[i];
+        a.provisoria = provisoria::continua_provisoria(a.provisoria, provisoria);
+    }
+
+    /// Põe a aba nova no fim ou no lugar da provisória (que fecha como no "×": o editor e o servidor de linguagem
+    /// dela se soltam).
+    fn colocar_aba(&mut self, aba: Aba, destino: Destino, cx: &mut Context<Self>) {
+        match destino {
+            Destino::Trocar(i) if i < self.abas.len() => {
+                self.fechar_aba(i, true, 0., 0., cx);
+                let i = i.min(self.abas.len());
+                self.abas.insert(i, aba);
+                self.ativa = Some(i);
+            }
+            _ => self.empurrar_aba(aba),
+        }
+    }
+
+    /// Fixa a aba (clique duplo nela): o próximo clique na árvore não a reaproveita mais.
+    fn fixar_aba(&mut self, i: usize, cx: &mut Context<Self>) {
+        if let Some(a) = self.abas.get_mut(i) {
+            a.provisoria = false;
+        }
+        cx.notify();
     }
 
     fn empurrar_aba(&mut self, aba: Aba) {
@@ -602,6 +652,8 @@ impl Ide {
                     if let InputEvent::Change = ev {
                         if let Some(a) = this.abas.iter_mut().find(|a| a.id == id) {
                             a.sujo = ed.read(cx).value().as_ref() != a.texto_salvo.as_str();
+                            // editar fixa a aba provisória (como no VS Code)
+                            a.provisoria &= !a.sujo;
                         }
                         cx.notify();
                     }
@@ -640,7 +692,7 @@ impl Ide {
                 a.conflito = false;
             }
             _ => {
-                let mut a = std::mem::replace(&mut self.abas[i], Aba { id: String::new(), caminho: String::new(), diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, _sub: None });
+                let mut a = std::mem::replace(&mut self.abas[i], Aba::vazia(String::new(), String::new()));
                 self.encher_arquivo(&mut a, window, cx);
                 self.abas[i] = a;
             }
@@ -648,30 +700,23 @@ impl Ide {
     }
 
     /// Abre o diff de uma mudança: sem `ref`, o último commit x o disco; com `ref`, o pai do commit x ele.
-    fn abrir_diff(&mut self, m: &Mudanca, r: Option<String>, cx: &mut Context<Self>) {
+    /// `provisoria`: aberto com um clique (como os arquivos, reaproveita a aba provisória).
+    fn abrir_diff(&mut self, m: &Mudanca, r: Option<String>, provisoria: bool, cx: &mut Context<Self>) {
         let id = format!("diff:{}:{}", r.as_deref().unwrap_or(""), m.caminho);
-        if let Some(i) = self.abas.iter().position(|a| a.id == id) {
-            self.ativa = Some(i);
+        let destino = self.destino(&id, provisoria);
+        if let Destino::Ativar(i) = destino {
+            self.ativar_aberta(i, provisoria);
             cx.notify();
             return;
         }
-        let aba = Aba {
-            id,
-            caminho: m.caminho.clone(),
-            diff: Some((r, m.orig.clone())),
-            vista: Vista::Aviso("…".into()),
-            texto_salvo: String::new(),
-            versao: None,
-            previa: false,
-            sujo: false,
-            conflito: false,
-            tamanho: 0,
-            ir_para: None,
-            _sub: None,
-        };
-        self.empurrar_aba(aba);
-        let i = self.abas.len() - 1;
-        self.preencher_diff(i, cx);
+        let mut aba = Aba::vazia(id, m.caminho.clone());
+        aba.diff = Some((r, m.orig.clone()));
+        aba.vista = Vista::Aviso("…".into());
+        aba.provisoria = provisoria;
+        self.colocar_aba(aba, destino, cx);
+        if let Some(i) = self.ativa {
+            self.preencher_diff(i, cx);
+        }
         cx.notify();
     }
 
@@ -770,7 +815,10 @@ impl Ide {
     fn salvar_aba(&mut self, i: usize, forcar: bool, cx: &mut Context<Self>) {
         let Some(a) = self.abas.get_mut(i) else { return };
         let Vista::Editor(ed) = &a.vista else { return };
+        // salvar (até sem mudança) fixa a aba provisória
+        a.provisoria = false;
         if !a.sujo && !forcar {
+            cx.notify();
             return;
         }
         let ed = ed.clone();
@@ -887,7 +935,8 @@ impl Ide {
                 self.ancora = Some(novo.clone());
                 self.arquivos = None;
                 if tipo == TipoEdicao::Arquivo {
-                    self.abrir_arquivo(&novo, None, window, cx);
+                    // o arquivo novo abre fixo (vai ser escrito)
+                    self.abrir_arquivo(&novo, None, false, window, cx);
                 }
                 self.reler_git(cx);
             }
@@ -1282,7 +1331,7 @@ impl Ide {
                 let sel = this.busca.as_ref().map(|b| b.sel).unwrap_or(0);
                 if let Some(f) = achados.get(sel).cloned() {
                     this.busca = None;
-                    this.abrir_arquivo(&f, None, window, cx);
+                    this.abrir_arquivo(&f, None, true, window, cx);
                     cx.notify();
                 }
             }
@@ -1404,7 +1453,8 @@ impl Ide {
     fn antes_de_desenhar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((p, ir)) = self.pendente.take() {
             self.painel = Painel::Arquivos;
-            self.abrir_arquivo(&p, ir, window, cx);
+            // links do terminal, F12, tarefas: abrem como o clique na árvore (na aba provisória)
+            self.abrir_arquivo(&p, ir, true, window, cx);
         }
         for c in std::mem::take(&mut self.pendente_recarga) {
             self.recarregar_aba(&c, window, cx);
@@ -1475,7 +1525,7 @@ impl Ide {
 
     fn escolher_busca(&mut self, f: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.busca = None;
-        self.abrir_arquivo(f, None, window, cx);
+        self.abrir_arquivo(f, None, true, window, cx);
         cx.notify();
     }
 
@@ -1488,8 +1538,11 @@ impl Ide {
         cx.notify();
     }
 
-    /// Clique num item da árvore: Ctrl junta ou tira da seleção; Shift seleciona o intervalo; sem nada, abre.
-    fn clique_item(&mut self, c: &str, tipo: Tipo, ctrl: bool, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Clique num item da árvore: Ctrl junta ou tira da seleção; Shift seleciona o intervalo; sem nada, abre (um
+    /// clique na aba provisória; o segundo do clique duplo a fixa).
+    fn clique_item(&mut self, c: &str, tipo: Tipo, ev: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = ev.modifiers();
+        let (ctrl, shift, duplo) = (m.control || m.platform, m.shift, ev.click_count() >= 2);
         window.focus(&self.foco, cx);
         if ctrl {
             if !self.selecao.remove(c) {
@@ -1508,7 +1561,7 @@ impl Ide {
             self.ancora = Some(c.to_string());
             match tipo {
                 Tipo::Pasta => self.alternar_pasta(c, cx),
-                Tipo::Arquivo => self.abrir_arquivo(c, None, window, cx),
+                Tipo::Arquivo => self.abrir_arquivo(c, None, !duplo, window, cx),
                 Tipo::Link => {}
             }
         }

@@ -55,6 +55,8 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Ícones coloridos por tipo de arquivo e de pasta (subconjunto do Material Icon Theme, MIT, embutido; `ide/icones.rs`), na árvore, nas abas, no Ctrl+P e nas Alterações
 - [x] Visor 3D de STL (binário e ASCII), 3MF (transformações, componentes, unidades, cores do padrão e da Bambu/Orca) e OBJ (crate `modelo3d`, desenho na CPU em várias threads): girar, zoom no mouse, mover, vistas Frente/Topo/Lado/Iso, arestas, medidas em mm; 7,4 milhões de triângulos em ~1,3 s de leitura e ~25 ms por quadro
 - [x] Servidores de linguagem (LSP, crate `linguagens`): erros sublinhados e contados na barra de baixo, autocompletar, hover, ir para a definição (F12, Ctrl+clique) e ações de código (Ctrl+.); usa só o que já está instalado (rust-analyzer, typescript-language-server, pyright/pylsp, gopls, clangd e outros em `linguagens.json`); no Windows, cada servidor num Job Object
+- [x] Aba provisória (a "de prévia" do VS Code; `ide/vista/provisoria.rs`): um clique na árvore, o Ctrl+P, as Alterações, o Histórico, os links do terminal e o F12 abrem o arquivo (ou o diff, a imagem, o modelo 3D) numa aba de nome em itálico que o próximo clique reaproveita (a antiga fecha como no "×", soltando o editor e o LSP); fica fixa com clique duplo no arquivo ou na aba, ao editar ou ao salvar; arquivo novo abre fixo
+- [x] Botão do meio do mouse fecha a aba (no soltar, sobre a mesma aba), como o "×" (com mudança sem salvar, pergunta)
 - [ ] LSP: edições em outros arquivos (`workspace/applyEdit`, auto-import), snippets, tela de configuração
 - [ ] Visor 3D: materiais do OBJ (`.mtl`), cor por atributo do STL, placas da Bambu separadas
 
@@ -83,7 +85,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 
 ## Terminal encaixado embaixo (03/12/2026)
 - [x] Painel embaixo da IDE, como o do VS Code (padrão; Configurações > Terminal ou o botão de soltar/encaixar na barra dele volta à janela flutuante): a mesma vista da conversa, da largura da área central, sem cobrir o editor; a borda de cima muda a altura (guardada no `interface.json`), o botão de maximizar ocupa a área central toda
-- [x] Abas do painel (`app/src/painel.rs`): as sessões do Claude abertas nele (boneco, ponto do estado, "precisa de você" na dica), de qualquer sala, e os terminais comuns; "×" tira a sessão do Claude do painel (ela continua) ou encerra o shell; `exit` fecha a aba; "+" abre um shell na pasta do projeto aberto na IDE (sem agente; sem projeto, na pasta pessoal)
+- [x] Abas do painel (`app/src/painel.rs`): as sessões do Claude abertas nele (boneco, ponto do estado, "precisa de você" na dica), de qualquer sala, e os terminais comuns; "×" tira a sessão do Claude do painel (ela continua) ou encerra o shell; `exit` fecha a aba; "+" abre um shell na pasta do projeto aberto na IDE (sem agente; sem projeto, na pasta pessoal); o botão do meio do mouse numa aba faz o mesmo que o "×"
 - [x] Ctrl+` (no ABNT2, Ctrl e a tecla à esquerda do 1) ou Ctrl+J, como no VS Code, abre e fecha o terminal de qualquer foco (editor, árvore, o próprio terminal: a tecla não vai ao programa); sem terminal, abre um shell
 - [x] Os shells do painel sobrevivem ao app fechar e voltam como abas (os ids ficam no `interface.json`; os que não reaparecem em 20 s saem)
 - [ ] As abas não se arrastam para mudar a ordem; não há divisão lado a lado
