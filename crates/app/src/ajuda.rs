@@ -55,7 +55,7 @@ const TERMINAL: [&str; 21] = [
     "As teclas são as do foot: Shift+Enter quebra a linha, Ctrl+Shift+C e Ctrl+Shift+V (ou Ctrl+Insert e Shift+Insert) copiam e colam, Esc interrompe o Claude.",
     "Fechar a janela do terminal não encerra a sessão; “Encerrar” encerra (a conversa fica salva).",
     "O terminal fica encaixado embaixo da IDE, como no VS Code: uma aba para cada terminal aberto (as sessões do Claude, com o boneco e o estado, e os terminais comuns). A borda de cima muda a altura; o botão de maximizar ocupa a área toda. O “×” de uma sessão do Claude só a tira do painel (ela continua); o de um terminal comum o encerra. O “+” abre um terminal comum na pasta do projeto aberto na IDE, sem precisar de agente.",
-    "Ctrl+` (no teclado ABNT2, Ctrl e a tecla à esquerda do 1) abre e fecha o terminal de qualquer lugar, até de dentro dele. Sem terminal aberto, abre um terminal comum na pasta do projeto. O botão de soltar, na barra do terminal, volta à janela flutuante por cima da IDE (e o de encaixar, nela, traz de volta); fica gravado em Configurações > Terminal.",
+    "Ctrl+` (no teclado ABNT2, Ctrl e a tecla à esquerda do 1) ou Ctrl+J abre e fecha o terminal de qualquer lugar, até de dentro dele. Sem terminal aberto, abre um terminal comum na pasta do projeto. O botão de soltar, na barra do terminal, volta à janela flutuante por cima da IDE (e o de encaixar, nela, traz de volta); fica gravado em Configurações > Terminal.",
     "Os agentes ficam na sala depois que a sessão acaba (inclusive depois de reiniciar o computador), parados. Clique num deles: “Continuar conversa” retoma de onde parou. “Demitir”, no topo do painel do agente, tira do escritório (se ele estiver trabalhando, encerra a sessão antes; a conversa continua salva).",
     "Projetos: separe as conversas de trabalhos diferentes que partem da mesma sala. O ícone de pasta com + no nome da sala (ou o botão direito nela) cria um, com uma subpasta opcional. Arraste um agente para o projeto (ou use o botão direito nele); o + do projeto abre uma sessão nova já dentro dele, na pasta da sala. Clicar no projeto abre a IDE na subpasta dele; o ▾ recolhe. Apagar um projeto não apaga nenhuma conversa.",
     "O botão com a seta para fora, na barra do terminal, leva o terminal para uma janela separada, que dá para arrastar pela barra para qualquer lugar (até outro monitor); as próximas conversas abrem lá também, até o botão de voltar para dentro.",
@@ -81,7 +81,7 @@ const PRIVACIDADE: [&str; 3] = [
 const ATALHOS: [(&str, &str); 13] = [
     ("/", "Buscar agente, projeto ou conta"),
     ("T", "Abrir ou fechar o terminal do agente selecionado"),
-    ("Ctrl+`", "Abrir ou fechar o terminal (sem nenhum, abre um na pasta do projeto)"),
+    ("Ctrl+` ou Ctrl+J", "Abrir ou fechar o terminal (sem nenhum, abre um na pasta do projeto)"),
     ("Ctrl+P", "Buscar um arquivo do projeto aberto no centro"),
     ("Ctrl+F", "Buscar no arquivo aberto ou, com o terminal em foco, na conversa"),
     ("Alt+Z", "Ligar ou desligar a quebra de linha do editor"),

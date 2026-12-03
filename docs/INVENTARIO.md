@@ -79,7 +79,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 ## Terminal encaixado embaixo (03/12/2026)
 - [x] Painel embaixo da IDE, como o do VS Code (padrão; Configurações > Terminal ou o botão de soltar/encaixar na barra dele volta à janela flutuante): a mesma vista da conversa, da largura da área central, sem cobrir o editor; a borda de cima muda a altura (guardada no `interface.json`), o botão de maximizar ocupa a área central toda
 - [x] Abas do painel (`app/src/painel.rs`): as sessões do Claude abertas nele (boneco, ponto do estado, "precisa de você" na dica), de qualquer sala, e os terminais comuns; "×" tira a sessão do Claude do painel (ela continua) ou encerra o shell; `exit` fecha a aba; "+" abre um shell na pasta do projeto aberto na IDE (sem agente; sem projeto, na pasta pessoal)
-- [x] Ctrl+` (no ABNT2, Ctrl e a tecla à esquerda do 1) abre e fecha o terminal de qualquer foco (editor, árvore, o próprio terminal: a tecla não vai ao programa); sem terminal, abre um shell
+- [x] Ctrl+` (no ABNT2, Ctrl e a tecla à esquerda do 1) ou Ctrl+J, como no VS Code, abre e fecha o terminal de qualquer foco (editor, árvore, o próprio terminal: a tecla não vai ao programa); sem terminal, abre um shell
 - [x] Os shells do painel sobrevivem ao app fechar e voltam como abas (os ids ficam no `interface.json`; os que não reaparecem em 20 s saem)
 - [ ] As abas não se arrastam para mudar a ordem; não há divisão lado a lado
 

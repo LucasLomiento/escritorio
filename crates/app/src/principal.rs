@@ -196,14 +196,16 @@ impl Principal {
         });
         let fraca = cx.entity().downgrade();
         let (f1, f2, f3, f4) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca.clone());
-        // Ctrl+` abre e fecha o terminal, com o foco em qualquer lugar da janela (no editor, na árvore ou no próprio
+        // Ctrl+` (ou Ctrl+J) abre e fecha o terminal, com o foco em qualquer lugar da janela (no editor, na árvore ou no próprio
         // terminal: a tecla não chega ao programa). No teclado ABNT2, a tecla à esquerda do 1 é a do apóstrofo.
         let janela = window.window_handle();
         let (f5, f6) = (fraca.clone(), fraca.clone());
         let sub_teclas = cx.intercept_keystrokes(move |ev, window, cx| {
             let k = &ev.keystroke;
             let m = &k.modifiers;
-            if !m.control || m.alt || m.platform || !matches!(k.key.as_str(), "`" | "'") || window.window_handle() != janela {
+            // Ctrl+` e Ctrl+J, os dois do VS Code (no ABNT2 a tecla do ` chega como ')
+            let tecla = matches!(k.key.as_str(), "`" | "'") || (k.key.eq_ignore_ascii_case("j") && !m.shift);
+            if !m.control || m.alt || m.platform || !tecla || window.window_handle() != janela {
                 return;
             }
             let _ = f6.update(cx, |p: &mut Principal, cx| p.alternar_terminal(window, cx));
