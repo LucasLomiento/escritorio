@@ -52,6 +52,11 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Abrir no editor externo (Zed, VS Code, Cursor, Windsurf ou outro, nas Configurações), atualizar, branch no cabeçalho
 - [x] Mandar trecho para o terminal (Ctrl+> e menu do editor: @arquivo#L1-5 na caixa da sessão do projeto)
 - [x] Arrastar da árvore (e das Alterações) para outro programa: saindo da janela vira arrasto do sistema (Wayland, `external_drag_payload` do GPUI); com seleção, vão todos (não dá para conferir no Xvfb)
+- [x] Ícones coloridos por tipo de arquivo e de pasta (subconjunto do Material Icon Theme, MIT, embutido; `ide/icones.rs`), na árvore, nas abas, no Ctrl+P e nas Alterações
+- [x] Visor 3D de STL (binário e ASCII), 3MF (transformações, componentes, unidades, cores do padrão e da Bambu/Orca) e OBJ (crate `modelo3d`, desenho na CPU em várias threads): girar, zoom no mouse, mover, vistas Frente/Topo/Lado/Iso, arestas, medidas em mm; 7,4 milhões de triângulos em ~1,3 s de leitura e ~25 ms por quadro
+- [x] Servidores de linguagem (LSP, crate `linguagens`): erros sublinhados e contados na barra de baixo, autocompletar, hover, ir para a definição (F12, Ctrl+clique) e ações de código (Ctrl+.); usa só o que já está instalado (rust-analyzer, typescript-language-server, pyright/pylsp, gopls, clangd e outros em `linguagens.json`); no Windows, cada servidor num Job Object
+- [ ] LSP: edições em outros arquivos (`workspace/applyEdit`, auto-import), snippets, tela de configuração
+- [ ] Visor 3D: materiais do OBJ (`.mtl`), cor por atributo do STL, placas da Bambu separadas
 
 ## Painéis à direita
 - [x] Painel do agente (boneco, conta, sala, estado, Abrir terminal, Agora, subagentes, linha do tempo, números)
