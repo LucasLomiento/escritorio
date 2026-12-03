@@ -115,6 +115,8 @@ pub(crate) struct Ator {
     estado_enviado_em: Instant,
     cauda_erros: Arc<Mutex<VecDeque<String>>>,
     programa: String,
+    /// `initializationOptions` desta partida (as da definição, com o que depende de onde o servidor está instalado).
+    opcoes: Option<serde_json::Value>,
 }
 
 impl Ator {
@@ -133,6 +135,7 @@ impl Ator {
             cod: Codificacao::Utf16,
             sync: Sincronia::Inteira,
             salvar_com_texto: false,
+            opcoes: None,
             docs: HashMap::new(),
             espera: Vec::new(),
             pendentes: HashMap::new(),
@@ -197,6 +200,7 @@ impl Ator {
         // o nome curto ("rust-analyzer"), mesmo se o comando for um caminho
         self.programa = std::path::Path::new(&nome).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(nome);
         self.estado(Estado::Iniciando);
+        self.opcoes = crate::servidores::opcoes_de_inicio(&self.def, &lanc, &self.chave.raiz);
         let mut cmd = Command::new(&lanc.programa);
         cmd.args(&lanc.args).current_dir(&self.chave.raiz).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         sessoes::sem_janela(&mut cmd);
@@ -265,7 +269,7 @@ impl Ator {
             "rootPath": crate::uri::sem_prefixo_longo(&self.chave.raiz),
             "rootUri": raiz_uri,
             "workspaceFolders": raiz_uri.as_ref().map(|u| json!([{ "uri": u, "name": nome_pasta }])),
-            "initializationOptions": self.def.opcoes,
+            "initializationOptions": self.opcoes,
             "capabilities": capacidades_do_cliente(),
         });
         self.requisitar("initialize", params, Box::new(|ator, r| ator.inicializado(r)));

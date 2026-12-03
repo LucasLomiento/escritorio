@@ -398,9 +398,63 @@ pub fn localizar(comando: &[String]) -> Option<Lancamento> {
     Some(Lancamento { programa: prog, args: resto })
 }
 
+/// As `initializationOptions` de uma partida. O typescript-language-server não acha sozinho o TypeScript instalado
+/// globalmente (só o do projeto): sem `node_modules/typescript` na raiz (ou acima), vai o `tsserver.path` do
+/// TypeScript ao lado do servidor (instalado junto: `npm i -g typescript-language-server typescript`).
+pub fn opcoes_de_inicio(def: &Definicao, lanc: &Lancamento, raiz: &Path) -> Option<Value> {
+    let mut opcoes = def.opcoes.clone();
+    let e_ts = def.comandos.iter().any(|c| c.first().is_some_and(|p| p.contains("typescript-language-server")));
+    let ja_tem = opcoes.as_ref().is_some_and(|o| o.get("tsserver").and_then(|t| t.get("path")).is_some());
+    if !e_ts || ja_tem || tsserver_acima(raiz).is_some() {
+        return opcoes;
+    }
+    // o script do servidor (node + script, no Windows) ou o programa (no Linux, um link para o script)
+    let script = lanc.args.first().map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()).unwrap_or_else(|| lanc.programa.clone());
+    let script = std::fs::canonicalize(&script).unwrap_or(script);
+    let tsserver = script.ancestors().filter(|a| a.file_name().is_some_and(|n| n == "node_modules")).map(|a| a.join("typescript").join("lib").join("tsserver.js")).find(|t| t.is_file())?;
+    let caminho = crate::uri::sem_prefixo_longo(&tsserver);
+    let o = opcoes.get_or_insert_with(|| serde_json::json!({}));
+    if let Some(m) = o.as_object_mut() {
+        m.insert("tsserver".into(), serde_json::json!({ "path": caminho }));
+    }
+    opcoes
+}
+
+/// O `node_modules/typescript/lib/tsserver.js` do projeto (na raiz ou numa pasta acima).
+fn tsserver_acima(raiz: &Path) -> Option<PathBuf> {
+    raiz.ancestors().map(|a| a.join("node_modules").join("typescript").join("lib").join("tsserver.js")).find(|t| t.is_file())
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn tsserver_global_quando_o_projeto_nao_tem() {
+        let d = pasta_de_teste("tsserver");
+        let global = d.join("npm").join("node_modules");
+        let script = global.join("typescript-language-server").join("lib").join("cli.mjs");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        let ts = global.join("typescript").join("lib").join("tsserver.js");
+        std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+        std::fs::write(&ts, "").unwrap();
+        let projeto = d.join("projeto");
+        std::fs::create_dir_all(&projeto).unwrap();
+        let def = conhecidos().into_iter().find(|d| d.nome == "typescript-language-server").unwrap();
+        let lanc = Lancamento { programa: PathBuf::from("node"), args: vec![script.into_os_string(), "--stdio".into()] };
+        let o = opcoes_de_inicio(&def, &lanc, &projeto).expect("opções com o tsserver");
+        let caminho = o["tsserver"]["path"].as_str().unwrap().to_string();
+        assert!(caminho.ends_with("tsserver.js") && !caminho.starts_with(r"\\?\"), "{caminho}");
+        // com o TypeScript do projeto, fica o dele (o servidor o acha sozinho)
+        let local = projeto.join("node_modules").join("typescript").join("lib");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("tsserver.js"), "").unwrap();
+        assert_eq!(opcoes_de_inicio(&def, &lanc, &projeto), None);
+        // outro servidor: nada muda
+        let py = conhecidos().into_iter().find(|d| d.nome == "Python").unwrap();
+        assert_eq!(opcoes_de_inicio(&py, &lanc, &d), None);
+    }
 
     fn pasta_de_teste(nome: &str) -> PathBuf {
         let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("target").join("teste").join("linguagens").join(nome);
