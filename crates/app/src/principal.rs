@@ -2156,6 +2156,7 @@ impl Principal {
                     .children(st.cursor.map(|c| div().text_color(t.apagado).child(c)))
                     .children(st.linhas.map(|l| div().text_color(t.apagado).child(l)))
                     .child(div().text_color(t.apagado).child(st.info))
+                    .children(st.lsp.map(|l| l.desenhar(&t)))
                     .when(st.sujo, |d| d.child(div().text_color(t.vc_modificado).child("não salvo · Ctrl+S")))
                     .when(st.somente_leitura, |d| d.child(div().text_color(t.apagado).child("somente leitura")))
                     .when(st.editor, |d| {

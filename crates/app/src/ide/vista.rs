@@ -6,6 +6,9 @@
 //! a aba avisa em vez de trocar o texto).
 
 mod desenho;
+mod lsp;
+
+pub use lsp::{iniciar as iniciar_linguagens, StatusLsp};
 
 use super::escrita::{self, Salvar};
 use super::git::{self, Mudanca, Tipo as TipoGit};
@@ -603,6 +606,8 @@ impl Ide {
                         cx.notify();
                     }
                 }));
+                // o servidor de linguagem do arquivo, se houver (diagnósticos, autocompletar, definição…)
+                lsp::ligar(&self.raiz, &rel, &ed, &t, cx.entity().downgrade(), cx);
                 aba.versao = Some(escrita::versao_de(t.as_bytes()));
                 aba.texto_salvo = t;
                 aba.previa = eh_markdown(&rel) && aba.previa;
@@ -768,9 +773,11 @@ impl Ide {
         if !a.sujo && !forcar {
             return;
         }
+        let ed = ed.clone();
         let texto = ed.read(cx).value().to_string();
         match escrita::salvar(&self.raiz, &a.caminho, &texto, a.versao.as_deref(), forcar) {
             Ok(Salvar::Ok { versao }) => {
+                lsp::salvo(&ed, cx);
                 a.versao = Some(versao);
                 a.texto_salvo = texto;
                 a.tamanho = a.texto_salvo.len() as u64;
@@ -1540,7 +1547,11 @@ impl Ide {
             _ => tamanho(a.tamanho),
         };
         let editavel = matches!((&a.vista, &a.diff), (Vista::Editor(_), None));
-        Some(Status { caminho: nome, cursor, linhas: (linhas > 0).then(|| format!("{linhas} {}", if linhas == 1 { "linha" } else { "linhas" })), info, sujo: a.sujo, somente_leitura: !editavel, editor: editavel })
+        let lsp = match (&a.vista, &a.diff) {
+            (Vista::Editor(e), None) => lsp::status(e, cx),
+            _ => None,
+        };
+        Some(Status { caminho: nome, cursor, linhas: (linhas > 0).then(|| format!("{linhas} {}", if linhas == 1 { "linha" } else { "linhas" })), info, sujo: a.sujo, somente_leitura: !editavel, editor: editavel, lsp })
     }
 }
 
@@ -1554,6 +1565,8 @@ pub struct Status {
     pub somente_leitura: bool,
     /// Tem editor (o botão da quebra de linha aparece).
     pub editor: bool,
+    /// O servidor de linguagem do arquivo (estado, erros e avisos).
+    pub lsp: Option<StatusLsp>,
 }
 
 /// As linhas (1..) da seleção no editor, ou a do cursor.

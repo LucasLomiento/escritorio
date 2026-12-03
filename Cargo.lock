@@ -1593,13 +1593,16 @@ dependencies = [
 name = "escritorio"
 version = "0.1.2"
 dependencies = [
+ "anyhow",
  "arte",
  "base64 0.22.1",
  "chrono",
  "embed-resource",
+ "futures",
  "gpui-kit",
  "gpui-pre",
  "image",
+ "linguagens",
  "log",
  "modelo3d",
  "nucleo",
@@ -3969,6 +3972,19 @@ name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
+
+[[package]]
+name = "linguagens"
+version = "0.1.2"
+dependencies = [
+ "futures-channel",
+ "log",
+ "lsp-types",
+ "serde",
+ "serde_json",
+ "sessoes",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "link-section"

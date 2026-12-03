@@ -89,6 +89,8 @@ fn main() {
         fontes::carregar(cx);
         cx.set_global(preferencias::Preferencias::carregar());
         tema::carregar(cx);
+        // os servidores de linguagem da IDE (abrem quando um arquivo da linguagem abre)
+        ide::iniciar_linguagens(cx);
         let escritorio = escritorio::Escritorio::novo(cx);
         let tamanho = size(px(1600.), px(1000.));
         let opcoes = WindowOptions {

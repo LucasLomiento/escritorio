@@ -268,7 +268,7 @@ pub mod icones;
 pub mod visor3d;
 mod vista;
 
-pub use vista::{pontuar, texto_da_mencao, Ide};
+pub use vista::{iniciar_linguagens, pontuar, texto_da_mencao, Ide};
 
 /// Um arquivo da árvore sendo arrastado (para o terminal: o caminho vai colado nele).
 #[derive(Clone, Debug)]
