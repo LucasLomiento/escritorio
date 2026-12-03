@@ -135,6 +135,8 @@ pub struct Principal {
     /// As Configurações abertas e o volume (o controle deslizante delas).
     config_aberta: bool,
     volume: Entity<gpui_kit::component::slider::SliderState>,
+    /// O comando do editor externo "Outro", nas Configurações.
+    comando_editor: Entity<InputState>,
     /// O feed de atividade aberto (embaixo, acima da barra de atividade), a rolagem dele e quantos eventos tinha.
     feed_aberto: bool,
     feed_rolagem: gpui::ScrollHandle,
@@ -227,6 +229,14 @@ impl Principal {
                 crate::preferencias::Preferencias::mudar(cx, |p| p.volume = n);
             }
         });
+        let cmd_inicial = crate::preferencias::Preferencias::global(cx).editor_comando.clone();
+        let comando_editor = cx.new(|cx| InputState::new(window, cx).placeholder("Comando do editor, ex.: subl -n").default_value(cmd_inicial));
+        let sub_editor = cx.subscribe(&comando_editor, |_, campo, ev: &InputEvent, cx| {
+            if let InputEvent::Change = ev {
+                let v = campo.read(cx).value().to_string();
+                crate::preferencias::Preferencias::mudar(cx, |p| p.editor_comando = v);
+            }
+        });
         // caminhos clicados na conversa e nos terminais abrem na IDE (a da sala onde o caminho fica)
         {
             let f = cx.entity().downgrade();
@@ -265,6 +275,7 @@ impl Principal {
             ajuda_aberta: false,
             config_aberta: false,
             volume,
+            comando_editor,
             feed_aberto,
             feed_rolagem: gpui::ScrollHandle::new(),
             feed_visto: std::cell::Cell::new(0),
@@ -280,7 +291,7 @@ impl Principal {
             toasts: Default::default(),
             agendador: Default::default(),
             titulo: String::new(),
-            _subs: { let mut subs = subs; subs.push(sub_volume); subs },
+            _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs },
         };
         p.vigiar_tarefas(cx);
         if let Ok(sala) = std::env::var("ESCRITORIO_RS_NOVA") {
@@ -1591,6 +1602,21 @@ impl Principal {
                 })
                 .detach();
             }
+            AcaoNovo::Procurar => {
+                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Escolher".into()) });
+                cx.spawn_in(window, async move |this, cx| {
+                    // cancelar o diálogo não muda nada
+                    let Ok(Ok(Some(pastas))) = escolha.await else { return };
+                    let Some(pasta) = pastas.into_iter().next() else { return };
+                    let _ = this.update_in(cx, |p: &mut Principal, window, cx| {
+                        if let Some(n) = p.novo.as_mut() {
+                            n.usar_pasta(&pasta, window, cx);
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
             AcaoNovo::Ditar => {
                 if novo.transcrevendo {
                     return;
@@ -2209,6 +2235,7 @@ impl Render for Principal {
                     &prefs,
                     todas,
                     &self.volume,
+                    &self.comando_editor,
                     move |_, cx| {
                         let _ = f1.update(cx, |p: &mut Principal, cx| {
                             p.config_aberta = false;

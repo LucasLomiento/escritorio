@@ -49,7 +49,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Ctrl+P buscar arquivo; Ctrl+F no arquivo
 - [x] Menu da árvore: novo arquivo/pasta, renomear (F2), recortar/colar, lixeira (com confirmação), copiar arquivo/caminho, mandar para o terminal, mostrar na pasta; seleção com Ctrl/Shift
 - [x] Arquivo mudou no disco: sem mudança aqui acompanha; com mudança, aviso (salvar o meu / ficar com o do disco); salvar confere a versão
-- [x] Zed (abrir no Zed), atualizar, branch no cabeçalho
+- [x] Abrir no editor externo (Zed, VS Code, Cursor, Windsurf ou outro, nas Configurações), atualizar, branch no cabeçalho
 - [x] Mandar trecho para o terminal (Ctrl+> e menu do editor: @arquivo#L1-5 na caixa da sessão do projeto)
 - [x] Arrastar da árvore (e das Alterações) para outro programa: saindo da janela vira arrasto do sistema (Wayland, `external_drag_payload` do GPUI); com seleção, vão todos (não dá para conferir no Xvfb)
 

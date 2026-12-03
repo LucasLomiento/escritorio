@@ -70,7 +70,7 @@ digitar do Claude.
 
 - **IDE**: árvore com as cores do git (o que mudou, o que é novo, o que foi apagado), editor com realce de sintaxe,
   **Alterações** lado a lado, **Histórico** de commits, `Ctrl+P` para buscar arquivo, `Ctrl+F`, salvar, lixeira,
-  prévia de Markdown e "abrir no Zed". Mande um trecho do código para o terminal com `Ctrl+>`.
+  prévia de Markdown e "abrir no editor" (Zed, VS Code, Cursor, Windsurf ou outro, nas Configurações). Mande um trecho do código para o terminal com `Ctrl+>`.
 - **Painel do agente** (botão direito num agente): o que ele está fazendo agora, a linha do tempo, os subagentes, os
   tokens e as linhas mexidas, e a caixa **Mandar mensagem**, que entra na sessão como se você tivesse digitado.
 - **Tarefas** de cada projeto, numa aba da IDE: seções, checkpoints, prazos em palavras ("amanhã", "sexta") e

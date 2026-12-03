@@ -1068,16 +1068,26 @@ impl Ide {
         self.mencionar(&caminho, Some(linhas), window, cx);
     }
 
-    fn abrir_no_zed(&mut self) {
-        // a linha de comando do Zed: `zeditor` nos pacotes do Linux, `zed` (zed.exe) no Windows
-        let padrao = if cfg!(windows) { "zed" } else { "zeditor" };
-        let editor = std::env::var("ESCRITORIO_EDITOR").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| padrao.into());
+    /// O botão da barra: a pasta (ou o projeto em foco) no editor escolhido nas Configurações.
+    fn abrir_no_editor(&mut self, cx: &App) {
+        use crate::editor_externo as ee;
+        let p = crate::preferencias::Preferencias::global(cx);
+        let (editor, livre) = (ee::Editor::da_chave(&p.editor), p.editor_comando.clone());
+        let s = ee::Sistema::deste_computador();
+        let nome = ee::rotulo(editor, &livre, &s);
+        let Some(c) = ee::comando(editor, &livre, &s) else {
+            self.aviso("Escreva o comando do editor nas Configurações, em Editor externo.".into());
+            return;
+        };
         let alvo = match &self.foco_proj {
             Some((p, _)) => self.raiz.join(p),
             None => self.raiz.clone(),
         };
-        if sessoes::sem_janela(&mut std::process::Command::new(&editor)).arg(&alvo).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_err() {
-            self.aviso(format!("Não deu para abrir o {editor}."));
+        // sem o prefixo `\\?\` de um caminho canônico do Windows, que nem todo editor entende
+        let alvo = alvo.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        let ok = sessoes::sem_janela(&mut std::process::Command::new(&c.programa)).args(&c.args).arg(&alvo).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok();
+        if !ok {
+            self.aviso(format!("Não deu para abrir o {nome}. Escolha outro editor nas Configurações."));
         }
     }
 

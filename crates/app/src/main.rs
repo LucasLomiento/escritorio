@@ -9,6 +9,7 @@ mod avatar;
 mod avisos;
 mod configuracoes;
 mod ditado;
+mod editor_externo;
 mod conversa;
 mod dica;
 mod escritorio;

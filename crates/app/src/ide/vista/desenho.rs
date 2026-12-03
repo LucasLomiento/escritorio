@@ -136,10 +136,15 @@ impl Ide {
                             .child(div().px(px(5.)).rounded(px(4.)).border_1().border_color(t.linha).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(11.)).text_color(t.apagado).child("Ctrl P")),
                     )
                     .child(botao("ide-reler").tooltip(crate::dica::dica("Atualizar a árvore e o git")).on_click(cx.listener(|this, _, _, cx| this.recarregar_tudo(cx))).child(ico("refresh-cw").size(px(13.)).text_color(t.apagado)))
-                    .child(botao("ide-zed").tooltip(crate::dica::dica("Abrir a pasta no Zed")).on_click(cx.listener(|this, _, _, cx| {
-                        this.abrir_no_zed();
-                        cx.notify();
-                    })).child("Zed")),
+                    .child({
+                        // o nome do editor escolhido nas Configurações (ou o de `ESCRITORIO_EDITOR`)
+                        let p = crate::preferencias::Preferencias::global(cx);
+                        let nome = crate::editor_externo::rotulo(crate::editor_externo::Editor::da_chave(&p.editor), &p.editor_comando, &crate::editor_externo::Sistema::deste_computador());
+                        botao("ide-editor").tooltip(crate::dica::dica(format!("Abrir a pasta no {nome}"))).on_click(cx.listener(|this, _, _, cx| {
+                            this.abrir_no_editor(cx);
+                            cx.notify();
+                        })).child(nome)
+                    }),
             )
     }
 
