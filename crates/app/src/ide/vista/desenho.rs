@@ -139,7 +139,7 @@ impl Ide {
                     .child({
                         // o nome do editor escolhido nas Configurações (ou o de `ESCRITORIO_EDITOR`)
                         let p = crate::preferencias::Preferencias::global(cx);
-                        let nome = crate::editor_externo::rotulo(crate::editor_externo::Editor::da_chave(&p.editor), &p.editor_comando, &crate::editor_externo::Sistema::deste_computador());
+                        let nome = crate::editor_externo::rotulo(crate::editor_externo::Editor::escolhido(&p.editor), &p.editor_comando, &crate::editor_externo::Sistema::deste_computador());
                         botao("ide-editor").tooltip(crate::dica::dica(format!("Abrir a pasta no {nome}"))).on_click(cx.listener(|this, _, _, cx| {
                             this.abrir_no_editor(cx);
                             cx.notify();

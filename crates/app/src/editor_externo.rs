@@ -34,6 +34,16 @@ impl Editor {
         Editor::TODOS.into_iter().find(|e| e.chave() == s).unwrap_or(Editor::Zed)
     }
 
+    /// A escolha das preferências; vazia (o padrão) é a automática: o primeiro editor instalado (visto uma vez só, porque
+    /// o botão da IDE pergunta a cada desenho).
+    pub fn escolhido(chave: &str) -> Editor {
+        if !chave.is_empty() {
+            return Editor::da_chave(chave);
+        }
+        static AUTOMATICO: std::sync::OnceLock<Editor> = std::sync::OnceLock::new();
+        *AUTOMATICO.get_or_init(|| automatico(&Sistema::deste_computador()))
+    }
+
     pub fn nome(self) -> &'static str {
         match self {
             Editor::Zed => "Zed",
@@ -127,6 +137,11 @@ pub fn comando(editor: Editor, livre: &str, s: &Sistema) -> Option<Comando> {
         return achado(p);
     }
     Some(Comando { programa: nomes.first()?.into(), args: Vec::new(), achado: false })
+}
+
+/// Sem escolha feita: Zed, VS Code, Cursor ou Windsurf, o primeiro que estiver instalado (nenhum: o Zed, como antes).
+pub fn automatico(s: &Sistema) -> Editor {
+    [Editor::Zed, Editor::VsCode, Editor::Cursor, Editor::Windsurf].into_iter().find(|&e| comando(e, "", s).is_some_and(|c| c.achado)).unwrap_or(Editor::Zed)
 }
 
 /// O nome que o botão da barra da IDE mostra.
@@ -278,6 +293,17 @@ mod testes {
         assert_eq!(partir(r#" "C:\Program Files\Sublime Text\subl.exe"  -n --wait "#), vec![r"C:\Program Files\Sublime Text\subl.exe", "-n", "--wait"]);
         assert_eq!(partir("  "), Vec::<String>::new());
         assert_eq!(partir(r#"x """#), vec!["x", ""]);
+    }
+
+    #[test]
+    fn automatico_e_o_primeiro_instalado() {
+        let vars = [("LOCALAPPDATA", LOCAL), ("ProgramFiles", PF)];
+        let code = Path::new(LOCAL).join("Programs").join("Microsoft VS Code").join("Code.exe");
+        let cursor = Path::new(LOCAL).join("Programs").join("cursor").join("Cursor.exe");
+        assert_eq!(com(true, &vars, &[cursor.clone(), code], automatico), Editor::VsCode);
+        assert_eq!(com(true, &vars, &[cursor], automatico), Editor::Cursor);
+        assert_eq!(com(true, &vars, &[], automatico), Editor::Zed);
+        assert_eq!(Editor::escolhido("cursor"), Editor::Cursor);
     }
 
     #[test]

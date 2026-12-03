@@ -1072,7 +1072,7 @@ impl Ide {
     fn abrir_no_editor(&mut self, cx: &App) {
         use crate::editor_externo as ee;
         let p = crate::preferencias::Preferencias::global(cx);
-        let (editor, livre) = (ee::Editor::da_chave(&p.editor), p.editor_comando.clone());
+        let (editor, livre) = (ee::Editor::escolhido(&p.editor), p.editor_comando.clone());
         let s = ee::Sistema::deste_computador();
         let nome = ee::rotulo(editor, &livre, &s);
         let Some(c) = ee::comando(editor, &livre, &s) else {

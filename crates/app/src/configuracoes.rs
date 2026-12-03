@@ -99,7 +99,7 @@ pub fn render(
     ao_fechar: impl Fn(&mut Window, &mut App) + 'static,
     ao_mostrar_todas: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let editor = crate::editor_externo::Editor::da_chave(&p.editor);
+    let editor = crate::editor_externo::Editor::escolhido(&p.editor);
     let idiomas = [("auto", "Automático"), ("pt", "Português"), ("en", "English"), ("es", "Español"), ("fr", "Français")];
     div()
         .id("configuracoes")
