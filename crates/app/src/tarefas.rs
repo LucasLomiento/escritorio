@@ -667,7 +667,7 @@ fn fnv(s: &str) -> u32 {
 /// O arquivo de tarefas de uma sala: `<nome da pasta>-<hash do caminho>.md`.
 pub fn arquivo_em(pasta: &Path, sala: &Path) -> PathBuf {
     let caminho = sala.to_string_lossy();
-    let caminho = caminho.trim_end_matches('/');
+    let caminho = caminho.trim_end_matches(nucleo::caminhos::SEPARADORES);
     let nome: String = sala.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "raiz".into()).chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' }).collect();
     pasta.join(format!("{nome}-{:08x}.md", fnv(caminho)))
 }
@@ -984,7 +984,8 @@ mod testes {
     #[test]
     fn arquivo_e_contexto() {
         let a = arquivo_em(Path::new("/t"), Path::new("/home/x/Work/gitbook"));
-        assert!(a.to_string_lossy().starts_with("/t/gitbook-") && a.to_string_lossy().ends_with(".md"));
+        let nome = a.file_name().unwrap().to_string_lossy();
+        assert!(a.parent() == Some(Path::new("/t")) && nome.starts_with("gitbook-") && nome.ends_with(".md"), "{}", a.display());
         assert_eq!(a, arquivo_em(Path::new("/t"), Path::new("/home/x/Work/gitbook/")));
         let cab = cabecalho(Path::new("/p/sales system"), "sales system").join("\n");
         assert_eq!(projeto_do_arquivo(&cab), Some(PathBuf::from("/p/sales system")));

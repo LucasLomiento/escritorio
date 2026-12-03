@@ -7,17 +7,27 @@ use indexmap::IndexMap;
 
 use crate::tipos::Ms;
 
-/// cwd normalizado: sem barras repetidas nem barra final.
+/// cwd normalizado: sem barras repetidas nem barra final. No Windows as duas barras contam (o `\\servidor` do começo
+/// fica), a raiz do disco guarda a barra (`C:\`) e a letra do disco vai para maiúscula: o mesmo projeto aberto como
+/// `c:\x` (pelo VS Code) e `C:\x` (pelo terminal) é uma sala só.
 pub fn normalize_cwd(cwd: &str) -> String {
+    let sep = crate::js::e_separador;
     let mut p = String::with_capacity(cwd.len());
-    for c in crate::js::trim(cwd).chars() {
-        if c == '/' && p.ends_with('/') {
+    for (i, c) in crate::js::trim(cwd).chars().enumerate() {
+        if sep(c) && p.ends_with(sep) && !(cfg!(windows) && i == 1) {
             continue;
         }
         p.push(c);
     }
+    if cfg!(windows) && p.as_bytes().get(1) == Some(&b':') && p.as_bytes()[0].is_ascii_lowercase() {
+        p = p[..1].to_ascii_uppercase() + &p[1..];
+    }
     if crate::js::len16(&p) > 1 {
-        let sem = p.trim_end_matches('/');
+        let sem = p.trim_end_matches(sep);
+        // `C:\` fica com a barra (sem ela, `C:` é "a pasta atual do disco C")
+        if cfg!(windows) && sem.len() == 2 && sem.ends_with(':') {
+            return p[..3].to_string();
+        }
         return sem.to_string();
     }
     p
@@ -36,9 +46,10 @@ pub fn room_display_names(rooms: &IndexMap<String, String>) -> HashMap<String, S
         let s = &segs[id];
         if s.is_empty() {
             let p = &rooms[id];
-            return if p.is_empty() { "/".into() } else { p.clone() };
+            return if p.is_empty() { crate::js::SEP.to_string() } else { p.clone() };
         }
         let d = depth[id].min(s.len());
+        // só para exibir: com "/" em qualquer sistema
         s[s.len() - d..].join("/")
     };
     for _ in 0..16 {

@@ -34,7 +34,7 @@ const ICONES: [(&str, &str); 16] = [
 
 const INTRO: &str = "À esquerda, cada projeto é uma sala e cada sessão do Claude Code é um personagem, com o que está fazendo agora e os subagentes logo abaixo. No centro, os arquivos do projeto escolhido; à direita, os detalhes da sala ou do agente. Tudo roda neste computador.";
 
-const IDE: [&str; 11] = [
+const IDE: [&str; 12] = [
     "Clique numa sala ou num agente para abrir o projeto dele no centro. Clicar num agente abre também o terminal dele; o botão direito mostra os detalhes à direita.",
     "Arquivos: a árvore do projeto. Amarelo mudou, verde é novo, riscado em vermelho foi apagado; pastas com alteração ganham um ponto.",
     "Alterações: o que mudou desde o último commit, com as linhas a mais e a menos. Clique para ver o diff, lado a lado ou numa coluna só (botão no canto das abas).",
@@ -42,18 +42,21 @@ const IDE: [&str; 11] = [
     "Ctrl+P busca um arquivo pelo nome; dentro de um arquivo, Ctrl+F procura no texto.",
     "Para mandar um arquivo para outro programa (Slack, gerenciador de arquivos), arraste da árvore para lá, ou selecione e use Ctrl+C e cole no outro programa. Ctrl+clique e Shift+clique selecionam vários; o botão direito tem Copiar caminho e Mostrar na pasta.",
     "O arquivo aberto é editável: Ctrl+S salva (a aba com ● tem mudança sem salvar). Se um agente mexer no arquivo enquanto você edita, a aba avisa e você escolhe com qual ficar. Sem mudança sua, ela acompanha o disco sozinha.",
+    "Como no VS Code, um clique na árvore (ou o Ctrl+P, as Alterações e os links do terminal) abre o arquivo numa aba provisória, de nome em itálico, que o próximo clique reaproveita. Ela fica quando você edita ou salva, ou com clique duplo no arquivo ou na própria aba. O botão do meio do mouse numa aba a fecha, como o “×”.",
     "Na árvore, o botão direito cria arquivos e pastas, renomeia (F2), recorta e cola para mover (Ctrl+X, Ctrl+V) e manda para a lixeira (Delete). Nada é apagado de vez.",
     "Num .md, o botão Prévia, no canto das abas, mostra o texto formatado ao lado enquanto você escreve.",
     "Tarefas: cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). Escreva e aperte Enter; #seção agrupa por área, @sexta (ou @05/12, @amanhã, @+3) põe prazo e !semana repete (também !dia e !mes). Clique duplo edita, o + junta checkpoints, o botão direito tem o resto. O botão de lista na barra de cima mostra as de todos os projetos por prazo; em Feitas (lá e na aba), o que foi feito em cada dia: hoje, ontem e antes.",
     "O Claude das sessões abertas pelo Escritório recebe a lista do projeto: lê o que falta, anota quando você pedir (“anota como tarefa…”) e marca o que terminar (aparece com o ícone de robô). A lista é um Markdown em ~/.local/share/escritorio-rs/tarefas, fora do repositório.",
 ];
 
-const TERMINAL: [&str; 19] = [
+const TERMINAL: [&str; 21] = [
     "Nos detalhes de uma sala, “Nova sessão” abre um Claude Code novo na pasta e “Continuar conversa” retoma a última conversa dela.",
     "Nos detalhes de um agente, “Abrir terminal” (ou a tecla T) mostra o terminal. Nas sessões abertas aqui, ele é o Claude Code de verdade: dá para digitar e responder.",
     "Sessão aberta em outro terminal: “Assumir daqui” fecha a sessão lá e continua a mesma conversa aqui.",
     "As teclas são as do foot: Shift+Enter quebra a linha, Ctrl+Shift+C e Ctrl+Shift+V (ou Ctrl+Insert e Shift+Insert) copiam e colam, Esc interrompe o Claude.",
     "Fechar a janela do terminal não encerra a sessão; “Encerrar” encerra (a conversa fica salva).",
+    "O terminal fica encaixado embaixo da IDE, como no VS Code: uma aba para cada terminal aberto (as sessões do Claude, com o boneco e o estado, e os terminais comuns). A borda de cima muda a altura; o botão de maximizar ocupa a área toda. O “×” de uma sessão do Claude (ou o botão do meio do mouse na aba) só a tira do painel (ela continua); o de um terminal comum o encerra. O “+” abre um terminal comum na pasta do projeto aberto na IDE, sem precisar de agente.",
+    "Ctrl+` (no teclado ABNT2, Ctrl e a tecla à esquerda do 1) ou Ctrl+J abre e fecha o terminal de qualquer lugar, até de dentro dele. Sem terminal aberto, abre um terminal comum na pasta do projeto. O botão de soltar, na barra do terminal, volta à janela flutuante por cima da IDE (e o de encaixar, nela, traz de volta); fica gravado em Configurações > Terminal.",
     "Os agentes ficam na sala depois que a sessão acaba (inclusive depois de reiniciar o computador), parados. Clique num deles: “Continuar conversa” retoma de onde parou. “Demitir”, no topo do painel do agente, tira do escritório (se ele estiver trabalhando, encerra a sessão antes; a conversa continua salva).",
     "Projetos: separe as conversas de trabalhos diferentes que partem da mesma sala. O ícone de pasta com + no nome da sala (ou o botão direito nela) cria um, com uma subpasta opcional. Arraste um agente para o projeto (ou use o botão direito nele); o + do projeto abre uma sessão nova já dentro dele, na pasta da sala. Clicar no projeto abre a IDE na subpasta dele; o ▾ recolhe. Apagar um projeto não apaga nenhuma conversa.",
     "O botão com a seta para fora, na barra do terminal, leva o terminal para uma janela separada, que dá para arrastar pela barra para qualquer lugar (até outro monitor); as próximas conversas abrem lá também, até o botão de voltar para dentro.",
@@ -65,7 +68,7 @@ const TERMINAL: [&str; 19] = [
     "Sessões do Claude abertas fora do Escritório (num terminal do sistema) não entram sozinhas na barra lateral: o ícone no canto de cima, à direita, mostra quantas há e pergunta se importa cada uma. Configurações > Barra lateral volta ao jeito antigo.",
     "O nome de cada agente é o da conversa (o título que o Claude dá). Para trocar: botão direito no agente, Renomear…, ou clique duplo no nome no painel do agente.",
     "Quando outro terminal precisa de você, um sino aparece no canto de cima da janela de terminal: o clique leva até ele. O botão de janela na barra do terminal (ou \"Abrir em outra janela\" no botão direito do agente) abre mais uma janela de terminal.",
-    "Com mais de um terminal na sala (uma bifurcação, por exemplo), a barra da janela ganha uma aba para cada um. O botão “Terminal” abre um terminal comum (sem o Claude) na pasta em que o agente roda, numa aba ao lado das dos agentes. “exit” fecha e volta para a conversa.",
+    "Com mais de um terminal na sala (uma bifurcação, por exemplo), a barra da janela ganha uma aba para cada um. O botão “Terminal” abre um terminal comum (sem o Claude) na pasta em que o agente roda, numa aba ao lado das dos agentes. “exit” fecha a aba.",
     "As sessões abertas aqui rodam no Claude Code de verdade, num terminal do Escritório: a tela dele aparece inteira (permissões, perguntas, planos, /config, /usage, Shift+Tab para o modo, Esc para interromper, Ctrl+V cola imagem). Só prompts e Sem ferramentas mostram a conversa filtrada em cima (dá para selecionar e copiar com Ctrl+C) e, embaixo, a caixa de digitar do Claude; Tudo volta à tela inteira.",
     "Quando o limite de 5 horas ou da semana acaba, a sessão no terminal continua aberta: assim que o limite renova, é só mandar a próxima mensagem nela.",
 ];
@@ -76,16 +79,17 @@ const PRIVACIDADE: [&str; 3] = [
     "Sem conta, login, telemetria ou consulta de versão. A IDE não sai da pasta da sala e nunca apaga de vez: o que sai vai para a lixeira.",
 ];
 
-const ATALHOS: [(&str, &str); 12] = [
+const ATALHOS: [(&str, &str); 13] = [
     ("/", "Buscar agente, projeto ou conta"),
     ("T", "Abrir ou fechar o terminal do agente selecionado"),
+    ("Ctrl+` ou Ctrl+J", "Abrir ou fechar o terminal (sem nenhum, abre um na pasta do projeto)"),
     ("Ctrl+P", "Buscar um arquivo do projeto aberto no centro"),
     ("Ctrl+F", "Buscar no arquivo aberto ou, com o terminal em foco, na conversa"),
     ("Alt+Z", "Ligar ou desligar a quebra de linha do editor"),
     ("Ctrl+>", "Mandar o trecho selecionado no editor para o terminal da sessão"),
     ("P", "Ir até o próximo pedido de permissão ou pergunta"),
     ("M", "Meu dia: para onde foi o tempo (trabalhando, esperando você...)"),
-    ("Esc", "Fechar a busca do terminal, depois o terminal; depois, a gaveta e a seleção"),
+    ("Esc", "Fechar a busca do terminal, depois o terminal flutuante; depois, a gaveta e a seleção"),
     ("[", "Mostrar ou ocultar o painel lateral"),
     ("]", "Mostrar ou ocultar o feed de atividade"),
     ("?", "Abrir esta ajuda"),

@@ -543,7 +543,7 @@ pub fn render_sala(
     ao_continuar: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     ao_nova: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+    let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
     let agentes: Vec<&AgentInfo> = snap.agents.iter().filter(|a| a.room_id == sala.id).collect();
     let conta = sala.account.as_ref().and_then(|id| snap.accounts.iter().find(|c| &c.id == id)).or(snap.accounts.first());
     let botao = |id: &'static str, rotulo: &'static str| {

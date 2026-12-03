@@ -49,9 +49,16 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Ctrl+P buscar arquivo; Ctrl+F no arquivo
 - [x] Menu da árvore: novo arquivo/pasta, renomear (F2), recortar/colar, lixeira (com confirmação), copiar arquivo/caminho, mandar para o terminal, mostrar na pasta; seleção com Ctrl/Shift
 - [x] Arquivo mudou no disco: sem mudança aqui acompanha; com mudança, aviso (salvar o meu / ficar com o do disco); salvar confere a versão
-- [x] Zed (abrir no Zed), atualizar, branch no cabeçalho
+- [x] Abrir no editor externo (Zed, VS Code, Cursor, Windsurf ou outro, nas Configurações), atualizar, branch no cabeçalho
 - [x] Mandar trecho para o terminal (Ctrl+> e menu do editor: @arquivo#L1-5 na caixa da sessão do projeto)
 - [x] Arrastar da árvore (e das Alterações) para outro programa: saindo da janela vira arrasto do sistema (Wayland, `external_drag_payload` do GPUI); com seleção, vão todos (não dá para conferir no Xvfb)
+- [x] Ícones coloridos por tipo de arquivo e de pasta (subconjunto do Material Icon Theme, MIT, embutido; `ide/icones.rs`), na árvore, nas abas, no Ctrl+P e nas Alterações
+- [x] Visor 3D de STL (binário e ASCII), 3MF (transformações, componentes, unidades, cores do padrão e da Bambu/Orca) e OBJ (crate `modelo3d`, desenho na CPU em várias threads): girar, zoom no mouse, mover, vistas Frente/Topo/Lado/Iso, arestas, medidas em mm; 7,4 milhões de triângulos em ~1,3 s de leitura e ~25 ms por quadro
+- [x] Servidores de linguagem (LSP, crate `linguagens`): erros sublinhados e contados na barra de baixo, autocompletar, hover, ir para a definição (F12, Ctrl+clique) e ações de código (Ctrl+.); usa só o que já está instalado (rust-analyzer, typescript-language-server, pyright/pylsp, gopls, clangd e outros em `linguagens.json`); no Windows, cada servidor num Job Object
+- [x] Aba provisória (a "de prévia" do VS Code; `ide/vista/provisoria.rs`): um clique na árvore, o Ctrl+P, as Alterações, o Histórico, os links do terminal e o F12 abrem o arquivo (ou o diff, a imagem, o modelo 3D) numa aba de nome em itálico que o próximo clique reaproveita (a antiga fecha como no "×", soltando o editor e o LSP); fica fixa com clique duplo no arquivo ou na aba, ao editar ou ao salvar; arquivo novo abre fixo
+- [x] Botão do meio do mouse fecha a aba (no soltar, sobre a mesma aba), como o "×" (com mudança sem salvar, pergunta)
+- [ ] LSP: edições em outros arquivos (`workspace/applyEdit`, auto-import), snippets, tela de configuração
+- [ ] Visor 3D: materiais do OBJ (`.mtl`), cor por atributo do STL, placas da Bambu separadas
 
 ## Painéis à direita
 - [x] Painel do agente (boneco, conta, sala, estado, Abrir terminal, Agora, subagentes, linha do tempo, números)
@@ -76,6 +83,13 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Mouse com filtro ligado: a linha mandada ao Claude é a da tela dele (antes, com linhas em branco embaixo da pergunta, a opção marcada ficava abaixo do ponteiro)
 - [x] Abas na barra da janela do terminal: os terminais da sala (a bifurcação com o mesmo título ganha um número) e o "›_ Terminal"
 
+## Terminal encaixado embaixo (03/12/2026)
+- [x] Painel embaixo da IDE, como o do VS Code (padrão; Configurações > Terminal ou o botão de soltar/encaixar na barra dele volta à janela flutuante): a mesma vista da conversa, da largura da área central, sem cobrir o editor; a borda de cima muda a altura (guardada no `interface.json`), o botão de maximizar ocupa a área central toda
+- [x] Abas do painel (`app/src/painel.rs`): as sessões do Claude abertas nele (boneco, ponto do estado, "precisa de você" na dica), de qualquer sala, e os terminais comuns; "×" tira a sessão do Claude do painel (ela continua) ou encerra o shell; `exit` fecha a aba; "+" abre um shell na pasta do projeto aberto na IDE (sem agente; sem projeto, na pasta pessoal); o botão do meio do mouse numa aba faz o mesmo que o "×"
+- [x] Ctrl+` (no ABNT2, Ctrl e a tecla à esquerda do 1) ou Ctrl+J, como no VS Code, abre e fecha o terminal de qualquer foco (editor, árvore, o próprio terminal: a tecla não vai ao programa); sem terminal, abre um shell
+- [x] Os shells do painel sobrevivem ao app fechar e voltam como abas (os ids ficam no `interface.json`; os que não reaparecem em 20 s saem)
+- [ ] As abas não se arrastam para mudar a ordem; não há divisão lado a lado
+
 ## Tarefas dos projetos (01/12/2026)
 - [x] Aba Tarefas na IDE (ao lado de Arquivos), com o número de abertas (vermelho com atrasada ou para hoje): seções (`## Área`), checkpoints, notas, prazo em palavras, repetição (todo dia, toda semana, todo mês: a feita gera a próxima), "anotada há…" / "feita…", mostrar ou esconder as feitas, "Abrir o .md"
 - [x] Caixa de tarefa nova com `#seção`, `@prazo` (hoje, amanhã, sexta, +3, 05/12) e `!semana`; clique duplo edita; + junta checkpoint; botão direito / ⋯: editar, checkpoint, repetir, apagar; menu de prazo (hoje, amanhã, sexta, segunda, uma semana, outra data)
@@ -83,6 +97,20 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] O Claude das sessões abertas pelo app recebe `--add-dir` da pasta das tarefas e `--append-system-prompt` com o arquivo, o formato, como marcar/anotar e as abertas (sem hook, nada instalado no Claude Code)
 - [x] Tarefas de todos os projetos (botão de lista na barra de cima, com o número de atrasadas e de hoje): por prazo, marcar direto, o projeto leva à aba dele
 - [x] Abertas | Feitas (na aba e na visão de todos): as feitas separadas por dia (Hoje, Ontem, "sexta, 27/11"), com quantas foram pelo Claude; dentro do dia, por projeto (na visão de todos) e por seção, cada checkpoint embaixo da tarefa dele; o clique na caixa desmarca
+
+## Windows (branch `windows`, 03/12/2026)
+- [x] Compila e roda no Windows 10/11 (GPUI com DirectX); `cargo build`, `cargo test` e `cargo clippy` passam lá; `nucleo` e `sessoes` conferidos também para Linux (`--target x86_64-unknown-linux-gnu`)
+- [x] Sessões: ConPTY próprio (`sessoes/src/filho_windows.rs`, sem herdar o cursor), processo suspenso até entrar num Job Object (cair o guardião encerra tudo, o papel do SIGHUP); Encerrar fecha o pseudoconsole primeiro (CTRL_CLOSE_EVENT: o Claude sai sozinho e apaga o registro) e encerra o job 3 s depois; socket AF_UNIX (`uds_windows`) em `%TEMP%\escritorio-rs`; o guardião sai do job do app (sobrevive ao app fechar) e o app reconecta
+- [x] O guardião roda de uma cópia do programa (`%TEMP%\escritorio-rs\guardiao-<versão>.exe`): o `escritorio-rs.exe` pode ser trocado (atualizar, recompilar) com sessões abertas; as cópias de versões sem uso são apagadas
+- [x] Ícone do programa (a logo, `assets/brand/escritorio.ico`, gerado por `ferramentas/icone-windows.ps1`) no executável, na janela e na barra de tarefas, com nome e versão ("Escritório") nas propriedades do arquivo (`crates/app/build.rs`)
+- [x] Conferido por foto: Novo agente com o Claude Code de verdade (pergunta de confiança, teclado, pedido com aspas, acento, `&` e `%` chegando intacto), Claude trabalhando com ferramenta, título e "Concluiu em 5s" lidos do transcript, conversa filtrada (marca ⏺ em preto e branco), sala e agente na barra lateral, avisos, Encerrar, terminal comum (PowerShell 7), reconexão a uma sessão do Claude e a um shell depois de fechar o app, IDE com a árvore e o git (ramo, Alterações, arquivo novo)
+- [x] Leitura do `~/.claude` no Windows: `%USERPROFILE%`, PID vivo (OpenProcess), `procStart` em FILETIME, caminhos `C:\` (salas, projetos, links do terminal, `file:///C:/`), sessões de fora (VS Code) aparecem para importar
+- [x] `claude.exe` do PATH ou de `~\.local\bin`; o `claude.cmd` do npm vira o `claude.exe` do pacote (sem `cmd.exe`)
+- [x] Shell: `pwsh`, Windows PowerShell, `COMSPEC`; abrir no sistema pelo `ShellExecuteW`; lixeira do Windows; Explorador com o item selecionado; sons pelo `PlaySoundW`; ditado com o ffmpeg (DirectShow); Zed em `%APPDATA%\Zed`; fontes do terminal do sistema (Cascadia/Consolas, Segoe UI Symbol e Segoe UI Emoji)
+- [x] Programa de janela (`windows_subsystem = "windows"`): abrir o app não abre um console junto, e os programas de console que ele chama (git, ffmpeg, o editor, `claude` para parar o trabalho em segundo plano) rodam com `CREATE_NO_WINDOW` (`sessoes::sem_janela`); com `ESCRITORIO_RS_LOG`, as mensagens vão para o terminal de onde o app foi aberto
+- [x] Copiar arquivos como arquivos: Copiar arquivo e Ctrl+C na árvore põem um `CF_HDROP` com "Preferred DropEffect" de cópia (`terminal/src/area_de_transferencia.rs`), para colar no Explorador, na área de trabalho, no Slack ou num e-mail
+- [ ] Notificações do sistema (ficam o som e o aviso na janela)
+- [ ] Instalador e pacote de lançamento
 
 ## Outros
 - [x] Entregas: não se aplica (no app original só aparece na página do celular, com o acesso remoto)

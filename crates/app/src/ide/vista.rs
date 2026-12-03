@@ -6,6 +6,11 @@
 //! a aba avisa em vez de trocar o texto).
 
 mod desenho;
+mod lsp;
+mod provisoria;
+
+pub use lsp::{iniciar as iniciar_linguagens, StatusLsp};
+use provisoria::Destino;
 
 use super::escrita::{self, Salvar};
 use super::git::{self, Mudanca, Tipo as TipoGit};
@@ -34,6 +39,8 @@ pub enum Vista {
     Editor(Entity<EditorState>),
     Diff(Entity<DiffState>, String, String),
     Imagem(PathBuf),
+    /// STL, 3MF e OBJ (`visor3d.rs`).
+    Modelo3d(Entity<super::visor3d::Visor3d>),
     Aviso(String),
 }
 
@@ -46,7 +53,10 @@ pub struct Aba {
     pub texto_salvo: String,
     /// A versão do disco que o editor abriu ou salvou por último.
     pub versao: Option<String>,
+    /// A prévia do Markdown ao lado do editor (não confundir com `provisoria`).
     pub previa: bool,
+    /// A aba de um clique só (título em itálico): o próximo arquivo aberto com um clique entra no lugar dela.
+    pub provisoria: bool,
     pub sujo: bool,
     /// O arquivo mudou no disco enquanto havia mudança sem salvar aqui.
     pub conflito: bool,
@@ -54,6 +64,13 @@ pub struct Aba {
     /// Linha e coluna para onde ir assim que o editor nascer.
     pub ir_para: Option<(u32, u32)>,
     _sub: Option<Subscription>,
+}
+
+impl Aba {
+    /// A aba ainda sem conteúdo (o editor, o diff... entram depois).
+    fn vazia(id: String, caminho: String) -> Aba {
+        Aba { id, caminho, diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, provisoria: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, _sub: None }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,7 +406,13 @@ impl Ide {
         self.lendo_git = true;
         let raiz = self.raiz.clone();
         // as versões no disco das abas de arquivo (para ver se um agente mexeu nelas)
-        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none()).map(|a| a.caminho.clone()).collect();
+        // (os modelos 3D ficam de fora: são grandes para ler inteiros a cada vez; o visor confere tamanho e data)
+        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none() && !matches!(a.vista, Vista::Modelo3d(_))).map(|a| a.caminho.clone()).collect();
+        for a in &self.abas {
+            if let Vista::Modelo3d(v) = &a.vista {
+                v.update(cx, |v, cx| v.conferir_disco(cx));
+            }
+        }
         cx.spawn(async move |this, cx| {
             let raiz2 = raiz.clone();
             let (st, versoes) = cx
@@ -508,7 +531,7 @@ impl Ide {
     /// Abre um arquivo (e vai para a linha, se pedido). Usado também pelos caminhos clicados na conversa.
     pub fn abrir_caminho(&mut self, rel: &str, ir_para: Option<(u32, u32)>, cx: &mut Context<Self>) {
         // arquivo avulso, de fora da sala (um link do terminal ou da conversa): abre numa aba, sem mexer na árvore
-        if rel.starts_with('/') {
+        if nucleo::caminhos::e_absoluto(rel) {
             if crate::ide::resolver_aba(&self.raiz, rel).is_some() {
                 self.pendente = Some((rel.to_string(), ir_para));
                 cx.notify();
@@ -536,19 +559,57 @@ impl Ide {
         cx.notify();
     }
 
-    fn abrir_arquivo(&mut self, rel: &str, ir_para: Option<(u32, u32)>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Abre um arquivo numa aba. `provisoria`: aberto com um clique (entra no lugar da aba provisória, se houver).
+    fn abrir_arquivo(&mut self, rel: &str, ir_para: Option<(u32, u32)>, provisoria: bool, window: &mut Window, cx: &mut Context<Self>) {
         let id = format!("arquivo:{rel}");
-        if let Some(i) = self.abas.iter().position(|a| a.id == id) {
-            self.ativa = Some(i);
+        let destino = self.destino(&id, provisoria);
+        if let Destino::Ativar(i) = destino {
+            self.ativar_aberta(i, provisoria);
             if let (Some((l, c)), Vista::Editor(ed)) = (ir_para, &self.abas[i].vista) {
                 ed.update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(l.saturating_sub(1), c.saturating_sub(1)), window, cx));
             }
             return;
         }
-        let tam = crate::ide::resolver_aba(&self.raiz, rel).and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
-        let mut aba = Aba { id, caminho: rel.to_string(), diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, sujo: false, conflito: false, tamanho: tam, ir_para, _sub: None };
+        let mut aba = Aba::vazia(id, rel.to_string());
+        aba.tamanho = crate::ide::resolver_aba(&self.raiz, rel).and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
+        aba.ir_para = ir_para;
+        aba.provisoria = provisoria;
         self.encher_arquivo(&mut aba, window, cx);
-        self.empurrar_aba(aba);
+        self.colocar_aba(aba, destino, cx);
+    }
+
+    /// Onde abrir a aba `id` (a provisória com mudança sem salvar não é reaproveitada).
+    fn destino(&self, id: &str, provisoria: bool) -> Destino {
+        provisoria::destino(self.abas.iter().map(|a| (a.id.as_str(), a.provisoria && !a.sujo)), id, provisoria)
+    }
+
+    /// Mostra a aba que já estava aberta; um pedido fixo (clique duplo) a fixa.
+    fn ativar_aberta(&mut self, i: usize, provisoria: bool) {
+        self.ativa = Some(i);
+        let a = &mut self.abas[i];
+        a.provisoria = provisoria::continua_provisoria(a.provisoria, provisoria);
+    }
+
+    /// Põe a aba nova no fim ou no lugar da provisória (que fecha como no "×": o editor e o servidor de linguagem
+    /// dela se soltam).
+    fn colocar_aba(&mut self, aba: Aba, destino: Destino, cx: &mut Context<Self>) {
+        match destino {
+            Destino::Trocar(i) if i < self.abas.len() => {
+                self.fechar_aba(i, true, 0., 0., cx);
+                let i = i.min(self.abas.len());
+                self.abas.insert(i, aba);
+                self.ativa = Some(i);
+            }
+            _ => self.empurrar_aba(aba),
+        }
+    }
+
+    /// Fixa a aba (clique duplo nela): o próximo clique na árvore não a reaproveita mais.
+    fn fixar_aba(&mut self, i: usize, cx: &mut Context<Self>) {
+        if let Some(a) = self.abas.get_mut(i) {
+            a.provisoria = false;
+        }
+        cx.notify();
     }
 
     fn empurrar_aba(&mut self, aba: Aba) {
@@ -571,6 +632,12 @@ impl Ide {
                 return;
             }
         }
+        if modelo3d::formato(&rel).is_some()
+            && let Some(p) = crate::ide::resolver_aba(&self.raiz, &rel)
+        {
+            aba.vista = Vista::Modelo3d(cx.new(|cx| super::visor3d::Visor3d::novo(p, cx)));
+            return;
+        }
         match ler(&self.raiz, &rel) {
             Some(Conteudo::Texto(t)) => {
                 let lang = linguagem(&rel);
@@ -585,10 +652,14 @@ impl Ide {
                     if let InputEvent::Change = ev {
                         if let Some(a) = this.abas.iter_mut().find(|a| a.id == id) {
                             a.sujo = ed.read(cx).value().as_ref() != a.texto_salvo.as_str();
+                            // editar fixa a aba provisória (como no VS Code)
+                            a.provisoria &= !a.sujo;
                         }
                         cx.notify();
                     }
                 }));
+                // o servidor de linguagem do arquivo, se houver (diagnósticos, autocompletar, definição…)
+                lsp::ligar(&self.raiz, &rel, &ed, &t, cx.entity().downgrade(), cx);
                 aba.versao = Some(escrita::versao_de(t.as_bytes()));
                 aba.texto_salvo = t;
                 aba.previa = eh_markdown(&rel) && aba.previa;
@@ -621,7 +692,7 @@ impl Ide {
                 a.conflito = false;
             }
             _ => {
-                let mut a = std::mem::replace(&mut self.abas[i], Aba { id: String::new(), caminho: String::new(), diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, _sub: None });
+                let mut a = std::mem::replace(&mut self.abas[i], Aba::vazia(String::new(), String::new()));
                 self.encher_arquivo(&mut a, window, cx);
                 self.abas[i] = a;
             }
@@ -629,30 +700,23 @@ impl Ide {
     }
 
     /// Abre o diff de uma mudança: sem `ref`, o último commit x o disco; com `ref`, o pai do commit x ele.
-    fn abrir_diff(&mut self, m: &Mudanca, r: Option<String>, cx: &mut Context<Self>) {
+    /// `provisoria`: aberto com um clique (como os arquivos, reaproveita a aba provisória).
+    fn abrir_diff(&mut self, m: &Mudanca, r: Option<String>, provisoria: bool, cx: &mut Context<Self>) {
         let id = format!("diff:{}:{}", r.as_deref().unwrap_or(""), m.caminho);
-        if let Some(i) = self.abas.iter().position(|a| a.id == id) {
-            self.ativa = Some(i);
+        let destino = self.destino(&id, provisoria);
+        if let Destino::Ativar(i) = destino {
+            self.ativar_aberta(i, provisoria);
             cx.notify();
             return;
         }
-        let aba = Aba {
-            id,
-            caminho: m.caminho.clone(),
-            diff: Some((r, m.orig.clone())),
-            vista: Vista::Aviso("…".into()),
-            texto_salvo: String::new(),
-            versao: None,
-            previa: false,
-            sujo: false,
-            conflito: false,
-            tamanho: 0,
-            ir_para: None,
-            _sub: None,
-        };
-        self.empurrar_aba(aba);
-        let i = self.abas.len() - 1;
-        self.preencher_diff(i, cx);
+        let mut aba = Aba::vazia(id, m.caminho.clone());
+        aba.diff = Some((r, m.orig.clone()));
+        aba.vista = Vista::Aviso("…".into());
+        aba.provisoria = provisoria;
+        self.colocar_aba(aba, destino, cx);
+        if let Some(i) = self.ativa {
+            self.preencher_diff(i, cx);
+        }
         cx.notify();
     }
 
@@ -751,12 +815,17 @@ impl Ide {
     fn salvar_aba(&mut self, i: usize, forcar: bool, cx: &mut Context<Self>) {
         let Some(a) = self.abas.get_mut(i) else { return };
         let Vista::Editor(ed) = &a.vista else { return };
+        // salvar (até sem mudança) fixa a aba provisória
+        a.provisoria = false;
         if !a.sujo && !forcar {
+            cx.notify();
             return;
         }
+        let ed = ed.clone();
         let texto = ed.read(cx).value().to_string();
         match escrita::salvar(&self.raiz, &a.caminho, &texto, a.versao.as_deref(), forcar) {
             Ok(Salvar::Ok { versao }) => {
+                lsp::salvo(&ed, cx);
                 a.versao = Some(versao);
                 a.texto_salvo = texto;
                 a.tamanho = a.texto_salvo.len() as u64;
@@ -866,7 +935,8 @@ impl Ide {
                 self.ancora = Some(novo.clone());
                 self.arquivos = None;
                 if tipo == TipoEdicao::Arquivo {
-                    self.abrir_arquivo(&novo, None, window, cx);
+                    // o arquivo novo abre fixo (vai ser escrito)
+                    self.abrir_arquivo(&novo, None, false, window, cx);
                 }
                 self.reler_git(cx);
             }
@@ -993,13 +1063,32 @@ impl Ide {
 
     fn copiar_caminhos(&mut self, caminhos: &[String], relativo: bool, cx: &mut Context<Self>) {
         let raiz = self.raiz.to_string_lossy().to_string();
-        let texto: Vec<String> = caminhos.iter().map(|c| if relativo { if c.is_empty() { ".".into() } else { c.clone() } } else if c.is_empty() { raiz.clone() } else { format!("{raiz}/{c}") }).collect();
+        // os caminhos da sala vão com "/"; o absoluto sai com o separador do sistema
+        let absoluto = |c: &str| self.raiz.join(c).to_string_lossy().replace('/', &nucleo::caminhos::SEP.to_string());
+        let texto: Vec<String> = caminhos.iter().map(|c| if relativo { if c.is_empty() { ".".into() } else { c.clone() } } else if c.is_empty() { raiz.clone() } else { absoluto(c) }).collect();
         let texto = texto.join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()));
         self.nota(if caminhos.len() > 1 { format!("{} caminhos copiados.", caminhos.len()) } else { format!("Caminho copiado: {texto}") });
     }
 
-    /// Copia o arquivo (para colar no Slack, no gerenciador de arquivos...): a lista de URIs no `wl-copy`.
+    /// Copia o arquivo (para colar no Slack, no gerenciador de arquivos...): a lista de URIs no `wl-copy`; no Windows, o
+    /// `CF_HDROP` como o Explorador de Arquivos põe. Sem isso, os caminhos vão como texto.
+    #[cfg(windows)]
+    fn copiar_arquivos(&mut self, caminhos: &[String], cx: &mut Context<Self>) {
+        let lista: Vec<std::path::PathBuf> = caminhos.iter().filter_map(|c| resolver_dentro(&self.raiz, c)).collect();
+        if lista.is_empty() {
+            return;
+        }
+        // o prefixo \\?\ do canonicalize sai lá dentro (o Explorador não o aceita)
+        if !terminal::area_de_transferencia::copiar_arquivos_para_o_clipboard(&lista) {
+            self.copiar_caminhos(caminhos, false, cx);
+            return;
+        }
+        let nome = nome_de(&caminhos[0]);
+        self.nota(if caminhos.len() > 1 { format!("{} itens copiados: cole no Slack ou no gerenciador de arquivos.", caminhos.len()) } else { format!("{nome} copiado: cole no Slack ou no gerenciador de arquivos.") });
+    }
+
+    #[cfg(not(windows))]
     fn copiar_arquivos(&mut self, caminhos: &[String], cx: &mut Context<Self>) {
         let uris: Vec<String> = caminhos.iter().filter_map(|c| resolver_dentro(&self.raiz, c)).map(|p| format!("file://{}", p.to_string_lossy())).collect();
         if uris.is_empty() {
@@ -1049,17 +1138,43 @@ impl Ide {
         self.mencionar(&caminho, Some(linhas), window, cx);
     }
 
-    fn abrir_no_zed(&mut self) {
-        let editor = std::env::var("ESCRITORIO_EDITOR").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "zeditor".into());
+    /// O botão da barra: a pasta (ou o projeto em foco) no editor escolhido nas Configurações.
+    fn abrir_no_editor(&mut self, cx: &App) {
+        use crate::editor_externo as ee;
+        let p = crate::preferencias::Preferencias::global(cx);
+        let (editor, livre) = (ee::Editor::escolhido(&p.editor), p.editor_comando.clone());
+        let s = ee::Sistema::deste_computador();
+        let nome = ee::rotulo(editor, &livre, &s);
+        let Some(c) = ee::comando(editor, &livre, &s) else {
+            self.aviso("Escreva o comando do editor nas Configurações, em Editor externo.".into());
+            return;
+        };
         let alvo = match &self.foco_proj {
             Some((p, _)) => self.raiz.join(p),
             None => self.raiz.clone(),
         };
-        if std::process::Command::new(&editor).arg(&alvo).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_err() {
-            self.aviso(format!("Não deu para abrir o {editor}."));
+        // sem o prefixo `\\?\` de um caminho canônico do Windows, que nem todo editor entende
+        let alvo = alvo.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        let ok = sessoes::sem_janela(&mut std::process::Command::new(&c.programa)).args(&c.args).arg(&alvo).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok();
+        if !ok {
+            self.aviso(format!("Não deu para abrir o {nome}. Escolha outro editor nas Configurações."));
         }
     }
 
+    /// No Windows: o Explorador de Arquivos com o item selecionado.
+    #[cfg(windows)]
+    fn mostrar_na_pasta(&mut self, caminho: &str) {
+        use std::os::windows::process::CommandExt;
+        let Some(p) = resolver_dentro(&self.raiz, caminho) else { return };
+        // `/select,"C:\pasta com espaço\x"`: o Explorador quer as aspas só no caminho (um caminho do Windows não tem aspas)
+        let p = p.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        let ok = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{p}\"")).spawn().is_ok();
+        if !ok {
+            terminal::links::abrir_no_sistema(std::path::Path::new(&p).parent().unwrap_or(std::path::Path::new(&p)).as_os_str());
+        }
+    }
+
+    #[cfg(not(windows))]
     fn mostrar_na_pasta(&mut self, caminho: &str) {
         let Some(p) = resolver_dentro(&self.raiz, caminho) else { return };
         let uri = format!("file://{}", p.to_string_lossy());
@@ -1071,7 +1186,7 @@ impl Ide {
             .status()
             .is_ok_and(|s| s.success());
         if !ok {
-            let _ = std::process::Command::new("xdg-open").arg(p.parent().unwrap_or(&p)).spawn();
+            terminal::links::abrir_no_sistema(p.parent().unwrap_or(&p).as_os_str());
         }
     }
 
@@ -1216,7 +1331,7 @@ impl Ide {
                 let sel = this.busca.as_ref().map(|b| b.sel).unwrap_or(0);
                 if let Some(f) = achados.get(sel).cloned() {
                     this.busca = None;
-                    this.abrir_arquivo(&f, None, window, cx);
+                    this.abrir_arquivo(&f, None, true, window, cx);
                     cx.notify();
                 }
             }
@@ -1338,7 +1453,8 @@ impl Ide {
     fn antes_de_desenhar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((p, ir)) = self.pendente.take() {
             self.painel = Painel::Arquivos;
-            self.abrir_arquivo(&p, ir, window, cx);
+            // links do terminal, F12, tarefas: abrem como o clique na árvore (na aba provisória)
+            self.abrir_arquivo(&p, ir, true, window, cx);
         }
         for c in std::mem::take(&mut self.pendente_recarga) {
             self.recarregar_aba(&c, window, cx);
@@ -1409,7 +1525,7 @@ impl Ide {
 
     fn escolher_busca(&mut self, f: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.busca = None;
-        self.abrir_arquivo(f, None, window, cx);
+        self.abrir_arquivo(f, None, true, window, cx);
         cx.notify();
     }
 
@@ -1422,8 +1538,11 @@ impl Ide {
         cx.notify();
     }
 
-    /// Clique num item da árvore: Ctrl junta ou tira da seleção; Shift seleciona o intervalo; sem nada, abre.
-    fn clique_item(&mut self, c: &str, tipo: Tipo, ctrl: bool, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Clique num item da árvore: Ctrl junta ou tira da seleção; Shift seleciona o intervalo; sem nada, abre (um
+    /// clique na aba provisória; o segundo do clique duplo a fixa).
+    fn clique_item(&mut self, c: &str, tipo: Tipo, ev: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = ev.modifiers();
+        let (ctrl, shift, duplo) = (m.control || m.platform, m.shift, ev.click_count() >= 2);
         window.focus(&self.foco, cx);
         if ctrl {
             if !self.selecao.remove(c) {
@@ -1442,7 +1561,7 @@ impl Ide {
             self.ancora = Some(c.to_string());
             match tipo {
                 Tipo::Pasta => self.alternar_pasta(c, cx),
-                Tipo::Arquivo => self.abrir_arquivo(c, None, window, cx),
+                Tipo::Arquivo => self.abrir_arquivo(c, None, !duplo, window, cx),
                 Tipo::Link => {}
             }
         }
@@ -1477,10 +1596,15 @@ impl Ide {
         let info = match (&a.vista, &a.diff) {
             (Vista::Diff(_, ra, rd), _) => format!("{ra} → {rd} · {}", nome_da_linguagem(linguagem(&a.caminho))),
             (Vista::Editor(_), None) => format!("{} · {}", nome_da_linguagem(linguagem(&a.caminho)), tamanho(a.tamanho)),
+            (Vista::Modelo3d(v), _) => v.read(cx).resumo().map(|r| format!("{r} · {}", tamanho(a.tamanho))).unwrap_or_else(|| tamanho(a.tamanho)),
             _ => tamanho(a.tamanho),
         };
         let editavel = matches!((&a.vista, &a.diff), (Vista::Editor(_), None));
-        Some(Status { caminho: nome, cursor, linhas: (linhas > 0).then(|| format!("{linhas} {}", if linhas == 1 { "linha" } else { "linhas" })), info, sujo: a.sujo, somente_leitura: !editavel, editor: editavel })
+        let lsp = match (&a.vista, &a.diff) {
+            (Vista::Editor(e), None) => lsp::status(e, cx),
+            _ => None,
+        };
+        Some(Status { caminho: nome, cursor, linhas: (linhas > 0).then(|| format!("{linhas} {}", if linhas == 1 { "linha" } else { "linhas" })), info, sujo: a.sujo, somente_leitura: !editavel, editor: editavel, lsp })
     }
 }
 
@@ -1494,6 +1618,8 @@ pub struct Status {
     pub somente_leitura: bool,
     /// Tem editor (o botão da quebra de linha aparece).
     pub editor: bool,
+    /// O servidor de linguagem do arquivo (estado, erros e avisos).
+    pub lsp: Option<StatusLsp>,
 }
 
 /// As linhas (1..) da seleção no editor, ou a do cursor.

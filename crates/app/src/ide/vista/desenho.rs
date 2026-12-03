@@ -2,6 +2,7 @@
 //! corpo (editor, prévia, diff, imagem), a busca rápida, a confirmação, o menu e os avisos.
 
 use super::*;
+use crate::ide::icones;
 
 fn cor_do_git(t: &Tema, tipo: TipoGit) -> gpui::Hsla {
     match tipo {
@@ -136,10 +137,15 @@ impl Ide {
                             .child(div().px(px(5.)).rounded(px(4.)).border_1().border_color(t.linha).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(11.)).text_color(t.apagado).child("Ctrl P")),
                     )
                     .child(botao("ide-reler").tooltip(crate::dica::dica("Atualizar a árvore e o git")).on_click(cx.listener(|this, _, _, cx| this.recarregar_tudo(cx))).child(ico("refresh-cw").size(px(13.)).text_color(t.apagado)))
-                    .child(botao("ide-zed").tooltip(crate::dica::dica("Abrir a pasta no Zed")).on_click(cx.listener(|this, _, _, cx| {
-                        this.abrir_no_zed();
-                        cx.notify();
-                    })).child("Zed")),
+                    .child({
+                        // o nome do editor escolhido nas Configurações (ou o de `ESCRITORIO_EDITOR`)
+                        let p = crate::preferencias::Preferencias::global(cx);
+                        let nome = crate::editor_externo::rotulo(crate::editor_externo::Editor::escolhido(&p.editor), &p.editor_comando, &crate::editor_externo::Sistema::deste_computador());
+                        botao("ide-editor").tooltip(crate::dica::dica(format!("Abrir a pasta no {nome}"))).on_click(cx.listener(|this, _, _, cx| {
+                            this.abrir_no_editor(cx);
+                            cx.notify();
+                        })).child(nome)
+                    }),
             )
     }
 
@@ -173,8 +179,8 @@ impl Ide {
                         .pr(px(8.))
                         .text_color(t.vc_apagado)
                         .hover(|d| d.bg(t.hover))
-                        .on_click(cx.listener(move |this, _, _, cx| this.abrir_diff(&c2, None, cx)))
-                        .child(ico(icone_do_arquivo(&c.caminho)).flex_none().size(px(16.)).text_color(t.apagado))
+                        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.abrir_diff(&c2, None, ev.click_count() < 2, cx)))
+                        .child(icones::de_arquivo(&c.caminho, 16., t.escuro).opacity(0.6))
                         .child(div().min_w_0().truncate().line_through().child(c.caminho.clone()))
                         .child(div().ml_auto().pl(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child("D"))
                         .into_any_element(),
@@ -217,11 +223,11 @@ impl Ide {
                 None => t.texto,
             };
             let cor_nome = if c.is_none() && e.tipo == Tipo::Pasta && pastas_mudadas.contains(&e.caminho) { t.vc_modificado } else { cor };
+            // ícones coloridos por tipo (como no VS Code); o link fica no traço do tema
             let icone = match e.tipo {
-                Tipo::Pasta if aberta => "folder-open",
-                Tipo::Pasta => "folder",
-                Tipo::Link => "link",
-                Tipo::Arquivo => icone_do_arquivo(&e.nome),
+                Tipo::Pasta => icones::icone(icones::da_pasta(&e.nome, aberta), 16., t.escuro).into_any_element(),
+                Tipo::Arquivo => icones::de_arquivo(&e.nome, 16., t.escuro).into_any_element(),
+                Tipo::Link => ico("link").flex_none().size(px(16.)).text_color(t.icone).into_any_element(),
             };
             let (c1, c2) = (e.caminho.clone(), e.caminho.clone());
             let tipo = e.tipo;
@@ -239,7 +245,7 @@ impl Ide {
                     .when(!selecionado && !eh_ativo, |d| d.hover(|d| d.bg(t.hover)))
                     .when(recortado, |d| d.opacity(0.5))
                     .when(e.tipo == Tipo::Link, |d| d.italic())
-                    .child(ico(icone).flex_none().size(px(16.)).text_color(t.apagado).when(e.pesada || ignorado, |s| s.opacity(0.7)))
+                    .child(div().flex_none().flex().when(e.pesada || ignorado, |s| s.opacity(0.6)).child(icone))
                     .child(div().min_w_0().truncate().text_size(px(t.fontes.ui_tamanho)).text_color(cor_nome).child(e.nome.clone()))
                     .children(c.map(|m| div().ml_auto().pl(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(cor).child(m.tipo.letra())))
                     .on_mouse_down(
@@ -249,10 +255,7 @@ impl Ide {
                             cx.stop_propagation();
                         }),
                     )
-                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
-                        let m = ev.modifiers();
-                        this.clique_item(&c2, tipo, m.control || m.platform, m.shift, window, cx);
-                    }))
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| this.clique_item(&c2, tipo, ev, window, cx)))
                     .on_drag(
                         crate::ide::ArrastoArquivo {
                             caminho: self.raiz.join(&e.caminho),
@@ -341,7 +344,7 @@ impl Ide {
             .overflow_hidden()
             .when(ativa, |d| d.bg(t.selecionado))
             .when(!ativa, |d| d.hover(|d| d.bg(t.hover)))
-            .on_click(cx.listener(move |this, _, _, cx| this.abrir_diff(&m1, r1.clone(), cx)))
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.abrir_diff(&m1, r1.clone(), ev.click_count() < 2, cx)))
             .when(!apagado && r.is_none(), |d| {
                 let abs = self.raiz.join(&m.caminho);
                 let nome_arrasto = nome.clone();
@@ -356,6 +359,7 @@ impl Ide {
                 .external_drag_payload(|a: &crate::ide::ArrastoArquivo, _, _| Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(a.todos.iter().map(|p| (p.clone(), p.is_dir()))))))
             })
             .child(div().w(px(12.)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(cor).flex().justify_center().child(m.tipo.letra()))
+            .child(icones::de_arquivo(&nome, 16., t.escuro).when(apagado, |s| s.opacity(0.6)))
             .child(div().flex_shrink(1.).min_w_0().truncate().text_color(cor_nome).child(nome))
             .child(div().flex_1().min_w_0().truncate().text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child(pasta))
             .children(m.mais.map(|n| div().flex_none().text_color(t.vc_criado).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.)).child(format!("+{n}"))))
@@ -469,13 +473,22 @@ impl Ide {
                     .text_size(px(t.fontes.ui_tamanho * 0.875))
                     .text_color(if on { t.texto } else { t.apagado })
                     .hover(|d| d.text_color(t.texto))
-                    .on_click(cx.listener(move |this, _, _, cx| this.ativar_aba(i, cx)))
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| this.fechar_aba(i, false, f32::from(ev.position.x), f32::from(ev.position.y), cx)),
-                    )
-                    .child(ico(icone_do_arquivo(&nome)).size(px(15.)).text_color(if on { t.icone } else { t.apagado }))
-                    .child(div().text_color(if eh_diff { t.vc_modificado } else if on { t.texto } else { t.apagado }).child(nome))
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                        this.ativar_aba(i, cx);
+                        // clique duplo fixa a aba provisória
+                        if ev.click_count() >= 2 {
+                            this.fixar_aba(i, cx);
+                        }
+                    }))
+                    // botão do meio fecha (no soltar, sobre a mesma aba, como no VS Code), como o "×"
+                    .on_aux_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                        if ev.is_middle_click() {
+                            let p = ev.position();
+                            this.fechar_aba(i, false, f32::from(p.x), f32::from(p.y) + 14., cx);
+                        }
+                    }))
+                    .child(icones::de_arquivo(&nome, 16., t.escuro).when(!on, |s| s.opacity(0.75)))
+                    .child(div().text_color(if eh_diff { t.vc_modificado } else if on { t.texto } else { t.apagado }).when(a.provisoria, |d| d.italic()).child(nome))
                     .child(
                         div()
                             .id(SharedString::from(format!("fechar:{}", a.id)))
@@ -601,6 +614,7 @@ impl Ide {
                 )
                 .into_any_element(),
             Vista::Imagem(p) => div().size_full().flex().items_center().justify_center().p(px(24.)).overflow_hidden().child(img(p.clone()).max_w_full().max_h_full()).into_any_element(),
+            Vista::Modelo3d(v) => v.clone().into_any_element(),
             Vista::Aviso(m) => div().size_full().flex().items_center().justify_center().p(px(40.)).text_color(t.apagado).text_center().child(m.clone()).into_any_element(),
         };
         let conflito = a.conflito.then(|| {
@@ -698,6 +712,7 @@ impl Ide {
                                         .when(i == sel, |d| d.bg(t.selecionado))
                                         .hover(|d| d.bg(t.hover))
                                         .on_click(cx.listener(move |this, _, window, cx| this.escolher_busca(&f2, window, cx)))
+                                        .child(icones::de_arquivo(&nome, 16., t.escuro))
                                         .child(div().flex_none().text_color(cor).child(nome))
                                         .child(div().min_w_0().truncate().text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child(pasta))
                                 })),

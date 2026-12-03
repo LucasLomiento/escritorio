@@ -9,6 +9,10 @@ O Escritório é licenciado sob a MIT (ver `LICENSE`). Ele inclui ou deriva de:
 - **Lilex** (The Lilex Project Authors, SIL Open Font License 1.1): `crates/app/assets/fonts/LICENSE-Lilex`.
 - **Noto Sans Symbols e Noto Sans Symbols 2** (The Noto Project Authors, SIL Open Font License 1.1):
   `crates/app/assets/fonts/LICENSE-Noto`.
+- **Material Icon Theme** (Material Extensions, MIT): os ícones coloridos de arquivos e pastas da IDE,
+  um subconjunto copiado de [vscode-material-icon-theme](https://github.com/material-extensions/vscode-material-icon-theme)
+  (commit `05e72024`) para `crates/app/assets/icones-arquivos` (licença em `LICENSE` lá). As pastas abertas, a pasta e o
+  arquivo genéricos foram montados com os mesmos traços e cores do gerador do tema.
 - **GPUI** (Zed Industries, Apache-2.0) e **gpui-component** (Longbridge, Apache-2.0), com os ícones **Lucide** (ISC).
 - **alacritty_terminal** (Apache-2.0) e as demais dependências do Rust listadas no `Cargo.lock`, cada uma com a sua
   licença.

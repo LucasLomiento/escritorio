@@ -72,7 +72,7 @@ fn dentro(raiz: &Path, p: &Path) -> bool {
 /// existe, aberto por um link de fora da sala). Só a aba usa isto (ler, salvar, a versão no disco); criar, renomear,
 /// apagar e mover continuam presos à pasta da sala.
 pub fn resolver_aba(raiz: &Path, caminho: &str) -> Option<PathBuf> {
-    if caminho.starts_with('/') && !caminho.contains('\0') {
+    if nucleo::caminhos::e_absoluto(caminho) && !caminho.contains('\0') {
         let real = std::fs::canonicalize(caminho).ok()?;
         return real.is_file().then_some(real);
     }
@@ -260,31 +260,15 @@ pub fn nome_da_linguagem(l: &str) -> &'static str {
     }
 }
 
-/// O ícone da árvore (como `client/src/ide/icones.ts`: livro no Markdown, pastas abertas e fechadas).
-pub fn icone_do_arquivo(nome: &str) -> &'static str {
-    let n = nome.to_lowercase();
-    if n.ends_with(".md") || n.ends_with(".markdown") {
-        return "book-open";
-    }
-    if n.ends_with(".json") || n.ends_with(".toml") || n.ends_with(".yaml") || n.ends_with(".yml") {
-        return "file-cog";
-    }
-    if [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp"].iter().any(|e| n.ends_with(e)) {
-        return "file-image";
-    }
-    if [".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".py", ".go", ".c", ".h", ".cpp", ".java", ".sh", ".css", ".html", ".lua"].iter().any(|e| n.ends_with(e)) {
-        return "file-code";
-    }
-    "file"
-}
-
 // ---------------------------------------------------------------- a vista
 
 pub mod escrita;
 pub mod git;
+pub mod icones;
+pub mod visor3d;
 mod vista;
 
-pub use vista::{pontuar, texto_da_mencao, Ide};
+pub use vista::{iniciar_linguagens, pontuar, texto_da_mencao, Ide};
 
 /// Um arquivo da árvore sendo arrastado (para o terminal: o caminho vai colado nele).
 #[derive(Clone, Debug)]

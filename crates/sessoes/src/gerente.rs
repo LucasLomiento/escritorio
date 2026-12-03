@@ -272,7 +272,7 @@ fn clamp(v: Option<u16>, min: u16, max: u16, padrao: u16) -> u16 {
     v.unwrap_or(padrao).clamp(min, max)
 }
 
-/// `path.resolve` de um caminho absoluto: tira `.` e `..` sem olhar o disco.
+/// `path.resolve` de um caminho absoluto: tira `.` e `..` sem olhar o disco (no Windows, mantém o disco, `C:\`).
 fn normalizar(p: &Path) -> PathBuf {
     let mut out = PathBuf::from("/");
     for c in p.components() {
@@ -281,14 +281,26 @@ fn normalizar(p: &Path) -> PathBuf {
                 out.pop();
             }
             Component::Normal(n) => out.push(n),
+            #[cfg(windows)]
+            Component::Prefix(pre) => out = PathBuf::from(pre.as_os_str()),
+            #[cfg(windows)]
+            Component::RootDir => out.push(std::path::MAIN_SEPARATOR_STR),
             _ => {}
         }
     }
     out
 }
 
+#[cfg(unix)]
 pub fn e_executavel(p: &Path) -> bool {
     p.is_file() && rustix::fs::access(p, rustix::fs::Access::EXEC_OK).is_ok()
+}
+
+/// No Windows, o que roda direto (sem o `cmd.exe`): um `.exe` ou `.com`. Os atalhos `.cmd` e `.bat` (o `claude` do npm)
+/// ficam de fora: passar o pedido do usuário pelo `cmd.exe` exigiria escapar tudo o que ele interpreta.
+#[cfg(windows)]
+pub fn e_executavel(p: &Path) -> bool {
+    p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com"))
 }
 
 impl Sessoes {
@@ -555,9 +567,33 @@ impl Sessoes {
         env
     }
 
+    #[cfg(unix)]
     fn shell_bin(&self, env: &BTreeMap<String, String>) -> Result<PathBuf, Erro> {
         let pedido = self.int.cfg.shell.clone().or_else(|| env.get("SHELL").map(PathBuf::from));
         for c in [pedido, Some(PathBuf::from("/bin/bash")), Some(PathBuf::from("/bin/sh"))].into_iter().flatten() {
+            if c.is_absolute() && e_executavel(&c) {
+                return Ok(c);
+            }
+        }
+        Err(Erro::novo(503, "não achei um shell para abrir (defina SHELL)"))
+    }
+
+    /// No Windows: o shell da configuração; senão o PowerShell 7 (`pwsh`), o Windows PowerShell e, por fim, o `cmd.exe`
+    /// (`%COMSPEC%`). O `$SHELL` do Git Bash (`/bin/bash`) não é um caminho do Windows: só vale se existir como está.
+    #[cfg(windows)]
+    fn shell_bin(&self, env: &BTreeMap<String, String>) -> Result<PathBuf, Erro> {
+        let var = |k: &str| env.iter().find(|(c, _)| c.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone());
+        let no_path = |nome: &str| -> Option<PathBuf> { var("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(nome)).find(|f| e_executavel(f))) };
+        let raiz = var("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        let candidatos = [
+            self.int.cfg.shell.clone(),
+            var("SHELL").map(PathBuf::from),
+            no_path("pwsh.exe"),
+            Some(Path::new(&raiz).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")),
+            var("COMSPEC").map(PathBuf::from),
+            Some(Path::new(&raiz).join(r"System32\cmd.exe")),
+        ];
+        for c in candidatos.into_iter().flatten() {
             if c.is_absolute() && e_executavel(&c) {
                 return Ok(c);
             }
@@ -860,7 +896,7 @@ impl Sessoes {
         let saiu = || trava(&pty).info.exited_at.is_some();
         if !esperar(TAKEOVER_WAIT, saiu) {
             if procinfo::pid_alive(info.pid) {
-                crate::filho::sinal(info.pid, rustix::process::Signal::KILL);
+                crate::filho::matar_pid(info.pid);
             }
             if !esperar(FORCE_WAIT, saiu) {
                 return Err(Erro::novo(500, "a sessão não encerrou para trocar de modo"));
@@ -970,7 +1006,7 @@ impl Sessoes {
         if !esperar(TAKEOVER_WAIT, saiu) {
             // Não saiu a tempo: encerra à força (se ainda for o mesmo processo) e espera mais um pouco.
             if self.ainda_o_mesmo(ext.pid, &ext.proc) {
-                crate::filho::sinal(ext.pid, rustix::process::Signal::KILL);
+                crate::filho::matar_pid(ext.pid);
             }
             if !esperar(FORCE_WAIT, saiu) {
                 return Err(Erro::novo(500, "a sessão no outro terminal não encerrou nem à força; ela continua aberta lá"));
@@ -1030,12 +1066,11 @@ impl Sessoes {
         {
             return Ok(());
         }
-        let pid = rustix::process::Pid::from_raw(ext.pid as i32).ok_or("pid inválido")?;
-        rustix::process::kill_process(pid, rustix::process::Signal::TERM).map_err(|e| e.to_string())
+        crate::filho::encerrar_pid(ext.pid).map_err(|e| e.to_string())
     }
 
     fn parar_fundo(&self, job: &str, conta: &Conta) -> Result<(), String> {
-        let mut filho = Command::new(&self.int.cfg.claude_bin)
+        let mut filho = crate::sem_janela(&mut Command::new(&self.int.cfg.claude_bin))
             .args(["stop", job])
             .env_clear()
             .envs(self.ambiente(conta))

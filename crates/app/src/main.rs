@@ -1,10 +1,15 @@
 //! Escritório em Rust: a barra lateral com os agentes do Claude Code, a IDE e os terminais, num app só (GPUI).
 
+// No Windows, um programa de janela: abrir o app não abre um console junto (e os guardiões, o mesmo programa, também
+// rodam sem console; o terminal deles é o pseudoconsole).
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod ajuda;
 mod avatar;
 mod avisos;
 mod configuracoes;
 mod ditado;
+mod editor_externo;
 mod conversa;
 mod dica;
 mod escritorio;
@@ -23,6 +28,7 @@ mod nativo_ui;
 mod personagem;
 mod plugins;
 mod novo_agente;
+mod painel;
 mod preferencias;
 mod principal;
 mod selecao;
@@ -50,6 +56,18 @@ impl log::Log for Registro {
 
 fn ligar_registro() {
     let Ok(nivel) = std::env::var("ESCRITORIO_RS_LOG") else { return };
+    // sem console próprio no Windows: aberto de um terminal, as mensagens vão para ele (se a saída de erros não foi
+    // redirecionada, o que já funciona sozinho)
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn AttachConsole(processo: u32) -> i32;
+        }
+        const DO_PAI: u32 = u32::MAX;
+        // SAFETY: só liga este processo ao console de quem o abriu, se houver um; sem console, não faz nada.
+        unsafe { AttachConsole(DO_PAI) };
+    }
     let filtro = nivel.trim().parse().unwrap_or(log::LevelFilter::Warn);
     if log::set_boxed_logger(Box::new(Registro(filtro))).is_ok() {
         log::set_max_level(filtro);
@@ -71,6 +89,8 @@ fn main() {
         fontes::carregar(cx);
         cx.set_global(preferencias::Preferencias::carregar());
         tema::carregar(cx);
+        // os servidores de linguagem da IDE (abrem quando um arquivo da linguagem abre)
+        ide::iniciar_linguagens(cx);
         let escritorio = escritorio::Escritorio::novo(cx);
         let tamanho = size(px(1600.), px(1000.));
         let opcoes = WindowOptions {

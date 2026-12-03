@@ -250,6 +250,7 @@ impl Escritorio {
 }
 
 /// O executável do Claude Code: ESCRITORIO_CLAUDE_BIN (caminho ou nome no PATH) ou o `claude` do PATH.
+#[cfg(not(windows))]
 pub fn claude_bin() -> PathBuf {
     let nome = std::env::var("ESCRITORIO_CLAUDE_BIN").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "claude".into());
     if nome.contains('/') {
@@ -257,6 +258,40 @@ pub fn claude_bin() -> PathBuf {
     }
     std::env::var_os("PATH")
         .and_then(|p| std::env::split_paths(&p).map(|d| d.join(&nome)).find(|f| f.is_file()))
+        .unwrap_or_else(|| PathBuf::from(nome))
+}
+
+/// O executável do Claude Code no Windows: ESCRITORIO_CLAUDE_BIN (caminho ou nome no PATH), o `claude.exe` do PATH ou
+/// o do instalador (`~\.local\bin`). O `claude.cmd` do npm é só um atalho para o `claude.exe` de dentro do pacote: o app
+/// abre esse `.exe` direto (pelo `cmd.exe`, o pedido do usuário teria de ser escapado para ele).
+#[cfg(windows)]
+pub fn claude_bin() -> PathBuf {
+    let nome = std::env::var("ESCRITORIO_CLAUDE_BIN").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "claude".into());
+    let caminho = Path::new(&nome);
+    let do_npm = |cmd: &Path| -> Option<PathBuf> {
+        let exe = cmd.parent()?.join(r"node_modules\@anthropic-ai\claude-code\bin\claude.exe");
+        exe.is_file().then_some(exe)
+    };
+    let resolver = |f: PathBuf| -> Option<PathBuf> {
+        match f.extension().map(|e| e.to_ascii_lowercase()) {
+            Some(e) if e == "exe" || e == "com" => f.is_file().then_some(f),
+            Some(e) if e == "cmd" || e == "bat" => f.is_file().then(|| do_npm(&f)).flatten(),
+            _ => None,
+        }
+    };
+    let candidatos = |base: PathBuf| -> Vec<PathBuf> {
+        if base.extension().is_some() { vec![base] } else { ["exe", "cmd"].iter().map(|e| base.with_extension(e)).collect() }
+    };
+    if caminho.is_absolute() || nome.contains(['/', '\\']) {
+        return candidatos(caminho.to_path_buf()).into_iter().find_map(resolver).unwrap_or_else(|| caminho.to_path_buf());
+    }
+    let casa = nucleo::contas::casa_do_ambiente(&nucleo::contas::ambiente_do_processo());
+    let pastas: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    pastas
+        .into_iter()
+        .chain([Path::new(&casa).join(r".local\bin")])
+        .flat_map(|d| candidatos(d.join(&nome)))
+        .find_map(resolver)
         .unwrap_or_else(|| PathBuf::from(nome))
 }
 

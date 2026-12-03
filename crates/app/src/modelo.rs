@@ -404,7 +404,7 @@ pub fn motivo_da_espera(permissao: Option<&PermissionRequestInfo>, waiting_for: 
 /// Encurta caminhos da pasta pessoal com "~".
 pub fn caminho_curto(caminho: &str, casa: Option<&str>) -> String {
     match casa {
-        Some(c) if !c.is_empty() && (caminho == c || caminho.starts_with(&format!("{c}/"))) => format!("~{}", &caminho[c.len()..]),
+        Some(c) if !c.is_empty() && (caminho == c || caminho.strip_prefix(c).is_some_and(|r| r.starts_with(nucleo::caminhos::SEPARADORES))) => format!("~{}", &caminho[c.len()..]),
         _ => caminho.to_string(),
     }
 }

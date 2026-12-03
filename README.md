@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Os seus agentes do Claude Code num escritório em pixel art</b>, com uma IDE e o terminal de cada sessão na mesma janela.<br>
-  Nativo para Linux, escrito em Rust. Nada sai do seu computador.
+  Nativo para Linux (e, em teste, Windows), escrito em Rust. Nada sai do seu computador.
 </p>
 
 <p align="center">
@@ -70,7 +70,7 @@ digitar do Claude.
 
 - **IDE**: árvore com as cores do git (o que mudou, o que é novo, o que foi apagado), editor com realce de sintaxe,
   **Alterações** lado a lado, **Histórico** de commits, `Ctrl+P` para buscar arquivo, `Ctrl+F`, salvar, lixeira,
-  prévia de Markdown e "abrir no Zed". Mande um trecho do código para o terminal com `Ctrl+>`.
+  prévia de Markdown e "abrir no editor" (Zed, VS Code, Cursor, Windsurf ou outro, nas Configurações). Mande um trecho do código para o terminal com `Ctrl+>`.
 - **Painel do agente** (botão direito num agente): o que ele está fazendo agora, a linha do tempo, os subagentes, os
   tokens e as linhas mexidas, e a caixa **Mandar mensagem**, que entra na sessão como se você tivesse digitado.
 - **Tarefas** de cada projeto, numa aba da IDE: seções, checkpoints, prazos em palavras ("amanhã", "sexta") e
@@ -197,13 +197,40 @@ cargo run -p escritorio
 `ferramentas/empacotar.sh` gera o pacote de lançamento num Ubuntu 22.04 (via Docker), para a glibc mínima ficar baixa.
 Como o código está organizado em [`docs/PLANO.md`](docs/PLANO.md).
 
+### Windows (em teste, só compilando)
+
+O Escritório também roda no Windows 10 (1809 ou mais novo) e no Windows 11, ainda sem instalador. Precisa do Rust
+(estável, com as ferramentas de build do Visual Studio) e do Claude Code (o `claude.exe` do instalador nativo, em
+`~\.local\bin`, ou o do npm; outro lugar: `ESCRITORIO_CLAUDE_BIN`).
+
+```powershell
+git clone https://github.com/LucasLomiento/escritorio
+cd escritorio
+cargo run -p escritorio
+```
+
+No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object, e o terminal comum abre o PowerShell
+(o `pwsh`, se tiver; senão o Windows PowerShell). Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os
+guardiões das sessões em `%TEMP%\escritorio-rs`. O app abre sem console; para ver as mensagens de diagnóstico, rode-o
+de um terminal depois de `$env:ESCRITORIO_RS_LOG = "warn"`. Copiar um arquivo na árvore da IDE (Ctrl+C ou Copiar
+arquivo) e colar no Explorador, no Slack ou num e-mail cola o próprio arquivo. Ainda faltam as notificações do sistema
+(ficam o som e o aviso na janela) e as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o `whisper-cli` para o
+ditado.
+
+Os erros sublinhados, o autocompletar e o "ir para a definição" da IDE vêm dos servidores de linguagem instalados no
+computador (o app não baixa nenhum): `rustup component add rust-analyzer` para Rust e, para JavaScript/TypeScript e
+Python, `npm i -g typescript-language-server typescript@5 pyright` (o TypeScript 7, nativo, ainda não traz o
+`tsserver` que o typescript-language-server usa). Outros servidores entram em `linguagens.json`, na pasta de dados.
+
 ## Créditos
 
 O Escritório é uma reescrita, do zero e em Rust, do [**Habblaud**](https://github.com/marmottajr/habblaud), de
 **Márcio Junior**: a ideia, o desenho do escritório, os personagens em pixel art (aqui redesenhados por código) e os
 plugins do Claude Code vêm de lá. Interface em [GPUI](https://github.com/zed-industries/zed) com o
 [gpui-component](https://github.com/longbridge/gpui-kit), terminal com o `alacritty_terminal`, fontes IBM Plex
-Sans, Lilex e Noto Sans Symbols. Detalhes em [`NOTICE.md`](NOTICE.md).
+Sans, Lilex e Noto Sans Symbols, ícones de arquivos do
+[Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT). Detalhes em
+[`NOTICE.md`](NOTICE.md).
 
 O Escritório não é afiliado à Anthropic. "Claude" e "Claude Code" são marcas da Anthropic.
 
@@ -228,6 +255,9 @@ Install (x86_64, glibc 2.35+, a recent Vulkan driver such as Mesa 24+, Claude Co
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LucasLomiento/escritorio/main/instalar.sh | sh
 ```
+
+Windows 10 (1809+) and 11 are supported from source for now (`cargo run -p escritorio`); see
+[Windows](#windows-em-teste-só-compilando).
 
 The UI is in Brazilian Portuguese for now. A from-scratch Rust rewrite of [Habblaud](https://github.com/marmottajr/habblaud)
 by Márcio Junior. MIT licensed.

@@ -53,6 +53,21 @@ pub(super) enum Form {
     Projeto(FormProjeto),
 }
 
+/// A subpasta de um projeto escolhida no seletor de pastas: relativa à sala, com `/` (vazia é a sala inteira;
+/// `None` se fica fora dela). Os dois lados canônicos, para o `\\?\` do Windows e os links não atrapalharem.
+fn subpasta_de(sala: &std::path::Path, escolhida: &std::path::Path) -> Option<String> {
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let rel = real(escolhida).strip_prefix(real(sala)).ok()?.to_path_buf();
+    Some(rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/"))
+}
+
+/// O nome de projeto sugerido pela subpasta: "web/app" -> "App".
+fn nome_sugerido(pasta: &str) -> String {
+    let base = nucleo::caminhos::basename(pasta).to_string();
+    let mut cs = base.chars();
+    cs.next().map(|c| c.to_uppercase().collect::<String>() + cs.as_str()).unwrap_or_default()
+}
+
 fn plural(n: usize, um: &str, varios: &str) -> String {
     format!("{n} {}", if n == 1 { um } else { varios })
 }
@@ -300,9 +315,7 @@ impl Principal {
                     if f.nome_mexido || !matches!(f.modo, ModoProjeto::Criar { .. }) {
                         return;
                     }
-                    let base = v.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
-                    let mut cs = base.chars();
-                    let sugerido = cs.next().map(|c| c.to_uppercase().collect::<String>() + cs.as_str()).unwrap_or_default();
+                    let sugerido = nome_sugerido(&v);
                     let nome = f.nome.clone();
                     nome.update(cx, |n, cx| n.set_value(sugerido, window, cx));
                     // o set_value dispara Change: continua "não mexido"
@@ -317,6 +330,40 @@ impl Principal {
         self.menu = None;
         self.form = Some(Form::Projeto(FormProjeto { modo, nome, pasta, nome_mexido: false, erro: None, enviando: false, x, y, _subs: subs }));
         cx.notify();
+    }
+
+    /// "Procurar…" ao lado da subpasta: o seletor de pastas do sistema; a escolhida (dentro da sala) vai para o campo.
+    pub(super) fn procurar_subpasta(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Form::Projeto(f)) = &self.form else { return };
+        let sala = match &f.modo {
+            ModoProjeto::Criar { sala, .. } => Some(sala.clone()),
+            ModoProjeto::Editar { projeto } => self.escritorio.read(cx).snapshot.rooms.iter().find(|r| r.projects.iter().any(|p| p.id == projeto.id)).cloned(),
+            _ => None,
+        };
+        let Some(sala) = sala else { return };
+        let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Escolher".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            // cancelar o diálogo não muda nada
+            let Ok(Ok(Some(pastas))) = escolha.await else { return };
+            let Some(pasta) = pastas.into_iter().next() else { return };
+            let _ = this.update_in(cx, |p: &mut Principal, window, cx| {
+                let Some(Form::Projeto(f)) = &mut p.form else { return };
+                match subpasta_de(std::path::Path::new(&sala.path), &pasta) {
+                    Some(rel) => {
+                        f.erro = None;
+                        // o set_value não dispara Change: o nome sugerido vai daqui, como quando se digita a subpasta
+                        if !f.nome_mexido && matches!(f.modo, ModoProjeto::Criar { .. }) && !rel.is_empty() {
+                            let sugerido = nome_sugerido(&rel);
+                            f.nome.update(cx, |n, cx| n.set_value(sugerido, window, cx));
+                        }
+                        f.pasta.update(cx, |c, cx| c.set_value(rel, window, cx));
+                    }
+                    None => f.erro = Some(format!("Não deu: a pasta tem que ficar dentro da sala {}", sala.name)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Enter (ou o botão): grava o nome, cria/edita/apaga o projeto ou remove a sala.
@@ -529,7 +576,14 @@ impl Principal {
                                 .flex_col()
                                 .gap(px(6.))
                                 .child(Input::new(&f.nome).with_size(Size::Size(px(13. / 0.875))))
-                                .child(Input::new(&f.pasta).with_size(Size::Size(px(13. / 0.875)))),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .child(div().flex_1().min_w_0().child(Input::new(&f.pasta).with_size(Size::Size(px(13. / 0.875)))))
+                                        .child(botao("form-procurar", "Procurar…".into(), false).on_click(cx.listener(|this, _, window, cx| this.procurar_subpasta(window, cx)))),
+                                ),
                         )
                     })
                     .when(!texto.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(t.apagado).child(texto)))
@@ -548,5 +602,26 @@ impl Principal {
                     .into_any_element()
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::subpasta_de;
+
+    #[test]
+    fn subpasta_escolhida() {
+        let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/teste/subpasta-teste");
+        let _ = std::fs::remove_dir_all(&raiz);
+        let (sala, fora) = (raiz.join("sala"), raiz.join("fora"));
+        std::fs::create_dir_all(sala.join("web").join("app")).unwrap();
+        std::fs::create_dir_all(&fora).unwrap();
+        assert_eq!(subpasta_de(&sala, &sala.join("web").join("app")).as_deref(), Some("web/app"));
+        assert_eq!(subpasta_de(&sala, &sala).as_deref(), Some(""));
+        assert_eq!(subpasta_de(&sala, &fora), None);
+        // "sala-2" começa com o nome da sala, mas não fica dentro dela
+        std::fs::create_dir_all(raiz.join("sala-2")).unwrap();
+        assert_eq!(subpasta_de(&sala, &raiz.join("sala-2")), None);
+        let _ = std::fs::remove_dir_all(&raiz);
     }
 }

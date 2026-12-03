@@ -211,15 +211,15 @@ fn perguntas_de(raw: Option<&Value>) -> Vec<PerguntaDaConversa> {
 
 fn rel_path(p: &str, cwd: Option<&str>) -> String {
     let Some(cwd) = cwd else { return p.to_string() };
-    if !p.starts_with('/') {
+    if !js::e_absoluto(p) {
         return p.to_string();
     }
-    let base = cwd.trim_end_matches('/');
+    let base = cwd.trim_end_matches(js::SEPARADORES);
     if base.is_empty() || p == base {
         return if base.is_empty() { p.to_string() } else { ".".into() };
     }
-    match p.strip_prefix(&format!("{base}/")) {
-        Some(r) => r.to_string(),
+    match p.strip_prefix(base).filter(|r| r.starts_with(js::SEPARADORES)) {
+        Some(r) => r[1..].to_string(),
         None => p.to_string(),
     }
 }

@@ -1593,13 +1593,18 @@ dependencies = [
 name = "escritorio"
 version = "0.1.2"
 dependencies = [
+ "anyhow",
  "arte",
  "base64 0.22.1",
  "chrono",
+ "embed-resource",
+ "futures",
  "gpui-kit",
  "gpui-pre",
  "image",
+ "linguagens",
  "log",
+ "modelo3d",
  "nucleo",
  "regex",
  "rustix",
@@ -1610,6 +1615,7 @@ dependencies = [
  "smallvec",
  "terminal",
  "unicode-normalization",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3968,6 +3974,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
 
 [[package]]
+name = "linguagens"
+version = "0.1.2"
+dependencies = [
+ "futures-channel",
+ "log",
+ "lsp-types",
+ "serde",
+ "serde_json",
+ "sessoes",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "link-section"
 version = "0.19.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4237,6 +4256,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "modelo3d"
+version = "0.1.2"
+dependencies = [
+ "flate2",
+ "quick-xml",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4429,6 +4456,7 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6308,6 +6336,8 @@ dependencies = [
  "serde_json",
  "sha1_smol",
  "tempfile",
+ "uds_windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6800,6 +6830,7 @@ dependencies = [
  "gpui-pre-platform",
  "regex",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

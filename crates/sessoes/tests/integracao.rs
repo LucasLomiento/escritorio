@@ -1,6 +1,9 @@
 //! Sessões de verdade: o guardião (o binário `sessoes-guardiao` deste crate), o shell num pty e um Claude Code falso
 //! (`tests/claude-falso.mjs`, que fala stream-json e nunca chama modelo). Tudo numa pasta temporária própria (sockets,
-//! conta do Claude, projeto); processo só se encerra pelo PID que o próprio teste criou.
+//! conta do Claude, projeto); processo só se encerra pelo PID que o próprio teste criou. (No Windows:
+//! `integracao_windows.rs`.)
+
+#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::fs;

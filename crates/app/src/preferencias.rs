@@ -18,12 +18,18 @@ pub struct Preferencias {
     pub volume: u8,
     /// Idioma da interface: "auto", "pt", "en", "es" ou "fr".
     pub idioma: String,
+    /// O editor externo do botão da barra da IDE: vazio (o primeiro instalado), "zed", "vscode", "cursor", "windsurf" ou "outro" (`editor_externo`).
+    pub editor: String,
+    /// O comando do editor "outro" (a pasta vai no fim).
+    pub editor_comando: String,
+    /// Terminal encaixado embaixo da IDE, com uma aba por terminal (como o VS Code); desligado, janela flutuante.
+    pub terminal_embaixo: bool,
 }
 
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true }
     }
 }
 

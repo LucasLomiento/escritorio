@@ -22,7 +22,7 @@ pub struct PinnedRoom {
 }
 
 fn absoluto(p: &str) -> bool {
-    crate::js::trim(p).starts_with('/')
+    crate::js::e_absoluto(crate::js::trim(p))
 }
 
 /// Valida o conteúdo do arquivo. `is_dir` diz se a pasta existe (injetável nos testes).
@@ -52,7 +52,7 @@ pub fn parse_pinned_rooms(json: &Value, is_dir: impl Fn(&str) -> bool) -> (Vec<P
         let name = item.get("name").and_then(Value::as_str).filter(|n| !crate::js::trim(n).is_empty()).map(|n| super::limpar_e_cortar(n, ROOM_NAME_MAX));
         // aceita o id da conta ou o caminho da pasta dela
         let account = item.get("account").and_then(Value::as_str).filter(|a| !crate::js::trim(a).is_empty()).map(|a| {
-            if a.contains('/') { crate::js::basename(&normalize_cwd(a)).to_string() } else { crate::js::trim(a).to_string() }
+            if a.contains(crate::js::SEPARADORES) { crate::js::basename(&normalize_cwd(a)).to_string() } else { crate::js::trim(a).to_string() }
         });
         rooms.push(PinnedRoom { path, name, account });
     }

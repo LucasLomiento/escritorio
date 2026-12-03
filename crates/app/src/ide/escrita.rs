@@ -47,7 +47,7 @@ pub fn salvar(raiz: &Path, rel: &str, texto: &str, versao: Option<&str>, forcar:
         return Err("arquivo grande demais para o editor".into());
     }
     // arquivo avulso (aberto por um link de fora da sala): o próprio caminho; senão, dentro da sala
-    let real = if rel.starts_with('/') {
+    let real = if nucleo::caminhos::e_absoluto(rel) {
         resolver_aba(raiz, rel).ok_or("não encontrado")?
     } else {
         let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or("caminho ausente")?;
@@ -144,13 +144,41 @@ pub fn para_lixeira(raiz: &Path, rels: &[String]) -> Result<Vec<String>, String>
     let mut foram = Vec::new();
     for rel in rels {
         let (r, full) = local_de(raiz, rel)?;
-        let ok = std::process::Command::new("gio").arg("trash").arg("--").arg(&full).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
-        if !ok {
+        if !lixeira(&full) {
             return Err(format!("não deu para mandar para a lixeira: {r}"));
         }
         foram.push(r);
     }
     Ok(foram)
+}
+
+/// Um item para a lixeira: o `gio trash` no Linux; no Windows, a Lixeira do sistema (`SHFileOperationW` com desfazer,
+/// sem perguntar nem mostrar progresso).
+#[cfg(not(windows))]
+fn lixeira(full: &Path) -> bool {
+    std::process::Command::new("gio").arg("trash").arg("--").arg(full).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+#[cfg(windows)]
+fn lixeira(full: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW, SHFileOperationW};
+    // a operação não aceita o prefixo `\\?\` do canonicalize; a lista termina em dois zeros
+    let texto = full.to_string_lossy();
+    let caminho = texto.strip_prefix(r"\\?\").unwrap_or(&texto);
+    let mut de: Vec<u16> = std::ffi::OsStr::new(caminho).encode_wide().collect();
+    if de.contains(&0) {
+        return false;
+    }
+    de.extend([0, 0]);
+    // SAFETY: a estrutura é montada aqui; `de` vive até o fim da chamada.
+    unsafe {
+        let mut op: SHFILEOPSTRUCTW = std::mem::zeroed();
+        op.wFunc = FO_DELETE;
+        op.pFrom = de.as_ptr();
+        op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16;
+        SHFileOperationW(&mut op) == 0 && op.fAnyOperationsAborted == 0
+    }
 }
 
 #[cfg(test)]

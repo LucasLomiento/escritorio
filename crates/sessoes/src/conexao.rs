@@ -5,9 +5,10 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use nucleo::tipos::PtyInfo;
 
-use crate::comum::{self, DoGuardiao, MODO_TUBO, ParaGuardiao, Spec};
+use crate::comum::{self, DoGuardiao, MODO_TUBO, ParaGuardiao, Spec, UnixStream};
 use crate::processo::{DoProcesso, Processo};
 
 /// Quanto esperar o guardião abrir a sessão.
@@ -213,6 +214,7 @@ impl Processo for Conexao {
 
 /// Fecha no exec os descritores herdados (fora 0, 1 e 2): o guardião e o processo dele não seguram o que o app tinha
 /// aberto. Só marca (CLOSE_RANGE_CLOEXEC): o tubo de erro do próprio `Command` continua funcionando.
+#[cfg(unix)]
 pub(crate) fn fechar_herdados_no_exec() {
     const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
     // SAFETY: chamada de sistema sem memória envolvida; falhar (núcleo antigo) só deixa como estava.
@@ -226,18 +228,12 @@ pub(crate) fn fechar_herdados_no_exec() {
 pub fn abrir_guardiao(comando: &[OsString], spec: &Spec) -> io::Result<Arc<Conexao>> {
     let (programa, resto) = comando.split_first().ok_or_else(|| io::Error::other("sem o comando do guardião"))?;
     comum::criar_pasta(&spec.dir)?;
-    let log = fs::OpenOptions::new().append(true).create(true).mode(0o600).open(spec.dir.join("guardiao.log"))?;
+    #[cfg(windows)]
+    let programa = &copia_do_programa(Path::new(programa), &spec.dir).map(PathBuf::into_os_string).unwrap_or_else(|_| programa.clone());
+    let log = comum::abrir_privado(fs::OpenOptions::new().append(true).create(true), &spec.dir.join("guardiao.log"))?;
     let mut cmd = Command::new(programa);
-    cmd.args(resto).arg("rodar").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::from(log)).current_dir("/");
-    // SAFETY: entre o fork e o exec só chamadas de sistema simples.
-    unsafe {
-        cmd.pre_exec(|| {
-            rustix::process::setsid()?;
-            fechar_herdados_no_exec();
-            Ok(())
-        });
-    }
-    let mut filho = cmd.spawn()?;
+    cmd.args(resto).arg("rodar").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::from(log));
+    let mut filho = espalhar(&mut cmd, spec)?;
     let pedido = serde_json::to_vec(spec).map_err(io::Error::other)?;
     if let Some(mut stdin) = filho.stdin.take() {
         let _ = stdin.write_all(&pedido);
@@ -259,7 +255,7 @@ pub fn abrir_guardiao(comando: &[OsString], spec: &Spec) -> io::Result<Arc<Conex
         Ok(l) => l,
         Err(_) => {
             // não respondeu: encerra o guardião que este app acabou de abrir (pelo PID dele)
-            crate::filho::sinal(pid_guardiao, rustix::process::Signal::KILL);
+            crate::filho::matar_pid(pid_guardiao);
             return Err(io::Error::other("o guardião não respondeu"));
         }
     };
@@ -271,6 +267,71 @@ pub fn abrir_guardiao(comando: &[OsString], spec: &Spec) -> io::Result<Arc<Conex
     }
     let motivo = linha.strip_prefix("erro ").unwrap_or("o guardião não abriu o terminal");
     Err(io::Error::other(if motivo.is_empty() { "o guardião não abriu o terminal" } else { motivo }.to_string()))
+}
+
+/// No Windows, um executável em uso não pode ser trocado: se o guardião rodasse o próprio programa do app, atualizar
+/// (ou recompilar) com uma sessão aberta falharia. Ele roda de uma cópia na pasta das sessões, uma por versão (o nome
+/// leva o tamanho e a data do programa); as cópias de outras versões que nenhum guardião usa mais são apagadas (as em
+/// uso o Windows não deixa apagar). Sem dar para copiar, fica o próprio programa.
+#[cfg(windows)]
+fn copia_do_programa(programa: &Path, dir: &Path) -> io::Result<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let meta = fs::metadata(programa)?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    meta.len().hash(&mut h);
+    meta.modified()?.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0).hash(&mut h);
+    let nome = format!("guardiao-{:016x}.exe", h.finish());
+    let destino = dir.join(&nome);
+    if !destino.is_file() {
+        // copiada com outro nome e renomeada: outro app abrindo ao mesmo tempo nunca vê a cópia pela metade
+        let temporario = dir.join(format!("{nome}.{}.tmp", std::process::id()));
+        fs::copy(programa, &temporario)?;
+        if fs::rename(&temporario, &destino).is_err() {
+            let _ = fs::remove_file(&temporario);
+            if !destino.is_file() {
+                return Err(io::Error::other("não deu para copiar o programa do guardião"));
+            }
+        }
+    }
+    if let Ok(entradas) = fs::read_dir(dir) {
+        for e in entradas.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n != nome && n.starts_with("guardiao-") && n.ends_with(".exe") {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+    Ok(destino)
+}
+
+/// Abre o guardião desligado do app: numa sessão própria, sem os descritores do app (Linux); sem janela de console, num
+/// grupo próprio (o Ctrl+C do console do app não chega nele) e, se der, fora do job do app (o terminal que abriu o app
+/// pode encerrar o job ao fechar), no Windows.
+#[cfg(unix)]
+fn espalhar(cmd: &mut Command, _spec: &Spec) -> io::Result<std::process::Child> {
+    cmd.current_dir("/");
+    // SAFETY: entre o fork e o exec só chamadas de sistema simples.
+    unsafe {
+        cmd.pre_exec(|| {
+            rustix::process::setsid()?;
+            fechar_herdados_no_exec();
+            Ok(())
+        });
+    }
+    cmd.spawn()
+}
+
+#[cfg(windows)]
+fn espalhar(cmd: &mut Command, spec: &Spec) -> io::Result<std::process::Child> {
+    use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+    cmd.current_dir(&spec.dir);
+    let base = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+    match cmd.creation_flags(base | CREATE_BREAKAWAY_FROM_JOB).spawn() {
+        Ok(f) => Ok(f),
+        // o job do app não deixa sair dele: o guardião fica no job (vive enquanto o job viver)
+        Err(e) if e.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32) => cmd.creation_flags(base).spawn(),
+        Err(e) => Err(e),
+    }
 }
 
 /// Um guardião que ficou rodando (o app fechou e abriu de novo), com a sessão dele.

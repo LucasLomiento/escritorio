@@ -73,7 +73,11 @@ impl Default for Fonte {
             altura_linha: 1.2,
             // depois da JetBrains, os símbolos do Claude Code (⏺ ⎿ ✻ ✳ ⏵ ⏸ ❯) em fontes de texto: sem elas, o substituto
             // automático pega a fonte de emoji e o ⏺ vira o ícone colorido de "gravar"
+            // (no Windows, as do sistema: a Segoe UI Symbol tem as marcas em preto e branco)
+            #[cfg(not(windows))]
             reservas: ["JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrains Mono", "Adwaita Mono", "Noto Sans Symbols 2", "Noto Sans Symbols", "DejaVu Sans Mono"].map(String::from).to_vec(),
+            #[cfg(windows)]
+            reservas: ["JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrains Mono", "Cascadia Mono", "Consolas", "Segoe UI Symbol"].map(String::from).to_vec(),
         }
     }
 }
@@ -478,7 +482,11 @@ impl TerminalView {
         if let Some(resto) = uri.strip_prefix("file://") {
             // file://máquina/caminho ou file:///caminho
             let caminho = if resto.starts_with('/') { resto } else { &resto[resto.find('/')?..] };
-            let caminho = crate::links::decodificar_url(caminho);
+            let mut caminho = crate::links::decodificar_url(caminho);
+            // file:///C:/x no Windows: o caminho é C:/x
+            if cfg!(windows) && caminho.as_bytes().get(2) == Some(&b':') && caminho.starts_with('/') {
+                caminho.remove(0);
+            }
             if !self.validar_caminho.as_ref().is_some_and(|v| v(&caminho)) {
                 return None;
             }
@@ -1137,7 +1145,7 @@ impl Lote {
             // a fonte de emoji primeiro (as de texto das reservas têm versões sem cor de alguns, como o ✅)
             let mut lista = vec![font.family.to_string()];
             lista.extend(font.fallbacks.as_ref().map(|f| f.fallback_list().to_vec()).unwrap_or_default());
-            font.family = "Noto Color Emoji".into();
+            font.family = if cfg!(windows) { "Segoe UI Emoji" } else { "Noto Color Emoji" }.into();
             font.fallbacks = Some(FontFallbacks::from_fonts(lista));
         }
         let run = TextRun {

@@ -24,6 +24,7 @@ pub mod processo;
 pub mod tela;
 pub mod ultima;
 
+#[cfg_attr(windows, path = "filho_windows.rs")]
 mod filho;
 mod js;
 #[cfg(test)]
@@ -36,3 +37,15 @@ pub use js::agora_ms;
 pub use nativo::protocolo::Imagem;
 pub use permissoes::{Decisao, Filtro, Resposta, ResultadoDecisao, aplicar_permissao};
 pub use processo::{Abridor, DoProcesso, Erro, Processo};
+
+/// Um programa de console (git, ffmpeg, claude…) aberto pelo app sem janela própria. No Windows o app não tem console
+/// (é um programa de janela): sem isto, cada processo de console que ele abre ganharia uma janela piscando. Nos outros
+/// sistemas não muda nada.
+pub fn sem_janela(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    cmd
+}

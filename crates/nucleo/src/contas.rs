@@ -22,6 +22,15 @@ pub fn ambiente_do_processo() -> Ambiente {
     std::env::vars().collect()
 }
 
+/// A pasta do usuário: `$HOME`; no Windows, sem ele (ou com um caminho que não é do Windows, como o `/c/Users/...` de um
+/// shell do MSYS), `%USERPROFILE%`.
+pub fn casa_do_ambiente(ambiente: &Ambiente) -> String {
+    let valida = |v: &&String| js::e_absoluto(v);
+    let home = ambiente.get("HOME").filter(valida);
+    let perfil = if cfg!(windows) { ambiente.get("USERPROFILE").filter(valida) } else { None };
+    home.or(perfil).cloned().unwrap_or_else(|| js::SEP.to_string())
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DetectedAccount {
     pub id: String,
@@ -60,7 +69,7 @@ pub fn expand_home(p: &str, home: &str) -> String {
     let t = js::trim(p);
     // `^~(?=\/|$)`
     let t = match t.strip_prefix('~') {
-        Some(resto) if resto.is_empty() || resto.starts_with('/') => format!("{home}{resto}"),
+        Some(resto) if resto.is_empty() || resto.starts_with(js::SEPARADORES) => format!("{home}{resto}"),
         _ => t.to_string(),
     };
     let expanded = HOME_VAR.replace_all(&t, regex::NoExpand(home));
@@ -503,18 +512,18 @@ mod testes {
             "alias w='cd ~/.claude && ls'",
         ]
         .join("\n");
-        let c2 = format!("{H}/.claude-conta2");
+        let c2 = js::resolve(&format!("{H}/.claude-conta2"));
         assert_eq!(
             parse_claude_aliases(&rc, H),
-            [al("claude2", Some(&c2)), al("c", None), al("f", None), al("d", Some(&c2)), al("e", Some(&format!("{H}/.claude-trabalho")))]
+            [al("claude2", Some(&c2)), al("c", None), al("f", None), al("d", Some(&c2)), al("e", Some(&js::resolve(&format!("{H}/.claude-trabalho"))))]
         );
     }
 
     #[test]
     fn prefere_o_alias_mais_curto_e_usa_maiuscula() {
-        let c2 = format!("{H}/.claude-conta2");
+        let c2 = js::resolve(&format!("{H}/.claude-conta2"));
         let m = shortcuts_by_dir(&[al("claude2", Some(&c2)), al("c", None), al("f", None), al("d", Some(&c2))], H);
-        assert_eq!(m.get(&format!("{H}/.claude")).map(String::as_str), Some("C"));
+        assert_eq!(m.get(&js::resolve(&format!("{H}/.claude"))).map(String::as_str), Some("C"));
         assert_eq!(m.get(&c2).map(String::as_str), Some("D"));
     }
 
@@ -538,11 +547,11 @@ mod testes {
     #[test]
     fn descobre_home_claude_com_projects_ou_sessions_padrao_primeiro() {
         let (tmp, home) = casa();
-        assert_eq!(discover_claude_dirs(&amb(&[]), &home), [format!("{home}/.claude"), format!("{home}/.claude-conta2")]);
+        assert_eq!(discover_claude_dirs(&amb(&[]), &home), [js::resolve(&format!("{home}/.claude")), js::resolve(&format!("{home}/.claude-conta2"))]);
         let extra = format!("{home}/outra");
         fs::create_dir(&extra).unwrap();
-        assert!(discover_claude_dirs(&amb(&[("CLAUDE_CONFIG_DIR", &extra)]), &home).contains(&extra));
-        assert_eq!(discover_claude_dirs(&amb(&[("ESCRITORIO_CLAUDE_DIRS", " /x/a , ~/b ")]), &home), ["/x/a".to_string(), format!("{home}/b")]);
+        assert!(discover_claude_dirs(&amb(&[("CLAUDE_CONFIG_DIR", &extra)]), &home).contains(&js::resolve(&extra)));
+        assert_eq!(discover_claude_dirs(&amb(&[("ESCRITORIO_CLAUDE_DIRS", " /x/a , ~/b ")]), &home), [js::resolve("/x/a"), js::resolve(&format!("{home}/b"))]);
         drop(tmp);
     }
 
@@ -580,13 +589,13 @@ mod testes {
         assert!(!is_codex_home(&h.join(".claude-vazio")));
 
         let s = |p: &Path| p.to_string_lossy().into_owned();
-        assert_eq!(discover_claude_dirs(&amb(&[]), &home), [format!("{home}/.claude"), format!("{home}/.claude-conta2"), s(&misto)]);
+        assert_eq!(discover_claude_dirs(&amb(&[]), &home), [js::resolve(&format!("{home}/.claude")), js::resolve(&format!("{home}/.claude-conta2")), s(&misto)]);
         assert_eq!(codex_dirs_refused(&amb(&[]), &home), [s(&disfarcado)]);
         let env = amb(&[("CLAUDE_CONFIG_DIR", &s(&codex))]);
         assert!(!discover_claude_dirs(&env, &home).contains(&s(&codex)));
         assert_eq!(codex_dirs_refused(&env, &home), [s(&disfarcado), s(&codex)]);
         let env = amb(&[("ESCRITORIO_CLAUDE_DIRS", "~/.claude,~/.codex,/x/a")]);
-        assert_eq!(discover_claude_dirs(&env, &home), [format!("{home}/.claude"), "/x/a".to_string()]);
+        assert_eq!(discover_claude_dirs(&env, &home), [js::resolve(&format!("{home}/.claude")), js::resolve("/x/a")]);
         assert_eq!(codex_dirs_refused(&env, &home), [s(&codex)]);
         let env = amb(&[("ESCRITORIO_ACCOUNTS", &json!([{ "id": ".codex", "mountDir": s(&codex) }]).to_string())]);
         assert!(!discover_claude_dirs(&env, &home).contains(&s(&codex)));
@@ -638,7 +647,7 @@ mod testes {
             ])
             .to_string(),
         )]);
-        let accs = detect_accounts(&[format!("{home}/.claude"), format!("{home}/.claude-conta2")], "/nenhum", &env);
+        let accs = detect_accounts(&[js::resolve(&format!("{home}/.claude")), js::resolve(&format!("{home}/.claude-conta2"))], "/nenhum", &env);
         let a = &accs[0];
         assert_eq!(
             (a.id.as_str(), a.config_dir.as_str(), a.short.as_str(), a.name.as_str(), a.email.as_deref(), a.plan.as_deref(), a.color.as_str()),

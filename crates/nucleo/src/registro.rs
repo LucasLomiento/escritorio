@@ -114,7 +114,29 @@ pub fn pid_alive(pid: i64) -> bool {
     r == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
-#[cfg(not(unix))]
+/// O processo existe e não saiu? (No Windows o PID de um processo que saiu continua "aberto" enquanto alguém segura um
+/// handle dele: por isso confere o fim, não só a abertura. Sem acesso para abrir, conta como vivo: ele existe.)
+#[cfg(windows)]
+pub fn pid_alive(pid: i64) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    let Ok(pid) = u32::try_from(pid) else { return false };
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: abre o processo só para consultar e fecha o handle em seguida.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid);
+        if h.is_null() {
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        let vivo = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+        CloseHandle(h);
+        vivo
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn pid_alive(_pid: i64) -> bool {
     true
 }

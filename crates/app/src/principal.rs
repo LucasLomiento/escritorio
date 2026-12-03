@@ -87,6 +87,9 @@ struct Interface {
     feed_aberto: bool,
     terminal_separado: bool,
     caixa_terminal: Option<crate::janela_movel::Caixa>,
+    /// O terminal encaixado embaixo: a altura e as abas abertas nele.
+    altura_painel: Option<f32>,
+    painel: Vec<crate::painel::Aba>,
 }
 
 pub struct Principal {
@@ -120,6 +123,12 @@ pub struct Principal {
     personagem: Option<crate::personagem::EditorPersonagem>,
     /// A caixa guardada da janela da conversa solta (arrastada ou redimensionada).
     caixa_salva: Option<crate::janela_movel::Caixa>,
+    /// O terminal encaixado embaixo da IDE: a altura escolhida, o arrasto da borda de cima (y do mouse e altura no
+    /// começo), a altura da área central no último quadro e as abas como foram guardadas.
+    altura_painel: f32,
+    pegada_painel: Option<(f32, f32)>,
+    altura_central: f32,
+    painel_salvo: Vec<crate::painel::Aba>,
     /// O painel do agente à direita (id do agente) e o estado dele.
     gaveta: Option<String>,
     estado_gaveta: crate::gaveta::EstadoGaveta,
@@ -135,6 +144,8 @@ pub struct Principal {
     /// As Configurações abertas e o volume (o controle deslizante delas).
     config_aberta: bool,
     volume: Entity<gpui_kit::component::slider::SliderState>,
+    /// O comando do editor externo "Outro", nas Configurações.
+    comando_editor: Entity<InputState>,
     /// O feed de atividade aberto (embaixo, acima da barra de atividade), a rolagem dele e quantos eventos tinha.
     feed_aberto: bool,
     feed_rolagem: gpui::ScrollHandle,
@@ -179,10 +190,27 @@ impl Principal {
             let mut c = crate::conversa::Conversa::nova();
             c.ligar_escritorio(escritorio.clone(), cx);
             c.solta = interface.caixa_terminal;
+            c.painel = interface.painel.clone();
+            c.encaixada = crate::preferencias::Preferencias::global(cx).terminal_embaixo;
             c
         });
         let fraca = cx.entity().downgrade();
         let (f1, f2, f3, f4) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca.clone());
+        // Ctrl+` (ou Ctrl+J) abre e fecha o terminal, com o foco em qualquer lugar da janela (no editor, na árvore ou no próprio
+        // terminal: a tecla não chega ao programa). No teclado ABNT2, a tecla à esquerda do 1 é a do apóstrofo.
+        let janela = window.window_handle();
+        let (f5, f6) = (fraca.clone(), fraca.clone());
+        let sub_teclas = cx.intercept_keystrokes(move |ev, window, cx| {
+            let k = &ev.keystroke;
+            let m = &k.modifiers;
+            // Ctrl+` e Ctrl+J, os dois do VS Code (no ABNT2 a tecla do ` chega como ')
+            let tecla = matches!(k.key.as_str(), "`" | "'") || (k.key.eq_ignore_ascii_case("j") && !m.shift);
+            if !m.control || m.alt || m.platform || !tecla || window.window_handle() != janela {
+                return;
+            }
+            let _ = f6.update(cx, |p: &mut Principal, cx| p.alternar_terminal(window, cx));
+            cx.stop_propagation();
+        });
         conversa.update(cx, |c, _| {
             c.ao_abrir_agente = Some(std::rc::Rc::new(move |agente, cx| {
                 let _ = f1.update(cx, |this: &mut Principal, cx| {
@@ -212,10 +240,14 @@ impl Principal {
             }));
             c.ao_mudar_caixa = Some(std::rc::Rc::new(move |cx| {
                 let _ = f4.update(cx, |this: &mut Principal, cx| {
-                    this.caixa_salva = this.conversa.read(cx).solta;
+                    let c = this.conversa.read(cx);
+                    this.caixa_salva = c.solta;
+                    this.painel_salvo = c.painel.clone();
                     this.gravar_interface();
                 });
             }));
+            // o "+" do painel: um shell na pasta do projeto aberto na IDE
+            c.pasta_nova = Some(std::rc::Rc::new(move |cx| f5.upgrade().map(|p| p.read(cx).pasta_do_projeto(cx)).unwrap_or_else(|| (nucleo::caminhos::casa(), None))));
         });
         let logo = Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/brand/logo-mark@4x.png").to_vec()));
         let Interface { recolhidas, secoes_fechadas, feed_aberto, terminal_separado, .. } = interface.clone();
@@ -225,6 +257,14 @@ impl Principal {
             if let gpui_kit::component::slider::SliderEvent::Change(v) = ev {
                 let n = v.start().round().clamp(0., 100.) as u8;
                 crate::preferencias::Preferencias::mudar(cx, |p| p.volume = n);
+            }
+        });
+        let cmd_inicial = crate::preferencias::Preferencias::global(cx).editor_comando.clone();
+        let comando_editor = cx.new(|cx| InputState::new(window, cx).placeholder("Comando do editor, ex.: subl -n").default_value(cmd_inicial));
+        let sub_editor = cx.subscribe(&comando_editor, |_, campo, ev: &InputEvent, cx| {
+            if let InputEvent::Change = ev {
+                let v = campo.read(cx).value().to_string();
+                crate::preferencias::Preferencias::mudar(cx, |p| p.editor_comando = v);
             }
         });
         // caminhos clicados na conversa e nos terminais abrem na IDE (a da sala onde o caminho fica)
@@ -250,6 +290,10 @@ impl Principal {
             separada: None,
             extras: Vec::new(),
             caixa_salva: interface.caixa_terminal,
+            altura_painel: interface.altura_painel.unwrap_or(crate::painel::ALTURA_PADRAO),
+            pegada_painel: None,
+            altura_central: 800.,
+            painel_salvo: interface.painel.clone(),
             projeto_ativo: None,
             personagem: None,
             meu_dia: None,
@@ -265,6 +309,7 @@ impl Principal {
             ajuda_aberta: false,
             config_aberta: false,
             volume,
+            comando_editor,
             feed_aberto,
             feed_rolagem: gpui::ScrollHandle::new(),
             feed_visto: std::cell::Cell::new(0),
@@ -280,7 +325,7 @@ impl Principal {
             toasts: Default::default(),
             agendador: Default::default(),
             titulo: String::new(),
-            _subs: { let mut subs = subs; subs.push(sub_volume); subs },
+            _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs.push(sub_teclas); subs },
         };
         p.vigiar_tarefas(cx);
         if let Ok(sala) = std::env::var("ESCRITORIO_RS_NOVA") {
@@ -989,6 +1034,8 @@ impl Principal {
             "feedAberto": self.feed_aberto,
             "terminalSeparado": self.terminal_separado,
             "caixaTerminal": self.caixa_salva,
+            "alturaPainel": self.altura_painel,
+            "painel": self.painel_salvo,
         });
         let arq = nucleo::Config::padrao().dados.join("interface.json");
         if let Some(d) = arq.parent() {
@@ -1010,6 +1057,8 @@ impl Principal {
             feed_aberto: v.get("feedAberto").and_then(|x| x.as_bool()).unwrap_or(false),
             terminal_separado: v.get("terminalSeparado").and_then(|x| x.as_bool()).unwrap_or(false),
             caixa_terminal: v.get("caixaTerminal").and_then(|x| serde_json::from_value(x.clone()).ok()),
+            altura_painel: v.get("alturaPainel").and_then(|x| x.as_f64()).map(|x| x as f32),
+            painel: v.get("painel").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
         }
     }
 
@@ -1275,7 +1324,7 @@ impl Principal {
         if self.ide.as_ref().is_some_and(|(id, _)| *id == sala.id) {
             return;
         }
-        let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+        let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
         let curto = modelo::caminho_curto(&sala.path, casa.as_deref());
         let (raiz, nome) = (std::path::PathBuf::from(&sala.path), sala.name.clone());
         let ide = cx.new(|cx| crate::ide::Ide::nova(raiz, nome, curto, cx));
@@ -1318,7 +1367,7 @@ impl Principal {
             // fora de todas as salas: pasta no gerenciador de arquivos; arquivo numa aba avulsa da IDE aberta (ou da sala
             // do agente selecionado)
             if abs.is_dir() {
-                return std::process::Command::new("xdg-open").arg(abs).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok();
+                return terminal::links::abrir_no_sistema(abs.as_os_str());
             }
             if self.ide.is_none() {
                 let sala_do_agente = self.selecionado.as_ref().and_then(|id| snap.agents.iter().find(|a| &a.id == id)).and_then(|a| snap.rooms.iter().find(|r| r.id == a.room_id)).cloned();
@@ -1372,6 +1421,40 @@ impl Principal {
     fn fechar_conversa(&mut self, cx: &mut Context<Self>) {
         self.conversa_aberta = false;
         self.conversa.update(cx, |c, _| c.parar());
+    }
+
+    /// Ctrl+`: abre ou fecha o terminal (o painel embaixo ou a janela flutuante, conforme as Configurações). Reabre
+    /// como estava; sem terminal nenhum, abre um shell na pasta do projeto da IDE (sem projeto, na pasta pessoal).
+    fn alternar_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.conversa_aberta {
+            self.fechar_conversa(cx);
+            window.focus(&self.foco, cx);
+        } else {
+            self.conversa_aberta = true;
+            if self.conversa.read(cx).tem_terminal(cx) {
+                self.conversa.update(cx, |c, cx| c.retomar(cx));
+            } else {
+                let (cwd, conta) = self.pasta_do_projeto(cx);
+                self.conversa.update(cx, |c, cx| c.novo_shell(cwd, conta, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// A pasta do projeto aberto na IDE (a subpasta do projeto em foco) e a conta da sala; sem IDE, a pasta pessoal.
+    pub(crate) fn pasta_do_projeto(&self, cx: &gpui::App) -> (String, Option<String>) {
+        if let Some((sala_id, ide)) = &self.ide {
+            let i = ide.read(cx);
+            let pasta = match i.foco_atual() {
+                Some((sub, _)) => i.raiz.join(sub.replace('/', std::path::MAIN_SEPARATOR_STR)),
+                None => i.raiz.clone(),
+            };
+            if pasta.is_dir() {
+                let conta = self.escritorio.read(cx).snapshot.rooms.iter().find(|r| r.id == *sala_id).and_then(|r| r.account.clone());
+                return (pasta.to_string_lossy().into_owned(), conta);
+            }
+        }
+        (nucleo::caminhos::casa(), None)
     }
 
     /// Mostra o agente na janela separada (abre a janela se precisar); `false` se não deu para abrir.
@@ -1591,6 +1674,21 @@ impl Principal {
                 })
                 .detach();
             }
+            AcaoNovo::Procurar => {
+                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Escolher".into()) });
+                cx.spawn_in(window, async move |this, cx| {
+                    // cancelar o diálogo não muda nada
+                    let Ok(Ok(Some(pastas))) = escolha.await else { return };
+                    let Some(pasta) = pastas.into_iter().next() else { return };
+                    let _ = this.update_in(cx, |p: &mut Principal, window, cx| {
+                        if let Some(n) = p.novo.as_mut() {
+                            n.usar_pasta(&pasta, window, cx);
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
             AcaoNovo::Ditar => {
                 if novo.transcrevendo {
                     return;
@@ -1792,7 +1890,7 @@ impl Principal {
 
     fn centro(&self, snap: &OfficeSnapshot, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tema::global(cx).clone();
-        let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+        let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
         let mut salas: Vec<_> = snap.rooms.iter().collect();
         salas.sort_by_key(|r| r.slot);
         let linhas: Vec<AnyElement> = salas
@@ -1875,7 +1973,8 @@ impl Principal {
                 self.config_aberta = false;
             } else if em_campo {
                 window.focus(&self.foco, cx);
-            } else if self.conversa_aberta {
+            } else if self.conversa_aberta && !crate::preferencias::Preferencias::global(cx).terminal_embaixo {
+                // o painel embaixo não sai com Esc (como no VS Code): Ctrl+` ou o "×" dele
                 self.fechar_conversa(cx);
             } else if self.gaveta.is_some() || self.gaveta_sala.is_some() {
                 self.gaveta = None;
@@ -2057,6 +2156,7 @@ impl Principal {
                     .children(st.cursor.map(|c| div().text_color(t.apagado).child(c)))
                     .children(st.linhas.map(|l| div().text_color(t.apagado).child(l)))
                     .child(div().text_color(t.apagado).child(st.info))
+                    .children(st.lsp.map(|l| l.desenhar(&t)))
                     .when(st.sujo, |d| d.child(div().text_color(t.vc_modificado).child("não salvo · Ctrl+S")))
                     .when(st.somente_leitura, |d| d.child(div().text_color(t.apagado).child("somente leitura")))
                     .when(st.editor, |d| {
@@ -2098,7 +2198,14 @@ impl Render for Principal {
         let historico = self.render_historico(window, cx);
         // a janela da conversa: no lugar (no meio da área livre, até 920×719, encolhendo com a janela), solta (arrastada
         // ou redimensionada; pode ir por cima da barra lateral) ou na tela toda (abaixo da barra de cima)
-        let caixa_conversa = self.conversa_aberta.then(|| {
+        // o terminal encaixado embaixo da IDE ou flutuando por cima dela (as Configurações e o botão da barra dele mudam)
+        let encaixado = crate::preferencias::Preferencias::global(cx).terminal_embaixo;
+        if self.conversa.read(cx).encaixada != encaixado {
+            self.conversa.update(cx, |c, cx| c.definir_encaixada(encaixado, cx));
+        }
+        self.altura_central = f32::from(janela.height) - ALTURA_TOPO - ALTURA_RODAPE - if self.feed_aberto { ALTURA_FEED } else { 0. };
+        let painel = (self.conversa_aberta && encaixado).then(|| (crate::painel::limitar_altura(self.altura_painel, self.altura_central), self.conversa.read(cx).max));
+        let caixa_conversa = (self.conversa_aberta && !encaixado).then(|| {
             let (largura, altura) = (f32::from(janela.width), f32::from(janela.height));
             let (max, solta) = {
                 let c = self.conversa.read(cx);
@@ -2134,9 +2241,19 @@ impl Render for Principal {
                 });
                 cx.notify();
             }))
+            // puxando a borda de cima do terminal encaixado
+            .on_drag_move::<crate::painel::ArrastoPainel>(cx.listener(|this, e: &gpui::DragMoveEvent<crate::painel::ArrastoPainel>, _, cx| {
+                let Some((y0, h0)) = this.pegada_painel else { return };
+                let dy = f32::from(e.event.position.y) - y0;
+                this.altura_painel = crate::painel::limitar_altura(h0 - dy, this.altura_central);
+                cx.notify();
+            }))
             .on_mouse_up(
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
+                    if this.pegada_painel.take().is_some() {
+                        this.gravar_interface();
+                    }
                     let (pegada, solta) = {
                         let c = this.conversa.read(cx);
                         (c.pegada.is_some(), c.solta)
@@ -2173,11 +2290,43 @@ impl Render for Principal {
                             .min_w_0()
                             .h_full()
                             .flex()
-                            .child(match &self.ide {
-                                Some((_, ide)) => div().flex_1().min_w_0().h_full().child(ide.clone()).into_any_element(),
-                                None => self.centro(&snap, cx).into_any_element(),
+                            .flex_col()
+                            // a IDE em cima (some com o painel maximizado) e o terminal encaixado embaixo
+                            .when(!painel.is_some_and(|(_, max)| max), |d| {
+                                d.child(div().flex_1().min_h_0().w_full().flex().child(match &self.ide {
+                                    Some((_, ide)) => div().flex_1().min_w_0().h_full().child(ide.clone()).into_any_element(),
+                                    None => self.centro(&snap, cx).into_any_element(),
+                                }))
                             })
-
+                            .children(painel.map(|(h, max)| {
+                                div()
+                                    .relative()
+                                    .w_full()
+                                    .when(max, |d| d.flex_1().min_h_0())
+                                    .when(!max, |d| d.flex_none().h(px(h)))
+                                    .child(self.conversa.clone())
+                                    // a borda de cima puxa a altura (guardada ao soltar)
+                                    .when(!max, |d| {
+                                        d.child(
+                                            div()
+                                                .id("painel:alca")
+                                                .absolute()
+                                                .top(px(-3.))
+                                                .left_0()
+                                                .right_0()
+                                                .h(px(6.))
+                                                .cursor(gpui::CursorStyle::ResizeUpDown)
+                                                .on_mouse_down(
+                                                    gpui::MouseButton::Left,
+                                                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                                                        this.pegada_painel = Some((f32::from(e.position.y), h));
+                                                        cx.stop_propagation();
+                                                    }),
+                                                )
+                                                .on_drag(crate::painel::ArrastoPainel, |_, _, _, cx| cx.new(|_| crate::janela_movel::Nada)),
+                                        )
+                                    })
+                            })),
                     )
                     .children(self.render_gaveta(&snap, agora, window, cx)),
             )
@@ -2209,6 +2358,7 @@ impl Render for Principal {
                     &prefs,
                     todas,
                     &self.volume,
+                    &self.comando_editor,
                     move |_, cx| {
                         let _ = f1.update(cx, |p: &mut Principal, cx| {
                             p.config_aberta = false;
