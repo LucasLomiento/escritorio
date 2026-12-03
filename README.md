@@ -212,7 +212,7 @@ cargo run -p escritorio
 No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object, e o terminal comum abre o PowerShell
 (o `pwsh`, se tiver; senão o Windows PowerShell). Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os
 guardiões das sessões em `%TEMP%\escritorio-rs`. Ainda faltam as notificações do sistema (ficam o som e o aviso na
-janela), copiar arquivos como arquivos (vão como caminhos) e as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o
+janela) e as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o
 `whisper-cli` para o ditado.
 
 ## Créditos

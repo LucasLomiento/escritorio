@@ -1001,7 +1001,24 @@ impl Ide {
         self.nota(if caminhos.len() > 1 { format!("{} caminhos copiados.", caminhos.len()) } else { format!("Caminho copiado: {texto}") });
     }
 
-    /// Copia o arquivo (para colar no Slack, no gerenciador de arquivos...): a lista de URIs no `wl-copy`.
+    /// Copia o arquivo (para colar no Slack, no gerenciador de arquivos...): a lista de URIs no `wl-copy`; no Windows, o
+    /// `CF_HDROP` como o Explorador de Arquivos põe. Sem isso, os caminhos vão como texto.
+    #[cfg(windows)]
+    fn copiar_arquivos(&mut self, caminhos: &[String], cx: &mut Context<Self>) {
+        let lista: Vec<std::path::PathBuf> = caminhos.iter().filter_map(|c| resolver_dentro(&self.raiz, c)).collect();
+        if lista.is_empty() {
+            return;
+        }
+        // o prefixo \\?\ do canonicalize sai lá dentro (o Explorador não o aceita)
+        if !terminal::area_de_transferencia::copiar_arquivos_para_o_clipboard(&lista) {
+            self.copiar_caminhos(caminhos, false, cx);
+            return;
+        }
+        let nome = nome_de(&caminhos[0]);
+        self.nota(if caminhos.len() > 1 { format!("{} itens copiados: cole no Slack ou no gerenciador de arquivos.", caminhos.len()) } else { format!("{nome} copiado: cole no Slack ou no gerenciador de arquivos.") });
+    }
+
+    #[cfg(not(windows))]
     fn copiar_arquivos(&mut self, caminhos: &[String], cx: &mut Context<Self>) {
         let uris: Vec<String> = caminhos.iter().filter_map(|c| resolver_dentro(&self.raiz, c)).map(|p| format!("file://{}", p.to_string_lossy())).collect();
         if uris.is_empty() {
