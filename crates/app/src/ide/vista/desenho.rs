@@ -608,6 +608,7 @@ impl Ide {
                 )
                 .into_any_element(),
             Vista::Imagem(p) => div().size_full().flex().items_center().justify_center().p(px(24.)).overflow_hidden().child(img(p.clone()).max_w_full().max_h_full()).into_any_element(),
+            Vista::Modelo3d(v) => v.clone().into_any_element(),
             Vista::Aviso(m) => div().size_full().flex().items_center().justify_center().p(px(40.)).text_color(t.apagado).text_center().child(m.clone()).into_any_element(),
         };
         let conflito = a.conflito.then(|| {

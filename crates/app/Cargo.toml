@@ -15,6 +15,7 @@ nucleo = { path = "../nucleo" }
 arte = { path = "../arte" }
 sessoes = { path = "../sessoes" }
 terminal = { path = "../terminal" }
+modelo3d = { path = "../modelo3d" }
 similar = "2.7"
 base64 = "0.22"
 serde_json = "1"

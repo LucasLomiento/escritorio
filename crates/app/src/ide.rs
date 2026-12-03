@@ -265,6 +265,7 @@ pub fn nome_da_linguagem(l: &str) -> &'static str {
 pub mod escrita;
 pub mod git;
 pub mod icones;
+pub mod visor3d;
 mod vista;
 
 pub use vista::{pontuar, texto_da_mencao, Ide};

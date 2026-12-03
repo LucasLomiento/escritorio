@@ -13,3 +13,7 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# o rasterizador do visor 3D roda na CPU: sem otimização, girar um modelo grande engasga
+[profile.dev.package.modelo3d]
+opt-level = 3
