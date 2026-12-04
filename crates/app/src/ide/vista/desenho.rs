@@ -70,6 +70,7 @@ impl Ide {
                     .flex()
                     .gap(px(2.))
                     .child(painel("ide-p-arquivos", "Arquivos", Painel::Arquivos, None, false))
+                    .child(painel("ide-p-buscar", "Buscar", Painel::Buscar, None, false).on_click(cx.listener(|this, _, window, cx| this.abrir_procura(false, window, cx))))
                     .when(repo, |d| d.child(painel("ide-p-alteracoes", "Alterações", Painel::Alteracoes, Some(n), false)).child(painel("ide-p-historico", "Histórico", Painel::Historico, None, false)))
                     .child(painel("ide-p-tarefas", "Tarefas", Painel::Tarefas, Some(if urgentes > 0 { urgentes } else { abertas }), urgentes > 0)),
             )
@@ -926,9 +927,12 @@ impl Render for Ide {
             Painel::Alteracoes => vec![self.alteracoes(&t, cx)],
             Painel::Historico => vec![self.historico_el(&t, cx)],
             Painel::Tarefas => Vec::new(),
+            Painel::Buscar => vec![self.procura_el(&t, window, cx)],
         };
         let em_tarefas = self.painel == Painel::Tarefas;
         let em_arvore = self.painel == Painel::Arquivos;
+        // o Buscar tem a lista virtual dele (com a rolagem própria) embaixo dos campos
+        let em_busca = self.painel == Painel::Buscar;
         let v = window.viewport_size();
         let menu = self.menu.as_ref().map(|m| {
             let fraca = cx.entity().downgrade();
@@ -980,9 +984,8 @@ impl Render for Ide {
                             .flex_none()
                             .w(px(280.))
                             .h_full()
-                            .overflow_y_scroll()
-                            .pt(px(4.))
-                            .pb(px(24.))
+                            .when(!em_busca, |d| d.overflow_y_scroll().pt(px(4.)).pb(px(24.)))
+                            .when(em_busca, |d| d.flex().flex_col())
                             .bg(t.painel)
                             .border_r_1()
                             .border_color(t.linha)

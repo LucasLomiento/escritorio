@@ -5,6 +5,7 @@
 //! agente mexe nos arquivos, a árvore, as alterações e a aba aberta se atualizam sozinhas (com mudança sem salvar aqui,
 //! a aba avisa em vez de trocar o texto).
 
+mod buscar;
 mod cartao;
 mod desenho;
 mod grupos;
@@ -36,6 +37,8 @@ pub enum Painel {
     Historico,
     /// As tarefas do projeto (ocupa a IDE inteira, no lugar da árvore e do editor).
     Tarefas,
+    /// Buscar nos arquivos (Ctrl+Shift+F; `vista/buscar.rs`).
+    Buscar,
 }
 
 pub enum Vista {
@@ -187,6 +190,8 @@ pub struct Ide {
     /// As tarefas do projeto (a aba Tarefas).
     pub tarefas: Entity<crate::tarefas::vista::VistaTarefas>,
     _subs_tarefas: Vec<gpui::Subscription>,
+    /// O painel Buscar (criado na primeira vez que abre: os campos precisam da janela).
+    procura: Option<buscar::Procura>,
 }
 
 fn pai(c: &str) -> String {
@@ -347,6 +352,7 @@ impl Ide {
             pendente_recarga: Vec::new(),
             tarefas,
             _subs_tarefas: subs_tarefas,
+            procura: None,
         };
         ide.carregar_pasta("", cx);
         ide.reler_git(cx);
@@ -1583,6 +1589,9 @@ impl Ide {
             cx.stop_propagation();
         } else if ctrl && !m.shift && k.key == "p" {
             self.abrir_busca(window, cx);
+            cx.stop_propagation();
+        } else if ctrl && m.shift && k.key.eq_ignore_ascii_case("f") {
+            self.abrir_procura(true, window, cx);
             cx.stop_propagation();
         } else if m.control && m.shift && (k.key == ">" || k.key == "." || k.key_char.as_deref() == Some(">")) {
             self.mencionar_selecao(window, cx);
