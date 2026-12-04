@@ -38,21 +38,21 @@ impl Principal {
         cx.notify();
     }
 
-    /// O clique numa notificação do sistema: a janela vem para a frente (restaurada, se minimizada) e o agente dela
-    /// aparece selecionado, com o painel dele (no resumo, o primeiro que precisa de você).
-    pub(super) fn abrir_pela_notificacao(janela: gpui::AnyWindowHandle, eu: gpui::WeakEntity<Principal>, etiqueta: &str, cx: &mut gpui::App) {
-        let _ = janela.update(cx, |_, w, _| w.activate_window());
-        let _ = eu.update(cx, |p: &mut Principal, cx| {
-            let snap = &p.escritorio.read(cx).snapshot;
-            let id = if etiqueta == crate::notificacoes::RESUMO {
-                snap.agents.iter().find(|a| a.status == nucleo::tipos::AgentStatus::Waiting).map(|a| a.id.clone())
-            } else {
-                snap.agents.iter().any(|a| a.id == etiqueta).then(|| etiqueta.to_string())
-            };
-            if let Some(id) = id {
-                p.selecionar_e_mostrar(&id, cx);
+    /// O clique numa notificação do sistema: o agente dela aparece selecionado, com o painel dele (no resumo, o primeiro
+    /// que precisa de você; se o id mudou, o da mesma conta e sessão). `false`: ainda não achou (o app acabou de abrir
+    /// pelo clique e o núcleo ainda não leu as sessões).
+    pub(super) fn abrir_pela_notificacao(&mut self, clique: &crate::notificacoes::Clique, cx: &mut Context<Self>) -> bool {
+        if clique.etiqueta.is_empty() {
+            return true;
+        }
+        let id = crate::notificacoes::resolver(clique, &self.escritorio.read(cx).snapshot.agents);
+        match id {
+            Some(id) => {
+                self.selecionar_e_mostrar(&id, cx);
+                true
             }
-        });
+            None => false,
+        }
     }
 
     /// Tira as notificações do sistema que já não valem: todas, com a janela em foco; a de "precisa de você" de quem
@@ -80,9 +80,23 @@ impl Principal {
         if let Some(mut cliques) = crate::notificacoes::cliques() {
             cx.spawn(async move |eu, cx| {
                 use futures::StreamExt;
-                while let Some(etiqueta) = cliques.next().await {
-                    log::info!("clique na notificação: {etiqueta}");
-                    cx.update(|cx| Principal::abrir_pela_notificacao(janela, eu.clone(), &etiqueta, cx));
+                // a janela vem para a frente (restaurada, se minimizada) e o agente aparece; se ele ainda não apareceu,
+                // tenta de novo por até 15 s (um clique mais novo toma o lugar)
+                let mut proximo = cliques.next().await;
+                while let Some(mut clique) = proximo.take() {
+                    log::info!("clique na notificação: {clique:?}");
+                    cx.update(|cx| janela.update(cx, |_, w, _| w.activate_window())).ok();
+                    for _ in 0..30 {
+                        if eu.update(cx, |p: &mut Principal, cx| p.abrir_pela_notificacao(&clique, cx)).unwrap_or(true) {
+                            break;
+                        }
+                        cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                        if let Ok(novo) = cliques.try_recv() {
+                            clique = novo;
+                            cx.update(|cx| janela.update(cx, |_, w, _| w.activate_window())).ok();
+                        }
+                    }
+                    proximo = cliques.next().await;
                 }
             })
             .detach();
@@ -97,10 +111,10 @@ impl Principal {
         cx.spawn(async move |eu, cx| {
             cx.background_executor().timer(std::time::Duration::from_secs(espera)).await;
             let _ = eu.update(cx, |p: &mut Principal, cx| {
-                let agente = p.escritorio.read(cx).snapshot.agents.first().map(|a| (a.id.clone(), a.name.clone()));
-                let (etiqueta, titulo) = agente.unwrap_or_else(|| ("teste".into(), "Escritório".into()));
+                let agente = p.escritorio.read(cx).snapshot.agents.first().map(|a| (a.id.clone(), a.name.clone(), a.account.clone(), a.session_id.clone()));
+                let (etiqueta, titulo, conta, sessao) = agente.unwrap_or_else(|| ("teste".into(), "Escritório".into(), String::new(), String::new()));
                 let corpo = "Notificação de teste: clique para abrir".to_string();
-                crate::notificacoes::mostrar(&crate::notificacoes::Pedido { etiqueta, titulo, corpo, tipo: crate::notificacoes::Tipo::Concluiu });
+                crate::notificacoes::mostrar(&crate::notificacoes::Pedido { etiqueta, titulo, corpo, tipo: crate::notificacoes::Tipo::Concluiu, conta, sessao });
             });
         })
         .detach();

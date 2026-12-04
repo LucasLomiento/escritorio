@@ -93,6 +93,14 @@ Name: "{autodesktop}\Escritório"; Filename: "{app}\escritorio-rs.exe"; WorkingD
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Escritorio"; ValueData: """{app}\escritorio-rs.exe"""; Flags: uninsdeletevalue; Tasks: abrircomwindows
 ; desmarcada ao atualizar: tira o que uma instalação anterior pôs
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Escritorio"; Flags: deletevalue; Tasks: not abrircomwindows
+; o clique numa notificação abre escritorio-rs://agente/<id>, que abre o app mesmo fechado (o app também registra isto
+; ao abrir; o mesmo comando, "<exe>" "%1"); o AppUserModelID das notificações (o app grava o ícone ao abrir). Os dois
+; saem na desinstalação
+Root: HKCU; Subkey: "Software\Classes\escritorio-rs"; ValueType: string; ValueName: ""; ValueData: "URL:Escritório"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\escritorio-rs"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\escritorio-rs\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\escritorio-rs.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\escritorio-rs\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\escritorio-rs.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#Aumid}"; ValueType: string; ValueName: "DisplayName"; ValueData: "Escritório"; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Description: "{cm:LaunchProgram,Escritório}"; Flags: nowait postinstall skipifsilent; Check: not Reabrir

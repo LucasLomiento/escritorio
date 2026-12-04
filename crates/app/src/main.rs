@@ -5,6 +5,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod ajuda;
+#[cfg(windows)]
+mod ativacao;
 mod atualizacao;
 mod avatar;
 mod avisos;
@@ -84,7 +86,25 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "guardiao") {
         sessoes::guardiao::rodar(&args[2..]);
     }
+    // aberto pelo clique numa notificação (`escritorio-rs://agente/…`): com o app já aberto, entrega o clique a ele e
+    // sai (sem segunda janela); senão, este processo vira o app e seleciona o agente
+    #[cfg(windows)]
+    let ativado = ativacao::da_linha_de_comando(&args);
     ligar_registro();
+    #[cfg(windows)]
+    {
+        if let Some(url) = &ativado {
+            if ativacao::entregar_ao_aberto(url) {
+                return;
+            }
+            // aberto pelo Windows, a pasta atual seria a dele: a pessoal, como no atalho do instalador
+            let _ = std::env::set_current_dir(nucleo::caminhos::casa());
+        }
+        ativacao::ouvir();
+        if let Some(c) = ativado.as_deref().and_then(notificacoes::ler_ativacao) {
+            notificacoes::clicou(c);
+        }
+    }
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
         // os textos dos componentes (busca no editor, linhas recolhidas do diff) em português

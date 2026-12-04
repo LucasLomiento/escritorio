@@ -193,7 +193,8 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 - **O `~/.claude` só é lido**, nunca escrito, e o app não instala hook nenhum no Claude Code. Os dados do próprio app
   ficam em `~/.local/share/escritorio-rs`.
 - **As pastas do VS Code e do Zed também só são lidas** (o tema, as fontes e as extensões de tema), nunca escritas.
-- A única porta aberta é a dos plugins, só em `127.0.0.1`, e recusa pedidos vindos de navegador.
+- A única porta aberta é a dos plugins, só em `127.0.0.1`, e recusa pedidos vindos de navegador. No Windows, o clique
+  numa notificação chega ao app aberto por um cano local (named pipe) que recusa conexões de outras máquinas.
 - O acesso pelo celular (Remote Control) vem desligado. Ligado, quem fala com a Anthropic é o próprio Claude Code.
 
 ## Compilar
@@ -263,8 +264,12 @@ No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object
 guardiões das sessões em `%TEMP%\escritorio-rs`. O app abre sem console; para ver as mensagens de diagnóstico, rode-o
 de um terminal depois de `$env:ESCRITORIO_RS_LOG = "warn"`. Copiar um arquivo na árvore da IDE (Ctrl+C ou Copiar
 arquivo) e colar no Explorador, no Slack ou num e-mail cola o próprio arquivo. Com a janela sem foco ou minimizada,
-"precisa de você" e "concluiu" viram notificações do Windows (clicar traz a janela e mostra o agente); o app se
-registra como "Escritório" em `HKCU\Software\Classes\AppUserModelId\Escritorio.EscritorioRs`, e elas se desligam
+"precisa de você" e "concluiu" viram notificações do Windows (clicar traz a janela e mostra o agente, mesmo com o app
+já fechado: a notificação abre o endereço `escritorio-rs://agente/…`, e o programa aberto por ele entrega o clique ao
+app aberto, por um cano local, ou abre o app); o app se registra como "Escritório" em
+`HKCU\Software\Classes\AppUserModelId\Escritorio.EscritorioRs` e o esquema em `HKCU\Software\Classes\escritorio-rs`
+(nada em HKLM; o desinstalador tira os dois; um Escritório de teste, com outro `XDG_DATA_HOME`, usa
+`Escritorio.EscritorioRs.Teste` e `escritorio-rs-teste:`), e elas se desligam
 nas Configurações do app ou em Configurações > Sistema > Notificações do Windows (o "Não incomodar" do Windows também
 as segura). Ainda faltam as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o `whisper-cli` para o ditado.
 
