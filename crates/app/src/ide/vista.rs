@@ -12,6 +12,7 @@ mod grupos;
 mod lembrar;
 mod lsp;
 mod provisoria;
+mod snippet_ativo;
 
 pub use lsp::{iniciar as iniciar_linguagens, mudar_rigor_python, rigor_python_do_vscode, StatusLsp};
 use grupos::{Alvo, NoGrupo, MAX_GRUPOS};
