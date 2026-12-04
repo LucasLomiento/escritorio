@@ -68,10 +68,6 @@ fn nome_sugerido(pasta: &str) -> String {
     cs.next().map(|c| c.to_uppercase().collect::<String>() + cs.as_str()).unwrap_or_default()
 }
 
-fn plural(n: usize, um: &str, varios: &str) -> String {
-    format!("{n} {}", if n == 1 { um } else { varios })
-}
-
 impl Principal {
     pub(super) fn agir(&self, f: impl FnOnce(&mut Principal, &mut Window, &mut Context<Principal>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
         let fraca = self.eu.clone();
@@ -101,17 +97,17 @@ impl Principal {
         let n_proj = sala.projects.len();
         let (ax, ay) = (x, y);
         let itens = vec![
-            ItemMenu::novo(if recolhida { "Mostrar os agentes" } else { "Recolher a sala" }, self.agir(move |p, _, cx| {
+            ItemMenu::novo(if recolhida { tr!("Mostrar os agentes") } else { tr!("Recolher a sala") }, self.agir(move |p, _, cx| {
                 p.alternar_sala(&id1);
                 cx.notify();
             })),
             ItemMenu::Sep,
-            ItemMenu::novo("Renomear sala", self.agir(move |p, w, cx| p.abrir_renomear_sala(&id2, ax, ay, w, cx))),
-            ItemMenu::novo("Novo projeto…", self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s1, agente: None }, ax, ay, w, cx))),
+            ItemMenu::novo(tr!("Renomear sala"), self.agir(move |p, w, cx| p.abrir_renomear_sala(&id2, ax, ay, w, cx))),
+            ItemMenu::novo(tr!("Novo projeto…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s1, agente: None }, ax, ay, w, cx))),
             ItemMenu::Sep,
-            ItemMenu::novo("Remover sala…", self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::RemoverSala { sala: s2, parados, projetos: n_proj }, ax, ay, w, cx)))
+            ItemMenu::novo(tr!("Remover sala…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::RemoverSala { sala: s2, parados, projetos: n_proj }, ax, ay, w, cx)))
                 .desativado(vivos > 0)
-                .dica((vivos > 0).then(|| format!("{} nela: encerre ou demita antes de remover.", plural(vivos, "agente vivo", "agentes vivos")))),
+                .dica((vivos > 0).then(|| trn!(vivos, "{n} agente vivo nela: encerre ou demita antes de remover.", "{n} agentes vivos nela: encerre ou demita antes de remover."))),
         ];
         self.abrir_menu(x, y, itens, cx);
     }
@@ -128,13 +124,13 @@ impl Principal {
         let mut itens = Vec::new();
         let (ax, ay) = (x, y);
         let id = a.id.clone();
-        itens.push(ItemMenu::novo("Renomear…", self.agir(move |p, w, cx| p.abrir_renomear_conversa(&id, ax, ay, w, cx))));
+        itens.push(ItemMenu::novo(tr!("Renomear…"), self.agir(move |p, w, cx| p.abrir_renomear_conversa(&id, ax, ay, w, cx))));
         if claude {
             let id = a.id.clone();
-            itens.push(ItemMenu::novo("Bifurcar conversa", self.agir(move |p, _, cx| p.bifurcar(id, cx))));
+            itens.push(ItemMenu::novo(tr!("Bifurcar conversa"), self.agir(move |p, _, cx| p.bifurcar(id, cx))));
         }
         let id = a.id.clone();
-        itens.push(ItemMenu::novo("Abrir em outra janela", self.agir(move |p, _, cx| p.abrir_outra_janela(id, cx))));
+        itens.push(ItemMenu::novo(tr!("Abrir em outra janela"), self.agir(move |p, _, cx| p.abrir_outra_janela(id, cx))));
         itens.push(ItemMenu::Sep);
         for pr in &sala.projects {
             let atual = a.project.as_deref() == Some(pr.id.as_str());
@@ -144,11 +140,11 @@ impl Principal {
         if !sala.projects.is_empty() {
             let id = a.id.clone();
             let sem = a.project.is_none();
-            itens.push(ItemMenu::novo(if sem { "✓ Sem projeto" } else { "Sem projeto" }, self.agir(move |p, _, cx| p.mover_para_projeto(id, None, cx))).desativado(sem));
+            itens.push(ItemMenu::novo(if sem { trf!("✓ {nome}", nome = tr!("Sem projeto")) } else { tr!("Sem projeto").to_string() }, self.agir(move |p, _, cx| p.mover_para_projeto(id, None, cx))).desativado(sem));
             itens.push(ItemMenu::Sep);
         }
         let id = a.id.clone();
-        itens.push(ItemMenu::novo("Novo projeto com esta conversa…", self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala, agente: Some(id) }, ax, ay, w, cx))));
+        itens.push(ItemMenu::novo(tr!("Novo projeto com esta conversa…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala, agente: Some(id) }, ax, ay, w, cx))));
         self.abrir_menu(x, y, itens, cx);
     }
 
@@ -162,12 +158,12 @@ impl Principal {
         let (s1, s3) = (sala.id.clone(), sala.clone());
         let (p1, p2, p3) = (projeto.id.clone(), projeto.clone(), projeto.clone());
         let itens = vec![
-            ItemMenu::novo("Nova sessão no projeto", self.agir(move |p, _, cx| p.nova_sessao_no_projeto(s1, p1, cx))),
+            ItemMenu::novo(tr!("Nova sessão no projeto"), self.agir(move |p, _, cx| p.nova_sessao_no_projeto(s1, p1, cx))),
             ItemMenu::Sep,
-            ItemMenu::novo("Renomear ou mudar a subpasta…", self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Editar { projeto: p2 }, ax, ay, w, cx))),
-            ItemMenu::novo("Novo projeto…", self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s3, agente: None }, ax, ay, w, cx))),
+            ItemMenu::novo(tr!("Renomear ou mudar a subpasta…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Editar { projeto: p2 }, ax, ay, w, cx))),
+            ItemMenu::novo(tr!("Novo projeto…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s3, agente: None }, ax, ay, w, cx))),
             ItemMenu::Sep,
-            ItemMenu::novo("Apagar projeto…", self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Apagar { projeto: p3, conversas }, ax, ay, w, cx))),
+            ItemMenu::novo(tr!("Apagar projeto…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Apagar { projeto: p3, conversas }, ax, ay, w, cx))),
         ];
         self.abrir_menu(x, y, itens, cx);
     }
@@ -195,7 +191,7 @@ impl Principal {
                     p.abrir_conversa(cx);
                     cx.notify();
                 }
-                Err(e) => p.avisar(format!("Não deu: {}", e.mensagem), cx),
+                Err(e) => p.avisar(trf!("Não deu: {erro}", erro = e.mensagem), cx),
             });
         })
         .detach();
@@ -206,7 +202,7 @@ impl Principal {
         let t = self.escritorio.read(cx).com_nucleo(cx, move |n| n.atribuir_projeto(&agente_id, projeto.as_deref()));
         cx.spawn(async move |this, cx| {
             if let Some(Err(e)) = t.await {
-                let _ = this.update(cx, |p: &mut Principal, cx| p.avisar(format!("Não deu: {e}"), cx));
+                let _ = this.update(cx, |p: &mut Principal, cx| p.avisar(trf!("Não deu: {erro}", erro = e), cx));
             }
         })
         .detach();
@@ -234,7 +230,7 @@ impl Principal {
                     p.abrir_conversa(cx);
                     cx.notify();
                 }
-                Err(e) => p.avisar(format!("Não deu: {}", e.mensagem), cx),
+                Err(e) => p.avisar(trf!("Não deu: {erro}", erro = e.mensagem), cx),
             });
         })
         .detach();
@@ -245,8 +241,8 @@ impl Principal {
     pub(super) fn abrir_renomear_sala(&mut self, sala_id: &str, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sala) = self.escritorio.read(cx).snapshot.rooms.iter().find(|r| r.id == sala_id).cloned() else { return };
         let pasta = sala.path.split(['/', '\\']).rfind(|s| !s.is_empty()).unwrap_or(&sala.path).to_string();
-        let dica = format!("Enter salva · Esc cancela · vazio volta a “{pasta}”");
-        self.abrir_renomear(AlvoNome::Sala { caminho: sala.path.clone() }, sala.name.clone(), sala.name.clone(), "Renomear sala", dica, x, y, window, cx);
+        let dica = trf!("Enter salva · Esc cancela · vazio volta a “{pasta}”", pasta);
+        self.abrir_renomear(AlvoNome::Sala { caminho: sala.path.clone() }, sala.name.clone(), sala.name.clone(), tm!("Renomear sala"), dica, x, y, window, cx);
     }
 
     pub(super) fn abrir_renomear_conversa(&mut self, agente_id: &str, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
@@ -255,8 +251,8 @@ impl Principal {
             return;
         }
         let original = if a.nome_proprio { a.name.clone() } else { String::new() };
-        let dica = if a.nome_proprio { "Enter salva · Esc cancela · vazio volta ao título do Claude" } else { "Enter salva · Esc cancela" };
-        self.abrir_renomear(AlvoNome::Conversa(a.id.clone()), original, a.name.clone(), "Renomear conversa", dica.into(), x, y, window, cx);
+        let dica = if a.nome_proprio { tr!("Enter salva · Esc cancela · vazio volta ao título do Claude") } else { tr!("Enter salva · Esc cancela") };
+        self.abrir_renomear(AlvoNome::Conversa(a.id.clone()), original, a.name.clone(), tm!("Renomear conversa"), dica.into(), x, y, window, cx);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -288,14 +284,14 @@ impl Principal {
         };
         let apagar = matches!(modo, ModoProjeto::Apagar { .. } | ModoProjeto::RemoverSala { .. });
         let nome = cx.new(|cx| {
-            let mut c = InputState::new(window, cx).placeholder("Nome do projeto").default_value(nome0);
+            let mut c = InputState::new(window, cx).placeholder(tr!("Nome do projeto")).default_value(nome0);
             if !apagar {
                 c.focus(window, cx);
                 c.select_all(window, cx);
             }
             c
         });
-        let pasta = cx.new(|cx| InputState::new(window, cx).placeholder("Subpasta (opcional), ex.: oasis/").default_value(pasta0));
+        let pasta = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Subpasta (opcional), ex.: oasis/")).default_value(pasta0));
         let mut subs = vec![
             cx.subscribe_in(&nome, window, |this: &mut Principal, _, ev: &InputEvent, _, cx| match ev {
                 InputEvent::PressEnter { .. } => this.confirmar_form(cx),
@@ -341,7 +337,7 @@ impl Principal {
             _ => None,
         };
         let Some(sala) = sala else { return };
-        let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Escolher".into()) });
+        let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr!("Escolher").into()) });
         cx.spawn_in(window, async move |this, cx| {
             // cancelar o diálogo não muda nada
             let Ok(Ok(Some(pastas))) = escolha.await else { return };
@@ -358,7 +354,7 @@ impl Principal {
                         }
                         f.pasta.update(cx, |c, cx| c.set_value(rel, window, cx));
                     }
-                    None => f.erro = Some(format!("Não deu: a pasta tem que ficar dentro da sala {}", sala.name)),
+                    None => f.erro = Some(trf!("Não deu: a pasta tem que ficar dentro da sala {sala}", sala = sala.name)),
                 }
                 cx.notify();
             });
@@ -400,13 +396,13 @@ impl Principal {
                     }
                 };
                 cx.spawn(async move |this, cx| {
-                    let r = t.await.unwrap_or(Err("o Escritório não respondeu".into()));
+                    let r = t.await.unwrap_or(Err(tr!("o Escritório não respondeu").into()));
                     let _ = this.update(cx, |p: &mut Principal, cx| {
                         match r {
                             Ok(()) => p.form = None,
                             Err(e) => {
                                 if let Some(Form::Renomear(f)) = &mut p.form {
-                                    f.dica = format!("Não deu: {e}");
+                                    f.dica = trf!("Não deu: {erro}", erro = e);
                                     f.erro = true;
                                 }
                             }
@@ -424,7 +420,7 @@ impl Principal {
                 let pasta = f.pasta.read(cx).value().trim().trim_matches('/').to_string();
                 let modo = f.modo.clone();
                 if matches!(modo, ModoProjeto::Criar { .. } | ModoProjeto::Editar { .. }) && nome.is_empty() {
-                    f.erro = Some("Não deu: o projeto precisa de um nome".into());
+                    f.erro = Some(tr!("Não deu: o projeto precisa de um nome").into());
                     cx.notify();
                     return;
                 }
@@ -440,17 +436,20 @@ impl Principal {
                         }
                         ModoProjeto::Editar { projeto, .. } => e.editar_projeto(&projeto.id, Some(&nome), Some(&pasta)).map(|_| ()),
                         ModoProjeto::Apagar { projeto, .. } => e.apagar_projeto(&projeto.id),
-                        ModoProjeto::RemoverSala { sala, .. } => e.remover_sala(&sala.id).map_err(|r| format!("{r:?}")),
+                        ModoProjeto::RemoverSala { sala, .. } => e.remover_sala(&sala.id).map_err(|r| match r {
+                            nucleo::modelo::office::RemoverSala::NaoExiste => tr!("a sala não existe mais").to_string(),
+                            nucleo::modelo::office::RemoverSala::TemAgentes => tr!("ainda há agentes vivos nela").to_string(),
+                        }),
                     }
                 });
                 cx.spawn(async move |this, cx| {
-                    let r = t.await.unwrap_or(Err("o Escritório não respondeu".into()));
+                    let r = t.await.unwrap_or(Err(tr!("o Escritório não respondeu").into()));
                     let _ = this.update(cx, |p: &mut Principal, cx| {
                         match r {
                             Ok(()) => p.form = None,
                             Err(e) => {
                                 if let Some(Form::Projeto(f)) = &mut p.form {
-                                    f.erro = Some(format!("Não deu: {e}"));
+                                    f.erro = Some(trf!("Não deu: {erro}", erro = e));
                                     f.enviando = false;
                                 }
                             }
@@ -535,30 +534,30 @@ impl Principal {
             Form::Renomear(r) => caixa(260., 86., r.x, r.y)
                 .p(px(10.))
                 .px(px(12.))
-                .child(div().mb(px(6.)).text_size(px(12.)).text_color(t.apagado).child(r.rotulo))
+                .child(div().mb(px(6.)).text_size(px(12.)).text_color(t.apagado).child(traducao::traduzir(r.rotulo)))
                 .child(Input::new(&r.campo).with_size(Size::Size(px(13. / 0.875))))
                 .child(div().mt(px(6.)).text_size(px(11.5)).text_color(if r.erro { t.erro } else { t.apagado }).child(r.dica.clone()))
                 .into_any_element(),
             Form::Projeto(f) => {
                 let apagar = matches!(f.modo, ModoProjeto::Apagar { .. } | ModoProjeto::RemoverSala { .. });
                 let (titulo, texto, ok, dica) = match &f.modo {
-                    ModoProjeto::Criar { sala, .. } => (format!("Novo projeto em {}", sala.name), String::new(), "Criar", "As conversas entram arrastando ou pelo “Nova sessão” do projeto.".to_string()),
-                    ModoProjeto::Editar { projeto, .. } => (format!("Projeto {}", projeto.name), String::new(), "Salvar", "Sem subpasta, a IDE mostra a sala inteira.".to_string()),
+                    ModoProjeto::Criar { sala, .. } => (trf!("Novo projeto em {sala}", sala = sala.name), String::new(), tr!("Criar"), tr!("As conversas entram arrastando ou pelo “Nova sessão” do projeto.").to_string()),
+                    ModoProjeto::Editar { projeto, .. } => (trf!("Projeto {nome}", nome = projeto.name), String::new(), tr!("Salvar"), tr!("Sem subpasta, a IDE mostra a sala inteira.").to_string()),
                     ModoProjeto::RemoverSala { sala, parados, projetos } => {
-                        let p1 = if *parados > 0 { plural(*parados, "agente parado", "agentes parados") } else { String::new() };
-                        let p2 = if *projetos > 0 { plural(*projetos, "projeto", "projetos") } else { String::new() };
-                        let junto = if !p1.is_empty() && !p2.is_empty() { format!("{p1} e {p2}") } else { format!("{p1}{p2}") };
-                        let mut texto = if junto.is_empty() { String::new() } else { format!("Sai junto com ela: {junto}. ") };
-                        texto.push_str("As conversas continuam no histórico e nada é apagado da pasta. Ela volta se uma sessão abrir lá de novo.");
-                        (format!("Remover a sala {}?", sala.name), texto, "Remover", String::new())
+                        let p1 = if *parados > 0 { trn!(*parados, "{n} agente parado", "{n} agentes parados") } else { String::new() };
+                        let p2 = if *projetos > 0 { trn!(*projetos, "{n} projeto", "{n} projetos") } else { String::new() };
+                        let junto = if !p1.is_empty() && !p2.is_empty() { trf!("{a} e {b}", a = p1, b = p2) } else { format!("{p1}{p2}") };
+                        let mut texto = if junto.is_empty() { String::new() } else { trf!("Sai junto com ela: {junto}. ", junto) };
+                        texto.push_str(tr!("As conversas continuam no histórico e nada é apagado da pasta. Ela volta se uma sessão abrir lá de novo."));
+                        (trf!("Remover a sala {sala}?", sala = sala.name), texto, tr!("Remover"), String::new())
                     }
                     ModoProjeto::Apagar { projeto, conversas } => {
                         let texto = if *conversas > 0 {
-                            format!("{} voltam para “Sem projeto”. Nenhuma conversa é apagada.", plural(*conversas, "conversa", "conversas"))
+                            trn!(*conversas, "{n} conversa volta para “Sem projeto”. Nenhuma conversa é apagada.", "{n} conversas voltam para “Sem projeto”. Nenhuma conversa é apagada.")
                         } else {
-                            "O projeto está vazio. Nenhuma conversa é apagada.".into()
+                            tr!("O projeto está vazio. Nenhuma conversa é apagada.").into()
                         };
-                        (format!("Apagar o projeto {}?", projeto.name), texto, "Apagar", String::new())
+                        (trf!("Apagar o projeto {nome}?", nome = projeto.name), texto, tr!("Apagar"), String::new())
                     }
                 };
                 let (dica, erro) = match &f.erro {
@@ -582,7 +581,7 @@ impl Principal {
                                         .items_center()
                                         .gap(px(6.))
                                         .child(div().flex_1().min_w_0().child(Input::new(&f.pasta).with_size(Size::Size(px(13. / 0.875)))))
-                                        .child(botao("form-procurar", "Procurar…".into(), false).on_click(cx.listener(|this, _, window, cx| this.procurar_subpasta(window, cx)))),
+                                        .child(botao("form-procurar", tr!("Procurar…").into(), false).on_click(cx.listener(|this, _, window, cx| this.procurar_subpasta(window, cx)))),
                                 ),
                         )
                     })
@@ -593,7 +592,7 @@ impl Principal {
                             .flex()
                             .justify_end()
                             .gap(px(6.))
-                            .child(botao("form-cancelar", "Cancelar".into(), false).on_click(cx.listener(|this, _, _, cx| {
+                            .child(botao("form-cancelar", tr!("Cancelar").into(), false).on_click(cx.listener(|this, _, _, cx| {
                                 this.form = None;
                                 cx.notify();
                             })))

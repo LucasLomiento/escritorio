@@ -14,38 +14,39 @@ const DIA: Ms = 86_400_000;
 
 pub fn status_label(s: AgentStatus) -> &'static str {
     match s {
-        AgentStatus::Working => "Trabalhando",
-        AgentStatus::Waiting => "Precisa de você",
-        AgentStatus::Shell => "Esperando o shell",
-        AgentStatus::Idle => "Ocioso",
-        AgentStatus::Done => "Concluído",
-        AgentStatus::Offline => "Saindo",
+        AgentStatus::Working => tr!("Trabalhando"),
+        AgentStatus::Waiting => tr!("Precisa de você"),
+        AgentStatus::Shell => tr!("Esperando o shell"),
+        AgentStatus::Idle => tr!("Ocioso"),
+        AgentStatus::Done => tr!("Concluído"),
+        AgentStatus::Offline => tr!("Saindo"),
     }
 }
 
 /// Texto da linha de atividade quando o agente ainda não tem nenhuma.
 pub fn activity_fallback(a: &AgentInfo) -> String {
     match a.status {
-        AgentStatus::Working => "Trabalhando…".into(),
+        AgentStatus::Working => tr!("Trabalhando…").into(),
         AgentStatus::Waiting => match &a.waiting_for {
-            Some(w) => format!("Precisa de você: {w}"),
-            None => "Precisa de você".into(),
+            Some(w) => trf!("Precisa de você: {w}", w),
+            None => tr!("Precisa de você").into(),
         },
-        AgentStatus::Shell => "Esperando o shell terminar".into(),
-        AgentStatus::Done => "Concluiu a tarefa".into(),
-        AgentStatus::Offline => "Saindo do escritório".into(),
-        AgentStatus::Idle => "Aguardando instruções".into(),
+        AgentStatus::Shell => tr!("Esperando o shell terminar").into(),
+        AgentStatus::Done => tr!("Concluiu a tarefa").into(),
+        AgentStatus::Offline => tr!("Saindo do escritório").into(),
+        AgentStatus::Idle => tr!("Aguardando instruções").into(),
     }
 }
 
 /// Selo de papel: "Agente principal" ou o tipo do subagente.
 pub fn role_label(a: &AgentInfo) -> String {
     if !a.role.is_empty() {
-        return a.role.clone();
+        // o núcleo guarda "Agente principal" e "Subagente" em português (vão para os guardados): traduz ao mostrar
+        return traducao::traduzir(&a.role).to_string();
     }
     match a.kind {
-        AgentKind::Main => "Agente principal".into(),
-        AgentKind::Sub => "Subagente".into(),
+        AgentKind::Main => tr!("Agente principal").into(),
+        AgentKind::Sub => tr!("Subagente").into(),
     }
 }
 
@@ -156,7 +157,7 @@ pub fn shell_line(w: &ShellWait, now: Ms) -> ShellLine {
         .as_ref()
         .map(|m| m.label.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| if w.foreground { "Esperando o comando terminar".into() } else { "Esperando o shell terminar".into() });
+        .unwrap_or_else(|| if w.foreground { tr!("Esperando o comando terminar").into() } else { tr!("Esperando o shell terminar").into() });
     ShellLine { label, time: format_elapsed(now - w.since) }
 }
 
@@ -374,16 +375,16 @@ pub fn estado_da_linha(a: &AgentInfo, status: AgentStatus, now: Ms) -> EstadoLin
     let tempo = if desde >= MINUTO { minutos(desde) } else { String::new() };
     let e = |tipo, texto: String, dica: &str| EstadoLinha { tipo, texto, dica: dica.to_string() };
     match status {
-        AgentStatus::Working => e(TipoEstado::Trabalhando, if tempo.is_empty() { "trabalhando".into() } else { format!("trabalhando · {tempo}") }, "Trabalhando agora"),
+        AgentStatus::Working => e(TipoEstado::Trabalhando, if tempo.is_empty() { tr!("trabalhando").into() } else { trf!("trabalhando · {tempo}", tempo) }, tr!("Trabalhando agora")),
         AgentStatus::Waiting => EstadoLinha {
             tipo: TipoEstado::Precisa,
-            texto: "precisa de você".into(),
-            dica: a.waiting_for.as_ref().map(|w| format!("Precisa de você: {w}")).unwrap_or_else(|| "Precisa de você".into()),
+            texto: tr!("precisa de você").into(),
+            dica: a.waiting_for.as_ref().map(|w| trf!("Precisa de você: {w}", w)).unwrap_or_else(|| tr!("Precisa de você").into()),
         },
-        AgentStatus::Shell => e(TipoEstado::Shell, "esperando o shell".into(), "Esperando um comando em segundo plano terminar"),
-        AgentStatus::Idle => e(TipoEstado::Pronto, if tempo.is_empty() { "pronto".into() } else { format!("pronto · {tempo}") }, "Terminou de responder; esperando a próxima mensagem"),
-        AgentStatus::Done => e(TipoEstado::Entregue, "entregue".into(), "Entregou a tarefa ao agente principal"),
-        AgentStatus::Offline => e(TipoEstado::Parado, "parado".into(), if a.guardado { "A sessão acabou; dá para continuar a conversa" } else { "A sessão acabou" }),
+        AgentStatus::Shell => e(TipoEstado::Shell, tr!("esperando o shell").into(), tr!("Esperando um comando em segundo plano terminar")),
+        AgentStatus::Idle => e(TipoEstado::Pronto, if tempo.is_empty() { tr!("pronto").into() } else { trf!("pronto · {tempo}", tempo) }, tr!("Terminou de responder; esperando a próxima mensagem")),
+        AgentStatus::Done => e(TipoEstado::Entregue, tr!("entregue").into(), tr!("Entregou a tarefa ao agente principal")),
+        AgentStatus::Offline => e(TipoEstado::Parado, tr!("parado").into(), if a.guardado { tr!("A sessão acabou; dá para continuar a conversa") } else { tr!("A sessão acabou") }),
     }
 }
 
@@ -391,14 +392,16 @@ pub fn estado_da_linha(a: &AgentInfo, status: AgentStatus, now: Ms) -> EstadoLin
 pub fn motivo_da_espera(permissao: Option<&PermissionRequestInfo>, waiting_for: Option<&str>, atividade: Option<&str>) -> String {
     if let Some(p) = permissao {
         if let Some(q) = p.questions.first() {
-            return format!("responder: {}", q.question);
+            return trf!("responder: {pergunta}", pergunta = q.question);
         }
-        return if p.tool == "ExitPlanMode" { "aprovar o plano".into() } else { format!("aprovar: {}", p.text) };
+        return if p.tool == "ExitPlanMode" { tr!("aprovar o plano").into() } else { trf!("aprovar: {acao}", acao = p.text) };
     }
     let texto = waiting_for.or(atividade).unwrap_or("");
-    let re = regex::Regex::new(r"(?i)^(✋\s*)?Precisa de você:?\s*").expect("regex fixa");
+    // o "precisa de você" do começo, nos dois idiomas (a atividade pode ter sido montada antes de trocar o idioma)
+    let prefixos = [regex::escape("Precisa de você"), regex::escape(traducao::em_ingles("Precisa de você"))].join("|");
+    let re = regex::Regex::new(&format!(r"(?i)^(✋\s*)?({prefixos}):?\s*")).expect("regex fixa");
     let limpo = re.replace(texto, "").into_owned();
-    if limpo.is_empty() { "responder no terminal".into() } else { limpo }
+    if limpo.is_empty() { tr!("responder no terminal").into() } else { limpo }
 }
 
 /// Encurta caminhos da pasta pessoal com "~".

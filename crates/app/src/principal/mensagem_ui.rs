@@ -32,18 +32,18 @@ pub(super) struct EstadoEnvio {
 }
 
 fn texto_da_situacao(e: &EstadoEnvio, agora: i64) -> Option<(String, bool)> {
-    let erro = e.erro.clone().unwrap_or_else(|| "erro desconhecido".into());
+    let erro = e.erro.clone().unwrap_or_else(|| tr!("erro desconhecido").into());
     Some(match e.fase {
-        Fase::Situacao(Situacao::Fila) => ("Na fila: esperando a sessão buscar a mensagem…".into(), false),
-        Fase::Situacao(Situacao::Enviada) => ("Entregando à sessão…".into(), false),
+        Fase::Situacao(Situacao::Fila) => (tr!("Na fila: esperando a sessão buscar a mensagem…").into(), false),
+        Fase::Situacao(Situacao::Enviada) => (tr!("Entregando à sessão…").into(), false),
         Fase::Situacao(Situacao::Entregue) => {
             if agora - e.em >= ENTREGUE_MS {
                 return None;
             }
-            ("Entregue ✓ (se o agente estiver ocupado, entra quando ele terminar)".into(), false)
+            (tr!("Entregue ✓ (se o agente estiver ocupado, entra quando ele terminar)").into(), false)
         }
-        Fase::Situacao(Situacao::Falhou) => (format!("Não foi entregue: {erro}"), true),
-        Fase::Recusada => (format!("Não foi possível mandar: {erro}"), true),
+        Fase::Situacao(Situacao::Falhou) => (trf!("Não foi entregue: {erro}", erro), true),
+        Fase::Recusada => (trf!("Não foi possível mandar: {erro}", erro), true),
     })
 }
 
@@ -60,7 +60,7 @@ impl Principal {
                 div()
                     .text_size(px(12.))
                     .text_color(t.apagado)
-                    .child("Para mandar mensagens daqui, a sessão precisa ter sido aberta pelo Escritório e ter o plugin escritorio-mensagens do Claude Code (o instalador oferece: instalar.sh --plugins).")
+                    .child(tr!("Para mandar mensagens daqui, a sessão precisa ter sido aberta pelo Escritório e ter o plugin escritorio-mensagens do Claude Code (o instalador oferece: instalar.sh --plugins)."))
                     .into_any_element(),
             );
         }
@@ -76,7 +76,7 @@ impl Principal {
             }
             let rascunho = self.rascunhos.get(&a.id).cloned().unwrap_or_default();
             let campo = cx.new(|cx| {
-                let mut c = TextareaState::new(window, cx).submit_on_enter(true).auto_grow(1, 6).placeholder("Escreva para o agente…");
+                let mut c = TextareaState::new(window, cx).submit_on_enter(true).auto_grow(1, 6).placeholder(tr!("Escreva para o agente…"));
                 if !rascunho.is_empty() {
                     c.set_value(&rascunho, window, cx);
                 }
@@ -117,11 +117,11 @@ impl Principal {
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .on_click(cx.listener(|this, _, window, cx| this.mandar_mensagem(window, cx)))
-                                .child("Enviar"),
+                                .child(tr!("Enviar")),
                         ),
                 )
                 .children(situacao.map(|(s, erro)| div().text_size(px(12.)).text_color(if erro { t.erro } else { t.apagado }).child(s)))
-                .child(div().text_size(px(11.5)).text_color(t.fraco).child("Entra na sessão como se você tivesse digitado. Enter manda; Shift+Enter quebra a linha."))
+                .child(div().text_size(px(11.5)).text_color(t.fraco).child(tr!("Entra na sessão como se você tivesse digitado. Enter manda; Shift+Enter quebra a linha.")))
                 .into_any_element(),
         )
     }
@@ -140,7 +140,7 @@ impl Principal {
         };
         let (Some(pt), Some(agente)) = (portinha, agente) else { return };
         let agora = crate::escritorio::agora_ms();
-        let r = pt.mensagens.lock().map_err(|_| "a fila está indisponível".to_string()).and_then(|mut m| m.mandar(&agente, &texto, agora));
+        let r = pt.mensagens.lock().map_err(|_| tr!("a fila está indisponível").to_string()).and_then(|mut m| m.mandar(&agente, &texto, agora));
         match r {
             Ok(envio) => {
                 campo.update(cx, |c, cx| c.set_value("", window, cx));
@@ -161,13 +161,13 @@ impl Principal {
                                     matches!(e.situacao, Situacao::Entregue | Situacao::Falhou)
                                 }
                                 None => {
-                                    p.envios.insert(id_agente.clone(), EstadoEnvio { fase: Fase::Situacao(Situacao::Falhou), erro: Some("o Escritório não conhece mais esta mensagem".into()), em: agora });
+                                    p.envios.insert(id_agente.clone(), EstadoEnvio { fase: Fase::Situacao(Situacao::Falhou), erro: Some(tr!("o Escritório não conhece mais esta mensagem").into()), em: agora });
                                     true
                                 }
                             };
                             let tarde = !fim && agora - p.envios.get(&id_agente).map(|e| e.em).unwrap_or(agora) > ACOMPANHAR_MS;
                             if tarde {
-                                p.envios.insert(id_agente.clone(), EstadoEnvio { fase: Fase::Situacao(Situacao::Falhou), erro: Some("sem notícia da entrega: confira no terminal do Claude Code".into()), em: agora });
+                                p.envios.insert(id_agente.clone(), EstadoEnvio { fase: Fase::Situacao(Situacao::Falhou), erro: Some(tr!("sem notícia da entrega: confira no terminal do Claude Code").into()), em: agora });
                             }
                             cx.notify();
                             !(fim || tarde)
