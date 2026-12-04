@@ -21,6 +21,7 @@ pub mod nativo;
 pub mod permissoes;
 pub mod procinfo;
 pub mod processo;
+pub mod shells;
 pub mod tela;
 pub mod ultima;
 

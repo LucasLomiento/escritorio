@@ -36,6 +36,8 @@ pub enum AcaoNovo {
     Procurar,
     Tirar(usize),
     Ditar,
+    /// Liga ou desliga o Remote Control desta sessão.
+    ControleRemoto,
 }
 
 /// "820 B", "12 KB", "1,5 MB"
@@ -181,11 +183,13 @@ pub struct NovoAgente {
     pub gravando: Option<crate::ditado::Gravacao>,
     pub transcrevendo: bool,
     pub ocupado: bool,
+    /// Remote Control nesta sessão (`None` = o padrão das Configurações).
+    pub controle_remoto: Option<bool>,
 }
 
 impl NovoAgente {
     pub fn novo() -> Self {
-        let mut n = NovoAgente { escolhida: None, outra: false, caminho: None, pedido: None, status: None, anexos: Vec::new(), whisper: crate::ditado::whisper(), gravando: None, transcrevendo: false, ocupado: false };
+        let mut n = NovoAgente { escolhida: None, outra: false, caminho: None, pedido: None, status: None, anexos: Vec::new(), whisper: crate::ditado::whisper(), gravando: None, transcrevendo: false, ocupado: false, controle_remoto: None };
         // só para os testes na tela (o seletor de arquivos do sistema abriria fora do Xvfb)
         if let Ok(v) = std::env::var("ESCRITORIO_RS_TESTE_ANEXOS") {
             n.juntar(&v.split(':').filter(|x| !x.is_empty()).map(PathBuf::from).collect::<Vec<_>>());
@@ -454,6 +458,30 @@ impl NovoAgente {
                                 .child(svg().path("icons/x.svg").size(px(12.)).text_color(t.fraco)),
                         )
                 })))
+            })
+            .child({
+                let remoto = self.controle_remoto.unwrap_or(crate::preferencias::Preferencias::global(cx).controle_remoto);
+                let alternar = ao_agir.clone();
+                div()
+                    .id("novo-remoto")
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(4.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .hover(|d| d.bg(t.hover))
+                    .on_click(cx.listener(move |v, _, w, cx| alternar(v, AcaoNovo::ControleRemoto, w, cx)))
+                    .child(crate::configuracoes::trilho(remoto, t))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Acesso pelo celular (Remote Control)"))
+                            .child(div().text_size(px(11.5)).text_color(t.apagado).child("Continue a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code.")),
+                    )
             })
             .child(
                 div()

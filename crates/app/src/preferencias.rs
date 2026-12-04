@@ -24,12 +24,18 @@ pub struct Preferencias {
     pub editor_comando: String,
     /// Terminal encaixado embaixo da IDE, com uma aba por terminal (como o VS Code); desligado, janela flutuante.
     pub terminal_embaixo: bool,
+    /// O shell do terminal comum: vazio = automático; senão a chave de `sessoes::shells` ("pwsh", "gitbash", o caminho
+    /// no Linux…). Um que sumiu do computador volta ao automático.
+    pub shell: String,
+    /// Sessões abertas com o Remote Control do Claude Code (`--remote-control`): a conversa continua pelo app Claude no
+    /// celular ou em claude.ai/code. O padrão do Novo agente, do Continuar conversa e de retomar.
+    pub controle_remoto: bool,
 }
 
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, shell: String::new(), controle_remoto: false }
     }
 }
 

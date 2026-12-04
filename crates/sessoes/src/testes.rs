@@ -594,3 +594,60 @@ fn assumir_e_encerrar_recusam_o_que_nao_da_para_conferir() {
     b.agentes.lock().unwrap().insert("s:a".into(), AgenteRef { id: "s:a".into(), principal: false, conta: "acc".into(), session_id: SID.into(), cwd: None, pai: None });
     assert_eq!(b.sessoes.assumir("s:a", Abrir::default()).unwrap_err().status, 400);
 }
+
+#[test]
+fn remote_control_so_no_terminal_com_o_nome_da_sala_ou_do_agente_e_o_pedido_da_sessao_nova_ganha() {
+    let padrao = Arc::new(AtomicBool::new(false));
+    let p2 = padrao.clone();
+    let b = banco(move |c| {
+        c.nativo = false;
+        c.controle_remoto = Some(Arc::new(move || p2.load(Ordering::SeqCst)));
+        c.nome_remoto = Some(Arc::new(|_cwd: &str, agente: Option<&str>| Some(match agente {
+            Some(a) => format!("Ana ({a})"),
+            None => "Loja".to_string(),
+        })));
+    });
+    b.agentes.lock().unwrap().insert("acc:1".into(), AgenteRef { id: "acc:1".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
+    // desligado por padrão: nada muda
+    b.sessoes.criar(NovaSessao { prompt: Some("oi".into()), ..nova(&b) }).unwrap();
+    assert_eq!(b.spec(0).args, ["--", "oi"]);
+    // ligado no pedido (o interruptor do Novo agente): o nome da sala, antes do pedido
+    b.sessoes.criar(NovaSessao { prompt: Some("-x".into()), controle_remoto: Some(true), ..nova(&b) }).unwrap();
+    assert_eq!(b.spec(1).args, ["--remote-control=Loja", "--", "-x"]);
+    // com nome de sessão (`-n`), o mesmo nome
+    b.sessoes.criar(NovaSessao { nome: Some("Carrinho".into()), controle_remoto: Some(true), ..nova(&b) }).unwrap();
+    assert_eq!(b.spec(2).args, ["--remote-control=Carrinho", "-n", "Carrinho"]);
+    // ligado nas Configurações: retomar, bifurcar e continuar levam, com o nome do agente; o pedido pode desligar
+    padrao.store(true, Ordering::SeqCst);
+    b.sessoes.bifurcar("acc:1", Abrir::default()).unwrap();
+    assert_eq!(b.spec(3).args, ["--remote-control=Ana (acc:1)", "--resume", SID, "--fork-session"]);
+    b.sessoes.retomar("acc:1", Abrir::default()).unwrap();
+    assert_eq!(b.spec(4).args, ["--remote-control=Ana (acc:1)"]);
+    b.sessoes.criar(NovaSessao { controle_remoto: Some(false), ..nova(&b) }).unwrap();
+    assert!(b.spec(5).args.is_empty());
+    // a conversa nativa (`-p`, stream-json) não tem Remote Control
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), controle_remoto: Some(true), ..nova(&b) }).unwrap();
+    assert!(!b.spec(6).args.iter().any(|a| a.starts_with("--remote-control")));
+}
+
+#[test]
+fn nome_do_remote_control_numa_linha_so() {
+    use crate::gerente::arg_remoto;
+    assert_eq!(arg_remoto(None), "--remote-control");
+    assert_eq!(arg_remoto(Some("  \n ")), "--remote-control");
+    assert_eq!(arg_remoto(Some(" Sala\tdo\nJoão ")), "--remote-control=Sala do João");
+    assert_eq!(arg_remoto(Some("-n")), "--remote-control=-n");
+    assert_eq!(arg_remoto(Some(&"a".repeat(80))), format!("--remote-control={}", "a".repeat(60)));
+}
+
+#[test]
+fn shell_escolhido_nas_configuracoes_com_os_argumentos_dele() {
+    let b = banco(|c| c.escolha_de_shell = Some(Arc::new(|| Some((executavel(), vec!["--login".to_string(), "-i".to_string()])))));
+    b.sessoes.criar_shell(&b.cwd(), None, None, None).unwrap();
+    assert_eq!((PathBuf::from(&b.spec(0).file), b.spec(0).args.clone()), (executavel(), vec!["--login".to_string(), "-i".to_string()]));
+    // o escolhido sumiu (desinstalado): o automático
+    let b = banco(|c| c.escolha_de_shell = Some(Arc::new(|| Some((PathBuf::from("/nao/existe/bash"), vec!["-i".to_string()])))));
+    b.sessoes.criar_shell(&b.cwd(), None, None, None).unwrap();
+    assert!(b.spec(0).args.is_empty());
+    assert_ne!(b.spec(0).file, "/nao/existe/bash");
+}

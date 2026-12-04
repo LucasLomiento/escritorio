@@ -1606,6 +1606,7 @@ impl Principal {
             return;
         };
         let arquivos: Vec<std::path::PathBuf> = novo.anexos.iter().map(|a| a.caminho.clone()).collect();
+        let controle_remoto = Some(novo.controle_remoto.unwrap_or(crate::preferencias::Preferencias::global(cx).controle_remoto));
         novo.ocupado = true;
         novo.status = Some((
             match arquivos.len() {
@@ -1627,7 +1628,7 @@ impl Principal {
                         (p, true) => p,
                         (p, false) => Some(crate::novo_agente::pedido_com_anexos(p.as_deref().unwrap_or(""), &caminhos)),
                     };
-                    s.criar_terminal(sessoes::NovaSessao { cwd: pasta, prompt: pedido, ..Default::default() }).map_err(|e| format!("Não abriu: {}", e.mensagem))
+                    s.criar_terminal(sessoes::NovaSessao { cwd: pasta, prompt: pedido, controle_remoto, ..Default::default() }).map_err(|e| format!("Não abriu: {}", e.mensagem))
                 })
                 .await;
             let _ = this.update(cx, |p: &mut Principal, cx| {
@@ -1655,6 +1656,10 @@ impl Principal {
         use crate::novo_agente::AcaoNovo;
         let Some(novo) = self.novo.as_mut() else { return };
         match acao {
+            AcaoNovo::ControleRemoto => {
+                let padrao = crate::preferencias::Preferencias::global(cx).controle_remoto;
+                novo.controle_remoto = Some(!novo.controle_remoto.unwrap_or(padrao));
+            }
             AcaoNovo::Tirar(i) => {
                 if i < novo.anexos.len() {
                     novo.anexos.remove(i);

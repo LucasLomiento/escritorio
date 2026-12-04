@@ -316,6 +316,17 @@ fn criar_sessoes(casa: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: O
     }
     // as tarefas do projeto: o Claude recebe onde fica a lista, o formato e as abertas (ver tarefas.rs)
     cfg.args_claude = Some(Arc::new(crate::tarefas::args_do_claude));
+    // as Configurações valem na hora: lidas a cada sessão aberta (o arquivo é pequeno)
+    cfg.controle_remoto = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().controle_remoto));
+    cfg.escolha_de_shell = Some(Arc::new(|| {
+        let chave = crate::preferencias::Preferencias::carregar().shell;
+        sessoes::shells::escolher(&chave, &sessoes::shells::Sistema::deste_computador()).map(|o| (o.programa, o.args))
+    }));
+    let s0 = snap.clone();
+    cfg.nome_remoto = Some(Arc::new(move |cwd: &str, agente: Option<&str>| -> Option<String> {
+        let s = s0.lock().ok()?;
+        nome_remoto(&s, cwd, agente)
+    }));
     let s1 = snap.clone();
     cfg.agente = Some(Arc::new(move |id: &str| {
         let s = s1.lock().ok()?;
@@ -335,6 +346,21 @@ fn criar_sessoes(casa: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: O
         s2.lock().map(|s| s.agents.iter().filter(|a| a.status != AgentStatus::Offline).map(|a| a.session_id.clone()).collect()).unwrap_or_else(|_| HashSet::new())
     }));
     sessoes::Sessoes::novo(cfg)
+}
+
+/// O nome da sessão no Remote Control (o que aparece no app Claude do celular): o do agente (retomar, bifurcar, assumir)
+/// ou o da sala (sessão nova); sala que ainda não existe, o nome da pasta.
+fn nome_remoto(s: &OfficeSnapshot, cwd: &str, agente: Option<&str>) -> Option<String> {
+    if let Some(a) = agente.and_then(|id| s.agents.iter().find(|a| a.id == id)) {
+        return Some(a.name.clone());
+    }
+    let id = nucleo::modelo::salas::normalize_cwd(cwd);
+    s.rooms
+        .iter()
+        .find(|r| r.id == id)
+        .map(|r| r.name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .or_else(|| Path::new(cwd).file_name().map(|n| n.to_string_lossy().into_owned()))
 }
 
 /// A sessão (`<conta>:<pid>`) roda sob o Escritório antigo (o guardião ou o servidor dele, em `escritorio/dist/server`)?

@@ -61,6 +61,12 @@ digitar do Claude.
 - Selecionar com o mouse e `Ctrl+C` copiam, mesmo com o Claude pedindo o mouse.
 - Arrastar um arquivo (da IDE ou do gerenciador de arquivos) para o terminal cola o caminho.
 - Os terminais sobrevivem ao app fechar: abra de novo e eles voltam, com a tela.
+- **Acesso pelo celular:** com a opção ligada (nas Configurações, ou no Novo agente para uma sessão só), as sessões
+  abrem com o Remote Control do Claude Code
+  (`--remote-control`, com o nome do agente ou da sala) e a conversa continua pelo app Claude no celular ou em
+  claude.ai/code. Quem conecta é o Claude Code, na sua conta; o Escritório só passa a opção.
+- O terminal comum abre o shell escolhido em Configurações > Terminal (no Windows: PowerShell 7, Windows PowerShell,
+  Prompt de Comando, Git Bash ou WSL, os que houver).
 
 ### Uma IDE em cada sala, e o painel de cada agente
 
@@ -180,6 +186,7 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 - **O `~/.claude` só é lido**, nunca escrito, e o app não instala hook nenhum no Claude Code. Os dados do próprio app
   ficam em `~/.local/share/escritorio-rs`.
 - A única porta aberta é a dos plugins, só em `127.0.0.1`, e recusa pedidos vindos de navegador.
+- O acesso pelo celular (Remote Control) vem desligado. Ligado, quem fala com a Anthropic é o próprio Claude Code.
 
 ## Compilar
 
@@ -210,7 +217,7 @@ cargo run -p escritorio
 ```
 
 No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object, e o terminal comum abre o PowerShell
-(o `pwsh`, se tiver; senão o Windows PowerShell). Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os
+(o `pwsh`, se tiver; senão o Windows PowerShell), ou o shell escolhido nas Configurações. Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os
 guardiões das sessões em `%TEMP%\escritorio-rs`. O app abre sem console; para ver as mensagens de diagnóstico, rode-o
 de um terminal depois de `$env:ESCRITORIO_RS_LOG = "warn"`. Copiar um arquivo na árvore da IDE (Ctrl+C ou Copiar
 arquivo) e colar no Explorador, no Slack ou num e-mail cola o próprio arquivo. Ainda faltam as notificações do sistema
