@@ -8,9 +8,11 @@
 mod buscar;
 mod cartao;
 mod desenho;
+mod espelho;
 mod grupos;
 mod lembrar;
 mod lsp;
+mod nao_salvos;
 mod provisoria;
 
 pub use lsp::{iniciar as iniciar_linguagens, mudar_rigor_python, rigor_python_do_vscode, StatusLsp};
@@ -72,6 +74,12 @@ pub struct Aba {
     pub ir_para: Option<(u32, u32)>,
     /// O grupo do editor onde a aba está (0: o da esquerda; 1: o da direita, com o editor dividido).
     pub grupo: usize,
+    /// A última edição ainda não guardada em `nao-salvos` (`nao_salvos.rs`).
+    pub editado: Option<Instant>,
+    /// Há texto não salvo guardado desta aba.
+    pub guardado: bool,
+    /// O texto não salvo voltou ao reabrir e o arquivo tinha mudado no disco (muda o texto do aviso).
+    pub recuperado: bool,
     _sub: Option<Subscription>,
 }
 
@@ -84,16 +92,22 @@ impl NoGrupo for Aba {
     }
 }
 
+/// A divisória entre os dois grupos sendo puxada.
+#[derive(Clone, Debug)]
+pub struct ArrastoDivisoria;
+
 /// Uma aba do editor sendo arrastada (para outra posição na barra ou para o outro grupo).
 #[derive(Clone, Debug)]
 pub struct ArrastoAba {
     pub id: String,
+    /// O grupo de onde ela sai (o mesmo arquivo pode estar aberto nos dois).
+    pub grupo: usize,
 }
 
 impl Aba {
     /// A aba ainda sem conteúdo (o editor, o diff... entram depois).
     fn vazia(id: String, caminho: String) -> Aba {
-        Aba { id, caminho, diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, provisoria: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, grupo: 0, _sub: None }
+        Aba { id, caminho, diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, provisoria: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, grupo: 0, editado: None, guardado: false, recuperado: false, _sub: None }
     }
 }
 
@@ -153,7 +167,7 @@ pub struct Ide {
     grupos: usize,
     grupo_foco: usize,
     /// Arrastando uma aba: qual (o id) e onde ela cai se soltar agora.
-    arrasto: Option<String>,
+    arrasto: Option<(String, usize)>,
     alvo: Option<Alvo>,
     foco: FocusHandle,
     /// Arquivo para abrir no próximo desenho (o editor precisa da janela para nascer).
@@ -195,6 +209,16 @@ pub struct Ide {
     lembrar: lembrar::Lembrar,
     /// O painel Buscar (criado na primeira vez que abre: os campos precisam da janela).
     procura: Option<buscar::Procura>,
+    /// Onde fica o texto não salvo guardado (`nao_salvos.rs`).
+    guarda: nao_salvos::Guarda,
+    /// Respondeu "Não salvar" ao fechar a janela: nada mais é guardado.
+    nao_guardar: bool,
+    /// A rolagem da barra de abas de cada grupo e a aba até onde ela rolou por último (rola só quando a ativa muda).
+    rolagem_abas: [gpui::ScrollHandle; MAX_GRUPOS],
+    rolada: [Option<String>; MAX_GRUPOS],
+    largura_abas: [f32; MAX_GRUPOS],
+    /// A largura do grupo da esquerda (fração da área), com o editor dividido.
+    proporcao: f32,
 }
 
 fn pai(c: &str) -> String {
@@ -358,6 +382,12 @@ impl Ide {
             _subs_tarefas: subs_tarefas,
             lembrar,
             procura: None,
+            guarda: nao_salvos::Guarda::nova(),
+            nao_guardar: false,
+            rolagem_abas: Default::default(),
+            rolada: Default::default(),
+            largura_abas: Default::default(),
+            proporcao: grupos::PROPORCAO_PADRAO,
         };
         ide.carregar_pasta("", cx);
         ide.lembrar_inicio(cx);
@@ -500,14 +530,15 @@ impl Ide {
                 // arquivo mudou no disco: sem nada digitado aqui, acompanha; com mudança sem salvar, avisa
                 let mut recarregar = Vec::new();
                 for (c, v) in versoes {
-                    if let Some(a) = ide.abas.iter_mut().find(|a| a.diff.is_none() && a.caminho == c)
-                        && v.is_some() && v != a.versao {
+                    for a in ide.abas.iter_mut().filter(|a| a.diff.is_none() && a.caminho == c) {
+                        if v.is_some() && v != a.versao {
                             if a.sujo {
                                 a.conflito = true;
-                            } else {
-                                recarregar.push(c);
+                            } else if !recarregar.contains(&c) {
+                                recarregar.push(c.clone());
                             }
                         }
+                    }
                 }
                 if !recarregar.is_empty() {
                     ide.pendente_recarga = recarregar;
@@ -634,6 +665,10 @@ impl Ide {
     fn destino(&self, id: &str, provisoria: bool) -> Destino {
         // só a provisória do grupo em foco é reaproveitada (cada grupo tem a sua, como no VS Code)
         let g = self.grupo_foco;
+        // aberto nos dois grupos: o do grupo em foco
+        if let Some(i) = self.abas.iter().position(|a| a.id == id && a.grupo == g) {
+            return Destino::Ativar(i);
+        }
         provisoria::destino(self.abas.iter().map(|a| (a.id.as_str(), a.provisoria && !a.sujo && a.grupo == g)), id, provisoria)
     }
 
@@ -746,9 +781,17 @@ impl Ide {
         }
     }
 
-    /// Divide o editor (Ctrl+\ ou o botão na barra das abas): a aba ativa vai para um grupo novo à direita; sozinha
-    /// no grupo, ele abre vazio (para receber o próximo arquivo ou uma aba arrastada).
-    fn dividir(&mut self, cx: &mut Context<Self>) {
+    /// Divide o editor (Ctrl+\ ou o botão na barra das abas), como o "Dividir à direita" do VS Code: o arquivo ativo
+    /// abre também no outro grupo (o mesmo texto nos dois; `espelho.rs`), criado à direita se ainda não houver. O diff,
+    /// o modelo 3D e o aviso não se copiam: vão para o grupo novo (sozinhos no grupo, ele abre vazio).
+    fn dividir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ativa = self.ativa();
+        let destino = if self.grupos < MAX_GRUPOS { self.grupos } else { 1 - self.grupo_foco.min(1) };
+        if let Some(i) = ativa
+            && self.duplicar(i, destino, window, cx) {
+                cx.notify();
+                return;
+            }
         if self.grupos >= MAX_GRUPOS {
             self.nota("O editor já está dividido.".into());
             cx.notify();
@@ -756,14 +799,54 @@ impl Ide {
         }
         let novo = self.grupos;
         let no_grupo = self.abas.iter().filter(|a| a.grupo == self.grupo_foco).count();
-        match self.ativa() {
+        match ativa {
             Some(i) if no_grupo > 1 => self.mover_aba(i, Alvo { grupo: novo, antes: None }, cx),
             _ => {
                 self.grupos += 1;
+                self.proporcao = grupos::PROPORCAO_PADRAO;
                 self.ativas[novo] = None;
                 self.grupo_foco = novo;
             }
         }
+        cx.notify();
+    }
+
+    /// Abre a aba `i` também no grupo `g` (`g == grupos`: um grupo novo à direita); se ela já está lá, só a mostra.
+    /// `false` se não dá para copiar (diff, modelo 3D, aviso).
+    fn duplicar(&mut self, i: usize, g: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if g > self.grupos || g >= MAX_GRUPOS || self.abas.get(i).is_none_or(|a| a.grupo == g) {
+            return false;
+        }
+        let id = self.abas[i].id.clone();
+        if let Some(j) = self.abas.iter().position(|a| a.id == id && a.grupo == g) {
+            self.ativar_indice(j);
+            return true;
+        }
+        let Some(nova) = self.criar_gemea(i, g, window, cx) else { return false };
+        if g == self.grupos {
+            self.grupos += 1;
+            self.proporcao = grupos::PROPORCAO_PADRAO;
+            self.ativas[g] = None;
+        }
+        // no fim do grupo
+        let pos = self.abas.iter().rposition(|a| a.grupo == g).map(|p| p + 1).unwrap_or(self.abas.len());
+        self.abas.insert(pos, nova);
+        self.ativar_indice(pos);
+        true
+    }
+
+    /// Puxando a divisória entre os grupos: `x` desde o começo da área dos grupos, de `largura` px.
+    fn puxar_divisoria(&mut self, x: f32, largura: f32, cx: &mut Context<Self>) {
+        let p = grupos::proporcao(x, largura);
+        if (p - self.proporcao).abs() > f32::EPSILON {
+            self.proporcao = p;
+            cx.notify();
+        }
+    }
+
+    /// Duplo clique na divisória: metade a metade de novo.
+    fn igualar_grupos(&mut self, cx: &mut Context<Self>) {
+        self.proporcao = grupos::PROPORCAO_PADRAO;
         cx.notify();
     }
 
@@ -787,6 +870,7 @@ impl Ide {
         }
         if alvo.grupo == self.grupos {
             self.grupos += 1;
+            self.proporcao = grupos::PROPORCAO_PADRAO;
             self.ativas[alvo.grupo] = None;
         }
         let origem = self.abas[de].grupo;
@@ -810,10 +894,28 @@ impl Ide {
     }
 
     /// Soltou a aba arrastada: vai para o último alvo marcado.
-    fn soltar_aba(&mut self, a: &ArrastoAba, cx: &mut Context<Self>) {
+    /// Com Ctrl (ou Alt) para o outro grupo, copia (o mesmo arquivo nos dois) em vez de levar.
+    fn soltar_aba(&mut self, a: &ArrastoAba, window: &mut Window, cx: &mut Context<Self>) {
         self.arrasto = None;
         let alvo = self.alvo.take();
-        if let (Some(alvo), Some(de)) = (alvo, self.abas.iter().position(|x| x.id == a.id)) {
+        let de = self.abas.iter().position(|x| x.id == a.id && x.grupo == a.grupo);
+        if let (Some(alvo), Some(de)) = (alvo, de) {
+            let m = window.modifiers();
+            let outro = alvo.grupo != self.abas[de].grupo;
+            if outro && (m.control || m.alt) && self.duplicar(de, alvo.grupo, window, cx) {
+                cx.notify();
+                return;
+            }
+            // levar para o grupo onde o mesmo arquivo já está aberto: fica a de lá
+            if outro && self.abas.iter().any(|x| x.id == a.id && x.grupo == alvo.grupo) {
+                self.tirar_aba(de);
+                let g = alvo.grupo.min(self.grupos - 1);
+                if let Some(j) = self.abas.iter().position(|x| x.id == a.id && x.grupo == g) {
+                    self.ativar_indice(j);
+                }
+                cx.notify();
+                return;
+            }
             self.mover_aba(de, alvo, cx);
         }
         cx.notify();
@@ -834,41 +936,62 @@ impl Ide {
             return;
         }
         match ler(&self.raiz, &rel) {
-            Some(Conteudo::Texto(t)) => {
-                let lang = linguagem(&rel);
-                let texto = t.clone();
-                let quebra = crate::preferencias::Preferencias::global(cx).quebra_de_linha;
-                let ed = cx.new(|cx| EditorState::new(window, cx).language(lang).line_number(true).folding(true).soft_wrap(quebra).indent_guides(true).default_value(texto));
-                if let Some((l, c)) = aba.ir_para.take() {
-                    ed.update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(l.saturating_sub(1), c.saturating_sub(1)), window, cx));
-                }
-                let id = aba.id.clone();
-                aba._sub = Some(cx.subscribe(&ed, move |this: &mut Ide, ed, ev: &InputEvent, cx| {
-                    if let InputEvent::Change = ev {
-                        if let Some(a) = this.abas.iter_mut().find(|a| a.id == id) {
-                            a.sujo = ed.read(cx).value().as_ref() != a.texto_salvo.as_str();
-                            // editar fixa a aba provisória (como no VS Code)
-                            a.provisoria &= !a.sujo;
-                        }
-                        cx.notify();
-                    }
-                }));
-                // o servidor de linguagem do arquivo, se houver (diagnósticos, autocompletar, definição…)
-                lsp::ligar(&self.raiz, &rel, &ed, &t, cx.entity().downgrade(), window, cx);
-                aba.versao = Some(escrita::versao_de(t.as_bytes()));
-                aba.texto_salvo = t;
-                aba.previa = eh_markdown(&rel) && aba.previa;
-                aba.vista = Vista::Editor(ed);
-            }
+            Some(Conteudo::Texto(t)) => self.criar_editor(aba, t, true, window, cx),
             Some(Conteudo::Grande(n)) => aba.vista = Vista::Aviso(format!("Arquivo grande demais para mostrar ({}).", tamanho(n))),
             Some(Conteudo::Binario(n)) => aba.vista = Vista::Aviso(format!("Arquivo binário ({}).", tamanho(n))),
             None => aba.vista = Vista::Aviso("Não foi possível abrir o arquivo.".into()),
         }
     }
 
+    /// O editor de texto da aba, com `t` (o texto do disco). `lsp`: liga ao servidor de linguagem (a cópia do mesmo
+    /// arquivo no outro grupo fica sem; `espelho.rs`).
+    fn criar_editor(&mut self, aba: &mut Aba, t: String, lsp: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let rel = aba.caminho.clone();
+        let lang = linguagem(&rel);
+        let texto = t.clone();
+        let quebra = crate::preferencias::Preferencias::global(cx).quebra_de_linha;
+        let ed = cx.new(|cx| EditorState::new(window, cx).language(lang).line_number(true).folding(true).soft_wrap(quebra).indent_guides(true).default_value(texto));
+        if let Some((l, c)) = aba.ir_para.take() {
+            ed.update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(l.saturating_sub(1), c.saturating_sub(1)), window, cx));
+        }
+        aba._sub = Some(cx.subscribe_in(&ed, window, move |this: &mut Ide, ed, ev: &InputEvent, window, cx| {
+            if let InputEvent::Change = ev {
+                let valor = ed.read(cx).value();
+                // a aba deste editor (pelo editor: o id muda ao renomear o arquivo)
+                for a in this.abas.iter_mut().filter(|a| matches!(&a.vista, Vista::Editor(e) if e.entity_id() == ed.entity_id())) {
+                    a.sujo = valor.as_ref() != a.texto_salvo.as_str();
+                    // editar fixa a aba provisória (como no VS Code)
+                    a.provisoria &= !a.sujo;
+                    // o texto não salvo é guardado depois de uma pausa (`nao_salvos.rs`)
+                    a.editado = Some(Instant::now());
+                }
+                // o mesmo arquivo aberto no outro grupo acompanha
+                this.espelhar(ed.entity_id(), window, cx);
+                cx.notify();
+            }
+        }));
+        // o servidor de linguagem do arquivo, se houver (diagnósticos, autocompletar, definição…)
+        if lsp {
+            lsp::ligar(&self.raiz, &rel, &ed, &t, cx.entity().downgrade(), window, cx);
+        }
+        aba.versao = Some(escrita::versao_de(t.as_bytes()));
+        aba.texto_salvo = t;
+        aba.previa = eh_markdown(&rel) && aba.previa;
+        aba.vista = Vista::Editor(ed);
+    }
+
     /// O arquivo mudou no disco e a aba não tinha nada digitado: acompanha.
     fn recarregar_aba(&mut self, caminho: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(i) = self.abas.iter().position(|a| a.diff.is_none() && a.caminho == caminho) else { return };
+        // todas as abas do arquivo (ele pode estar aberto nos dois grupos)
+        let todas: Vec<usize> = self.abas.iter().enumerate().filter(|(_, a)| a.diff.is_none() && a.caminho == caminho).map(|(i, _)| i).collect();
+        for i in todas {
+            self.recarregar_uma(i, caminho, window, cx);
+        }
+        // ficou com o do disco: o texto não salvo guardado não vale mais
+        self.esquecer_nao_salvo(caminho);
+    }
+
+    fn recarregar_uma(&mut self, i: usize, caminho: &str, window: &mut Window, cx: &mut Context<Self>) {
         match ler(&self.raiz, caminho) {
             Some(Conteudo::Texto(t)) => {
                 let a = &mut self.abas[i];
@@ -885,6 +1008,7 @@ impl Ide {
                 a.texto_salvo = t;
                 a.sujo = false;
                 a.conflito = false;
+                a.recuperado = false;
             }
             _ => {
                 let mut a = std::mem::replace(&mut self.abas[i], Aba::vazia(String::new(), String::new()));
@@ -961,9 +1085,11 @@ impl Ide {
         if i >= self.abas.len() {
             return;
         }
-        if self.abas[i].sujo && !sem_perguntar {
+        // o mesmo arquivo continua aberto no outro grupo (com o texto): fecha sem perguntar, como no VS Code
+        let gemea = self.abas[i].diff.is_none() && self.abas.iter().enumerate().any(|(j, b)| j != i && b.diff.is_none() && b.caminho == self.abas[i].caminho);
+        if self.abas[i].sujo && !sem_perguntar && !gemea {
             // Salvar e fechar, Fechar sem salvar (menu junto da aba)
-            let id = self.abas[i].id.clone();
+            let (id, g) = (self.abas[i].id.clone(), self.abas[i].grupo);
             let titulo = nome_de(&self.abas[i].caminho);
             let (id1, id2) = (id.clone(), id);
             let fraca = cx.entity().downgrade();
@@ -974,7 +1100,7 @@ impl Ide {
                 vec![
                     ItemMenu::novo("Salvar e fechar", move |_, cx| {
                         let _ = fraca.update(cx, |ide: &mut Ide, cx| {
-                            if let Some(i) = ide.abas.iter().position(|a| a.id == id1) {
+                            if let Some(i) = ide.abas.iter().position(|a| a.id == id1 && a.grupo == g) {
                                 ide.salvar_aba(i, false, cx);
                                 if !ide.abas.get(i).is_some_and(|a| a.sujo) {
                                     ide.fechar_aba(i, true, 0., 0., cx);
@@ -985,7 +1111,7 @@ impl Ide {
                     .atalho("Ctrl+S"),
                     ItemMenu::novo("Fechar sem salvar", move |_, cx| {
                         let _ = f2.update(cx, |ide: &mut Ide, cx| {
-                            if let Some(i) = ide.abas.iter().position(|a| a.id == id2) {
+                            if let Some(i) = ide.abas.iter().position(|a| a.id == id2 && a.grupo == g) {
                                 ide.fechar_aba(i, true, 0., 0., cx);
                             }
                         });
@@ -996,7 +1122,13 @@ impl Ide {
             cx.notify();
             return;
         }
+        let caminho = self.abas[i].diff.is_none().then(|| self.abas[i].caminho.clone());
         self.tirar_aba(i);
+        // fechou (sem salvar) a última aba do arquivo: o texto não salvo guardado sai junto
+        if let Some(c) = caminho
+            && !self.abas.iter().any(|a| a.diff.is_none() && a.caminho == c) {
+                self.esquecer_nao_salvo(&c);
+            }
         cx.notify();
     }
 
@@ -1012,14 +1144,25 @@ impl Ide {
         }
         let ed = ed.clone();
         let texto = ed.read(cx).value().to_string();
+        // o arquivo sumiu do disco (o texto não salvo voltou sem ele): salvar cria de novo
+        let mut forcar = forcar;
+        if !nucleo::caminhos::e_absoluto(&a.caminho) && resolver_dentro(&self.raiz, &a.caminho).is_none_or(|p| !p.is_file()) && escrita::criar(&self.raiz, &a.caminho, false).is_ok() {
+            forcar = true;
+        }
         match escrita::salvar(&self.raiz, &a.caminho, &texto, a.versao.as_deref(), forcar) {
             Ok(Salvar::Ok { versao }) => {
                 lsp::salvo(&ed, cx);
-                a.versao = Some(versao);
-                a.texto_salvo = texto;
-                a.tamanho = a.texto_salvo.len() as u64;
-                a.sujo = false;
-                a.conflito = false;
+                let caminho = a.caminho.clone();
+                // o mesmo arquivo aberto no outro grupo fica salvo junto
+                for a in self.abas.iter_mut().filter(|a| a.diff.is_none() && a.caminho == caminho) {
+                    a.versao = Some(versao.clone());
+                    a.texto_salvo = texto.clone();
+                    a.tamanho = a.texto_salvo.len() as u64;
+                    a.sujo = false;
+                    a.conflito = false;
+                    a.recuperado = false;
+                }
+                self.esquecer_nao_salvo(&caminho);
                 self.reler_git(cx);
             }
             Ok(Salvar::Mudou) => a.conflito = true,
@@ -1152,13 +1295,19 @@ impl Ide {
             }
             None
         };
+        let mut movidos = Vec::new();
         for a in &mut self.abas {
             if let Some(n) = troca(&a.caminho) {
-                a.caminho = n.clone();
                 if a.diff.is_none() {
                     a.id = format!("arquivo:{n}");
+                    movidos.push((a.caminho.clone(), n.clone()));
                 }
+                a.caminho = n;
             }
+        }
+        // o texto não salvo guardado acompanha o arquivo
+        for (de, para) in movidos {
+            self.mover_nao_salvo(&de, &para);
         }
         for id in self.ativas.iter_mut().flatten() {
             if let Some(n) = id.strip_prefix("arquivo:").and_then(troca) {
@@ -1610,10 +1759,10 @@ impl Ide {
     }
 
     /// Ctrl+\ (antes do editor, que receberia o caractere): divide o editor.
-    fn teclas_antes(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn teclas_antes(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         if k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift && (k.key == "\\" || k.key_char.as_deref() == Some("\\")) {
-            self.dividir(cx);
+            self.dividir(window, cx);
             cx.stop_propagation();
         }
     }
@@ -1664,6 +1813,20 @@ impl Ide {
         }
         for c in std::mem::take(&mut self.pendente_recarga) {
             self.recarregar_aba(&c, window, cx);
+        }
+        // a barra de abas rola até a aba que ficou ativa (muitas abas: o resto rola com a roda do mouse)
+        for g in 0..self.grupos {
+            let ativa = self.ativa_do(g);
+            let id = ativa.map(|i| self.abas[i].id.clone());
+            // a barra mudou de largura (a divisória, a janela): a ativa volta a aparecer
+            let largura = f32::from(self.rolagem_abas[g].bounds().size.width);
+            let mudou = (largura - self.largura_abas[g]).abs() > 0.5;
+            self.largura_abas[g] = largura;
+            if (mudou || grupos::rolar_ate(id.as_deref(), self.rolada[g].as_deref()))
+                && let Some(p) = ativa.and_then(|i| grupos::posicao_no_grupo(&self.abas, i)) {
+                    self.rolagem_abas[g].scroll_to_item(p);
+                }
+            self.rolada[g] = id;
         }
         let quebra = crate::preferencias::Preferencias::global(cx).quebra_de_linha;
         if self.quebra != Some(quebra) {

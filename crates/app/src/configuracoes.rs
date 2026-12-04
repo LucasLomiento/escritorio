@@ -381,6 +381,14 @@ pub fn render(
                     t,
                     |_, cx| Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha),
                 ))
+                .child(linha(
+                    "nao-salvos",
+                    "Guardar alterações não salvas ao fechar (como o VS Code)",
+                    "O texto das abas com mudança sem salvar fica guardado na pasta de dados do app e volta, com o ● de modificado, quando a sala abre de novo (também depois de uma queda). Desligado, fechar a janela pergunta se salva.",
+                    p.guardar_nao_salvos,
+                    t,
+                    |_, cx| Preferencias::mudar(cx, |p| p.guardar_nao_salvos = !p.guardar_nao_salvos),
+                ))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Editor externo"))
                 .child(escolhas(t, "editor", crate::editor_externo::Editor::TODOS.map(|e| (e.chave(), e.nome())).as_slice(), editor.chave(), |k, cx| {
                     let k = k.to_string();

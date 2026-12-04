@@ -92,6 +92,36 @@ pub fn renumerar(x: usize, g: usize) -> usize {
     if x > g { x - 1 } else { x }
 }
 
+/// A proporção padrão do grupo da esquerda (metade a metade; o duplo clique na divisória volta a ela).
+pub const PROPORCAO_PADRAO: f32 = 0.5;
+/// A menor largura de um grupo ao puxar a divisória (px).
+pub const MIN_LARGURA: f32 = 180.;
+
+/// A proporção do grupo da esquerda com a divisória em `x` (px desde o começo da área dos grupos, de `largura` px):
+/// cada grupo fica com pelo menos `MIN_LARGURA` (numa área estreita demais para isso, metade a metade).
+pub fn proporcao(x: f32, largura: f32) -> f32 {
+    if !x.is_finite() || !largura.is_finite() || largura <= 2. * MIN_LARGURA {
+        return PROPORCAO_PADRAO;
+    }
+    x.clamp(MIN_LARGURA, largura - MIN_LARGURA) / largura
+}
+
+/// A proporção lida do arquivo: fora de 10%..90% (ou sem número) volta a metade.
+pub fn proporcao_valida(p: Option<f32>) -> f32 {
+    p.filter(|p| p.is_finite() && (0.1..=0.9).contains(p)).unwrap_or(PROPORCAO_PADRAO)
+}
+
+/// A posição da aba `i` entre as abas do grupo dela (o filho da barra que rola até ela).
+pub fn posicao_no_grupo<T: NoGrupo>(abas: &[T], i: usize) -> Option<usize> {
+    let g = abas.get(i)?.grupo();
+    Some(abas[..i].iter().filter(|a| a.grupo() == g).count())
+}
+
+/// A barra do grupo rola até a aba ativa só quando ela muda (a roda do mouse fica livre no resto do tempo).
+pub fn rolar_ate(ativa: Option<&str>, ultima: Option<&str>) -> bool {
+    ativa.is_some() && ativa != ultima
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -186,5 +216,36 @@ mod testes {
         assert_eq!(fechar_se_vazio(&mut v, 1, 0), 1);
         assert_eq!(renumerar(1, 0), 0);
         assert_eq!(renumerar(0, 1), 0);
+    }
+
+    #[test]
+    fn divisoria_respeita_o_minimo() {
+        assert_eq!(proporcao(500., 1000.), 0.5);
+        assert_eq!(proporcao(300., 1000.), 0.3);
+        // não passa do mínimo de cada lado
+        assert_eq!(proporcao(10., 1000.), MIN_LARGURA / 1000.);
+        assert_eq!(proporcao(990., 1000.), (1000. - MIN_LARGURA) / 1000.);
+        // área estreita demais ou números estranhos: metade
+        assert_eq!(proporcao(100., 300.), 0.5);
+        assert_eq!(proporcao(f32::NAN, 1000.), 0.5);
+        assert_eq!(proporcao_valida(Some(0.3)), 0.3);
+        assert_eq!(proporcao_valida(Some(0.95)), 0.5);
+        assert_eq!(proporcao_valida(Some(f32::NAN)), 0.5);
+        assert_eq!(proporcao_valida(None), 0.5);
+    }
+
+    #[test]
+    fn rola_ate_a_aba_ativa() {
+        let v = vec![A("a", 0), A("x", 1), A("b", 0), A("y", 1), A("c", 0)];
+        assert_eq!(posicao_no_grupo(&v, 0), Some(0));
+        assert_eq!(posicao_no_grupo(&v, 2), Some(1));
+        assert_eq!(posicao_no_grupo(&v, 4), Some(2));
+        assert_eq!(posicao_no_grupo(&v, 3), Some(1));
+        assert_eq!(posicao_no_grupo(&v, 9), None);
+        // só quando a ativa muda
+        assert!(rolar_ate(Some("arquivo:a"), None));
+        assert!(rolar_ate(Some("arquivo:b"), Some("arquivo:a")));
+        assert!(!rolar_ate(Some("arquivo:a"), Some("arquivo:a")));
+        assert!(!rolar_ate(None, Some("arquivo:a")));
     }
 }

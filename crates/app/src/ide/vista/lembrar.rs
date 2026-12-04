@@ -2,7 +2,8 @@
 //! são provisórias, o editor dividido, o cursor e a rolagem de cada editor, o painel da esquerda (Arquivos,
 //! Alterações...) e as pastas abertas na árvore. Fica em `<dados>/ide-abas.json`, um registro por pasta de sala (os 50
 //! usados por último). Grava ~1 s depois de mudar, ao trocar de sala e ao fechar o app; lê ao abrir a sala na IDE.
-//! O texto não salvo não é guardado (só as abas); arquivo que sumiu é pulado; arquivo corrompido é ignorado.
+//! O texto não salvo fica à parte, em `nao_salvos.rs` (a aba dele volta mesmo sem registro aqui, e com o arquivo
+//! sumido); fora isso, arquivo que sumiu é pulado; arquivo corrompido é ignorado.
 
 use super::{Aba, Ide, Painel, Vista, MAX_GRUPOS};
 use gpui::{App, Context, Window};
@@ -64,6 +65,8 @@ pub struct Registro {
     pub painel: String,
     /// As pastas abertas na árvore.
     pub pastas: Vec<String>,
+    /// A largura do grupo da esquerda (fração), com o editor dividido (None: metade).
+    pub proporcao: Option<f32>,
 }
 
 impl Registro {
@@ -112,7 +115,8 @@ pub fn filtrar(mut r: Registro, existe: impl Fn(&AbaGuardada) -> bool) -> Regist
     let grupos_antes = r.grupos.clamp(1, MAX_GRUPOS);
     let tinha: Vec<bool> = (0..grupos_antes).map(|g| r.abas.iter().any(|a| a.grupo == g)).collect();
     let mut vistos = std::collections::HashSet::new();
-    r.abas.retain(|a| a.grupo < grupos_antes && vistos.insert(a.id()) && existe(a));
+    // a mesma aba pode estar nos dois grupos (o mesmo arquivo dos dois lados), não duas vezes no mesmo
+    r.abas.retain(|a| a.grupo < grupos_antes && vistos.insert((a.id(), a.grupo)) && existe(a));
     // os grupos que ficam: os que ainda têm abas e os que já eram vazios (o editor dividido à espera de um arquivo)
     let fica: Vec<bool> = (0..grupos_antes).map(|g| !tinha[g] || r.abas.iter().any(|a| a.grupo == g)).collect();
     let mut novo = vec![0usize; grupos_antes];
@@ -169,7 +173,14 @@ impl Lembrar {
         let chave = chave(raiz);
         let texto = std::fs::read_to_string(&arquivo).unwrap_or_default();
         let r = ler_de(&texto).into_iter().find(|r| r.raiz == chave);
-        Lembrar { arquivo, chave, pendente: r.clone(), rolagem: HashMap::new(), gravado: r }
+        // sem registro, um vazio: as abas com texto não salvo guardado voltam assim mesmo
+        let pendente = Some(r.clone().unwrap_or_else(|| Registro { raiz: chave.clone(), grupos: 1, ..Default::default() }));
+        Lembrar { arquivo, chave, pendente, rolagem: HashMap::new(), gravado: r }
+    }
+
+    /// A chave da sala (a pasta; `chave()`).
+    pub fn chave(&self) -> &str {
+        &self.chave
     }
 
     fn gravar(&mut self, r: Registro) {
@@ -205,14 +216,25 @@ impl Ide {
         }
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(1_000)).await;
-            if this.update(cx, |ide: &mut Ide, cx| ide.guardar_abas(cx)).is_err() {
+            let r = this.update(cx, |ide: &mut Ide, cx| {
+                ide.guardar_abas(cx);
+                // o texto não salvo, ~1,5 s depois da última tecla (`nao_salvos.rs`)
+                ide.guardar_nao_salvos(false, cx);
+            });
+            if r.is_err() {
                 break;
             }
         })
         .detach();
-        cx.on_release(|ide: &mut Ide, cx| ide.guardar_abas(cx)).detach();
+        // ao trocar de sala (a IDE sai) e ao fechar o app, o texto não salvo também fica guardado
+        cx.on_release(|ide: &mut Ide, cx| {
+            ide.guardar_abas(cx);
+            ide.guardar_nao_salvos(true, cx);
+        })
+        .detach();
         cx.on_app_quit(|ide: &mut Ide, cx| {
             ide.guardar_abas(cx);
+            ide.guardar_nao_salvos(true, cx);
             async {}
         })
         .detach();
@@ -220,9 +242,20 @@ impl Ide {
 
     /// Reabre as abas guardadas (antes de desenhar: o editor precisa da janela).
     pub(super) fn lembrar_abas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(r) = self.lembrar.pendente.take() else { return };
+        let Some(mut r) = self.lembrar.pendente.take() else { return };
         let raiz = self.raiz.clone();
+        // o texto não salvo guardado: a aba dele volta mesmo que não estivesse lembrada
+        let guardados: HashMap<String, super::nao_salvos::Guardado> = self.guardados_da_sala().into_iter().map(|g| (g.caminho.clone(), g)).collect();
+        let mut extras: Vec<&String> = guardados.keys().filter(|c| !r.abas.iter().any(|a| a.diff.is_none() && &a.caminho == *c)).collect();
+        extras.sort();
+        for c in extras {
+            r.abas.push(AbaGuardada { caminho: c.clone(), grupo: r.grupo_foco.min(r.grupos.clamp(1, MAX_GRUPOS) - 1), ..Default::default() });
+        }
         let r = filtrar(r, |a| match (&a.diff, super::resolver_aba(&raiz, &a.caminho)) {
+            // a aba "Comparar" (o disco x o não salvo) não volta (o grupo que só tinha ela fecha)
+            (Some(r), _) if r == super::nao_salvos::COMPARAR => false,
+            // com texto não salvo, volta até se o arquivo sumiu (salvar cria de novo)
+            (None, _) if guardados.contains_key(&a.caminho) => true,
             (_, Some(p)) => p.is_file(),
             // o diff de um commit não precisa do arquivo no disco
             (Some(r), None) => !r.is_empty(),
@@ -230,7 +263,16 @@ impl Ide {
         });
         let mut abas: Vec<Aba> = Vec::new();
         let mut diffs = Vec::new();
-        for g in r.abas.iter().take(super::MAX_ABAS) {
+        let mut contadas = 0;
+        for g in r.abas.iter() {
+            // no máximo `MAX_ABAS`, fora as com texto não salvo (essas nunca ficam de fora)
+            let guardado = if g.diff.is_none() { guardados.get(&g.caminho) } else { None };
+            if guardado.is_none() {
+                if contadas >= super::MAX_ABAS {
+                    continue;
+                }
+                contadas += 1;
+            }
             let mut aba = Aba::vazia(g.id(), g.caminho.clone());
             aba.grupo = g.grupo;
             aba.provisoria = g.provisoria;
@@ -243,7 +285,27 @@ impl Ide {
                 }
                 None => {
                     aba.tamanho = super::resolver_aba(&raiz, &g.caminho).and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
-                    self.encher_arquivo(&mut aba, window, cx);
+                    // o mesmo arquivo já voltou no outro grupo: esta é a cópia dele (o texto acompanha; `espelho.rs`)
+                    let gemea = abas.iter().position(|x| x.id == aba.id && x.diff.is_none());
+                    let copia = gemea.and_then(|j| {
+                        self.abas.push(std::mem::replace(&mut abas[j], Aba::vazia(String::new(), String::new())));
+                        let n = self.abas.len() - 1;
+                        let c = self.criar_gemea(n, g.grupo, window, cx);
+                        let original = self.abas.pop();
+                        if let Some(o) = original {
+                            abas[j] = o;
+                        }
+                        c
+                    });
+                    match copia {
+                        Some(c) => aba = Aba { provisoria: g.provisoria, ..c },
+                        None => {
+                            self.encher_arquivo(&mut aba, window, cx);
+                            if let Some(gd) = guardado {
+                                self.recuperar_nao_salvo(&mut aba, gd, window, cx);
+                            }
+                        }
+                    }
                     if let Vista::Editor(ed) = &aba.vista {
                         ed.update(cx, |e, cx| {
                             if let Some((l, c)) = g.cursor {
@@ -277,6 +339,7 @@ impl Ide {
             self.ativas[g] = id.clone();
         }
         self.grupo_foco = r.grupo_foco.min(self.grupos - 1);
+        self.proporcao = super::grupos::proporcao_valida(r.proporcao);
         for id in diffs {
             if let Some(i) = self.abas.iter().position(|a| a.id == id) {
                 self.preencher_diff(i, cx);
@@ -323,6 +386,8 @@ impl Ide {
             grupo_foco: self.grupo_foco,
             painel: format!("{:?}", self.painel),
             pastas,
+            // metade a metade não precisa ser escrito
+            proporcao: (self.proporcao != super::grupos::PROPORCAO_PADRAO).then_some(self.proporcao),
         })
     }
 
@@ -360,6 +425,7 @@ mod testes {
         r.grupo_foco = 1;
         r.painel = "Alteracoes".into();
         r.pastas = vec!["src".into()];
+        r.proporcao = Some(0.35);
         let texto = escrever_em(vec![r.clone()]);
         assert_eq!(ler_de(&texto), vec![r.clone()]);
         assert_eq!(r.abas[1].id(), "diff::b.rs");
