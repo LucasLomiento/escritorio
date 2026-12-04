@@ -235,11 +235,10 @@ pub fn more_label(escondidas: usize) -> String {
 
 /// "Bash(npm test)" -> nome em destaque + argumentos.
 pub fn split_tool_title(t: &str) -> (String, String) {
-    if let Some(i) = t.find('(') {
-        if i > 0 && t.ends_with(')') && !t[..i].chars().any(char::is_whitespace) {
+    if let Some(i) = t.find('(')
+        && i > 0 && t.ends_with(')') && !t[..i].chars().any(char::is_whitespace) {
             return (t[..i].to_string(), t[i..].to_string());
         }
-    }
     (t.to_string(), String::new())
 }
 
@@ -558,11 +557,10 @@ const ANEXOS_MAX: usize = 8;
 /// O que o cursor está digitando: um comando (só no começo da mensagem) ou um arquivo depois de "@".
 pub fn gatilho(texto: &str, cursor: usize) -> Option<(bool, usize, usize, String)> {
     let antes = texto.get(..cursor)?;
-    if let Some(r) = antes.strip_prefix('/') {
-        if !r.contains(char::is_whitespace) && !r.contains('/') {
+    if let Some(r) = antes.strip_prefix('/')
+        && !r.contains(char::is_whitespace) && !r.contains('/') {
             return Some((true, 0, cursor, r.to_string()));
         }
-    }
     let at = antes.rfind('@')?;
     let termo = &antes[at + 1..];
     if termo.contains(|c: char| c.is_whitespace() || c == '@' || c == '"') {
@@ -1650,15 +1648,14 @@ impl Conversa {
         if !imagens.is_empty() {
             self.anexar(imagens, cx);
         }
-        if !mencoes.is_empty() {
-            if let Some(caixa) = self.caixa.clone() {
+        if !mencoes.is_empty()
+            && let Some(caixa) = self.caixa.clone() {
                 let texto = format!("{} ", mencoes.join(" "));
                 caixa.update(cx, |c, cx| {
                     c.insert(&texto, window, cx);
                     c.focus(window, cx);
                 });
             }
-        }
     }
 
     fn acao(&self, cx: &mut Context<Self>, f: impl FnOnce(&sessoes::Sessoes, &str) -> Result<(), sessoes::Erro> + Send + 'static) {
@@ -3049,11 +3046,10 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
                 .child(div().font_weight(FontWeight::BOLD).text_color(c.forte).child(nome))
                 .when(!args.is_empty(), |d| d.child(div().text_color(c.args).child(args)));
             let mut col = div().flex().flex_col().child(titulo).children(entrada);
-            if let Some(r) = result {
-                if respostas.is_none() {
+            if let Some(r) = result
+                && respostas.is_none() {
                     col = col.child(bloco_resultado(r, abertos.contains(&format!("{key}:out")), format!("{key}:out"), c, conversa, ix));
                 }
-            }
             linha(marca(DOT, cor_ponto), col).into_any_element()
         }
         Item::Avulso { key, result } => linha(marca("", c.dim), bloco_resultado(result, abertos.contains(key), key.clone(), c, conversa, ix)).into_any_element(),

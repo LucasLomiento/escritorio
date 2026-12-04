@@ -175,11 +175,10 @@ fn lugar(endereco: &str) -> Option<Geometria> {
 
 /// Grava o lugar se mudou desde a última vez.
 pub fn guardar_lugar(endereco: &str) {
-    if let Some(g) = lugar(endereco) {
-        if g != ler_geometria() {
+    if let Some(g) = lugar(endereco)
+        && g != ler_geometria() {
             gravar_geometria(&g);
         }
-    }
 }
 
 /// A janela está numa área de trabalho aberta em algum monitor (inclusive a especial, se estiver à mostra)?

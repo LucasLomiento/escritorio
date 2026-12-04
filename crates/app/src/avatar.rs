@@ -24,7 +24,7 @@ impl Avatares {
         }
         let (l, h, mut rgba) = arte::avatar_rgba(a.seed, a.look, sub, parts.as_ref(), escala.max(1));
         // o GPUI guarda as imagens em BGRA
-        for px in rgba.chunks_exact_mut(4) {
+        for px in rgba.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
         }
         let buf = image::RgbaImage::from_raw(l, h, rgba).expect("tamanho do avatar");

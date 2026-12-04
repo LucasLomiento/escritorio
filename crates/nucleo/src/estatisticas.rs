@@ -332,11 +332,10 @@ impl DayData {
             }
         }
         for w in raw.get("waits").and_then(|x| x.as_array()).into_iter().flatten().take(MAX_WAITS_PER_DAY) {
-            if let Ok(rec) = serde_json::from_value::<WaitRecord>(w.clone()) {
-                if !rec.agent_id.is_empty() && rec.start > 0 && rec.end >= rec.start {
+            if let Ok(rec) = serde_json::from_value::<WaitRecord>(w.clone())
+                && !rec.agent_id.is_empty() && rec.start > 0 && rec.end >= rec.start {
                     d.waits.push(rec);
                 }
-            }
         }
         Some(d)
     }
@@ -401,11 +400,10 @@ impl StatsBook {
         if !r.room_name.is_empty() && d.rooms.get(&r.room) != Some(&r.room_name) {
             d.rooms.insert(r.room.clone(), r.room_name.clone());
         }
-        if let Some(m) = &r.account_meta {
-            if d.accounts.get(&r.account) != Some(m) {
+        if let Some(m) = &r.account_meta
+            && d.accounts.get(&r.account) != Some(m) {
                 d.accounts.insert(r.account.clone(), m.clone());
             }
-        }
     }
 
     fn touch(d: &mut DayData, at: Ms) {
@@ -517,13 +515,12 @@ impl StatsBook {
     }
 
     fn remove_wait(&mut self, k: &(String, Ms, String)) {
-        if let Some(d) = self.days.get_mut(&k.0) {
-            if let Some(i) = d.waits.iter().position(|w| w.start == k.1 && w.agent_id == k.2) {
+        if let Some(d) = self.days.get_mut(&k.0)
+            && let Some(i) = d.waits.iter().position(|w| w.start == k.1 && w.agent_id == k.2) {
                 let end = d.waits[i].end;
                 d.waits.remove(i);
                 Self::touch(d, end);
             }
-        }
     }
 
     /// Espera ainda aberta de `agent_id` vinda de antes de um reinício (terminou depois de `since`).
@@ -548,11 +545,10 @@ impl StatsBook {
             let Some(arq) = self.arquivo(&k) else { continue };
             let json = self.days[&k].to_file();
             let tmp = arq.with_extension("json.tmp");
-            if std::fs::write(&tmp, serde_json::to_vec(&json).unwrap_or_default()).is_ok() && std::fs::rename(&tmp, &arq).is_ok() {
-                if let Some(d) = self.days.get_mut(&k) {
+            if std::fs::write(&tmp, serde_json::to_vec(&json).unwrap_or_default()).is_ok() && std::fs::rename(&tmp, &arq).is_ok()
+                && let Some(d) = self.days.get_mut(&k) {
                     d.dirty = false;
                 }
-            }
         }
         self.days.retain(|k, d| k.as_str() >= antes_de || d.dirty);
     }
@@ -641,7 +637,7 @@ impl Agg {
 }
 
 fn basename(p: &str) -> String {
-    p.split(['/', '\\']).filter(|s| !s.is_empty()).next_back().unwrap_or(p).to_string()
+    p.split(['/', '\\']).rfind(|s| !s.is_empty()).unwrap_or(p).to_string()
 }
 
 /// Monta o dia `day_key` (fuso local) a partir dos dias de arquivo que o cobrem (passe também a véspera: as esperas
@@ -707,7 +703,8 @@ pub fn query_day(datas: &[&DayData], day_key: &str, now: Ms) -> Option<DayStats>
     }
     for w in &waits {
         let ms = w.end - w.start;
-        for a in [&mut total] {
+        {
+            let a = &mut total;
             a.waits += 1;
             a.longest = a.longest.max(ms);
         }
@@ -897,11 +894,10 @@ impl StatsTracker {
             let limite = add_days(&hoje, -RETENTION_DAYS);
             for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
-                if let Some(k) = n.strip_suffix(".json") {
-                    if parse_day_key(k).is_some() && k < limite.as_str() {
+                if let Some(k) = n.strip_suffix(".json")
+                    && parse_day_key(k).is_some() && k < limite.as_str() {
                         let _ = std::fs::remove_file(e.path());
                     }
-                }
             }
         }
     }
@@ -965,15 +961,14 @@ impl StatsTracker {
         let atual = self.tracks.get(&a.id).and_then(|t| t.wait.clone());
         if let Some(k) = &atual {
             let fim_anterior = self.book.wait_mut(k).map(|w| w.end);
-            if let Some(fa) = fim_anterior {
-                if s - fa <= WAIT_JOIN_MS {
+            if let Some(fa) = fim_anterior
+                && s - fa <= WAIT_JOIN_MS {
                     if let Some(w) = self.book.wait_mut(k) {
                         w.end = e;
                     }
                     self.book.touch_wait(k, e);
                     return;
                 }
-            }
         }
         self.close_wait(&a.id);
         // espera que já estava aberta antes de um reinício: continua a mesma

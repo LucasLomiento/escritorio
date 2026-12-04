@@ -88,7 +88,7 @@ fn rodar(bin: &Path, args: &[&std::ffi::OsStr]) -> Result<(), String> {
         return Ok(());
     }
     let err = String::from_utf8_lossy(&out.stderr);
-    Err(err.lines().filter(|l| !l.trim().is_empty()).last().unwrap_or("falhou").trim().chars().take(300).collect())
+    Err(err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("falhou").trim().chars().take(300).collect())
 }
 
 /// Transcreve a gravação (`audio`, em qualquer formato que o ffmpeg leia) numa pasta de trabalho, que fica para quem

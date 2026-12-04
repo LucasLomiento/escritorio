@@ -62,11 +62,10 @@ impl Toasts {
             if t.pausado.is_none() && t.ate.is_some_and(|a| agora >= a) {
                 return false;
             }
-            if t.aviso.level == NoticeLevel::Alert {
-                if let Some(id) = &t.aviso.agent_id {
+            if t.aviso.level == NoticeLevel::Alert
+                && let Some(id) = &t.aviso.agent_id {
                     return agentes.iter().any(|a| &a.id == id && a.status == AgentStatus::Waiting);
                 }
-            }
             true
         });
         self.lista.len() != antes

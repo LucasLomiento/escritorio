@@ -201,8 +201,8 @@ pub fn status(cwd: &Path) -> Option<Status> {
     let out = texto(git(cwd, &["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--", "."])?);
     let mut st = ler_status_v2(&out);
     // +/− em relação ao último commit (o que mudou desde ele, no índice ou não)
-    if st.head.is_some() {
-        if let Some(n) = git(cwd, &["diff", "--numstat", "-z", "-M", "HEAD", "--", "."]) {
+    if st.head.is_some()
+        && let Some(n) = git(cwd, &["diff", "--numstat", "-z", "-M", "HEAD", "--", "."]) {
             let num = ler_numstat(&texto(n));
             for c in &mut st.mudancas {
                 if let Some((a, r)) = num.get(&c.caminho) {
@@ -211,7 +211,6 @@ pub fn status(cwd: &Path) -> Option<Status> {
                 }
             }
         }
-    }
     // os caminhos do git são relativos à raiz do repositório; a sala pode ser uma subpasta dele
     let prefixo = git(cwd, &["rev-parse", "--show-prefix"]).map(texto).unwrap_or_default().trim().to_string();
     if !prefixo.is_empty() {

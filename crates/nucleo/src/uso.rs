@@ -122,12 +122,11 @@ impl LeitorDoTap {
             }
             let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as Ms).unwrap_or(0);
             vistos.insert(p.clone());
-            if let Some((t, mt, a)) = self.cache.get(&p) {
-                if *t == m.len() && *mt == mtime {
+            if let Some((t, mt, a)) = self.cache.get(&p)
+                && *t == m.len() && *mt == mtime {
                     out.extend(a.clone());
                     continue;
                 }
-            }
             let a = if m.len() > MAX_FILE_BYTES { None } else { std::fs::read_to_string(&p).ok().and_then(|t| ler_arquivo_do_tap(&t, now, Some(mtime))) };
             out.extend(a.clone());
             self.cache.insert(p, (m.len(), mtime, a));

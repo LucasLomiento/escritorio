@@ -1465,8 +1465,8 @@ impl Principal {
 
     /// Mostra o agente na janela separada (abre a janela se precisar); `false` se não deu para abrir.
     fn mostrar_na_separada(&mut self, id: String, cx: &mut Context<Self>) -> bool {
-        if let Some((h, c)) = self.separada.clone() {
-            if let Some(c) = c.upgrade() {
+        if let Some((h, c)) = self.separada.clone()
+            && let Some(c) = c.upgrade() {
                 let endereco = c.update(cx, |c, cx| {
                     c.seguir(id.clone(), cx);
                     c.endereco_hypr.clone()
@@ -1474,7 +1474,6 @@ impl Principal {
                 crate::janela_conversa::trazer(h, endereco, cx);
                 return true;
             }
-        }
         let fraca = cx.entity().downgrade();
         match crate::janela_conversa::abrir(self.escritorio.clone(), id, crate::conversa::Fora::Separada, 0., fraca, cx) {
             Some(j) => {
@@ -1490,15 +1489,14 @@ impl Principal {
         self.terminal_separado = true;
         self.gravar_interface();
         self.fechar_conversa(cx);
-        if let Some(id) = agente {
-            if !self.mostrar_na_separada(id.clone(), cx) {
+        if let Some(id) = agente
+            && !self.mostrar_na_separada(id.clone(), cx) {
                 // sem janela: continua aqui dentro
                 self.terminal_separado = false;
                 self.gravar_interface();
                 self.selecionado = Some(id);
                 self.abrir_conversa(cx);
             }
-        }
         cx.notify();
     }
 

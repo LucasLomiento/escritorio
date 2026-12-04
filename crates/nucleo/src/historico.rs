@@ -176,11 +176,10 @@ fn primeiro_prompt(linhas: &[String]) -> Option<String> {
     let mut p = crate::conversa::TerminalParser::new();
     for l in linhas {
         for e in p.push(l) {
-            if let crate::tipos::TerminalEntry::User { text, .. } = e {
-                if !text.trim().is_empty() {
+            if let crate::tipos::TerminalEntry::User { text, .. } = e
+                && !text.trim().is_empty() {
                     return Some(crate::atividade::truncate(&text, TITLE_MAX));
                 }
-            }
         }
     }
     None

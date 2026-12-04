@@ -426,6 +426,35 @@ impl Drop for Escritorio {
     }
 }
 
+/// Os agentes guardados, sem os que não têm conversa gravada (a sessão acabou antes da primeira mensagem, ou o Claude
+/// Code apagou a conversa): parados, eles não teriam o que continuar. Só lê o `~/.claude`.
+fn guardados_com_conversa(contas: &Contas, dados: &Path) -> AgentesGuardados {
+    let mut g = AgentesGuardados::new(Some(dados.join("agentes-guardados.json")));
+    let fora = g.reter(|x| {
+        // conta que não está aqui agora, ou sem `projects/` legível: na dúvida, fica
+        let Some(c) = contas.find(&x.account) else { return true };
+        let projects = c.dir.join("projects");
+        let nome = format!("{}.jsonl", x.session_id);
+        if projects.join(encode_cwd(&x.cwd)).join(&nome).is_file() {
+            return true;
+        }
+        let Ok(pastas) = std::fs::read_dir(&projects) else { return true };
+        pastas.flatten().any(|p| p.path().join(&nome).is_file())
+    });
+    if fora > 0 {
+        crate::log::aviso(&format!("Agentes guardados: {fora} sem conversa gravada saíram da lista."));
+    }
+    g
+}
+
+/// `conta:pid` (o id de um terminal que acabou de abrir, antes de a sessão aparecer).
+fn regex_lite_conta_pid(id: &str) -> bool {
+    match id.rsplit_once(':') {
+        Some((conta, pid)) => !conta.is_empty() && !conta.contains(['/', ':', ' ', '\t', '\n']) && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()),
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -559,34 +588,5 @@ mod testes {
         assert!(!lido.contains(sid) && lido.contains(outro), "{lido}");
         // e nada foi escrito na conta
         assert_eq!(fs::read_dir(&conta).unwrap().count(), 2);
-    }
-}
-
-/// Os agentes guardados, sem os que não têm conversa gravada (a sessão acabou antes da primeira mensagem, ou o Claude
-/// Code apagou a conversa): parados, eles não teriam o que continuar. Só lê o `~/.claude`.
-fn guardados_com_conversa(contas: &Contas, dados: &Path) -> AgentesGuardados {
-    let mut g = AgentesGuardados::new(Some(dados.join("agentes-guardados.json")));
-    let fora = g.reter(|x| {
-        // conta que não está aqui agora, ou sem `projects/` legível: na dúvida, fica
-        let Some(c) = contas.find(&x.account) else { return true };
-        let projects = c.dir.join("projects");
-        let nome = format!("{}.jsonl", x.session_id);
-        if projects.join(encode_cwd(&x.cwd)).join(&nome).is_file() {
-            return true;
-        }
-        let Ok(pastas) = std::fs::read_dir(&projects) else { return true };
-        pastas.flatten().any(|p| p.path().join(&nome).is_file())
-    });
-    if fora > 0 {
-        crate::log::aviso(&format!("Agentes guardados: {fora} sem conversa gravada saíram da lista."));
-    }
-    g
-}
-
-/// `conta:pid` (o id de um terminal que acabou de abrir, antes de a sessão aparecer).
-fn regex_lite_conta_pid(id: &str) -> bool {
-    match id.rsplit_once(':') {
-        Some((conta, pid)) => !conta.is_empty() && !conta.contains(['/', ':', ' ', '\t', '\n']) && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()),
-        None => false,
     }
 }

@@ -78,11 +78,10 @@ impl EditorPersonagem {
     }
 
     fn imagem_previa(&self) -> Arc<RenderImage> {
-        if let Some((a, i)) = &*self.previa.borrow() {
-            if *a == self.rascunho {
+        if let Some((a, i)) = &*self.previa.borrow()
+            && *a == self.rascunho {
                 return i.clone();
             }
-        }
         let im = arte::personagem_parado(&self.rascunho);
         let (w, h) = (im.largura * ESCALA_PREVIA, im.altura * ESCALA_PREVIA);
         let mut rgba = vec![0u8; (w * h * 4) as usize];

@@ -37,11 +37,10 @@ thread_local! {
 pub fn existe(p: &Path) -> Option<bool> {
     EXISTE.with(|m| {
         let mut m = m.borrow_mut();
-        if let Some((v, em)) = m.get(p) {
-            if em.elapsed() < Duration::from_secs(5) {
+        if let Some((v, em)) = m.get(p)
+            && em.elapsed() < Duration::from_secs(5) {
                 return *v;
             }
-        }
         if m.len() > 4000 {
             m.clear();
         }
@@ -57,9 +56,7 @@ pub fn caminho_valido(texto: &str, cwd: &Path) -> Option<(PathBuf, Option<(u32, 
     let casa = casa();
     let (abs, pos) = terminal::links::resolver(texto, cwd, casa.as_deref())?;
     // a raiz sozinha ("/") não vale como link
-    if abs.parent().is_none() {
-        return None;
-    }
+    abs.parent()?;
     existe(&abs)?;
     Some((abs, pos))
 }

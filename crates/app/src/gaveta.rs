@@ -514,20 +514,6 @@ pub fn formatar_tokens(n: u64) -> String {
     format!("{:.1} mi", n as f64 / 1_000_000.0).replace('.', ",")
 }
 
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    #[test]
-    fn tempo_relativo_como_no_app_atual() {
-        assert_eq!(tempo_relativo(0, 3_000), "agora");
-        assert_eq!(tempo_relativo(0, 9_000), "há 9 s");
-        assert_eq!(tempo_relativo(0, 34 * 60_000), "há 34 min");
-        assert_eq!(tempo_relativo(0, 5 * 3_600_000), "há 5 h");
-        assert_eq!(tempo_relativo(0, 2 * 86_400_000), "há 2 d");
-    }
-}
-
 /// O painel da sala (clique no nome da sala): cor, nome, pasta, conta, "Continuar conversa", "Nova sessão", os agentes
 /// e a atividade recente.
 #[allow(clippy::too_many_arguments)]
@@ -687,4 +673,18 @@ pub fn render_sala(
                 }),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn tempo_relativo_como_no_app_atual() {
+        assert_eq!(tempo_relativo(0, 3_000), "agora");
+        assert_eq!(tempo_relativo(0, 9_000), "há 9 s");
+        assert_eq!(tempo_relativo(0, 34 * 60_000), "há 34 min");
+        assert_eq!(tempo_relativo(0, 5 * 3_600_000), "há 5 h");
+        assert_eq!(tempo_relativo(0, 2 * 86_400_000), "há 2 d");
+    }
 }

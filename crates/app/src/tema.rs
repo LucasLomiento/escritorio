@@ -192,8 +192,8 @@ pub fn ler_visual_zed(pasta: &Path) -> (Option<Map<String, Value>>, bool, Fontes
         for f in arquivos {
             let Some(fam) = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
             let Some(temas) = fam.get("themes").and_then(Value::as_array) else { continue };
-            if let Some(achado) = temas.iter().find(|t| t.get("name").and_then(Value::as_str) == Some(nome.as_str())) {
-                if let Some(estilo) = achado.get("style").and_then(Value::as_object) {
+            if let Some(achado) = temas.iter().find(|t| t.get("name").and_then(Value::as_str) == Some(nome.as_str()))
+                && let Some(estilo) = achado.get("style").and_then(Value::as_object) {
                     tema = Some(estilo.clone());
                     match achado.get("appearance").and_then(Value::as_str) {
                         Some("light") => escuro = false,
@@ -202,7 +202,6 @@ pub fn ler_visual_zed(pasta: &Path) -> (Option<Map<String, Value>>, bool, Fontes
                     }
                     break;
                 }
-            }
         }
     }
     // theme_overrides (e o nome antigo experimental.theme_overrides) por tema

@@ -326,10 +326,10 @@ fn tokenize_chars(src: &[char]) -> Vec<MdInline> {
             i = j + run;
             continue;
         }
-        if ch == '[' {
-            if let Some(close) = find(src, &[']'], i + 1) {
-                if close > i + 1 && src.get(close + 1) == Some(&'(') {
-                    if let Some(end) = find(src, &[')'], close + 2) {
+        if ch == '['
+            && let Some(close) = find(src, &[']'], i + 1)
+                && close > i + 1 && src.get(close + 1) == Some(&'(')
+                    && let Some(end) = find(src, &[')'], close + 2) {
                         let href_full = s(close + 2, end).trim().to_string();
                         let href = href_full.split(" \"").next().unwrap_or("").to_string();
                         if !href_full.is_empty() && !href.chars().any(char::is_whitespace) {
@@ -338,20 +338,16 @@ fn tokenize_chars(src: &[char]) -> Vec<MdInline> {
                             continue;
                         }
                     }
-                }
-            }
-        }
         if (ch == '*' || ch == '_') && src.get(i + 1) == Some(&ch) {
             let prev = if i == 0 { None } else { Some(src[i - 1]) };
             let abre = !is_space(src.get(i + 2).copied()) && (ch == '*' || !is_word(prev));
             let close = if abre { find(src, &[ch, ch], i + 2) } else { None };
-            if let Some(c) = close {
-                if c > i + 2 && !src[c - 1].is_whitespace() && (ch == '*' || !is_word(src.get(c + 2).copied())) {
+            if let Some(c) = close
+                && c > i + 2 && !src[c - 1].is_whitespace() && (ch == '*' || !is_word(src.get(c + 2).copied())) {
                     out.push(MdInline::Strong(tokenize_chars(&src[i + 2..c])));
                     i = c + 2;
                     continue;
                 }
-            }
             push_text(&mut out, &format!("{ch}{ch}"));
             i += 2;
             continue;
@@ -359,15 +355,13 @@ fn tokenize_chars(src: &[char]) -> Vec<MdInline> {
         if ch == '*' || ch == '_' {
             let prev = if i == 0 { None } else { Some(src[i - 1]) };
             let abre = !is_space(src.get(i + 1).copied()) && (ch == '*' || !is_word(prev));
-            if abre {
-                if let Some(c) = find_single_close(src, i + 1, ch) {
-                    if c > i + 1 {
+            if abre
+                && let Some(c) = find_single_close(src, i + 1, ch)
+                    && c > i + 1 {
                         out.push(MdInline::Em(tokenize_chars(&src[i + 1..c])));
                         i = c + 1;
                         continue;
                     }
-                }
-            }
         }
         push_text(&mut out, &ch.to_string());
         i += 1;
@@ -567,14 +561,12 @@ fn com_links(s: String, mut r: Vec<(Range<usize>, HighlightStyle)>, md: Vec<(Ran
         s.hash(&mut h);
         h.finish()
     };
-    if let Some((hid, ix)) = crate::links_ui::sob_mouse() {
-        if hid == id {
-            if let Some((rg, _, _)) = links.get(ix) {
+    if let Some((hid, ix)) = crate::links_ui::sob_mouse()
+        && hid == id
+            && let Some((rg, _, _)) = links.get(ix) {
                 let sub = vec![(rg.clone(), HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }), ..Default::default() })];
                 r = gpui::combine_highlights(r, sub).collect();
             }
-        }
-    }
     let faixas: Vec<Range<usize>> = links.iter().map(|(rg, _, _)| rg.clone()).collect();
     let faixas2 = faixas.clone();
     let cwd = ctx.clone();

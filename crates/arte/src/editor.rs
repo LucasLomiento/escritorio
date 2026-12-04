@@ -124,11 +124,10 @@ pub fn ajustar(a: &mut Aparencia) {
     for chave in ["top", "topAccent", "accessoryColor"] {
         let lista = opcoes(a, chave);
         let atual = valor(a, chave);
-        if !lista.contains(&atual) {
-            if let Some(p) = lista.first() {
+        if !lista.contains(&atual)
+            && let Some(p) = lista.first() {
                 definir(a, chave, p);
             }
-        }
     }
 }
 

@@ -18,11 +18,10 @@ impl Principal {
                 NoticeLevel::Success => Some(Som::Estalo),
                 _ => None,
             };
-            if let Some(som) = som {
-                if let Some(g) = self.agendador.decidir(prefs.sons, prefs.volume, agora) {
+            if let Some(som) = som
+                && let Some(g) = self.agendador.decidir(prefs.sons, prefs.volume, agora) {
                     crate::avisos::tocar(som, g);
                 }
-            }
             self.toasts.empurrar(n.clone(), agora);
         }
         // a notificação do sistema: "precisa de você" e "concluiu", com a janela sem foco (ou minimizada)

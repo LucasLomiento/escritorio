@@ -43,10 +43,10 @@ impl Ide {
                     div().min_w(px(18.)).px(px(5.)).rounded(px(9.)).bg(fundo).text_color(cor).text_size(px(11.)).flex().justify_center().child(n.to_string())
                 }))
         };
-        let branch = self.git.clone().and_then(|g| {
+        let branch = self.git.clone().map(|g| {
             let b = g.branch.clone().or_else(|| g.head.as_ref().map(|h| format!("commit {h}"))).unwrap_or_else(|| "sem commits".into());
             let sinc = if g.a_frente.unwrap_or(0) > 0 || g.atras.unwrap_or(0) > 0 { format!(" ↑{} ↓{}", g.a_frente.unwrap_or(0), g.atras.unwrap_or(0)) } else { String::new() };
-            Some(format!("{b}{sinc}"))
+            format!("{b}{sinc}")
         });
         let botao = |id: &'static str| div().id(id).flex().items_center().gap(px(6.)).px(px(8.)).py(px(3.)).rounded(px(6.)).text_color(t.apagado).hover(|d| d.bg(t.hover).text_color(t.texto));
         let (foco_nome, foco_pasta) = match self.foco_atual() {

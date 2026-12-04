@@ -244,7 +244,7 @@ impl Principal {
 
     pub(super) fn abrir_renomear_sala(&mut self, sala_id: &str, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sala) = self.escritorio.read(cx).snapshot.rooms.iter().find(|r| r.id == sala_id).cloned() else { return };
-        let pasta = sala.path.split(['/', '\\']).filter(|s| !s.is_empty()).next_back().unwrap_or(&sala.path).to_string();
+        let pasta = sala.path.split(['/', '\\']).rfind(|s| !s.is_empty()).unwrap_or(&sala.path).to_string();
         let dica = format!("Enter salva · Esc cancela · vazio volta a “{pasta}”");
         self.abrir_renomear(AlvoNome::Sala { caminho: sala.path.clone() }, sala.name.clone(), sala.name.clone(), "Renomear sala", dica, x, y, window, cx);
     }

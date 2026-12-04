@@ -478,15 +478,14 @@ impl Ide {
                 // arquivo mudou no disco: sem nada digitado aqui, acompanha; com mudança sem salvar, avisa
                 let mut recarregar = Vec::new();
                 for (c, v) in versoes {
-                    if let Some(a) = ide.abas.iter_mut().find(|a| a.diff.is_none() && a.caminho == c) {
-                        if v.is_some() && v != a.versao {
+                    if let Some(a) = ide.abas.iter_mut().find(|a| a.diff.is_none() && a.caminho == c)
+                        && v.is_some() && v != a.versao {
                             if a.sujo {
                                 a.conflito = true;
                             } else {
                                 recarregar.push(c);
                             }
                         }
-                    }
                 }
                 if !recarregar.is_empty() {
                     ide.pendente_recarga = recarregar;
@@ -650,11 +649,10 @@ impl Ide {
     /// Põe a aba no fim do grupo em foco.
     fn empurrar_aba(&mut self, mut aba: Aba) {
         // no máximo 14 abas: sai a mais antiga que não tem mudança sem salvar
-        if self.abas.len() >= MAX_ABAS {
-            if let Some(i) = self.abas.iter().position(|a| !a.sujo) {
+        if self.abas.len() >= MAX_ABAS
+            && let Some(i) = self.abas.iter().position(|a| !a.sujo) {
                 self.tirar_aba(i);
             }
-        }
         aba.grupo = self.grupo_foco.min(self.grupos - 1);
         self.abas.push(aba);
         self.ativar_indice(self.abas.len() - 1);
@@ -802,12 +800,11 @@ impl Ide {
     /// Lê o arquivo para a aba (texto no editor, imagem ou o aviso).
     fn encher_arquivo(&mut self, aba: &mut Aba, window: &mut Window, cx: &mut Context<Self>) {
         let rel = aba.caminho.clone();
-        if eh_imagem(&rel) {
-            if let Some(p) = crate::ide::resolver_aba(&self.raiz, &rel) {
+        if eh_imagem(&rel)
+            && let Some(p) = crate::ide::resolver_aba(&self.raiz, &rel) {
                 aba.vista = Vista::Imagem(p);
                 return;
             }
-        }
         if modelo3d::formato(&rel).is_some()
             && let Some(p) = crate::ide::resolver_aba(&self.raiz, &rel)
         {
@@ -1545,11 +1542,10 @@ impl Ide {
         if self.confirmacao.is_some() {
             if k.key == "escape" {
                 self.confirmacao = None;
-            } else if k.key == "enter" {
-                if let Some(c) = self.confirmacao.take() {
+            } else if k.key == "enter"
+                && let Some(c) = self.confirmacao.take() {
                     (c.acao)(self, cx);
                 }
-            }
             cx.stop_propagation();
             cx.notify();
             return;
@@ -1568,11 +1564,10 @@ impl Ide {
             return;
         }
         // com o foco na árvore (a própria IDE, não o editor nem um campo): F2, Delete, Ctrl+X/V/C
-        if self.painel == Painel::Arquivos && self.foco.is_focused(window) {
-            if self.teclas_arvore(e, window, cx) {
+        if self.painel == Painel::Arquivos && self.foco.is_focused(window)
+            && self.teclas_arvore(e, window, cx) {
                 return;
             }
-        }
         if ctrl && !m.shift && k.key == "s" {
             self.salvar(cx);
             cx.stop_propagation();
@@ -1712,11 +1707,10 @@ impl Ide {
     }
 
     fn responder_confirmacao(&mut self, sim: bool, cx: &mut Context<Self>) {
-        if let Some(c) = self.confirmacao.take() {
-            if sim {
+        if let Some(c) = self.confirmacao.take()
+            && sim {
                 (c.acao)(self, cx);
             }
-        }
         cx.notify();
     }
 
