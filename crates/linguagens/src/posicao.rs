@@ -22,7 +22,7 @@ impl Codificacao {
         }
     }
 
-    fn largura(self, c: char) -> u32 {
+    pub(crate) fn largura(self, c: char) -> u32 {
         match self {
             Codificacao::Utf8 => c.len_utf8() as u32,
             Codificacao::Utf16 => c.len_utf16() as u32,
@@ -60,9 +60,19 @@ impl Texto {
 
     /// A linha `n` sem o `\n` (vazia se não existe).
     fn linha(&self, n: usize) -> &str {
-        let Some(&ini) = self.linhas.get(n) else { return "" };
+        self.linha_com_inicio(n).map(|(_, l)| l).unwrap_or("")
+    }
+
+    /// O byte onde a linha `n` começa e o texto dela sem o `\n` (None se não existe).
+    pub(crate) fn linha_com_inicio(&self, n: usize) -> Option<(usize, &str)> {
+        let &ini = self.linhas.get(n)?;
         let fim = self.linhas.get(n + 1).map(|f| f - 1).unwrap_or(self.texto.len());
-        &self.texto[ini..fim]
+        Some((ini, &self.texto[ini..fim]))
+    }
+
+    /// Quantas linhas (um texto vazio tem uma).
+    pub fn linhas(&self) -> usize {
+        self.linhas.len()
     }
 
     /// Converte a coluna de `p` de uma codificação para outra (a linha fica). Coluna além do fim vira o fim; uma

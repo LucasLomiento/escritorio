@@ -387,7 +387,6 @@ impl TemaLido {
     }
 
     /// O realce semântico vale? (`editor.semanticHighlighting.enabled`: `true`, `false` ou "configuredByTheme").
-    #[allow(dead_code)]
     pub fn semantico(&self) -> bool {
         self.semantico_do_usuario.or(self.semantico_do_tema).unwrap_or(false)
     }
@@ -593,7 +592,7 @@ impl TemaInstalado {
 
 /// As subpastas de extensões que valem: na pasta do usuário, as do `extensions.json` (sem ele, todas menos as de
 /// `.obsolete`).
-fn pastas_de_extensoes(pasta: &Path, embutido: bool) -> Vec<PathBuf> {
+pub(crate) fn pastas_de_extensoes(pasta: &Path, embutido: bool) -> Vec<PathBuf> {
     let mut todas: Vec<PathBuf> = std::fs::read_dir(pasta).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
     todas.sort();
     if embutido {

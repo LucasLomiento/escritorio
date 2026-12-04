@@ -164,7 +164,12 @@ fn secao_aparencia(t: &Tema, p: &Preferencias, cx: &App) -> gpui::Div {
         Some(Origem::Zed) => "As cores e as fontes vêm do settings.json do Zed. Mudou lá, muda aqui.",
         _ => "As cores do Escritório.",
     };
-    s.child(pequeno(dica.into()))
+    let s = s.child(pequeno(dica.into()));
+    // o realce semântico (as cores do servidor de linguagem por cima do realce de sintaxe) segue o VS Code
+    match e.semantico.filter(|_| matches!(e.origem, Some(Origem::VsCode(_)))) {
+        Some(texto) => s.child(pequeno(format!("{texto} (as cores que o servidor de linguagem dá a parâmetros, propriedades, constantes…, como no VS Code)."))),
+        None => s,
+    }
 }
 
 /// Os servidores de linguagem (a procura roda numa thread; a tela mostra o último resultado) e o `linguagens.json`.

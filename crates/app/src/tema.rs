@@ -363,11 +363,22 @@ pub struct EstadoDoTema {
     /// O tema que o VS Code mostra (o de `workbench.colorTheme`).
     pub tema_do_vscode: Option<String>,
     pub tem_zed: bool,
+    /// O realce semântico, para as Configurações ("ligado pelo tema", "desligado no settings.json"…); None: o tema não é
+    /// do VS Code.
+    pub semantico: Option<String>,
     /// Os arquivos lidos e a data de cada um: mudou algum, o tema é lido de novo.
     vigiados: Vec<(PathBuf, Option<std::time::SystemTime>)>,
 }
 
 impl Global for EstadoDoTema {}
+
+/// As cores do realce semântico do tema em uso (vindas do servidor de linguagem, por cima do tree-sitter). None: o tema
+/// não é do VS Code ou o realce semântico está desligado (no tema ou no `settings.json` dele). Trocado a cada leitura do
+/// tema (quem pinta observa este global).
+#[derive(Clone, Default)]
+pub struct SemanticoDoTema(pub Option<std::sync::Arc<crate::tema_semantico::RealceSemantico>>);
+
+impl Global for SemanticoDoTema {}
 
 fn data(p: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
@@ -415,11 +426,18 @@ pub fn carregar(cx: &mut App) {
     let mut vigiados: Vec<PathBuf> = Vec::new();
     // o tema, o realce e se o realce de controle (if, return…) tem cor própria
     let mut montado: Option<(Tema, HighlightTheme)> = None;
+    let (mut semantico, mut semantico_texto) = (None, None);
     if let (Origem::VsCode(forcado), Some(inst)) = (&origem, &instalacao) {
         vigiados.push(inst.settings.clone());
         match crate::tema_vscode::carregar(&temas_vscode, &settings_vscode, forcado.as_deref()) {
             Some((lido, escolhido)) => {
                 vigiados.push(escolhido.caminho.clone());
+                let quem = if lido.semantico_do_usuario.is_some() { "no settings.json" } else { "pelo tema" };
+                semantico_texto = Some(format!("Realce semântico: {} {quem}", if lido.semantico() { "ligado" } else { "desligado" }));
+                if lido.semantico() {
+                    let contrib = crate::tema_semantico::Contribuicoes::da_instalacao(inst);
+                    semantico = Some(std::sync::Arc::new(crate::tema_semantico::RealceSemantico::novo(&lido, contrib)));
+                }
                 let t = crate::tema_vscode::montar(&lido, fontes_do_vscode(&settings_vscode, cx));
                 match serde_json::from_value::<HighlightTheme>(crate::tema_vscode::realce_json(&lido)) {
                     Ok(h) => montado = Some((t, h)),
@@ -430,6 +448,7 @@ pub fn carregar(cx: &mut App) {
         }
         if montado.is_none() {
             origem = Origem::App;
+            (semantico, semantico_texto) = (None, None);
         }
     }
     let (t, realce) = match montado {
@@ -455,6 +474,7 @@ pub fn carregar(cx: &mut App) {
     aplicar_nos_componentes(&t, cx);
     gpui_kit::component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(realce);
     cx.set_global(t);
+    cx.set_global(SemanticoDoTema(semantico));
     cx.set_global(EstadoDoTema {
         origem: Some(origem),
         automatica: Some(automatica),
@@ -462,6 +482,7 @@ pub fn carregar(cx: &mut App) {
         temas_vscode,
         tema_do_vscode,
         tem_zed,
+        semantico: semantico_texto,
         vigiados: vigiados.into_iter().map(|p| (p.clone(), data(&p))).collect(),
     });
 }

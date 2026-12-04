@@ -82,6 +82,8 @@ digitar do Claude.
   personalizações, e a fonte, o tamanho, a altura da linha e as ligaduras do editor) ou o do Zed, na interface, no
   realce do código e nas 16 cores do terminal. Em Configurações > Aparência dá para escolher outro tema instalado no
   VS Code (os embutidos e os das extensões) ou o padrão do app; trocar o tema no VS Code muda o app na hora.
+  Com o tema do VS Code, o editor também tem o realce semântico dos servidores de linguagem (rust-analyzer,
+  TypeScript…), com as mesmas cores que o VS Code daria.
 - **Painel do agente** (botão direito num agente): o que ele está fazendo agora, a linha do tempo, os subagentes, os
   tokens e as linhas mexidas, e a caixa **Mandar mensagem**, que entra na sessão como se você tivesse digitado.
 - **Tarefas** de cada projeto, numa aba da IDE: seções, checkpoints, prazos em palavras ("amanhã", "sexta") e
