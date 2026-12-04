@@ -5,6 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod ajuda;
+mod atualizacao;
 mod avatar;
 mod avisos;
 mod configuracoes;
@@ -94,6 +95,8 @@ fn main() {
         notificacoes::iniciar(cx);
         // os servidores de linguagem da IDE (abrem quando um arquivo da linguagem abre)
         ide::iniciar_linguagens(cx);
+        // só no Windows: procura um instalador novo na pasta escolhida nas Configurações (ao abrir e a cada 30 min)
+        principal::atualizacao_ui::iniciar(cx);
         let escritorio = escritorio::Escritorio::novo(cx);
         let tamanho = size(px(1600.), px(1000.));
         let opcoes = WindowOptions {

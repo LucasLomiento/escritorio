@@ -140,7 +140,9 @@ impl Principal {
 
     pub(super) fn render_toasts(&mut self, snap: &OfficeSnapshot, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.toasts.limpar(&snap.agents, Instant::now());
-        if self.toasts.lista.is_empty() {
+        // o aviso de versão nova (atualização por pasta) vai em cima dos outros e não some sozinho
+        let atualizacao = self.render_aviso_atualizacao(cx);
+        if self.toasts.lista.is_empty() && atualizacao.is_none() {
             return None;
         }
         let t = Tema::global(cx).clone();
@@ -269,6 +271,6 @@ impl Principal {
                     .into_any_element()
             })
             .collect();
-        Some(div().absolute().right(px(direita)).bottom(px(baixo)).w(px(344.)).flex().flex_col().gap(px(8.)).children(itens).into_any_element())
+        Some(div().absolute().right(px(direita)).bottom(px(baixo)).w(px(344.)).flex().flex_col().gap(px(8.)).children(atualizacao).children(itens).into_any_element())
     }
 }

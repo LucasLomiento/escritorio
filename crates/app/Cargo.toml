@@ -29,6 +29,8 @@ image = { version = "0.25", default-features = false }
 smallvec = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
+# o SHA-256 do instalador da atualização por pasta (a 0.10, que já está no Cargo.lock)
+sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
@@ -38,7 +40,7 @@ rustix = { version = "1", features = ["process"] }
 embed-resource = "3"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Media_Audio"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Media_Audio", "Win32_System_Threading"] }
 # o toast das notificações e o registro do AppUserModelID (as mesmas versões e recursos que a GPUI já usa)
 windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_System_Com"] }
 windows-registry = "0.6"
