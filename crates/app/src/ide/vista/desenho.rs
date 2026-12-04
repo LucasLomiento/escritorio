@@ -201,7 +201,7 @@ impl Ide {
         if let Some(campo) = self.edicao.as_ref().filter(|e| e.tipo != TipoEdicao::Renomear && e.dir == dir).map(|e| e.campo.clone()) {
             out.push(self.linha_campo(campo, nivel, t));
         }
-        let ativo = self.ativa.and_then(|i| self.abas.get(i)).filter(|a| a.diff.is_none()).map(|a| a.caminho.clone());
+        let ativo = self.ativa().and_then(|i| self.abas.get(i)).filter(|a| a.diff.is_none()).map(|a| a.caminho.clone());
         for e in lista.clone() {
             let aberta = e.tipo == Tipo::Pasta && self.abertas.contains(&e.caminho);
             ordem.push(e.caminho.clone());
@@ -301,7 +301,7 @@ impl Ide {
             return div().p(px(16.)).text_color(t.apagado).child(texto).into_any_element();
         }
         let (mais, menos) = mudancas.iter().fold((0, 0), |s, m| (s.0 + m.mais.unwrap_or(0), s.1 + m.menos.unwrap_or(0)));
-        let ativa = self.ativa.and_then(|i| self.abas.get(i)).map(|a| a.id.clone());
+        let ativa = self.ativa().and_then(|i| self.abas.get(i)).map(|a| a.id.clone());
         div()
             .flex()
             .flex_col()
@@ -373,7 +373,7 @@ impl Ide {
         };
         let abertos = self.branches_abertos;
         let commit_aberto = self.commit_aberto.clone();
-        let ativa = self.ativa.and_then(|i| self.abas.get(i)).map(|a| a.id.clone());
+        let ativa = self.ativa().and_then(|i| self.abas.get(i)).map(|a| a.id.clone());
         div()
             .flex()
             .flex_col()
@@ -441,11 +441,18 @@ impl Ide {
             .into_any_element()
     }
 
-    fn abas_el(&self, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
+    /// A barra das abas do grupo `g`: as abas (arrastáveis), o marcador de onde a aba arrastada cai e, à direita, o
+    /// modo do diff, a prévia do Markdown e o "Dividir à direita".
+    fn abas_el(&self, g: usize, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
         let abas = &self.abas;
-        let ativa = self.ativa;
-        let tem_diff = abas.iter().any(|a| a.diff.is_some());
+        let ativa = self.ativa_do(g);
+        let tem_diff = abas.iter().any(|a| a.grupo == g && a.diff.is_some());
         let md = ativa.and_then(|i| abas.get(i)).filter(|a| a.diff.is_none() && matches!(a.vista, Vista::Editor(_)) && eh_markdown(&a.caminho)).map(|a| a.previa);
+        // com o editor dividido, a aba ativa do grupo em foco ganha uma risca em cima
+        let marca_foco = self.grupos > 1 && g == self.grupo_foco;
+        let arrastando = cx.has_active_drag() && self.arrasto.is_some();
+        let alvo = self.alvo.filter(|a| arrastando && a.grupo == g);
+        let marcador = || div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(t.foco);
         div()
             .flex()
             .flex_none()
@@ -454,14 +461,18 @@ impl Ide {
             .bg(t.abas)
             .border_b_1()
             .border_color(t.linha)
-            .children(abas.iter().enumerate().map(|(i, a)| {
+            .children(abas.iter().enumerate().filter(|(_, a)| a.grupo == g).map(|(i, a)| {
                 let on = Some(i) == ativa;
                 let nome = a.caminho.rsplit('/').next().unwrap_or(&a.caminho).to_string();
                 let eh_diff = a.diff.is_some();
                 let grupo = SharedString::from(format!("aba-g:{}", a.id));
+                let arrastada = arrastando && self.arrasto.as_deref() == Some(a.id.as_str());
+                let fraca = cx.entity().downgrade();
+                let (id_arrasto, nome_arrasto) = (a.id.clone(), nome.clone());
                 div()
                     .id(SharedString::from(format!("aba:{}", a.id)))
                     .group(grupo.clone())
+                    .relative()
                     .flex()
                     .items_center()
                     .gap(px(7.))
@@ -470,6 +481,7 @@ impl Ide {
                     .border_r_1()
                     .border_color(t.linha)
                     .when(on, |d| d.bg(t.aba_ativa))
+                    .when(arrastada, |d| d.opacity(0.5))
                     .text_size(px(t.fontes.ui_tamanho * 0.875))
                     .text_color(if on { t.texto } else { t.apagado })
                     .hover(|d| d.text_color(t.texto))
@@ -487,6 +499,26 @@ impl Ide {
                             this.fechar_aba(i, false, f32::from(p.x), f32::from(p.y) + 14., cx);
                         }
                     }))
+                    // arrastar muda a ordem ou leva a aba para o outro grupo
+                    .on_drag(ArrastoAba { id: id_arrasto }, move |a, _, _, cx| {
+                        let id = a.id.clone();
+                        let _ = fraca.update(cx, |ide: &mut Ide, cx| {
+                            ide.arrasto = Some(id);
+                            ide.alvo = None;
+                            cx.notify();
+                        });
+                        let nome = nome_arrasto.clone();
+                        cx.new(|_| crate::ide::FantasmaArquivo { nome })
+                    })
+                    .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<ArrastoAba>, _, cx| {
+                        if ev.bounds.contains(&ev.event.position) {
+                            let direita = ev.event.position.x > ev.bounds.center().x;
+                            this.definir_alvo(grupos::alvo_sobre(&this.abas, i, direita), cx);
+                        }
+                    }))
+                    .on_drop(cx.listener(|this, a: &ArrastoAba, _, cx| this.soltar_aba(a, cx)))
+                    .when(on && marca_foco, |d| d.child(div().absolute().left_0().right_0().top_0().h(px(1.)).bg(t.foco)))
+                    .when(alvo.is_some_and(|x| x.antes == Some(i)), |d| d.child(marcador()))
                     .child(icones::de_arquivo(&nome, 16., t.escuro).when(!on, |s| s.opacity(0.75)))
                     .child(div().text_color(if eh_diff { t.vc_modificado } else if on { t.texto } else { t.apagado }).when(a.provisoria, |d| d.italic()).child(nome))
                     .child(
@@ -508,12 +540,26 @@ impl Ide {
                             })),
                     )
             }))
+            // o resto da barra: soltar aqui põe a aba no fim do grupo
+            .child(
+                div()
+                    .id(SharedString::from(format!("abas-fim:{g}")))
+                    .relative()
+                    .flex_1()
+                    .min_w(px(24.))
+                    .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<ArrastoAba>, _, cx| {
+                        if ev.bounds.contains(&ev.event.position) {
+                            this.definir_alvo(Some(Alvo { grupo: g, antes: None }), cx);
+                        }
+                    }))
+                    .on_drop(cx.listener(|this, a: &ArrastoAba, _, cx| this.soltar_aba(a, cx)))
+                    .when(alvo.is_some_and(|x| x.antes.is_none()), |d| d.child(marcador())),
+            )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(2.))
-                    .ml_auto()
                     .pr(px(6.))
                     .when(tem_diff, |d| {
                         d.child(
@@ -540,16 +586,108 @@ impl Ide {
                                 .text_color(if previa { t.texto } else { t.apagado })
                                 .when(previa, |d| d.bg(t.selecionado))
                                 .hover(|d| d.bg(t.hover).text_color(t.texto))
-                                .on_click(cx.listener(|this, _, _, cx| this.alternar_previa(cx)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.focar_grupo(g, cx);
+                                    this.alternar_previa(cx);
+                                }))
                                 .child("Prévia"),
+                        )
+                    })
+                    .when(self.grupos < MAX_GRUPOS, |d| {
+                        d.child(
+                            div()
+                                .id("ide-dividir")
+                                .size(px(24.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.))
+                                .hover(|d| d.bg(t.hover))
+                                .tooltip(crate::dica::dica("Dividir à direita (Ctrl+\\)"))
+                                .on_click(cx.listener(|this, _, _, cx| this.dividir(cx)))
+                                .child(ico("columns-2").size(px(15.)).text_color(t.apagado)),
                         )
                     }),
             )
             .into_any_element()
     }
 
-    fn corpo(&self, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
-        let Some(i) = self.ativa else {
+    /// Um grupo do editor: a barra das abas e o conteúdo da aba ativa. Arrastando uma aba, uma camada por cima do
+    /// conteúdo recebe o soltar: no outro grupo, leva a aba para ele; com um grupo só, a metade da direita divide.
+    fn grupo_el(&self, g: usize, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
+        let tem_abas = self.grupos > 1 || self.abas.iter().any(|a| a.grupo == g);
+        let origem = self.arrasto.as_ref().and_then(|id| self.abas.iter().find(|a| a.id == *id)).map(|a| a.grupo);
+        let arrastando = cx.has_active_drag() && origem.is_some();
+        let camada = arrastando.then(|| {
+            let origem = origem.unwrap_or(0);
+            let no_grupo = self.abas.iter().filter(|a| a.grupo == g).count();
+            let alvo = self.alvo.filter(|a| a.antes.is_none());
+            // com um grupo só, a metade da direita fica marcada (o grupo novo); no outro grupo, ele todo
+            let dividir = self.grupos == 1 && alvo.is_some_and(|a| a.grupo == 1);
+            let mover = self.grupos > 1 && origem != g && alvo.is_some_and(|a| a.grupo == g);
+            let grupos = self.grupos;
+            div()
+                .id(SharedString::from(format!("ide-soltar:{g}")))
+                .absolute()
+                .inset_0()
+                .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<ArrastoAba>, _, cx| {
+                    if !ev.bounds.contains(&ev.event.position) {
+                        return;
+                    }
+                    let alvo = if grupos == 1 {
+                        // dividir só faz sentido com outra aba ficando no grupo
+                        (no_grupo > 1 && ev.event.position.x > ev.bounds.center().x).then_some(Alvo { grupo: 1, antes: None })
+                    } else {
+                        (origem != g).then_some(Alvo { grupo: g, antes: None })
+                    };
+                    this.definir_alvo(alvo, cx);
+                }))
+                .on_drop(cx.listener(|this, a: &ArrastoAba, _, cx| this.soltar_aba(a, cx)))
+                .when(dividir, |d| d.child(div().absolute().top_0().bottom_0().right_0().w(gpui::relative(0.5)).bg(t.foco.opacity(0.12)).border_1().border_color(t.foco.opacity(0.6))))
+                .when(mover, |d| d.child(div().absolute().inset_0().bg(t.foco.opacity(0.12)).border_1().border_color(t.foco.opacity(0.6))))
+        });
+        div()
+            .id(SharedString::from(format!("ide-grupo:{g}")))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .when(g > 0, |d| d.border_l_1().border_color(t.linha))
+            // clicar num grupo o põe em foco (o próximo arquivo aberto vai para ele)
+            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| this.focar_grupo(g, cx)))
+            .when(tem_abas, |d| d.child(self.abas_el(g, t, cx)))
+            .child(div().relative().flex_1().min_h_0().child(self.corpo(g, t, cx)).children(camada))
+            .into_any_element()
+    }
+
+    fn corpo(&self, g: usize, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
+        let Some(i) = self.ativa_do(g) else {
+            if self.grupos > 1 {
+                return div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .items_center()
+                    .justify_center()
+                    .p(px(40.))
+                    .text_size(px(t.fontes.ui_tamanho))
+                    .text_color(t.apagado)
+                    .child(div().max_w(px(320.)).text_center().child("Abra um arquivo na árvore ou arraste uma aba para cá."))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("fechar-grupo:{g}")))
+                            .px(px(12.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .bg(t.el_fundo)
+                            .hover(|d| d.bg(t.el_hover).text_color(t.texto))
+                            .on_click(cx.listener(move |this, _, _, cx| this.fechar_grupo(g, cx)))
+                            .child("Fechar o grupo"),
+                    )
+                    .into_any_element();
+            }
             return div()
                 .size_full()
                 .flex()
@@ -777,7 +915,6 @@ impl Render for Ide {
         };
         let em_tarefas = self.painel == Painel::Tarefas;
         let em_arvore = self.painel == Painel::Arquivos;
-        let tem_abas = !&self.abas.is_empty();
         let v = window.viewport_size();
         let menu = self.menu.as_ref().map(|m| {
             let fraca = cx.entity().downgrade();
@@ -810,6 +947,7 @@ impl Render for Ide {
             .id("ide")
             .track_focus(&self.foco)
             .key_context("Ide")
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.teclas_antes(e, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.teclas(e, window, cx)))
             .relative()
             .size_full()
@@ -839,7 +977,17 @@ impl Render for Ide {
                             })
                             .children(lado),
                     )
-                    .child(div().flex_1().min_w_0().h_full().flex().flex_col().when(tem_abas, |d| d.child(self.abas_el(&t, cx))).child(div().flex_1().min_h_0().child(self.corpo(&t, cx)))),
+                    .child({
+                        let grupos: Vec<AnyElement> = (0..self.grupos).map(|g| self.grupo_el(g, &t, cx)).collect();
+                        // arrastando uma aba para fora das barras e dos grupos, ela não cai em lugar nenhum
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<ArrastoAba>, _, cx| this.definir_alvo(None, cx)))
+                            .children(grupos)
+                    }),
             ))
             .children(self.busca_el(&t, cx))
             .children(self.confirmacao_el(&t, cx))

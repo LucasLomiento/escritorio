@@ -6,10 +6,12 @@
 //! a aba avisa em vez de trocar o texto).
 
 mod desenho;
+mod grupos;
 mod lsp;
 mod provisoria;
 
 pub use lsp::{iniciar as iniciar_linguagens, StatusLsp};
+use grupos::{Alvo, NoGrupo, MAX_GRUPOS};
 use provisoria::Destino;
 
 use super::escrita::{self, Salvar};
@@ -63,13 +65,30 @@ pub struct Aba {
     pub tamanho: u64,
     /// Linha e coluna para onde ir assim que o editor nascer.
     pub ir_para: Option<(u32, u32)>,
+    /// O grupo do editor onde a aba está (0: o da esquerda; 1: o da direita, com o editor dividido).
+    pub grupo: usize,
     _sub: Option<Subscription>,
+}
+
+impl NoGrupo for Aba {
+    fn grupo(&self) -> usize {
+        self.grupo
+    }
+    fn mudar_grupo(&mut self, g: usize) {
+        self.grupo = g;
+    }
+}
+
+/// Uma aba do editor sendo arrastada (para outra posição na barra ou para o outro grupo).
+#[derive(Clone, Debug)]
+pub struct ArrastoAba {
+    pub id: String,
 }
 
 impl Aba {
     /// A aba ainda sem conteúdo (o editor, o diff... entram depois).
     fn vazia(id: String, caminho: String) -> Aba {
-        Aba { id, caminho, diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, provisoria: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, _sub: None }
+        Aba { id, caminho, diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, provisoria: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, grupo: 0, _sub: None }
     }
 }
 
@@ -112,8 +131,16 @@ pub struct Ide {
     painel: Painel,
     abertas: HashSet<String>,
     listas: HashMap<String, Vec<Entrada>>,
+    /// As abas de todos os grupos, na ordem da barra (cada uma sabe o seu grupo; `grupos.rs`).
     abas: Vec<Aba>,
-    ativa: Option<usize>,
+    /// A aba ativa de cada grupo (o id), quantos grupos há (1 ou 2: o editor dividido) e o grupo em foco (onde abre o
+    /// arquivo pedido pela árvore, pelo Ctrl+P...).
+    ativas: [Option<String>; MAX_GRUPOS],
+    grupos: usize,
+    grupo_foco: usize,
+    /// Arrastando uma aba: qual (o id) e onde ela cai se soltar agora.
+    arrasto: Option<String>,
+    alvo: Option<Alvo>,
     foco: FocusHandle,
     /// Arquivo para abrir no próximo desenho (o editor precisa da janela para nascer).
     pendente: Option<(String, Option<(u32, u32)>)>,
@@ -279,7 +306,11 @@ impl Ide {
             abertas: HashSet::new(),
             listas: HashMap::new(),
             abas: Vec::new(),
-            ativa: None,
+            ativas: Default::default(),
+            grupos: 1,
+            grupo_foco: 0,
+            arrasto: None,
+            alvo: None,
             foco: cx.focus_handle(),
             pendente,
             quebra: None,
@@ -580,12 +611,14 @@ impl Ide {
 
     /// Onde abrir a aba `id` (a provisória com mudança sem salvar não é reaproveitada).
     fn destino(&self, id: &str, provisoria: bool) -> Destino {
-        provisoria::destino(self.abas.iter().map(|a| (a.id.as_str(), a.provisoria && !a.sujo)), id, provisoria)
+        // só a provisória do grupo em foco é reaproveitada (cada grupo tem a sua, como no VS Code)
+        let g = self.grupo_foco;
+        provisoria::destino(self.abas.iter().map(|a| (a.id.as_str(), a.provisoria && !a.sujo && a.grupo == g)), id, provisoria)
     }
 
     /// Mostra a aba que já estava aberta; um pedido fixo (clique duplo) a fixa.
     fn ativar_aberta(&mut self, i: usize, provisoria: bool) {
-        self.ativa = Some(i);
+        self.ativar_indice(i);
         let a = &mut self.abas[i];
         a.provisoria = provisoria::continua_provisoria(a.provisoria, provisoria);
     }
@@ -595,13 +628,15 @@ impl Ide {
     fn colocar_aba(&mut self, aba: Aba, destino: Destino, cx: &mut Context<Self>) {
         match destino {
             Destino::Trocar(i) if i < self.abas.len() => {
-                self.fechar_aba(i, true, 0., 0., cx);
-                let i = i.min(self.abas.len());
-                self.abas.insert(i, aba);
-                self.ativa = Some(i);
+                let mut aba = aba;
+                aba.grupo = self.abas[i].grupo;
+                // a antiga sai daqui (o editor e o servidor de linguagem dela se soltam)
+                drop(std::mem::replace(&mut self.abas[i], aba));
+                self.ativar_indice(i);
             }
             _ => self.empurrar_aba(aba),
         }
+        cx.notify();
     }
 
     /// Fixa a aba (clique duplo nela): o próximo clique na árvore não a reaproveita mais.
@@ -612,15 +647,156 @@ impl Ide {
         cx.notify();
     }
 
-    fn empurrar_aba(&mut self, aba: Aba) {
+    /// Põe a aba no fim do grupo em foco.
+    fn empurrar_aba(&mut self, mut aba: Aba) {
         // no máximo 14 abas: sai a mais antiga que não tem mudança sem salvar
         if self.abas.len() >= MAX_ABAS {
             if let Some(i) = self.abas.iter().position(|a| !a.sujo) {
-                self.abas.remove(i);
+                self.tirar_aba(i);
             }
         }
+        aba.grupo = self.grupo_foco.min(self.grupos - 1);
         self.abas.push(aba);
-        self.ativa = Some(self.abas.len() - 1);
+        self.ativar_indice(self.abas.len() - 1);
+    }
+
+    // ------------------------------------------------------------ grupos do editor e arrastar abas
+
+    /// A aba ativa do grupo em foco (o índice na lista de abas).
+    fn ativa(&self) -> Option<usize> {
+        self.ativa_do(self.grupo_foco)
+    }
+
+    /// A aba ativa do grupo `g` (sem a marcada, a primeira dele).
+    fn ativa_do(&self, g: usize) -> Option<usize> {
+        let id = self.ativas.get(g).and_then(|a| a.as_deref());
+        id.and_then(|id| self.abas.iter().position(|a| a.grupo == g && a.id == id)).or_else(|| self.abas.iter().position(|a| a.grupo == g))
+    }
+
+    /// Ativa a aba `i` e põe o foco no grupo dela.
+    fn ativar_indice(&mut self, i: usize) {
+        if let Some(a) = self.abas.get(i) {
+            self.grupo_foco = a.grupo;
+            self.ativas[a.grupo] = Some(a.id.clone());
+        }
+    }
+
+    /// Tira a aba da lista: se era a ativa do grupo, a vizinha (a da direita; na ponta, a da esquerda) fica no lugar;
+    /// se era a última do grupo, o grupo fecha.
+    fn tirar_aba(&mut self, i: usize) -> Option<Aba> {
+        if i >= self.abas.len() {
+            return None;
+        }
+        let g = self.abas[i].grupo;
+        self.trocar_ativa_ao_sair(i);
+        let a = self.abas.remove(i);
+        self.fechar_grupo_vazio(g);
+        Some(a)
+    }
+
+    /// A aba `i` vai sair do grupo dela: se era a ativa, passa para a vizinha.
+    fn trocar_ativa_ao_sair(&mut self, i: usize) {
+        let g = self.abas[i].grupo;
+        if self.ativa_do(g) == Some(i) {
+            let viz = grupos::seguinte(&self.abas, i).or_else(|| grupos::anterior(&self.abas, i));
+            self.ativas[g] = viz.map(|j| self.abas[j].id.clone());
+        }
+    }
+
+    /// O grupo `g` ficou sem abas: fecha (com o editor dividido); o outro fica com o lugar todo e o foco.
+    fn fechar_grupo_vazio(&mut self, g: usize) {
+        let antes = self.grupos;
+        self.grupos = grupos::fechar_se_vazio(&mut self.abas, self.grupos, g);
+        if self.grupos < antes {
+            for x in g..MAX_GRUPOS - 1 {
+                self.ativas[x] = self.ativas[x + 1].take();
+            }
+            for x in self.grupos..MAX_GRUPOS {
+                self.ativas[x] = None;
+            }
+            self.grupo_foco = grupos::renumerar(self.grupo_foco, g).min(self.grupos - 1);
+        }
+    }
+
+    /// Clique num grupo: o próximo arquivo aberto vai para ele.
+    fn focar_grupo(&mut self, g: usize, cx: &mut Context<Self>) {
+        if g < self.grupos && self.grupo_foco != g {
+            self.grupo_foco = g;
+            cx.notify();
+        }
+    }
+
+    /// Divide o editor (Ctrl+\ ou o botão na barra das abas): a aba ativa vai para um grupo novo à direita; sozinha
+    /// no grupo, ele abre vazio (para receber o próximo arquivo ou uma aba arrastada).
+    fn dividir(&mut self, cx: &mut Context<Self>) {
+        if self.grupos >= MAX_GRUPOS {
+            self.nota("O editor já está dividido.".into());
+            cx.notify();
+            return;
+        }
+        let novo = self.grupos;
+        let no_grupo = self.abas.iter().filter(|a| a.grupo == self.grupo_foco).count();
+        match self.ativa() {
+            Some(i) if no_grupo > 1 => self.mover_aba(i, Alvo { grupo: novo, antes: None }, cx),
+            _ => {
+                self.grupos += 1;
+                self.ativas[novo] = None;
+                self.grupo_foco = novo;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Fecha o grupo vazio (o botão no lugar do editor).
+    fn fechar_grupo(&mut self, g: usize, cx: &mut Context<Self>) {
+        self.fechar_grupo_vazio(g);
+        cx.notify();
+    }
+
+    /// Leva a aba `de` para o alvo (outra posição na barra ou o outro grupo; `alvo.grupo == grupos` é um grupo novo à
+    /// direita). Arrastar fixa a aba provisória, como no VS Code.
+    fn mover_aba(&mut self, de: usize, alvo: Alvo, cx: &mut Context<Self>) {
+        if de >= self.abas.len() || alvo.grupo > self.grupos || alvo.grupo >= MAX_GRUPOS {
+            return;
+        }
+        self.abas[de].provisoria = false;
+        if grupos::sem_efeito(&self.abas, de, alvo) {
+            self.ativar_indice(de);
+            cx.notify();
+            return;
+        }
+        if alvo.grupo == self.grupos {
+            self.grupos += 1;
+            self.ativas[alvo.grupo] = None;
+        }
+        let origem = self.abas[de].grupo;
+        if origem != alvo.grupo {
+            self.trocar_ativa_ao_sair(de);
+        }
+        let novo = grupos::mover(&mut self.abas, de, alvo);
+        self.ativar_indice(novo);
+        if origem != alvo.grupo {
+            self.fechar_grupo_vazio(origem);
+        }
+        cx.notify();
+    }
+
+    /// Onde a aba arrastada cairia (o desenho mostra o marcador).
+    fn definir_alvo(&mut self, alvo: Option<Alvo>, cx: &mut Context<Self>) {
+        if self.alvo != alvo {
+            self.alvo = alvo;
+            cx.notify();
+        }
+    }
+
+    /// Soltou a aba arrastada: vai para o último alvo marcado.
+    fn soltar_aba(&mut self, a: &ArrastoAba, cx: &mut Context<Self>) {
+        self.arrasto = None;
+        let alvo = self.alvo.take();
+        if let (Some(alvo), Some(de)) = (alvo, self.abas.iter().position(|x| x.id == a.id)) {
+            self.mover_aba(de, alvo, cx);
+        }
+        cx.notify();
     }
 
     /// Lê o arquivo para a aba (texto no editor, imagem ou o aviso).
@@ -714,7 +890,7 @@ impl Ide {
         aba.vista = Vista::Aviso("…".into());
         aba.provisoria = provisoria;
         self.colocar_aba(aba, destino, cx);
-        if let Some(i) = self.ativa {
+        if let Some(i) = self.ativa() {
             self.preencher_diff(i, cx);
         }
         cx.notify();
@@ -801,13 +977,7 @@ impl Ide {
             cx.notify();
             return;
         }
-        self.abas.remove(i);
-        self.ativa = match self.ativa {
-            _ if self.abas.is_empty() => None,
-            Some(a) if a > i => Some(a - 1),
-            Some(a) if a == i => Some(i.min(self.abas.len() - 1)),
-            x => x,
-        };
+        self.tirar_aba(i);
         cx.notify();
     }
 
@@ -843,7 +1013,7 @@ impl Ide {
     }
 
     fn salvar(&mut self, cx: &mut Context<Self>) {
-        if let Some(i) = self.ativa {
+        if let Some(i) = self.ativa() {
             self.salvar_aba(i, false, cx);
         }
     }
@@ -969,6 +1139,11 @@ impl Ide {
                 if a.diff.is_none() {
                     a.id = format!("arquivo:{n}");
                 }
+            }
+        }
+        for id in self.ativas.iter_mut().flatten() {
+            if let Some(n) = id.strip_prefix("arquivo:").and_then(troca) {
+                *id = format!("arquivo:{n}");
             }
         }
         self.abertas = self.abertas.iter().map(|c| troca(c).unwrap_or_else(|| c.clone())).collect();
@@ -1126,7 +1301,7 @@ impl Ide {
 
     /// Ctrl+>: o trecho selecionado (ou a linha do cursor) para o terminal.
     fn mencionar_selecao(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(a) = self.ativa.and_then(|i| self.abas.get(i)) else {
+        let Some(a) = self.ativa().and_then(|i| self.abas.get(i)) else {
             self.aviso("Abra um arquivo para mandar um trecho.".into());
             return;
         };
@@ -1268,7 +1443,7 @@ impl Ide {
 
     /// Botão direito no editor: mandar o trecho, copiar a referência (arquivo:linhas) ou o texto.
     fn menu_editor(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
-        let Some(a) = self.ativa.and_then(|i| self.abas.get(i)) else { return };
+        let Some(a) = self.ativa().and_then(|i| self.abas.get(i)) else { return };
         let (Vista::Editor(ed), None) = (&a.vista, &a.diff) else { return };
         let (ini, fim) = linhas_selecionadas(ed, cx);
         let referencia = if ini == fim { format!("{}:{ini}", a.caminho) } else { format!("{}:{ini}-{fim}", a.caminho) };
@@ -1414,6 +1589,15 @@ impl Ide {
         cx.notify();
     }
 
+    /// Ctrl+\ (antes do editor, que receberia o caractere): divide o editor.
+    fn teclas_antes(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        if k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift && (k.key == "\\" || k.key_char.as_deref() == Some("\\")) {
+            self.dividir(cx);
+            cx.stop_propagation();
+        }
+    }
+
     /// Teclas na árvore: F2 renomeia, Delete manda para a lixeira, Ctrl+X recorta, Ctrl+V cola, Ctrl+C copia.
     fn teclas_arvore(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.edicao.is_some() {
@@ -1492,14 +1676,12 @@ impl Ide {
     }
 
     fn ativar_aba(&mut self, i: usize, cx: &mut Context<Self>) {
-        if i < self.abas.len() {
-            self.ativa = Some(i);
-        }
+        self.ativar_indice(i);
         cx.notify();
     }
 
     fn alternar_previa(&mut self, cx: &mut Context<Self>) {
-        if let Some(a) = self.ativa.and_then(|i| self.abas.get_mut(i)) {
+        if let Some(a) = self.ativa().and_then(|i| self.abas.get_mut(i)) {
             a.previa = !a.previa;
         }
         cx.notify();
@@ -1583,7 +1765,7 @@ impl Ide {
 
     /// Itens da barra de status: o caminho, o cursor, as linhas, o tipo e se falta salvar.
     pub fn status(&self, cx: &App) -> Option<Status> {
-        let a = self.ativa.and_then(|i| self.abas.get(i))?;
+        let a = self.ativa().and_then(|i| self.abas.get(i))?;
         let nome = a.caminho.clone();
         let (linhas, cursor) = match (&a.vista, &a.diff) {
             (Vista::Editor(e), None) => {

@@ -57,6 +57,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Servidores de linguagem (LSP, crate `linguagens`): erros sublinhados e contados na barra de baixo, autocompletar, hover, ir para a definição (F12, Ctrl+clique) e ações de código (Ctrl+.); usa só o que já está instalado (rust-analyzer, typescript-language-server, pyright/pylsp, gopls, clangd e outros em `linguagens.json`); no Windows, cada servidor num Job Object
 - [x] Aba provisória (a "de prévia" do VS Code; `ide/vista/provisoria.rs`): um clique na árvore, o Ctrl+P, as Alterações, o Histórico, os links do terminal e o F12 abrem o arquivo (ou o diff, a imagem, o modelo 3D) numa aba de nome em itálico que o próximo clique reaproveita (a antiga fecha como no "×", soltando o editor e o LSP); fica fixa com clique duplo no arquivo ou na aba, ao editar ou ao salvar; arquivo novo abre fixo
 - [x] Botão do meio do mouse fecha a aba (no soltar, sobre a mesma aba), como o "×" (com mudança sem salvar, pergunta)
+- [x] Abas que se arrastam e editor dividido (`ide/vista/grupos.rs`): arrastar uma aba muda a ordem (uma risca marca onde ela cai; arrastar fixa a aba provisória); "Dividir à direita" (o botão na barra das abas ou Ctrl+\) leva a aba ativa para um grupo novo à direita, cada grupo com as suas abas, a sua ativa e a sua aba provisória; arrastar uma aba para o outro grupo (na barra ou no conteúdo) a move, e para a metade da direita do editor, divide; fechar a última aba de um grupo fecha o grupo; a árvore, o Ctrl+P e os links abrem no grupo em foco (o último clicado). Um arquivo fica aberto num grupo só (não há duas vistas do mesmo arquivo); as abas da IDE não são guardadas ao fechar o app
 - [ ] LSP: edições em outros arquivos (`workspace/applyEdit`, auto-import), snippets, tela de configuração
 - [ ] Visor 3D: materiais do OBJ (`.mtl`), cor por atributo do STL, placas da Bambu separadas
 
@@ -88,7 +89,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Abas do painel (`app/src/painel.rs`): as sessões do Claude abertas nele (boneco, ponto do estado, "precisa de você" na dica), de qualquer sala, e os terminais comuns; "×" tira a sessão do Claude do painel (ela continua) ou encerra o shell; `exit` fecha a aba; "+" abre um shell na pasta do projeto aberto na IDE (sem agente; sem projeto, na pasta pessoal); o botão do meio do mouse numa aba faz o mesmo que o "×"
 - [x] Ctrl+` (no ABNT2, Ctrl e a tecla à esquerda do 1) ou Ctrl+J, como no VS Code, abre e fecha o terminal de qualquer foco (editor, árvore, o próprio terminal: a tecla não vai ao programa); sem terminal, abre um shell
 - [x] Os shells do painel sobrevivem ao app fechar e voltam como abas (os ids ficam no `interface.json`; os que não reaparecem em 20 s saem)
-- [ ] As abas não se arrastam para mudar a ordem; não há divisão lado a lado
+- [x] As abas do painel se arrastam para mudar a ordem (uma risca marca onde caem; a ordem fica no `interface.json`)
 
 ## Tarefas dos projetos (01/12/2026)
 - [x] Aba Tarefas na IDE (ao lado de Arquivos), com o número de abertas (vermelho com atrasada ou para hoje): seções (`## Área`), checkpoints, notas, prazo em palavras, repetição (todo dia, toda semana, todo mês: a feita gera a próxima), "anotada há…" / "feita…", mostrar ou esconder as feitas, "Abrir o .md"
