@@ -148,6 +148,9 @@ pub struct Principal {
     volume: Entity<gpui_kit::component::slider::SliderState>,
     /// O comando do editor externo "Outro", nas Configurações.
     comando_editor: Entity<InputState>,
+    /// A categoria escolhida na barra lateral das Configurações e o campo de busca delas.
+    config_categoria: crate::configuracoes::Categoria,
+    config_busca: Entity<InputState>,
     /// O feed de atividade aberto (embaixo, acima da barra de atividade), a rolagem dele e quantos eventos tinha.
     feed_aberto: bool,
     feed_rolagem: gpui::ScrollHandle,
@@ -274,6 +277,12 @@ impl Principal {
                 crate::preferencias::Preferencias::mudar(cx, |p| p.editor_comando = v);
             }
         });
+        let config_busca = cx.new(|cx| InputState::new(window, cx).placeholder("Pesquisar configurações"));
+        let sub_config_busca = cx.subscribe(&config_busca, |_, _, ev: &InputEvent, cx| {
+            if let InputEvent::Change = ev {
+                cx.notify();
+            }
+        });
         // fechar a janela: o texto não salvo da IDE fica guardado (ou, com a opção desligada, ela pergunta antes)
         {
             let f = cx.entity().downgrade();
@@ -322,6 +331,8 @@ impl Principal {
             config_aberta: false,
             volume,
             comando_editor,
+            config_categoria: Default::default(),
+            config_busca,
             feed_aberto,
             feed_rolagem: gpui::ScrollHandle::new(),
             feed_visto: std::cell::Cell::new(0),
@@ -340,7 +351,7 @@ impl Principal {
             limite_notificacoes: Default::default(),
             notificadas: Default::default(),
             titulo: String::new(),
-            _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs.push(sub_teclas); subs },
+            _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs.push(sub_config_busca); subs.push(sub_teclas); subs },
         };
         p.vigiar_tarefas(cx);
         p.ligar_notificacoes(window, cx);
@@ -519,8 +530,15 @@ impl Principal {
                         cx.notify();
                     })))
                     .child(botao("feed", "panel-bottom", self.feed_aberto).tooltip(crate::dica::dica("Feed de atividade ( ] )")).on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx))))
-                    .child(botao("configuracoes", "settings", self.config_aberta).tooltip(crate::dica::dica("Configurações")).on_click(cx.listener(|this, _, _, cx| {
+                    .child(botao("configuracoes", "settings", self.config_aberta).tooltip(crate::dica::dica("Configurações")).on_click(cx.listener(|this, _, window, cx| {
                         this.config_aberta = !this.config_aberta;
+                        if this.config_aberta {
+                            // abre com a busca vazia e o cursor nela, como no VS Code
+                            this.config_busca.update(cx, |c, cx| {
+                                c.set_value("", window, cx);
+                                c.focus(window, cx);
+                            });
+                        }
                         cx.notify();
                     })))
                     .child(botao("ajuda", "circle-question-mark", self.ajuda_aberta).tooltip(crate::dica::dica("Ajuda (?)")).on_click(cx.listener(|this, _, _, cx| {
@@ -1997,7 +2015,12 @@ impl Principal {
             } else if self.ajuda_aberta {
                 self.ajuda_aberta = false;
             } else if self.config_aberta {
-                self.config_aberta = false;
+                // com texto na busca, o Esc limpa a busca; o próximo fecha
+                if self.config_busca.read(cx).value().is_empty() {
+                    self.config_aberta = false;
+                } else {
+                    self.config_busca.update(cx, |c, cx| c.set_value("", window, cx));
+                }
             } else if em_campo {
                 window.focus(&self.foco, cx);
             } else if self.conversa_aberta && !crate::preferencias::Preferencias::global(cx).terminal_embaixo {
@@ -2377,21 +2400,30 @@ impl Render for Principal {
                         }))
                     })
             }))
-            // as Configurações, ancoradas no canto de cima; um clique fora fecha
+            // as Configurações, no meio da janela por cima de tudo (um clique fora fecha)
             .when(self.config_aberta, |d| {
-                let (f1, f2) = (cx.entity().downgrade(), cx.entity().downgrade());
+                let (f1, f2, f3, f4) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
                 let prefs = crate::preferencias::Preferencias::global(cx).clone();
                 let todas = snap.meta.externos_mostrar_todas;
-                let f3 = cx.entity().downgrade();
-                let painel = crate::configuracoes::render(
+                d.child(crate::configuracoes::render(
                     &t,
                     &prefs,
                     todas,
+                    self.config_categoria,
+                    &self.config_busca,
                     &self.volume,
                     &self.comando_editor,
                     move |_, cx| {
                         let _ = f1.update(cx, |p: &mut Principal, cx| {
                             p.config_aberta = false;
+                            cx.notify();
+                        });
+                    },
+                    // a categoria clicada na barra lateral (a busca se limpa)
+                    move |c, w, cx| {
+                        let _ = f4.update(cx, |p: &mut Principal, cx| {
+                            p.config_categoria = c;
+                            p.config_busca.update(cx, |b, cx| b.set_value("", w, cx));
                             cx.notify();
                         });
                     },
@@ -2401,7 +2433,7 @@ impl Render for Principal {
                             p.escritorio.read(cx).no_nucleo(move |n| n.configurar_externos(nova));
                         });
                     },
-                    // "Instalar" na seção Atualizações: fecha as Configurações; a confirmação (se houver sessões) vai no aviso
+                    // "Instalar" em Atualizações: fecha as Configurações; a confirmação (se houver sessões) vai no aviso
                     move |_, cx| {
                         let _ = f3.update(cx, |p: &mut Principal, cx| {
                             p.config_aberta = false;
@@ -2410,20 +2442,7 @@ impl Render for Principal {
                         });
                     },
                     cx,
-                );
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(ALTURA_TOPO))
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-                            this.config_aberta = false;
-                            cx.notify();
-                        })),
-                )
-                .child(painel)
+                ))
             })
             // a ajuda, no meio da janela
             .when(self.ajuda_aberta, |d| {
