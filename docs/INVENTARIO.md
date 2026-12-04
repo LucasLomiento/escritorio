@@ -74,6 +74,8 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Símbolos do Claude (⏺ ⎿ ✻ ⏵ ❯) em fonte de texto; emoji colorido (✅ 🔐) na fonte de emoji
 - [x] Links OSC 8 (file:// abre na IDE, http(s) no navegador) além dos caminhos e endereços achados no texto
 - [x] Soltar arquivo na tela do Claude (do gerenciador de arquivos ou arrastando da árvore da IDE): o caminho vai colado
+- [x] Acesso pelo celular (04/12/2026): o Remote Control do Claude Code (`--remote-control=<nome do agente ou da sala>`), desligado de saída; o padrão nas Configurações (seção Celular) vale para Continuar conversa, Nova sessão, retomar, bifurcar e assumir, e o Novo agente tem o interruptor para a sessão dele; só nas sessões no terminal (a conversa nativa, `-p`, não tem). Quem conecta é o Claude Code
+- [x] Sessão encerrada antes da primeira mensagem (sem `<sessão>.jsonl`) não fica parada na sala: só é guardado quem tem a conversa gravada (o observador avisa o modelo ao achar o transcript, e procura de novo ao ver a sessão acabar); ao abrir, saem dos guardados os sem conversa (só lendo o `~/.claude`); retomar um parado sem conversa abre uma sessão nova
 - [~] Pedido de permissão das sessões no terminal: fica na tela do Claude (o hook do plugin escritorio-permissoes recebe `skip`); o cartão na gaveta é só das conversas nativas antigas
 
 ## Terminal do Claude (01/12/2026)
@@ -88,6 +90,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Abas do painel (`app/src/painel.rs`): as sessões do Claude abertas nele (boneco, ponto do estado, "precisa de você" na dica), de qualquer sala, e os terminais comuns; "×" tira a sessão do Claude do painel (ela continua) ou encerra o shell; `exit` fecha a aba; "+" abre um shell na pasta do projeto aberto na IDE (sem agente; sem projeto, na pasta pessoal); o botão do meio do mouse numa aba faz o mesmo que o "×"
 - [x] Ctrl+` (no ABNT2, Ctrl e a tecla à esquerda do 1) ou Ctrl+J, como no VS Code, abre e fecha o terminal de qualquer foco (editor, árvore, o próprio terminal: a tecla não vai ao programa); sem terminal, abre um shell
 - [x] Os shells do painel sobrevivem ao app fechar e voltam como abas (os ids ficam no `interface.json`; os que não reaparecem em 20 s saem)
+- [x] Shell do terminal comum em Configurações > Terminal (`sessoes/src/shells.rs`): Automático (o de antes), PowerShell 7, Windows PowerShell, Prompt de Comando, Git Bash (`--login -i`) e WSL (só com uma distribuição instalada), só os achados (PATH e os lugares de instalação); no Linux, os de `/etc/shells`; um que sumiu volta ao Automático
 - [ ] As abas não se arrastam para mudar a ordem; não há divisão lado a lado
 
 ## Tarefas dos projetos (01/12/2026)

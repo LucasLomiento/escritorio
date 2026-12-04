@@ -139,7 +139,7 @@ impl Escritorio {
             terminal: config.terminal,
             casa: Some(casa),
             pinned_rooms: pinned,
-            guardados: Some(AgentesGuardados::new(Some(dados.join("agentes-guardados.json")))),
+            guardados: Some(guardados_com_conversa(&contas, dados)),
             projetos: Some(Projetos::new(Some(dados.join("projetos.json")))),
             titulos: Some(titulos),
             visibilidade,
@@ -523,6 +523,64 @@ mod testes {
         let a = &e.snapshot().agents[0];
         assert_eq!((a.id.as_str(), a.name.as_str(), a.guardado), (parado.as_str(), "Loja nova", true));
     }
+
+    #[test]
+    fn sessao_encerrada_sem_mensagem_sai_da_sala_e_guardado_sem_conversa_some_ao_abrir() {
+        let tmp = PastaTemp::nova();
+        let conta = tmp.dir.join(".claude");
+        fs::create_dir_all(conta.join("sessions")).unwrap();
+        let agora = crate::js::agora_ms();
+        let sid = "6f1c2d3e-0000-4000-8000-00000000abcd";
+        fs::write(conta.join("sessions/4242.json"), json!({ "pid": 4242, "sessionId": sid, "cwd": "/p/loja", "startedAt": agora - 60_000, "status": "idle" }).to_string()).unwrap();
+        let opts = WatcherOptions { is_alive: Some(Arc::new(|pid: i64| pid == 4242)), ..WatcherOptions::default() };
+        let mut cfg = config(&tmp);
+        cfg.daqui = [".claude:4242".to_string()].into();
+        let mut e = Escritorio::novo_em(cfg.clone(), agora, opts.clone());
+        assert_eq!(e.snapshot().agents.len(), 1);
+        // encerrada sem nenhuma mensagem: o Claude Code não gravou a conversa; o agente sai, não fica parado
+        fs::remove_file(conta.join("sessions/4242.json")).unwrap();
+        e.poll(agora + 3_000);
+        e.poll(agora + 5_000);
+        e.poll(agora + 30_000);
+        assert!(e.snapshot().agents.is_empty(), "{:?}", e.snapshot().agents.iter().map(|a| &a.id).collect::<Vec<_>>());
+        drop(e);
+        // um guardado de antes (de uma versão que guardava todos), sem a conversa: sai da lista ao abrir; o com conversa fica
+        let outro = "7a1c2d3e-0000-4000-8000-00000000abcd";
+        let gravada = conta.join("projects").join("-caminho-abreviado").join(format!("{outro}.jsonl"));
+        fs::create_dir_all(gravada.parent().unwrap()).unwrap();
+        fs::write(&gravada, "{}
+").unwrap();
+        let item = |s: &str| json!({ "account": ".claude", "sessionId": s, "cwd": "/p/loja", "name": "Ana", "look": "f", "seed": 1, "role": "Agente principal", "tasks": [], "startedAt": agora, "lastEventAt": agora });
+        fs::write(tmp.dir.join("dados/agentes-guardados.json"), json!({ "agentes": [item(sid), item(outro)] }).to_string()).unwrap();
+        let e = Escritorio::novo_em(cfg, agora + 40_000, opts);
+        assert_eq!(e.snapshot().agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), [crate::modelo::guardados::id_guardado(".claude", outro)]);
+        drop(e);
+        let lido = fs::read_to_string(tmp.dir.join("dados/agentes-guardados.json")).unwrap();
+        assert!(!lido.contains(sid) && lido.contains(outro), "{lido}");
+        // e nada foi escrito na conta
+        assert_eq!(fs::read_dir(&conta).unwrap().count(), 2);
+    }
+}
+
+/// Os agentes guardados, sem os que não têm conversa gravada (a sessão acabou antes da primeira mensagem, ou o Claude
+/// Code apagou a conversa): parados, eles não teriam o que continuar. Só lê o `~/.claude`.
+fn guardados_com_conversa(contas: &Contas, dados: &Path) -> AgentesGuardados {
+    let mut g = AgentesGuardados::new(Some(dados.join("agentes-guardados.json")));
+    let fora = g.reter(|x| {
+        // conta que não está aqui agora, ou sem `projects/` legível: na dúvida, fica
+        let Some(c) = contas.find(&x.account) else { return true };
+        let projects = c.dir.join("projects");
+        let nome = format!("{}.jsonl", x.session_id);
+        if projects.join(encode_cwd(&x.cwd)).join(&nome).is_file() {
+            return true;
+        }
+        let Ok(pastas) = std::fs::read_dir(&projects) else { return true };
+        pastas.flatten().any(|p| p.path().join(&nome).is_file())
+    });
+    if fora > 0 {
+        crate::log::aviso(&format!("Agentes guardados: {fora} sem conversa gravada saíram da lista."));
+    }
+    g
 }
 
 /// `conta:pid` (o id de um terminal que acabou de abrir, antes de a sessão aparecer).

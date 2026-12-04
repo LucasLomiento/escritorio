@@ -11,8 +11,12 @@ use gpui_kit::component::slider::SliderState;
 
 /// O interruptor (como os do app original: trilho 36×20, bolinha à direita quando ligado).
 pub fn interruptor(id: &str, ligado: bool, t: &Tema, ao: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+    trilho(ligado, t).id(SharedString::from(format!("sw:{id}"))).on_click(move |_, w, cx| ao(w, cx))
+}
+
+/// O desenho do interruptor, sem o clique (para quem trata o clique na linha inteira).
+pub fn trilho(ligado: bool, t: &Tema) -> gpui::Div {
     div()
-        .id(SharedString::from(format!("sw:{id}")))
         .flex_none()
         .w(px(36.))
         .h(px(20.))
@@ -23,7 +27,6 @@ pub fn interruptor(id: &str, ligado: bool, t: &Tema, ao: impl Fn(&mut Window, &m
         .bg(if ligado { gpui::Hsla { a: 0.55, ..t.destaque } } else { t.el_fundo })
         .flex()
         .when(ligado, |d| d.justify_end())
-        .on_click(move |_, w, cx| ao(w, cx))
         .child(div().size(px(14.)).rounded(px(4.)).bg(if ligado { t.texto } else { t.apagado }))
 }
 
@@ -85,6 +88,21 @@ fn dica_do_editor(editor: crate::editor_externo::Editor, livre: &str) -> String 
         Some(c) if c.achado => format!("O botão da barra da IDE abre a pasta com {}.", c.programa.display()),
         Some(_) if editor == ee::Editor::Outro => "Não achei esse programa: confira o comando.".into(),
         Some(_) => format!("Não achei o {} neste computador: instale ou escolha outro.", editor.nome()),
+    }
+}
+
+/// Os shells do terminal comum achados neste computador (procurados uma vez: o painel pergunta a cada desenho).
+fn shells_achados() -> &'static [sessoes::shells::OpcaoShell] {
+    static ACHADOS: std::sync::OnceLock<Vec<sessoes::shells::OpcaoShell>> = std::sync::OnceLock::new();
+    ACHADOS.get_or_init(|| sessoes::shells::opcoes(&sessoes::shells::Sistema::deste_computador()))
+}
+
+/// Embaixo da escolha do shell: o que o Automático abre, ou com que programa abre o escolhido.
+fn dica_do_shell(chave: &str) -> String {
+    match shells_achados().iter().find(|o| o.chave == chave) {
+        Some(o) => format!("Abre {}{}.", o.programa.display(), if o.args.is_empty() { String::new() } else { format!(" {}", o.args.join(" ")) }),
+        None if cfg!(windows) => "Automático: o PowerShell 7, se houver; senão o Windows PowerShell ou o Prompt de Comando. Vale para os terminais abertos depois.".into(),
+        None => "Automático: o shell da variável SHELL (senão o bash). Vale para os terminais abertos depois.".into(),
     }
 }
 
@@ -174,13 +192,33 @@ pub fn render(
                 .when(editor == crate::editor_externo::Editor::Outro, |d| d.child(Input::new(comando_editor)))
                 .child(div().text_size(px(11.5)).text_color(t.apagado).child(dica_do_editor(editor, &p.editor_comando))),
         )
-        .child(secao(t, "Terminal", false).child(linha(
-            "terminal-embaixo",
-            "Terminal encaixado embaixo da IDE",
-            "Como no VS Code: um painel embaixo do editor, com uma aba para cada terminal. Desligado, o terminal abre numa janela flutuante por cima da IDE. Ctrl+` ou Ctrl+J abre e fecha.",
-            p.terminal_embaixo,
+        .child({
+            // a escolha gravada que sumiu do computador aparece como Automático (é o que abre)
+            let shell = if shells_achados().iter().any(|o| o.chave == p.shell) { p.shell.as_str() } else { "" };
+            let opcoes: Vec<(&str, &str)> = std::iter::once(("", "Automático")).chain(shells_achados().iter().map(|o| (o.chave.as_str(), o.nome.as_str()))).collect();
+            secao(t, "Terminal", false)
+                .child(linha(
+                    "terminal-embaixo",
+                    "Terminal encaixado embaixo da IDE",
+                    "Como no VS Code: um painel embaixo do editor, com uma aba para cada terminal. Desligado, o terminal abre numa janela flutuante por cima da IDE. Ctrl+` ou Ctrl+J abre e fecha.",
+                    p.terminal_embaixo,
+                    t,
+                    |_, cx| Preferencias::mudar(cx, |p| p.terminal_embaixo = !p.terminal_embaixo),
+                ))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("Shell do terminal"))
+                .child(escolhas(t, "shell", &opcoes, shell, |k, cx| {
+                    let k = k.to_string();
+                    Preferencias::mudar(cx, move |p| p.shell = k)
+                }))
+                .child(div().text_size(px(11.5)).text_color(t.apagado).child(dica_do_shell(shell)))
+        })
+        .child(secao(t, "Celular", false).child(linha(
+            "controle-remoto",
+            "Acesso pelo celular (Remote Control)",
+            "Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Escritório. Vale para as sessões abertas depois, no terminal (o Novo agente também tem a opção).",
+            p.controle_remoto,
             t,
-            |_, cx| Preferencias::mudar(cx, |p| p.terminal_embaixo = !p.terminal_embaixo),
+            |_, cx| Preferencias::mudar(cx, |p| p.controle_remoto = !p.controle_remoto),
         )))
         .child(secao(t, "Avisos", false).child(linha(
             "notif",

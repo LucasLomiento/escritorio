@@ -109,6 +109,9 @@ pub struct NovaSessao {
     /// Nome da sessão (`claude -n`).
     pub nome: Option<String>,
     pub modo: Option<ModoSessao>,
+    /// Remote Control do Claude Code (`--remote-control`, ver [`Config::controle_remoto`]): `None` = o padrão da
+    /// configuração.
+    pub controle_remoto: Option<bool>,
 }
 
 type Fn0<T> = Arc<dyn Fn() -> T + Send + Sync>;
@@ -117,6 +120,12 @@ pub type BuscaAgente = Arc<dyn Fn(&str) -> Option<AgenteRef> + Send + Sync>;
 
 /// Os argumentos a mais do `claude` de uma sessão, pela pasta dela.
 pub type ArgsClaude = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
+
+/// O nome de uma sessão no Remote Control, pela pasta e pelo agente (retomar, bifurcar, assumir; `None` numa sessão nova).
+pub type NomeRemoto = Arc<dyn Fn(&str, Option<&str>) -> Option<String> + Send + Sync>;
+
+/// O shell escolhido (programa e argumentos), ou `None` para o automático.
+pub type EscolhaDeShell = Arc<dyn Fn() -> Option<(PathBuf, Vec<String>)> + Send + Sync>;
 
 /// Configuração das sessões.
 #[derive(Clone)]
@@ -138,6 +147,15 @@ pub struct Config {
     /// Argumentos a mais do `claude` nas sessões no terminal, pela pasta da sessão (ex.: o contexto das tarefas do
     /// projeto). Vão antes do resto (o `--resume` e o pedido).
     pub args_claude: Option<ArgsClaude>,
+    /// Remote Control do Claude Code nas sessões no terminal (`claude --remote-control <nome>`: dá para seguir a conversa
+    /// pelo app Claude no celular ou em claude.ai/code; quem conecta é o Claude Code). Perguntado a cada abertura; o
+    /// pedido de uma sessão nova pode dizer o contrário ([`NovaSessao::controle_remoto`]). A conversa nativa (`-p`) não tem.
+    pub controle_remoto: Option<Fn0<bool>>,
+    /// O nome da sessão no Remote Control (sem ele, ou sem nome, o Claude Code inventa um).
+    pub nome_remoto: Option<NomeRemoto>,
+    /// O shell escolhido para os terminais comuns (programa e argumentos), perguntado a cada abertura; `None` (ou sem a
+    /// função) = o automático ([`Config::shell`] e os padrões do sistema).
+    pub escolha_de_shell: Option<EscolhaDeShell>,
     /// Os agentes do Escritório (para retomar, copiar, encerrar e assumir).
     pub agente: Option<BuscaAgente>,
     /// Sessões abertas agora (ficam de fora do "continuar conversa").
@@ -174,6 +192,9 @@ impl Config {
             nativo: true,
             env_extra: BTreeMap::new(),
             args_claude: None,
+            controle_remoto: None,
+            nome_remoto: None,
+            escolha_de_shell: None,
             agente: None,
             sessoes_vivas: None,
             subagente_visivel: None,
@@ -239,6 +260,10 @@ struct Abertura {
     prompt: Option<String>,
     nome: Option<String>,
     nativo: bool,
+    /// Remote Control pedido (`None` = o padrão da configuração).
+    remoto: Option<bool>,
+    /// O agente de onde a sessão vem (o nome dela no Remote Control).
+    agente: Option<String>,
 }
 
 /// "Assumir" em andamento: pedidos repetidos do mesmo agente esperam o primeiro e recebem o mesmo resultado.
@@ -393,7 +418,7 @@ impl Sessoes {
             return Err(Erro::novo(400, "nome inválido"));
         }
         let (plano, _vaga) = self.planejar(&p.cwd, p.conta.as_deref(), p.cols, p.rows)?;
-        self.abrir(plano, Abertura { prompt: p.prompt, nome: p.nome, nativo: self.nativo_para(p.modo), ..Default::default() })
+        self.abrir(plano, Abertura { prompt: p.prompt, nome: p.nome, nativo: self.nativo_para(p.modo), remoto: p.controle_remoto, ..Default::default() })
     }
 
     /// Conversa nativa nova (ver [`Sessoes::criar`]).
@@ -413,8 +438,12 @@ impl Sessoes {
     pub fn criar_shell(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>) -> Result<PtyInfo, Erro> {
         let (plano, _vaga) = self.planejar(cwd, conta, cols, rows)?;
         let env = self.ambiente(&plano.conta);
-        let file = self.shell_bin(&env)?;
-        let spec = Spec { file: file.to_string_lossy().into_owned(), args: Vec::new(), cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
+        let escolhido = self.int.cfg.escolha_de_shell.as_ref().and_then(|f| f()).filter(|(p, _)| p.is_absolute() && e_executavel(p));
+        let (file, args) = match escolhido {
+            Some(x) => x,
+            None => (self.shell_bin(&env)?, Vec::new()),
+        };
+        let spec = Spec { file: file.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
         let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, format!("não consegui abrir o terminal: {e}")))?;
         let pid = proc.pid();
         let id = self.proximo_id(pid);
@@ -471,7 +500,7 @@ impl Sessoes {
         }
         let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
         let resume = conversa_gravada(&plano.conta.dir, &ag.session_id).then_some(ag.session_id);
-        self.abrir(plano, Abertura { resume, nativo: self.nativo_para(a.modo), ..Default::default() })
+        self.abrir(plano, Abertura { resume, nativo: self.nativo_para(a.modo), agente: Some(ag.id), ..Default::default() })
     }
 
     /// Conversa separada a partir da de um agente (`claude --resume <sessão> --fork-session`), na mesma pasta e conta,
@@ -487,7 +516,7 @@ impl Sessoes {
             return Err(Erro::novo(409, "sessão sem id válido para copiar"));
         }
         let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
-        self.abrir(plano, Abertura { resume: Some(ag.session_id), fork: true, nativo: self.nativo_para(a.modo), ..Default::default() })
+        self.abrir(plano, Abertura { resume: Some(ag.session_id), fork: true, nativo: self.nativo_para(a.modo), agente: Some(ag.id), ..Default::default() })
     }
 
     fn nativo_para(&self, modo: Option<ModoSessao>) -> bool {
@@ -610,6 +639,10 @@ impl Sessoes {
         let env = self.ambiente(&plano.conta);
         // o pedido vai depois de `--`: um pedido "doctor" ou "-x" continua sendo pedido
         let mut args: Vec<String> = self.int.cfg.args_claude.as_ref().map(|f| f(&plano.cwd)).unwrap_or_default();
+        if p.remoto.unwrap_or_else(|| self.int.cfg.controle_remoto.as_ref().is_some_and(|f| f())) {
+            let nome = p.nome.clone().or_else(|| self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&plano.cwd, p.agente.as_deref())));
+            args.push(arg_remoto(nome.as_deref()));
+        }
         args.extend(match &p.resume {
             Some(r) => {
                 let mut a = vec!["--resume".to_string(), r.clone()];
@@ -906,7 +939,7 @@ impl Sessoes {
         }
         let falhou = |e: Erro| Erro::novo(500, format!("a sessão foi encerrada, mas não abriu no outro modo ({e}); para continuar: claude --resume {sessao}"));
         let (plano, _vaga) = self.planejar(&info.cwd, Some(&info.account), a.cols, a.rows).map_err(falhou)?;
-        self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(info.agent_id.clone()), nativo, ..Default::default() }).map_err(falhou)
+        self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(info.agent_id.clone()), nativo, agente: Some(info.agent_id.clone()), ..Default::default() }).map_err(falhou)
     }
 
     // ------------------------------------------------------------------ permissões
@@ -1015,7 +1048,7 @@ impl Sessoes {
             }
         }
         let sessao = ag.session_id.clone();
-        self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(agente.to_string()), nativo: self.nativo_para(a.modo), ..Default::default() })
+        self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(agente.to_string()), nativo: self.nativo_para(a.modo), agente: Some(agente.to_string()), ..Default::default() })
             .map_err(|e| Erro::novo(500, format!("a sessão foi encerrada no outro terminal, mas não abriu aqui ({e}); para continuar: claude --resume {sessao}")))
     }
 
@@ -1121,6 +1154,15 @@ impl Drop for Vaga {
 }
 
 /// Espera `cond` ficar verdadeira por até `ate` (de 100 em 100 ms).
+/// `--remote-control=<nome>` (com `=`: o valor é opcional na linha do Claude Code, e um nome começando com "-" ou um
+/// pedido logo depois não se confundem), ou só `--remote-control` sem um nome que preste. O nome vai numa linha só,
+/// sem caracteres de controle, com até 60 caracteres.
+pub fn arg_remoto(nome: Option<&str>) -> String {
+    let limpo: String = nome.unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let limpo: String = limpo.chars().take(60).collect::<String>().trim().to_string();
+    if limpo.is_empty() { "--remote-control".into() } else { format!("--remote-control={limpo}") }
+}
+
 fn esperar(ate: Duration, cond: impl Fn() -> bool) -> bool {
     let limite = Instant::now() + ate;
     loop {
