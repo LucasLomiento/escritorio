@@ -29,7 +29,7 @@ use crate::permissoes::{Decisao, Registro, ResultadoDecisao};
 use crate::procinfo::{self, ProcInfo, RegisteredProc};
 use crate::processo::{Abridor, DoProcesso, Erro, Processo};
 use crate::tela::Tela;
-use crate::ultima::{e_id_de_sessao, ultima_conversa};
+use crate::ultima::{conversa_gravada, e_id_de_sessao, ultima_conversa};
 
 /// Terminais encerrados continuam na lista por um tempo, para a tela final ainda poder ser vista.
 const EXITED_KEEP_MS: Ms = 10 * 60_000;
@@ -452,7 +452,8 @@ impl Sessoes {
     }
 
     /// Continua aqui a conversa de um agente parado (a sessão acabou), com `claude --resume <sessão>` na pasta e na
-    /// conta dele.
+    /// conta dele. Se a sessão acabou antes da primeira mensagem, não há conversa gravada para retomar: abre uma
+    /// sessão nova ali mesmo (sem `resumed`).
     pub fn retomar(&self, agente: &str, a: Abrir) -> Result<PtyInfo, Erro> {
         let ag = self.agente(agente).filter(|x| x.principal).ok_or_else(|| Erro::novo(404, "agente não encontrado"))?;
         let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, "pasta do agente desconhecida"))?;
@@ -469,7 +470,8 @@ impl Sessoes {
             }
         }
         let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
-        self.abrir(plano, Abertura { resume: Some(ag.session_id), nativo: self.nativo_para(a.modo), ..Default::default() })
+        let resume = conversa_gravada(&plano.conta.dir, &ag.session_id).then_some(ag.session_id);
+        self.abrir(plano, Abertura { resume, nativo: self.nativo_para(a.modo), ..Default::default() })
     }
 
     /// Conversa separada a partir da de um agente (`claude --resume <sessão> --fork-session`), na mesma pasta e conta,

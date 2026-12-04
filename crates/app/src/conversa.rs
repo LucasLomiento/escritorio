@@ -958,6 +958,10 @@ impl Conversa {
         ));
         cx.notify();
         let id = a.id.clone();
+        let nucleo = self.escritorio.as_ref().and_then(|e| match &e.read(cx).fonte {
+            Fonte::Nucleo(n, _, _) => Some(n.clone()),
+            _ => None,
+        });
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
@@ -967,7 +971,17 @@ impl Conversa {
                         "bifurcar" => s.bifurcar(&id, a).map(Some),
                         "assumir" => s.assumir(&id, a).map(Some),
                         "encerrar" => s.encerrar_agente(&id).map(|_| None),
-                        _ => s.retomar(&id, a).map(Some),
+                        _ => {
+                            let r = s.retomar(&id, a);
+                            // a sessão acabou antes da primeira mensagem e abriu uma nova: o parado vazio sai da sala
+                            if let (Ok(p), Some(n)) = (&r, nucleo)
+                                && p.resumed.is_none()
+                                && let Ok(mut n) = n.lock()
+                            {
+                                n.remover(&id);
+                            }
+                            r.map(Some)
+                        }
                     }
                 })
                 .await;
@@ -2607,7 +2621,7 @@ impl Conversa {
         .detach();
     }
 
-    fn pe(&self, t: &Tema, c: &CoresTerm) -> impl IntoElement {
+    fn pe(&self, t: &Tema, c: &CoresTerm, cx: &mut Context<Self>) -> impl IntoElement {
         let r = rodape(self.agente.as_ref(), &self.agentes, self.agora);
         let (glifo, cor_glifo) = match r.tipo {
             TipoRodape::Trabalhando => ("✻", c.pensando),
@@ -2643,8 +2657,12 @@ impl Conversa {
                     .child(div().min_w_0().truncate().child(r.texto))
                     .children(tempo.map(|x| div().flex_none().text_color(c.dim).child(x))),
             )
-            .child(
+            .child({
+                // parado (a sessão acabou): a caixa vira o "Continuar conversa", que reabre o Claude Code aqui
+                let parado = self.shell_atual.is_none()
+                    && self.agente.as_ref().is_some_and(|a| a.status == AgentStatus::Offline && a.kind == nucleo::tipos::AgentKind::Main && a.provider != Some(nucleo::tipos::Provider::Codex));
                 div()
+                    .id("pe-caixa")
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -2655,8 +2673,14 @@ impl Conversa {
                     .border_color(t.linha)
                     .text_color(t.apagado)
                     .child(div().text_color(c.dim).child(">"))
-                    .child("Para responder, use o terminal do Claude Code"),
-            )
+                    .when(!parado, |d| d.child("Para responder, use o terminal do Claude Code"))
+                    .when(parado, |d| {
+                        d.cursor_pointer()
+                            .hover(|s| s.border_color(t.destaque).text_color(t.texto))
+                            .child("Continuar conversa: reabre o Claude Code aqui")
+                            .on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("continuar", cx)))
+                    })
+            })
     }
 }
 
@@ -3228,7 +3252,7 @@ impl Render for Conversa {
                     .child(texto)
                     .into_any_element()
             } else {
-                mono_sistema(div()).child(self.pe(&t, &c)).into_any_element()
+                mono_sistema(div()).child(self.pe(&t, &c, cx)).into_any_element()
             })
             .children(self.menu_sino(&t, cx))
     }

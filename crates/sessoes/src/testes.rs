@@ -528,6 +528,17 @@ fn limite_de_terminais_e_validacao() {
 }
 
 #[test]
+fn retomar_sessao_que_acabou_antes_da_primeira_mensagem_abre_uma_nova() {
+    let b = banco(|c| c.nativo = false);
+    b.agentes.lock().unwrap().insert("acc:1".into(), AgenteRef { id: "acc:1".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
+    // sem <SID>.jsonl: o `--resume` não acharia a conversa
+    let r = b.sessoes.retomar("acc:1", Abrir::default()).unwrap();
+    assert!(r.resumed.is_none());
+    assert!(!b.spec(0).args.iter().any(|x| x == "--resume"));
+    assert_eq!(r.cwd, b.cwd());
+}
+
+#[test]
 fn retomar_copiar_e_continuar_a_ultima_conversa() {
     let b = banco(|c| c.nativo = false);
     b.agentes.lock().unwrap().insert("acc:1".into(), AgenteRef { id: "acc:1".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
@@ -539,6 +550,11 @@ fn retomar_copiar_e_continuar_a_ultima_conversa() {
     // num subagente (fork do /btw), copia a conversa principal dele
     b.sessoes.bifurcar(&format!("{SID}:sub"), Abrir { modo: Some(ModoSessao::Nativo), ..Default::default() }).unwrap();
     assert!(b.spec(1).args.windows(3).any(|w| w == ["--resume", SID, "--fork-session"]));
+    // a conversa gravada (o Claude Code pode tê-la guardado sob outra pasta de projects/)
+    let gravada = b.conta_dir().join("projects").join("-outra-pasta");
+    std::fs::create_dir_all(&gravada).unwrap();
+    std::fs::write(gravada.join(format!("{SID}.jsonl")), "{}
+").unwrap();
     let r = b.sessoes.retomar("acc:1", Abrir::default()).unwrap();
     assert_eq!(r.resumed.as_deref(), Some(SID));
     // já aberta: a mesma

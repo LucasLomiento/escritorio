@@ -24,6 +24,14 @@ pub(crate) fn e_id_de_sessao(s: &str) -> bool {
         })
 }
 
+/// A conversa está gravada na conta (em qualquer pasta de `projects/`)? Uma sessão encerrada antes da primeira
+/// mensagem não deixa arquivo, e aí o `claude --resume` dela não acha nada.
+pub fn conversa_gravada(conta_dir: &Path, sessao: &str) -> bool {
+    let Ok(pastas) = fs::read_dir(conta_dir.join("projects")) else { return false };
+    let nome = format!("{sessao}.jsonl");
+    pastas.flatten().any(|p| fs::metadata(p.path().join(&nome)).is_ok_and(|m| m.is_file() && m.len() > 0))
+}
+
 /// A conversa mais recente da pasta na conta (fora as `abertas`): (id da sessão, quando mudou).
 pub fn ultima_conversa(conta_dir: &Path, cwd: &str, abertas: &HashSet<String>) -> Option<(String, Ms)> {
     let dir = conta_dir.join("projects").join(pasta_do_projeto(cwd));
