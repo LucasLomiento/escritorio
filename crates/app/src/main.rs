@@ -36,6 +36,7 @@ mod principal;
 mod selecao;
 mod tarefas;
 mod tema;
+mod tema_semantico;
 mod tema_vscode;
 mod terminal_ui;
 

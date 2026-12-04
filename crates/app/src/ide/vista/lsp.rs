@@ -12,6 +12,11 @@
 //! se confundirem). Aí entram as edições extras (o import automático, resolvido no servidor quando ele pede) e o
 //! comando do item. Snippets entram sem as marcas, com o cursor no primeiro campo (o editor não tem Tab entre campos).
 //!
+//! O realce semântico (o servidor diz o que cada identificador é: parâmetro, propriedade, membro de enum…) é pedido ao
+//! abrir e depois de uma pausa na digitação, e pintado com as cores do tema do VS Code (`tema_semantico`) numa coleção
+//! de decorações do editor, por cima do realce do tree-sitter. As faixas acompanham as edições até a resposta nova
+//! chegar (sem piscar); com o servidor fora do ar, sem suporte ou com o realce semântico desligado no tema, some.
+//!
 //! Tudo o que fala com o servidor roda fora da thread da interface: os provedores devolvem tarefas que só esperam a
 //! resposta, e os eventos (diagnósticos, estado, edições pedidas) chegam por um canal lido numa tarefa da GPUI.
 
@@ -23,7 +28,7 @@ use gpui::{
 };
 use gpui_kit::component::input::{
     CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, GoToDefinition, HoverProvider, Input, InputEditsEvent, InputEvent, InputState,
-    Rope, RopeExt, ShowCompletions, ShowHover,
+    Rope, RopeExt, ShowCompletions, ShowHover, TextDecoration, TextDecorationCollection,
 };
 use linguagens::edicao::{self, Operacao};
 use linguagens::lsp_types::{
@@ -31,6 +36,7 @@ use linguagens::lsp_types::{
     LocationLink, Position, TextEdit, WorkspaceEdit,
 };
 use linguagens::posicao::{Codificacao, Texto};
+use linguagens::semantico::Semanticos;
 use linguagens::{Chave, Documento, Estado, Evento, Gerente, MudancaArquivo, Renomeavel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -46,6 +52,10 @@ const PAUSA_ENVIO: Duration = Duration::from_millis(150);
 const OCIOSO: Duration = Duration::from_secs(5 * 60);
 /// Itens no menu do autocompletar.
 const MAX_ITENS: usize = 100;
+/// O realce semântico é pedido de novo depois desta pausa na digitação.
+const PAUSA_SEMANTICO: Duration = Duration::from_millis(300);
+/// Tentativas seguidas de pedir o realce semântico quando o servidor recusa (ainda indexando) ou cai.
+const TENTATIVAS_SEMANTICO: u32 = 5;
 
 gpui::actions!(escritorio_lsp, [RenomearSimbolo]);
 
@@ -130,6 +140,8 @@ pub fn iniciar(cx: &mut App) {
         KeyBinding::new("f2", RenomearSimbolo, ctx),
     ]);
     cx.on_action(|_: &RenomearSimbolo, cx| pedir_renomear(cx));
+    // o tema mudou (ou o realce semântico foi ligado/desligado nele): pinta de novo com as cores novas
+    cx.observe_global::<crate::tema::SemanticoDoTema>(|cx| semantico_em_todos(None, false, cx)).detach();
     // a lista dos servidores achados, para as Configurações
     crate::configuracoes::procurar_servidores(cx);
 }
@@ -138,12 +150,25 @@ fn tratar(ev: Evento, cx: &mut App) {
     let Some(l) = cx.try_global::<Linguagens>() else { return };
     match ev {
         Evento::Estado { chave, programa, estado } => {
+            let antes = l.estados.get(&chave).map(|(_, e)| e.clone());
             let mudou = l.estados.get(&chave) != Some(&(programa.clone(), estado.clone()));
             if mudou {
-                cx.global_mut::<Linguagens>().estados.insert(chave, (programa, estado));
+                cx.global_mut::<Linguagens>().estados.insert(chave.clone(), (programa, estado.clone()));
                 cx.refresh_windows();
             }
+            match estado {
+                // ficou pronto (iniciou, voltou depois de cair, terminou de indexar): pede o realce de novo
+                Estado::Pronto if antes != Some(Estado::Pronto) => semantico_em_todos(Some(&chave), true, cx),
+                // fora do ar: o realce dele some
+                Estado::Indisponivel(_) | Estado::Parado => {
+                    for p in provedores_de(&chave, cx) {
+                        p.limpar_semantico(cx);
+                    }
+                }
+                _ => {}
+            }
         }
+        Evento::SemanticoMudou { chave } => semantico_em_todos(Some(&chave), true, cx),
         Evento::Diagnosticos { arquivo, diagnosticos } => {
             let eds: Vec<Entity<EditorState>> = l.editores.get(&arquivo).map(|v| v.iter().filter_map(|w| w.upgrade()).collect()).unwrap_or_default();
             for ed in &eds {
@@ -232,6 +257,8 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
         sujo: Cell::new(false),
         envio: RefCell::new(None),
         lista: RefCell::new(None),
+        editor: ed.downgrade(),
+        semantico: RefCell::new(EstadoSemantico::default()),
     });
 
     // ir para a definição em outro arquivo: abre na IDE (fora da sala, só avisa)
@@ -265,6 +292,10 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
         l.code_action_providers.push(prov.clone() as Rc<dyn CodeActionProvider>);
         l.show_document = Some(mostrar);
     });
+    // o realce semântico: uma coleção de decorações só dele (as faixas andam com as edições)
+    let colecao = ed.update(cx, |e, cx| e.create_decorations_collection(Vec::new(), cx));
+    prov.semantico.borrow_mut().colecao = Some(colecao);
+    prov.pedir_semantico(Duration::ZERO, true, cx);
 
     // o que se digita vai ao servidor depois de uma pausa (e antes de qualquer pedido, se ainda não foi)
     let fraco = Rc::downgrade(&prov);
@@ -275,6 +306,7 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
         }
         let Some(p) = fraco.upgrade() else { return };
         p.sujo.set(true);
+        p.pedir_semantico(PAUSA_SEMANTICO, true, cx);
         let (f2, ed2) = (fraco.clone(), ed.downgrade());
         *p.envio.borrow_mut() = Some(cx.spawn(async move |cx| {
             cx.background_executor().timer(PAUSA_ENVIO).await;
@@ -706,6 +738,51 @@ impl StatusLsp {
     }
 }
 
+// ---------------------------------------------------------------- o realce semântico
+
+fn realce_semantico_ligado(cx: &App) -> bool {
+    cx.try_global::<crate::tema::SemanticoDoTema>().is_some_and(|g| g.0.is_some())
+}
+
+/// Os provedores vivos dos editores de um servidor.
+fn provedores_de(chave: &Chave, cx: &App) -> Vec<Rc<Provedor>> {
+    let Some(l) = cx.try_global::<Linguagens>() else { return Vec::new() };
+    l.por_editor.values().filter(|d| &d.chave == chave).filter_map(|d| d.provedor.upgrade()).collect()
+}
+
+/// O realce semântico dos editores de um servidor (`None`: de todos): `pedir` de novo ao servidor, ou só pintar de novo
+/// com o tema de agora (pedindo quem ainda não tem tokens).
+fn semantico_em_todos(chave: Option<&Chave>, pedir: bool, cx: &mut App) {
+    let Some(l) = cx.try_global::<Linguagens>() else { return };
+    let provs: Vec<Rc<Provedor>> = l.por_editor.values().filter(|d| chave.is_none_or(|c| &d.chave == c)).filter_map(|d| d.provedor.upgrade()).collect();
+    let ligado = realce_semantico_ligado(cx);
+    for p in provs {
+        let sem_tokens = p.semantico.borrow().ultimo.is_none();
+        if !ligado {
+            p.limpar_semantico(cx);
+        } else if pedir || sem_tokens {
+            p.pedir_semantico(Duration::ZERO, true, cx);
+        } else {
+            p.pintar_semantico(cx);
+        }
+    }
+}
+
+/// As decorações dos tokens: cada tipo com modificadores resolvido uma vez só.
+fn decoracoes_semanticas(r: &crate::tema_semantico::RealceSemantico, s: &Semanticos) -> Vec<TextDecoration> {
+    let mut estilos: HashMap<(u32, u32), Option<gpui::HighlightStyle>> = HashMap::new();
+    s.tokens
+        .iter()
+        .filter_map(|t| {
+            let estilo = *estilos.entry((t.tipo, t.modificadores)).or_insert_with(|| {
+                let tipo = s.legenda.tipo(t)?;
+                r.estilo(tipo, &s.legenda.modificadores_de(t.modificadores), &s.linguagem).para_o_editor()
+            });
+            Some(TextDecoration::new(t.inicio..t.fim, estilo?))
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------- os provedores do editor
 
 struct Provedor {
@@ -719,6 +796,21 @@ struct Provedor {
     envio: RefCell<Option<Task<()>>>,
     /// A última lista do autocompletar entregue ao editor (para saber qual item ele inseriu).
     lista: RefCell<Option<Lista>>,
+    editor: WeakEntity<EditorState>,
+    semantico: RefCell<EstadoSemantico>,
+}
+
+/// O realce semântico de um editor.
+#[derive(Default)]
+struct EstadoSemantico {
+    /// As decorações no editor (por cima do tree-sitter).
+    colecao: Option<TextDecorationCollection>,
+    /// O pedido agendado ou em voo (trocar cancela).
+    tarefa: Option<Task<()>>,
+    /// Os últimos tokens (para pintar de novo quando o tema muda).
+    ultimo: Option<Rc<Semanticos>>,
+    /// Pedidos seguidos que falharam.
+    falhas: u32,
 }
 
 struct Lista {
@@ -744,6 +836,95 @@ impl Provedor {
         if self.sujo.replace(false) {
             self.envio.borrow_mut().take();
             self.doc.mudar(texto.to_string());
+        }
+    }
+
+    /// Pede o realce semântico depois de `atraso` (um pedido anterior, agendado ou em voo, é largado). `novo`: um
+    /// pedido por causa de uma mudança (e não uma nova tentativa depois de uma falha). Com o realce semântico desligado
+    /// no tema, só limpa.
+    fn pedir_semantico(&self, atraso: Duration, novo: bool, cx: &mut App) {
+        if !realce_semantico_ligado(cx) {
+            self.limpar_semantico(cx);
+            return;
+        }
+        let (eu, ed) = (self.eu.clone(), self.editor.clone());
+        let tarefa = cx.spawn(async move |cx| {
+            if !atraso.is_zero() {
+                cx.background_executor().timer(atraso).await;
+            }
+            // o texto vai ao servidor antes do pedido: as faixas da resposta valem neste texto
+            let pedido = cx.update(|cx| {
+                let (p, ed) = (eu.upgrade()?, ed.upgrade()?);
+                let texto = ed.read(cx).text().clone();
+                p.enviar(&texto);
+                Some((p.doc.semantico(), texto))
+            });
+            let Some((rx, texto)) = pedido else { return };
+            let r = rx.await;
+            cx.update(|cx| {
+                let (Some(p), Some(ed)) = (eu.upgrade(), ed.upgrade()) else { return };
+                match r {
+                    Ok(Ok(Some(s))) => {
+                        // o texto mudou enquanto isso: o pedido da mudança já vem (as faixas de agora seguem as edições)
+                        if ed.read(cx).text() != &texto {
+                            return;
+                        }
+                        {
+                            let mut e = p.semantico.borrow_mut();
+                            e.ultimo = Some(Rc::new(s));
+                            e.falhas = 0;
+                        }
+                        p.pintar_semantico(cx);
+                    }
+                    // o servidor não faz realce semântico
+                    Ok(Ok(None)) => p.limpar_semantico(cx),
+                    // recusou (ainda indexando), o texto mudou no caminho ou o servidor caiu: fica o de antes e tenta de
+                    // novo daqui a pouco
+                    Ok(Err(_)) | Err(_) => {
+                        let n = {
+                            let mut e = p.semantico.borrow_mut();
+                            e.falhas += 1;
+                            e.falhas
+                        };
+                        if n <= TENTATIVAS_SEMANTICO {
+                            p.pedir_semantico(Duration::from_millis(500 * n as u64), false, cx);
+                        }
+                    }
+                }
+            });
+        });
+        let mut e = self.semantico.borrow_mut();
+        if novo {
+            e.falhas = 0;
+        }
+        e.tarefa = Some(tarefa);
+    }
+
+    /// Pinta os últimos tokens com as cores do tema (sem tema do VS Code ou com o realce desligado: nada).
+    fn pintar_semantico(&self, cx: &mut App) {
+        let (colecao, decoracoes) = {
+            let e = self.semantico.borrow();
+            let Some(colecao) = e.colecao.clone() else { return };
+            let realce = cx.try_global::<crate::tema::SemanticoDoTema>().and_then(|g| g.0.clone());
+            let decoracoes = match (realce, &e.ultimo) {
+                (Some(r), Some(s)) => decoracoes_semanticas(&r, s),
+                _ => Vec::new(),
+            };
+            (colecao, decoracoes)
+        };
+        colecao.set(decoracoes, cx);
+    }
+
+    /// Tira o realce semântico (e larga o pedido em voo).
+    fn limpar_semantico(&self, cx: &mut App) {
+        let colecao = {
+            let mut e = self.semantico.borrow_mut();
+            e.tarefa = None;
+            e.ultimo = None;
+            e.colecao.clone()
+        };
+        if let Some(c) = colecao {
+            c.clear(cx);
         }
     }
 

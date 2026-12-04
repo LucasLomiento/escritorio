@@ -10,6 +10,7 @@
 use crate::mensagem::{ErroResposta, Mensagem, METODO_NAO_ENCONTRADO};
 use crate::posicao::{diferenca, Codificacao, Texto};
 use crate::quadro::{enquadrar, Leitor};
+use crate::semantico::{self, Legenda, Semanticos};
 use crate::servidores::{localizar, Definicao};
 use crate::uri::{normalizar, uri_para_caminho};
 use crate::{Capacidades, Chave, Estado, Evento, MudancaArquivo, Renomeavel, RespostaEdicao};
@@ -48,6 +49,7 @@ pub(crate) enum Pedido {
     Resolver { item: Box<CompletionItem>, resp: Resposta<CompletionItem> },
     PrepararRenomear { pos: Position, resp: Resposta<Renomeavel> },
     Renomear { pos: Position, nome: String, resp: Resposta<Option<WorkspaceEdit>> },
+    Semantico { resp: Resposta<Option<Semanticos>> },
 }
 
 pub(crate) enum Cmd {
@@ -87,6 +89,10 @@ struct Doc {
     abertos: usize,
     /// Os diagnósticos como o servidor mandou (vão de volta no pedido de ações de código).
     diags: Vec<Diagnostic>,
+    /// O `resultId` e os números da última resposta do realce semântico (a base do próximo `full/delta`).
+    sem_anterior: Option<(String, Vec<u32>)>,
+    /// O pedido de realce semântico em voo (um novo cancela este).
+    sem_pedido: Option<i64>,
 }
 
 struct Processo {
@@ -322,6 +328,7 @@ impl Ator {
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
                 .unwrap_or_default(),
+            semantico: caps.get("semanticTokensProvider").and_then(Legenda::do_servidor),
         };
         if let Ok(mut c) = self.caps.lock() {
             *c = novas;
@@ -366,6 +373,11 @@ impl Ator {
         self.espera.retain(|c| !matches!(c, Cmd::Pedido { .. }));
         self.completar_atual = None;
         self.progresso.clear();
+        // o processo novo não conhece os resultIds deste
+        for d in self.docs.values_mut() {
+            d.sem_anterior = None;
+            d.sem_pedido = None;
+        }
         if let Some(mut p) = self.proc.take() {
             drop(p.entrada);
             // o processo é o nosso filho: encerrado pelo handle dele (o PID que abrimos), nunca por nome
@@ -457,7 +469,7 @@ impl Ator {
                     self.comando(Cmd::Mudar { caminho, texto });
                     return;
                 }
-                self.docs.insert(caminho.clone(), Doc { uri, linguagem, versao: 0, texto: Texto::novo(texto), abertos: 1, diags: Vec::new() });
+                self.docs.insert(caminho.clone(), Doc { uri, linguagem, versao: 0, texto: Texto::novo(texto), abertos: 1, diags: Vec::new(), sem_anterior: None, sem_pedido: None });
                 if self.pronto {
                     self.did_open(&caminho);
                 }
@@ -543,7 +555,7 @@ impl Ator {
             | Pedido::PrepararRenomear { pos, .. }
             | Pedido::Renomear { pos, .. } => (d.texto.converter(*pos, Codificacao::Utf32, cod), None),
             Pedido::Acoes { faixa, .. } => (Position::default(), Some(d.texto.converter_faixa(*faixa, Codificacao::Utf32, cod))),
-            Pedido::Executar { .. } | Pedido::Resolver { .. } => (Position::default(), None),
+            Pedido::Executar { .. } | Pedido::Resolver { .. } | Pedido::Semantico { .. } => (Position::default(), None),
         };
         let diags_da_faixa: Vec<Diagnostic> = match faixa_srv {
             Some(f) => d.diags.iter().filter(|x| !(pos_menor(x.range.end, f.start) || pos_menor(f.end, x.range.start))).cloned().collect(),
@@ -707,7 +719,79 @@ impl Ator {
                     }),
                 );
             }
+            Pedido::Semantico { resp } => self.pedir_semantico(caminho, resp, true),
         }
+    }
+
+    // ------------------------------------------------------------ realce semântico
+
+    /// Pede o realce semântico do documento: por diferença sobre a resposta anterior, se o servidor aceita e há uma
+    /// (`delta`: pode tentar), senão inteiro (ou, se ele só atende faixas, a faixa do texto todo). Cancela o pedido
+    /// anterior ainda em voo.
+    fn pedir_semantico(&mut self, caminho: PathBuf, resp: Resposta<Option<Semanticos>>, delta: bool) {
+        let Some(leg) = self.caps.lock().ok().and_then(|c| c.semantico.clone()) else {
+            let _ = resp.send(Ok(None));
+            return;
+        };
+        let Some(d) = self.docs.get_mut(&caminho) else { return };
+        let anterior = d.sem_pedido.take();
+        let doc = json!({ "uri": d.uri });
+        let base = d.sem_anterior.as_ref().filter(|_| delta && leg.delta).map(|(id, _)| id.clone());
+        let usou_delta = base.is_some();
+        let (metodo, params) = match base {
+            Some(id) => ("textDocument/semanticTokens/full/delta", json!({ "textDocument": doc, "previousResultId": id })),
+            None if leg.inteiro => ("textDocument/semanticTokens/full", json!({ "textDocument": doc })),
+            None => {
+                let fim = Position::new(d.texto.linhas() as u32, 0);
+                ("textDocument/semanticTokens/range", json!({ "textDocument": doc, "range": Range::new(Position::new(0, 0), fim) }))
+            }
+        };
+        let versao = d.versao;
+        if let Some(id) = anterior {
+            self.cancelar(id);
+        }
+        let c2 = caminho.clone();
+        let id = self.requisitar(metodo, params, Box::new(move |ator, r| ator.semantico_chegou(c2, r, versao, usou_delta, leg, resp)));
+        if let Some(d) = self.docs.get_mut(&caminho) {
+            d.sem_pedido = Some(id);
+        }
+    }
+
+    fn semantico_chegou(&mut self, caminho: PathBuf, r: Result<Value, ErroResposta>, versao: i32, usou_delta: bool, leg: Legenda, resp: Resposta<Option<Semanticos>>) {
+        let cod = self.cod;
+        let Some(d) = self.docs.get_mut(&caminho) else { return };
+        d.sem_pedido = None;
+        let v = match r {
+            Ok(v) => v,
+            Err(e) => {
+                d.sem_anterior = None;
+                if usou_delta {
+                    // o servidor não quis a diferença (esqueceu o resultId): pede inteiro
+                    self.pedir_semantico(caminho, resp, false);
+                } else {
+                    let _ = resp.send(Err(e.mensagem));
+                }
+                return;
+            }
+        };
+        let dados = match semantico::ler_resposta(&v) {
+            semantico::Resposta::Inteira { id, dados } => Some((id, dados)),
+            semantico::Resposta::Delta { id, trocas } => d.sem_anterior.take().and_then(|(_, ant)| semantico::aplicar_delta(&ant, trocas)).map(|n| (id, n)),
+            semantico::Resposta::Nada => Some((None, Vec::new())),
+        };
+        let Some((id, dados)) = dados else {
+            // diferença que não cabe na resposta anterior: pede inteiro
+            d.sem_anterior = None;
+            self.pedir_semantico(caminho, resp, false);
+            return;
+        };
+        // o texto mudou depois do pedido: as colunas não valem mais neste texto (a próxima resposta traz as certas)
+        let tokens = (d.versao == versao).then(|| semantico::decodificar(&dados, &d.texto, cod));
+        d.sem_anterior = id.map(|id| (id, dados));
+        let _ = resp.send(match tokens {
+            Some(tokens) => Ok(Some(Semanticos { legenda: leg, linguagem: d.linguagem.clone(), tokens })),
+            None => Err("o texto mudou antes da resposta".into()),
+        });
     }
 
     // ------------------------------------------------------------ conversões de colunas
@@ -804,6 +888,11 @@ impl Ator {
                         Ok(json!([{ "uri": crate::uri::caminho_para_uri(&self.chave.raiz), "name": nome }]))
                     }
                     "client/registerCapability" | "client/unregisterCapability" | "window/workDoneProgress/create" | "window/showMessageRequest" => Ok(Value::Null),
+                    // o realce semântico de todos os arquivos deste servidor ficou velho: o app pede de novo
+                    "workspace/semanticTokens/refresh" => {
+                        let _ = self.eventos.unbounded_send(Evento::SemanticoMudou { chave: self.chave.clone() });
+                        Ok(Value::Null)
+                    }
                     // edições pedidas pelo servidor (depois de um comando): o app aplica e responde depois
                     "workspace/applyEdit" => {
                         let rotulo = params.get("label").and_then(Value::as_str).map(str::to_string);
@@ -920,7 +1009,8 @@ fn para_link(l: lsp_types::Location) -> LocationLink {
 /// O que o cliente sabe fazer: posições em UTF-32 (a coluna do editor) se o servidor aceitar, senão UTF-16; snippets
 /// no autocompletar (expandidos sem os campos: o cursor vai para o primeiro) e as edições extras resolvidas depois
 /// (imports automáticos); markdown no hover; edições em vários arquivos (com criar, renomear e apagar arquivo),
-/// aplicadas em ordem e paradas no primeiro erro; renomear com `prepareRename`.
+/// aplicadas em ordem e paradas no primeiro erro; renomear com `prepareRename`; realce semântico (inteiro, por diferença
+/// ou por faixa, relativo, um token por linha, sem sobreposição) com o pedido de atualizar vindo do servidor.
 fn capacidades_do_cliente() -> Value {
     json!({
         "general": { "positionEncodings": ["utf-32", "utf-16"] },
@@ -935,7 +1025,8 @@ fn capacidades_do_cliente() -> Value {
                 "failureHandling": "abort",
                 "normalizesLineEndings": true
             },
-            "executeCommand": { "dynamicRegistration": false }
+            "executeCommand": { "dynamicRegistration": false },
+            "semanticTokens": { "refreshSupport": true }
         },
         "textDocument": {
             "synchronization": { "dynamicRegistration": false, "didSave": true, "willSave": false, "willSaveWaitUntil": false },
@@ -958,6 +1049,17 @@ fn capacidades_do_cliente() -> Value {
                 "codeActionLiteralSupport": {
                     "codeActionKind": { "valueSet": ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports"] }
                 }
+            },
+            "semanticTokens": {
+                "dynamicRegistration": false,
+                "requests": { "range": true, "full": { "delta": true } },
+                "tokenTypes": semantico::TIPOS_PADRAO,
+                "tokenModifiers": semantico::MODIFICADORES_PADRAO,
+                "formats": ["relative"],
+                "overlappingTokenSupport": false,
+                "multilineTokenSupport": false,
+                "serverCancelSupport": true,
+                "augmentsSyntaxTokens": true
             }
         }
     })

@@ -65,6 +65,23 @@ fn diagnostico_do_erro(uri: &Value, texto: &str) -> Mensagem {
     Mensagem::Notificacao { metodo: "textDocument/publishDiagnostics".into(), params: json!({ "uri": uri, "diagnostics": diags }) }
 }
 
+/// O realce semântico do servidor falso: "alvo" é variável e "ERRO" é função, em UTF-16 e relativo. `modificador`
+/// vai em todos (o falso marca assim as respostas por diferença).
+fn tokens_falsos(texto: &str, modificador: u32) -> Vec<u32> {
+    let mut achados: Vec<(usize, u32)> = texto.match_indices("alvo").map(|(i, _)| (i, 0)).chain(texto.match_indices("ERRO").map(|(i, _)| (i, 1))).collect();
+    achados.sort();
+    let (mut linha, mut coluna) = (0, 0);
+    let mut out = Vec::new();
+    for (i, tipo) in achados {
+        let p = utf16_ate(texto, i);
+        let dl = p.line - linha;
+        let dc = if dl == 0 { p.character - coluna } else { p.character };
+        out.extend([dl, dc, 4, tipo, modificador]);
+        (linha, coluna) = (p.line, p.character);
+    }
+    out
+}
+
 /// Roda só quando o executável é aberto como servidor (ver `MODO_SERVIDOR`).
 #[test]
 fn servidor_falso() {
@@ -85,6 +102,9 @@ fn servidor_falso() {
     let mut segurar_completar = true;
     // o executeCommand "aplicar" espera a resposta do applyEdit que ele manda
     let mut comando_pendente: Option<Value> = None;
+    // o realce semântico: a última resposta (para a diferença) e o número dela
+    let mut sem_ultima: Vec<u32> = Vec::new();
+    let mut sem_id = 0u32;
     let faixa_do_alvo = |texto: &str| {
         let i = texto.find("alvo").unwrap_or(0);
         json!({ "start": utf16_ate(texto, i), "end": utf16_ate(texto, i + 4) })
@@ -110,7 +130,11 @@ fn servidor_falso() {
                             "hoverProvider": true,
                             "definitionProvider": true,
                             "renameProvider": { "prepareProvider": true },
-                            "executeCommandProvider": { "commands": ["aplicar"] }
+                            "executeCommandProvider": { "commands": ["aplicar"] },
+                            "semanticTokensProvider": {
+                                "legend": { "tokenTypes": ["variable", "function"], "tokenModifiers": ["readonly"] },
+                                "full": { "delta": true }
+                            }
                         }})),
                     }),
                     "textDocument/hover" => hover_guardado = Some((id, params["position"].clone())),
@@ -147,6 +171,25 @@ fn servidor_falso() {
 " }]);
                         mandar(Mensagem::Resposta { id, resultado: Ok(item) });
                     }
+                    "textDocument/semanticTokens/full" => {
+                        sem_ultima = tokens_falsos(&texto, 0);
+                        sem_id += 1;
+                        mandar(Mensagem::Resposta { id, resultado: Ok(json!({ "resultId": sem_id.to_string(), "data": sem_ultima })) });
+                    }
+                    "textDocument/semanticTokens/full/delta" => {
+                        if params["previousResultId"].as_str() != Some(sem_id.to_string().as_str()) {
+                            mandar(Mensagem::Resposta { id, resultado: Err(crate::mensagem::ErroResposta { codigo: -32602, mensagem: "resultId desconhecido".into() }) });
+                        } else {
+                            // só o trecho que mudou (o começo e o fim iguais ficam)
+                            let novo = tokens_falsos(&texto, 1);
+                            let ini = sem_ultima.iter().zip(&novo).take_while(|(a, b)| a == b).count();
+                            let fim = sem_ultima[ini..].iter().rev().zip(novo[ini..].iter().rev()).take_while(|(a, b)| a == b).count();
+                            let edit = json!({ "start": ini, "deleteCount": sem_ultima.len() - ini - fim, "data": novo[ini..novo.len() - fim] });
+                            sem_ultima = novo;
+                            sem_id += 1;
+                            mandar(Mensagem::Resposta { id, resultado: Ok(json!({ "resultId": sem_id.to_string(), "edits": [edit] })) });
+                        }
+                    }
                     "shutdown" => mandar(Mensagem::Resposta { id, resultado: Ok(Value::Null) }),
                     _ => mandar(Mensagem::Resposta { id, resultado: Err(crate::mensagem::ErroResposta { codigo: -32601, mensagem: metodo }) }),
                 },
@@ -170,6 +213,9 @@ fn servidor_falso() {
                         }
                         if texto.contains("CAIA") {
                             std::process::exit(3);
+                        }
+                        if texto.contains("REFRESH") {
+                            mandar(Mensagem::Requisicao { id: json!("srv-2"), metodo: "workspace/semanticTokens/refresh".into(), params: Value::Null });
                         }
                         mandar(diagnostico_do_erro(&uri, &texto));
                     }
@@ -336,6 +382,51 @@ fn edicoes_e_renomear_com_servidor_falso() {
 }
 
 #[test]
+fn realce_semantico_com_servidor_falso() {
+    let dir = pasta("falso-semantico");
+    let arq = dir.join("a.falso");
+    let (tx, mut rx) = unbounded();
+    let g = Gerente::novo(vec![definicao_falsa()], tx);
+    let t1 = "let x = 'é😀'; alvo\nERRO alvo\n";
+    let doc = g.abrir(&arq, &dir, t1.into()).unwrap();
+    // pedido antes de o servidor ficar pronto: espera e é atendido
+    let r = doc.semantico();
+    esperar(&mut rx, 20, |e| matches!(e, Evento::Estado { estado: Estado::Pronto, .. }).then_some(()));
+    let leg = doc.capacidades().semantico.expect("o falso anuncia o realce semântico");
+    assert!(leg.inteiro && leg.delta);
+    let s = resposta(r, 10).unwrap().unwrap().unwrap();
+    assert_eq!(s.linguagem, "falso");
+    let ver = |t: &str, s: &semantico::Semanticos| -> Vec<(String, String, u32)> {
+        s.tokens.iter().map(|k| (t[k.inicio..k.fim].to_string(), s.legenda.tipo(k).unwrap().to_string(), k.modificadores)).collect()
+    };
+    let esperado = |v: &[(&str, &str)], m: u32| -> Vec<(String, String, u32)> { v.iter().map(|(a, b)| (a.to_string(), b.to_string(), m)).collect() };
+    assert_eq!(ver(t1, &s), esperado(&[("alvo", "variable"), ("ERRO", "function"), ("alvo", "variable")], 0));
+
+    // depois de mudar: vem por diferença (o falso marca com o modificador) e aplicado sobre a anterior
+    let t2 = "let x = 'é😀'; alvo\n// 😀😀 alvo\nERRO alvo\n";
+    doc.mudar(t2.into());
+    let s = resposta(doc.semantico(), 10).unwrap().unwrap().unwrap();
+    assert_eq!(ver(t2, &s), esperado(&[("alvo", "variable"), ("alvo", "variable"), ("ERRO", "function"), ("alvo", "variable")], 1));
+    assert_eq!(s.legenda.modificadores_de(1), vec!["readonly"]);
+
+    // dois pedidos seguidos: o primeiro é largado
+    let a = doc.semantico();
+    let b = doc.semantico();
+    assert!(resposta(b, 10).unwrap().is_ok());
+    assert!(resposta(a, 1).is_none(), "o primeiro pedido devia ter sido largado");
+
+    // o servidor pede para atualizar
+    doc.mudar(format!("{t2}REFRESH\n"));
+    let chave = esperar(&mut rx, 10, |e| match e {
+        Evento::SemanticoMudou { chave } => Some(chave.clone()),
+        _ => None,
+    });
+    assert_eq!(chave, doc.chave);
+    drop(doc);
+    g.encerrar_todos(Duration::from_secs(5));
+}
+
+#[test]
 fn servidor_ausente_fica_indisponivel() {
     let dir = pasta("ausente");
     let (tx, mut rx) = unbounded();
@@ -395,6 +486,23 @@ fn rust_analyzer_de_verdade() {
     assert_eq!(alvo, Some(Position::new(0, 3)));
     let h = resposta(doc.hover(Position::new(5, 21)), 60).unwrap().unwrap();
     assert!(h.is_some());
+    // o realce semântico: `dobro` é função, `x` é parâmetro, `println` é macro; depois de mudar, vem por diferença
+    assert!(doc.capacidades().semantico.is_some_and(|l| l.delta));
+    let nomes = |s: &semantico::Semanticos, t: &str| -> Vec<(String, String)> {
+        s.tokens.iter().map(|k| (t[k.inicio..k.fim].to_string(), s.legenda.tipo(k).unwrap_or("?").to_string())).collect()
+    };
+    let s = resposta(doc.semantico(), 60).unwrap().unwrap().unwrap();
+    let v = nomes(&s, fonte);
+    eprintln!("tokens: {v:?}");
+    for (txt, tipo) in [("dobro", "function"), ("x", "parameter"), ("println", "macro"), ("i32", "builtinType")] {
+        assert!(v.iter().any(|(a, b)| a == txt && b == tipo), "{txt} como {tipo}: {v:?}");
+    }
+    let novo = fonte.replace("let s", "let mut ç😀");
+    let novo = novo.replace("{s}", "{ç😀}");
+    doc.mudar(novo.clone());
+    let s = resposta(doc.semantico(), 60).unwrap().unwrap().unwrap();
+    let v = nomes(&s, &novo);
+    assert!(v.iter().any(|(a, b)| a == "ç😀" && b == "variable"), "{v:?}");
     drop(doc);
     g.encerrar_todos(Duration::from_secs(5));
 }

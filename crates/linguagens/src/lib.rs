@@ -10,12 +10,16 @@
 //! As edições em vários arquivos (ações de código, renomear, `workspace/applyEdit`) chegam ao app como
 //! `WorkspaceEdit` já com as colunas em caracteres; [`edicao`] as transforma em operações e aplica num texto, e o app
 //! decide se cada arquivo é o do editor aberto ou o do disco. [`snippet`] expande os snippets do autocompletar.
+//!
+//! O realce semântico ([`semantico`]) chega como faixas em bytes do texto mandado por último, com os nomes dos tipos e
+//! dos modificadores da legenda do servidor; o app resolve as cores pelo tema.
 
 pub mod edicao;
 pub mod job;
 pub mod mensagem;
 pub mod posicao;
 pub mod quadro;
+pub mod semantico;
 mod servidor;
 pub mod servidores;
 pub mod snippet;
@@ -63,6 +67,9 @@ pub enum Evento {
     /// O servidor pediu para aplicar edições (`workspace/applyEdit`, depois de um comando): colunas em caracteres. O
     /// app aplica e responde por `resposta` (soltar sem responder conta como não aplicada).
     AplicarEdicao { chave: Chave, rotulo: Option<String>, edicao: WorkspaceEdit, resposta: RespostaEdicao },
+    /// O servidor pediu para o cliente pedir de novo o realce semântico de todos os arquivos dele
+    /// (`workspace/semanticTokens/refresh`: terminou de indexar, mudou a configuração…).
+    SemanticoMudou { chave: Chave },
 }
 
 /// A resposta que o servidor espera de um `workspace/applyEdit`.
@@ -142,6 +149,8 @@ pub struct Capacidades {
     pub preparar_renomear: bool,
     /// Os comandos que o servidor executa (`workspace/executeCommand`).
     pub comandos: Vec<String>,
+    /// O realce semântico (`semanticTokensProvider`): a legenda e os pedidos atendidos.
+    pub semantico: Option<semantico::Legenda>,
 }
 
 /// A ponta do app de um servidor (a thread dele do outro lado do canal).
@@ -319,6 +328,13 @@ impl Documento {
 
     pub fn preparar_renomear(&self, pos: Position) -> Recebe<Renomeavel> {
         self.pedir(|resp| Pedido::PrepararRenomear { pos, resp })
+    }
+
+    /// O realce semântico do documento, com o texto mandado no último [`Documento::mudar`] (o pedido anterior ainda sem
+    /// resposta é cancelado). `Ok(None)`: o servidor não faz realce semântico. Um erro (o texto mudou de novo antes da
+    /// resposta, o servidor recusou ou caiu) deixa o realce de antes valendo.
+    pub fn semantico(&self) -> Recebe<Option<semantico::Semanticos>> {
+        self.pedir(|resp| Pedido::Semantico { resp })
     }
 
     /// As edições de renomear o símbolo em `pos` (None: o servidor não mandou nenhuma).
