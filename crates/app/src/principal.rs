@@ -1,6 +1,7 @@
 //! A janela principal: barra de cima, barra lateral (salas e agentes), o centro e a barra de atividade de baixo.
 //! Medidas e cores tiradas do app original (client/src/ui/visual.css e companhia), em pixels lógicos.
 
+pub(crate) mod atualizacao_ui;
 mod avisos_ui;
 mod historico_ui;
 mod menus;
@@ -2363,6 +2364,7 @@ impl Render for Principal {
                 let (f1, f2) = (cx.entity().downgrade(), cx.entity().downgrade());
                 let prefs = crate::preferencias::Preferencias::global(cx).clone();
                 let todas = snap.meta.externos_mostrar_todas;
+                let f3 = cx.entity().downgrade();
                 let painel = crate::configuracoes::render(
                     &t,
                     &prefs,
@@ -2381,6 +2383,15 @@ impl Render for Principal {
                             p.escritorio.read(cx).no_nucleo(move |n| n.configurar_externos(nova));
                         });
                     },
+                    // "Instalar" na seção Atualizações: fecha as Configurações; a confirmação (se houver sessões) vai no aviso
+                    move |_, cx| {
+                        let _ = f3.update(cx, |p: &mut Principal, cx| {
+                            p.config_aberta = false;
+                            p.pedir_instalar(cx);
+                            cx.notify();
+                        });
+                    },
+                    cx,
                 );
                 d.child(
                     div()

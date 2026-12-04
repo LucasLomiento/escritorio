@@ -1611,6 +1611,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sessoes",
+ "sha2 0.10.9",
  "similar",
  "smallvec",
  "terminal",

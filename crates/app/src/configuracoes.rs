@@ -1,6 +1,6 @@
 //! As Configurações (port de `client/src/ui/settings.ts` e `settings-sound.ts`): um painel ancorado no canto de cima,
 //! à direita, com as seções Barra de cima, Barra lateral, Editor, Terminal, Avisos, Sons, Idioma, Servidores de
-//! linguagem e Sobre.
+//! linguagem, Atualizações (só no Windows) e Sobre.
 
 use crate::preferencias::Preferencias;
 use crate::tema::Tema;
@@ -158,6 +158,57 @@ fn secao_linguagens(t: &Tema) -> gpui::Div {
     .child(div().id("config-procurar-lsp").text_color(t.texto).hover(|d| d.underline()).cursor_pointer().on_click(|_, _, cx| procurar_servidores(cx)).child("Procurar de novo"))
 }
 
+/// Só no Windows: a atualização a partir de uma pasta (`crate::atualizacao`). `ao_instalar` segue para o aviso da
+/// janela principal (que pede confirmação com sessões abertas).
+fn secao_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> gpui::Div {
+    use crate::principal::atualizacao_ui as au;
+    let pequeno = |texto: String| div().text_size(px(11.5)).text_color(t.apagado).child(texto);
+    let link = |id: &str, texto: &str| div().id(SharedString::from(format!("config-atualizacao-{id}"))).text_color(t.texto).hover(|d| d.underline()).cursor_pointer().child(texto.to_string());
+    let pasta = p.pasta_atualizacoes.trim().to_string();
+    let ligada = !pasta.is_empty();
+    let s = secao(t, "Atualizações", false)
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Versão atual: {}", env!("CARGO_PKG_VERSION"))))
+        .child(pequeno(
+            "O app não procura versões na internet: ele olha esta pasta (por exemplo target\\pacote do seu clone, onde o pacote\\windows\\gerar.ps1 deixa o instalador). Ao abrir e a cada 30 minutos.".into(),
+        ))
+        .child(div().text_size(px(11.5)).text_color(if ligada { t.texto } else { t.apagado }).child(if ligada { pasta } else { "Nenhuma pasta escolhida: desligado.".into() }))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(14.))
+                .child(link("escolher", "Escolher pasta…").on_click(|_, _, cx| {
+                    let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Escolher".into()) });
+                    cx.spawn(async move |cx| {
+                        // cancelar o diálogo não muda nada
+                        let Ok(Ok(Some(pastas))) = escolha.await else { return };
+                        let Some(pasta) = pastas.into_iter().next() else { return };
+                        cx.update(|cx| au::mudar_pasta(pasta.display().to_string(), cx));
+                    })
+                    .detach();
+                }))
+                .when(ligada, |d| {
+                    d.child(link("limpar", "Limpar").on_click(|_, _, cx| au::mudar_pasta(String::new(), cx)))
+                        .child(link("procurar", "Procurar agora").on_click(|_, _, cx| au::procurar(cx)))
+                }),
+        );
+    if !ligada {
+        return s;
+    }
+    if au::procurando(cx) {
+        return s.child(pequeno("Procurando…".into()));
+    }
+    let Some(r) = au::resultado(cx) else { return s };
+    let cor = match &r {
+        crate::atualizacao::Resultado::Disponivel(_) => t.destaque,
+        crate::atualizacao::Resultado::Recusado { .. } | crate::atualizacao::Resultado::Erro(_) => t.erro,
+        _ => t.apagado,
+    };
+    let disponivel = matches!(r, crate::atualizacao::Resultado::Disponivel(_));
+    s.child(div().text_size(px(11.5)).text_color(cor).child(r.texto()))
+        .when(disponivel, |d| d.child(link("instalar", "Instalar").on_click(move |_, w, cx| ao_instalar(w, cx))))
+}
+
 /// O painel. `mostrar_todas` = as sessões de fora entram sozinhas (fica no núcleo; `ao_mostrar_todas` muda lá).
 #[allow(clippy::too_many_arguments)]
 pub fn render(
@@ -168,6 +219,8 @@ pub fn render(
     comando_editor: &Entity<InputState>,
     ao_fechar: impl Fn(&mut Window, &mut App) + 'static,
     ao_mostrar_todas: impl Fn(&mut Window, &mut App) + 'static,
+    ao_instalar: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
 ) -> AnyElement {
     let editor = crate::editor_externo::Editor::escolhido(&p.editor);
     let idiomas = [("auto", "Automático"), ("pt", "Português"), ("en", "English"), ("es", "Español"), ("fr", "Français")];
@@ -306,6 +359,7 @@ pub fn render(
                 .child(div().text_size(px(11.5)).text_color(t.apagado).child("Vale para os menus e botões.")),
         )
         .child(secao_linguagens(t))
+        .when(cfg!(windows), |d| d.child(secao_atualizacoes(t, p, ao_instalar, cx)))
         .child(
             secao(t, "Sobre", false)
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Escritório v{}", env!("CARGO_PKG_VERSION"))))
