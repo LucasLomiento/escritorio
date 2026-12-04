@@ -28,7 +28,7 @@ AppVersion={#Versao}
 AppVerName=Escritório {#Versao}
 AppPublisher=Escritório
 AppPublisherURL=https://github.com/LucasLomiento/escritorio
-AppComments=Os agentes do Claude Code num escritório em pixel art, com IDE e terminal
+AppComments={cm:DescricaoAtalho}
 VersionInfoVersion={#VersaoNumerica}
 VersionInfoProductName=Escritório
 VersionInfoDescription=Instalador do Escritório
@@ -51,8 +51,13 @@ SolidCompression=yes
 ; o programa aberto prende o .exe: o instalador pede para fechá-lo (as sessões continuam, o guardião roda de uma cópia)
 CloseApplications=yes
 RestartApplications=no
+; o idioma segue o da interface do Windows, sem perguntar: português num Windows em português (pt-BR ou pt-PT), inglês
+; (o primeiro da lista) em qualquer outro
+LanguageDetectionMethod=uilanguage
+ShowLanguageDialog=no
 
 [Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [CustomMessages]
@@ -61,6 +66,35 @@ ptbr.TarefaAbrirComWindows=Abrir o Escritório com o Windows
 ptbr.GrupoPlugins=Opcionais:
 ptbr.TarefaPlugins=Copiar os plugins do Claude Code (o uso do plano nos cartões e a caixa "Mandar mensagem"; você os instala depois, com o claude)
 ptbr.DescricaoAtalho=Os agentes do Claude Code num escritório em pixel art, com IDE e terminal
+ptbr.PluginsCopiados=Os plugins foram copiados para %1.
+ptbr.PluginsNaoMexe=O instalador não mexe na pasta do Claude Code (~\.claude): para usá-los, rode no PowerShell:
+ptbr.PluginsOutraConta=Com mais de uma conta do Claude Code, repita depois de $env:CLAUDE_CONFIG_DIR = "$HOME\.claude-outra".
+ptbr.PluginsTirar=Para tirá-los (antes de desinstalar o Escritório):
+ptbr.PluginsTextoEm=Este texto fica também em %1.
+ptbr.PaginaPluginsTitulo=Plugins do Claude Code
+ptbr.PaginaPluginsSubtitulo=Opcionais: o Escritório funciona sem eles.
+ptbr.PaginaPluginsTexto=Os plugins falam só com o Escritório desta máquina (127.0.0.1) e precisam do Claude Code 2.1.287 ou mais novo.
+ptbr.ProgramaAberto=O Escritório está aberto. Feche-o (as sessões do Claude Code continuam) e clique em Repetir.
+ptbr.ApagarDados=Apagar também os seus dados do Escritório?
+ptbr.ApagarDadosExplica=Ali ficam as configurações, os personagens, as tarefas e o histórico do app (as conversas do Claude Code, no ~\.claude, não são tocadas). Se não apagar, eles voltam quando você instalar o Escritório de novo.
+ptbr.NaoApagou=Não consegui apagar tudo em %1.
+en.GrupoAoEntrar=When Windows starts:
+en.TarefaAbrirComWindows=Open Escritório when Windows starts
+en.GrupoPlugins=Optional:
+en.TarefaPlugins=Copy the Claude Code plugins (plan usage on the cards and the "Send message" box; you install them later, with claude)
+en.DescricaoAtalho=Your Claude Code agents in a pixel art office, with an IDE and a terminal
+en.PluginsCopiados=The plugins were copied to %1.
+en.PluginsNaoMexe=The installer doesn't touch the Claude Code folder (~\.claude). To use them, run in PowerShell:
+en.PluginsOutraConta=With more than one Claude Code account, repeat after $env:CLAUDE_CONFIG_DIR = "$HOME\.claude-other".
+en.PluginsTirar=To remove them (before uninstalling Escritório):
+en.PluginsTextoEm=This text is also in %1.
+en.PaginaPluginsTitulo=Claude Code plugins
+en.PaginaPluginsSubtitulo=Optional: Escritório works without them.
+en.PaginaPluginsTexto=The plugins only talk to Escritório on this computer (127.0.0.1) and need Claude Code 2.1.287 or newer.
+en.ProgramaAberto=Escritório is open. Close it (your Claude Code sessions keep running) and click Retry.
+en.ApagarDados=Also delete your Escritório data?
+en.ApagarDadosExplica=This holds the app's settings, characters, tasks and history (your Claude Code conversations, in ~\.claude, are not touched). If you keep it, it comes back when you install Escritório again.
+en.NaoApagou=Couldn't delete everything in %1.
 
 [Tasks]
 Name: "areadetrabalho"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -124,25 +158,23 @@ var
 begin
   Pasta := ExpandConstant('{app}\plugins');
   Result :=
-    'Os plugins foram copiados para ' + Pasta + '.' + #13#10 +
-    'O instalador não mexe na pasta do Claude Code (~\.claude): para usá-los, rode no PowerShell:' + #13#10 + #13#10 +
+    FmtMessage(CustomMessage('PluginsCopiados'), [Pasta]) + #13#10 +
+    CustomMessage('PluginsNaoMexe') + #13#10 + #13#10 +
     '  claude plugin marketplace add "' + Pasta + '"' + #13#10 +
     '  claude plugin install escritorio@escritorio-rs' + #13#10 +
     '  claude plugin install escritorio-mensagens@escritorio-rs' + #13#10 + #13#10 +
-    'Com mais de uma conta do Claude Code, repita depois de $env:CLAUDE_CONFIG_DIR = "$HOME\.claude-outra".' + #13#10 + #13#10 +
-    'Para tirá-los (antes de desinstalar o Escritório):' + #13#10 + #13#10 +
+    CustomMessage('PluginsOutraConta') + #13#10 + #13#10 +
+    CustomMessage('PluginsTirar') + #13#10 + #13#10 +
     '  claude plugin uninstall escritorio@escritorio-rs' + #13#10 +
     '  claude plugin uninstall escritorio-mensagens@escritorio-rs' + #13#10 +
     '  claude plugin marketplace remove escritorio-rs' + #13#10 + #13#10 +
-    'Este texto fica também em ' + Pasta + '\COMO-INSTALAR.txt.';
+    FmtMessage(CustomMessage('PluginsTextoEm'), [Pasta + '\COMO-INSTALAR.txt']);
 end;
 
 procedure InitializeWizard();
 begin
-  PaginaPlugins := CreateOutputMsgMemoPage(wpInstalling, 'Plugins do Claude Code',
-    'Opcionais: o Escritório funciona sem eles.',
-    'Os plugins falam só com o Escritório desta máquina (127.0.0.1) e precisam do Claude Code 2.1.287 ou mais novo.',
-    '');
+  PaginaPlugins := CreateOutputMsgMemoPage(wpInstalling, CustomMessage('PaginaPluginsTitulo'),
+    CustomMessage('PaginaPluginsSubtitulo'), CustomMessage('PaginaPluginsTexto'), '');
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -185,8 +217,7 @@ function InitializeUninstall(): Boolean;
 begin
   Result := True;
   while Result and ProgramaAberto() do
-    Result := SuppressibleMsgBox('O Escritório está aberto. Feche-o (as sessões do Claude Code continuam) e clique em Repetir.',
-      mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+    Result := SuppressibleMsgBox(CustomMessage('ProgramaAberto'), mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
 end;
 
 { A pasta de dados do app: $XDG_DATA_HOME\escritorio-rs, ou %USERPROFILE%\.local\share\escritorio-rs }
@@ -210,12 +241,10 @@ begin
   Dados := PastaDeDados();
   if not DirExists(Dados) then
     exit;
-  if SuppressibleMsgBox('Apagar também os seus dados do Escritório?' + #13#10 + #13#10 + Dados + #13#10 + #13#10 +
-      'Ali ficam as configurações, os personagens, as tarefas e o histórico do app (as conversas do Claude Code, no ' +
-      '~\.claude, não são tocadas). Se não apagar, eles voltam quando você instalar o Escritório de novo.',
-      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+  if SuppressibleMsgBox(CustomMessage('ApagarDados') + #13#10 + #13#10 + Dados + #13#10 + #13#10 +
+      CustomMessage('ApagarDadosExplica'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
   begin
     if not DelTree(Dados, True, True, True) then
-      SuppressibleMsgBox('Não consegui apagar tudo em ' + Dados + '.', mbError, MB_OK, IDOK);
+      SuppressibleMsgBox(FmtMessage(CustomMessage('NaoApagou'), [Dados]), mbError, MB_OK, IDOK);
   end;
 end;

@@ -3,8 +3,8 @@
 
 use nucleo::estatisticas::{DayStats, StatusMs};
 
-/// Os status com tempo, na ordem em que as barras empilham.
-pub const STATUS: [(&str, &str); 4] = [("waiting", "Esperando você"), ("working", "Trabalhando"), ("idle", "Ocioso"), ("shell", "Esperando o shell")];
+/// Os status com tempo, na ordem em que as barras empilham (o nome, traduzido com `traducao::traduzir` ao mostrar).
+pub const STATUS: [(&str, &str); 4] = [("waiting", tm!("Esperando você")), ("working", tm!("Trabalhando")), ("idle", tm!("Ocioso")), ("shell", tm!("Esperando o shell"))];
 
 pub fn ms_de(ms: &StatusMs, i: usize) -> f64 {
     match i {
@@ -33,25 +33,18 @@ pub fn tempo(ms: f64) -> String {
     if m > 0. { format!("{h} h {m} min") } else { format!("{h} h") }
 }
 
-/// "12.345"
+/// "12.345" ("12,345" em inglês)
 pub fn inteiro(n: f64) -> String {
-    let s = format!("{}", n.max(0.).round() as u64);
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push('.');
-        }
-        out.push(c);
-    }
-    out
+    traducao::milhar(n.max(0.).round() as u64)
 }
 
-/// Até uma casa decimal, com separador de milhar: "1.446,4".
+/// Até uma casa decimal, com separador de milhar: "1.446,4" ("1,446.4" em inglês).
 fn uma_casa(v: f64) -> String {
     let r = (v * 10.).round() / 10.;
     let inteira = inteiro(r.trunc());
     let dec = ((r.fract() * 10.).round() as i64).abs();
-    if dec == 0 { inteira } else { format!("{inteira},{dec}") }
+    let virgula = if traducao::ingles() { '.' } else { ',' };
+    if dec == 0 { inteira } else { format!("{inteira}{virgula}{dec}") }
 }
 
 /// Tokens compactos: "850", "12,3 k", "1,2 M".
@@ -66,9 +59,12 @@ pub fn tokens(n: f64) -> String {
     }
 }
 
-/// "US$ 1,23"
+/// "US$ 1,23" ("$1.23" em inglês)
 pub fn dolares(n: f64) -> String {
     let c = (n.max(0.) * 100.).round() as u64;
+    if traducao::ingles() {
+        return format!("${}.{:02}", inteiro((c / 100) as f64), c % 100);
+    }
     format!("US$ {},{:02}", inteiro((c / 100) as f64), c % 100)
 }
 
@@ -76,9 +72,6 @@ pub fn hora(t: i64) -> String {
     chrono::DateTime::from_timestamp_millis(t).map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string()).unwrap_or_default()
 }
 
-fn plural(n: usize, um: &str, varios: &str) -> String {
-    format!("{} {}", inteiro(n as f64), if n == 1 { um } else { varios })
-}
 
 /// Os destaques do topo.
 pub struct Destaques {
@@ -102,30 +95,37 @@ pub fn destaques(s: &DayStats) -> Destaques {
     let c = &t.counts;
     Destaques {
         esperando: tempo(t.ms.waiting),
-        maior: s.waits.first().map(|w| format!("{} · {} em {}, às {}{}", tempo(w.ms as f64), w.agent_name, w.room_name, hora(w.start), if w.ongoing { " (ainda esperando)" } else { "" })),
-        relogio: (s.wait_wall_ms > 0).then(|| format!("Alguém esperou por você durante {} do dia", tempo(s.wait_wall_ms as f64))),
+        maior: s.waits.first().map(|w| {
+            let (tempo, agente, sala, hora) = (tempo(w.ms as f64), &w.agent_name, &w.room_name, hora(w.start));
+            if w.ongoing { trf!("{tempo} · {agente} em {sala}, às {hora} (ainda esperando)", tempo, agente, sala, hora) } else { trf!("{tempo} · {agente} em {sala}, às {hora}", tempo, agente, sala, hora) }
+        }),
+        relogio: (s.wait_wall_ms > 0).then(|| trf!("Alguém esperou por você durante {tempo} do dia", tempo = tempo(s.wait_wall_ms as f64))),
         esperas: if t.waits > 0 {
-            plural(t.waits, "espera", "esperas")
+            trn!(t.waits, "{qtd} espera", "{qtd} esperas", qtd = inteiro(t.waits as f64))
         } else if t.ms.waiting > 0. {
-            "só esperas de poucos segundos".into()
+            tr!("só esperas de poucos segundos").into()
         } else {
-            "nenhuma espera".into()
+            tr!("nenhuma espera").into()
         },
         trabalhando: tempo(t.ms.working),
         sessoes: inteiro(t.sessions as f64),
-        subagentes: plural(t.subagents, "subagente", "subagentes"),
+        subagentes: trn!(t.subagents, "{qtd} subagente", "{qtd} subagentes", qtd = inteiro(t.subagents as f64)),
         tokens: tokens(c.tokens_in + c.tokens_out),
-        tokens_detalhe: format!("{} entrada · {} saída", tokens(c.tokens_in), tokens(c.tokens_out)),
+        tokens_detalhe: trf!("{entrada} entrada · {saida} saída", entrada = tokens(c.tokens_in), saida = tokens(c.tokens_out)),
         custo: if c.cost_usd > 0. { dolares(c.cost_usd) } else { "—".into() },
         custo_dica: if c.cost_usd > 0. {
-            "Custo calculado pelo próprio Claude Code".into()
+            tr!("Custo calculado pelo próprio Claude Code").into()
         } else if c.tokens_in + c.tokens_out > 0. {
-            "Os transcripts não trouxeram o custo".into()
+            tr!("Os transcripts não trouxeram o custo").into()
         } else {
-            "Nenhum gasto registrado".into()
+            tr!("Nenhum gasto registrado").into()
         },
         pedidos: inteiro(c.prompts),
-        atividade: format!("{} · {}", plural(c.tool_calls as usize, "ferramenta", "ferramentas"), plural(c.tasks_done as usize, "tarefa concluída", "tarefas concluídas")),
+        atividade: format!(
+            "{} · {}",
+            trn!(c.tool_calls as usize, "{qtd} ferramenta", "{qtd} ferramentas", qtd = inteiro(c.tool_calls)),
+            trn!(c.tasks_done as usize, "{qtd} tarefa concluída", "{qtd} tarefas concluídas", qtd = inteiro(c.tasks_done))
+        ),
     }
 }
 
@@ -168,14 +168,17 @@ pub fn rotulo_eixo(ms: f64) -> String {
 /// "Hoje", "Ontem" ou "qui., 01/10".
 pub fn rotulo_dia(dia: &str, hoje: &str) -> String {
     if dia == hoje {
-        return "Hoje".into();
+        return tr!("Hoje").into();
     }
     let (Some(d), Some(h)) = (nucleo::estatisticas::parse_day_key(dia), nucleo::estatisticas::parse_day_key(hoje)) else { return dia.into() };
     if (h - d).num_days() == 1 {
-        return "Ontem".into();
+        return tr!("Ontem").into();
+    }
+    use chrono::Datelike;
+    if traducao::ingles() {
+        return format!("{}, {}", traducao::dia_da_semana(d.weekday().num_days_from_sunday(), true), traducao::dia_mes(d.day(), d.month()));
     }
     let semana = ["seg.", "ter.", "qua.", "qui.", "sex.", "sáb.", "dom."];
-    use chrono::Datelike;
     format!("{}, {}", semana[d.weekday().num_days_from_monday() as usize], d.format("%d/%m"))
 }
 

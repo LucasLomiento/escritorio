@@ -7,7 +7,7 @@ use crate::meu_dia as md;
 use nucleo::estatisticas::DayStats;
 
 const ATUALIZA_MS: u64 = 30_000;
-const NOTA: &str = "Tempo de agentes é a soma de todos eles: dois agentes trabalhando por 1 hora contam 2 horas. “Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). O Escritório só conta o que acontece enquanto ele está rodando.";
+const NOTA: &str = tm!("Tempo de agentes é a soma de todos eles: dois agentes trabalhando por 1 hora contam 2 horas. “Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). O Escritório só conta o que acontece enquanto ele está rodando.");
 
 /// Uma linha da dica: o status (nenhum no total), o tempo e o rótulo.
 type LinhaDaDica = (Option<usize>, String, String);
@@ -81,8 +81,8 @@ impl Principal {
                         m.erro = None;
                         m.carregado_em = crate::escritorio::agora_ms();
                     }
-                    Some((_, _, None)) => m.erro = Some("dia inválido".into()),
-                    None => m.erro = Some("as estatísticas só existem com o app lendo o ~/.claude".into()),
+                    Some((_, _, None)) => m.erro = Some(tr!("dia inválido").into()),
+                    None => m.erro = Some(tr!("as estatísticas só existem com o app lendo o ~/.claude").into()),
                 }
                 cx.notify();
                 // aberta e no dia de hoje: relê a cada 30 s
@@ -132,12 +132,12 @@ impl Principal {
         let cartao = |id: &'static str| div().id(id).flex().flex_col().gap(px(10.)).p(px(14.)).px(px(16.)).rounded(px(8.)).bg(t.el_fundo);
         let titulo_cartao = |titulo: &str, sub: &str| div().flex().flex_col().child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(titulo.to_string())).child(div().text_size(px(12.)).text_color(t.apagado).child(sub.to_string()));
         let status = match (&m.erro, &m.dados) {
-            (Some(e), _) => format!("Não foi possível carregar as estatísticas ({e})."),
-            (None, None) => "Carregando…".to_string(),
-            (None, Some(d)) if Some(d.day.as_str()) == Some(m.hoje.as_str()) => format!("Atualizado às {} · atualiza a cada 30 s", md::hora(m.carregado_em)),
+            (Some(e), _) => trf!("Não foi possível carregar as estatísticas ({e}).", e),
+            (None, None) => tr!("Carregando…").to_string(),
+            (None, Some(d)) if Some(d.day.as_str()) == Some(m.hoje.as_str()) => trf!("Atualizado às {hora} · atualiza a cada 30 s", hora = md::hora(m.carregado_em)),
             _ => String::new(),
         };
-        let rotulo_dia = m.dia.as_deref().map(|d| md::rotulo_dia(d, &m.hoje)).unwrap_or_else(|| "Hoje".into());
+        let rotulo_dia = m.dia.as_deref().map(|d| md::rotulo_dia(d, &m.hoje)).unwrap_or_else(|| tr!("Hoje").into());
         let mut corpo: Vec<AnyElement> = Vec::new();
         if let Some(d) = &m.dados {
             corpo.push(self.destaques_el(d, &t));
@@ -147,7 +147,7 @@ impl Principal {
                     div()
                         .py(px(20.))
                         .text_color(t.apagado)
-                        .child(if hoje { "Ainda não há tempo registrado hoje. Os números aparecem assim que algum agente trabalhar com o Escritório aberto." } else { "Nada registrado neste dia." })
+                        .child(if hoje { tr!("Ainda não há tempo registrado hoje. Os números aparecem assim que algum agente trabalhar com o Escritório aberto.") } else { tr!("Nada registrado neste dia.") })
                         .into_any_element(),
                 );
             } else {
@@ -172,14 +172,14 @@ impl Principal {
                                 .hover(|d| d.bg(t.hover))
                                 .on_click(cx.listener(move |this, _, _, cx| this.alternar_status(i, cx)))
                                 .child(div().size(px(10.)).rounded(px(2.)).bg(cor_status(&t, i)).when(!on, |d| d.opacity(0.3)))
-                                .child(nome.to_string())
+                                .child(traducao::traduzir(nome).to_string())
                         }))
                         .into_any_element(),
                 );
                 corpo.push(cartao("dia-horas").child(self.horas_el(d, m, &t, cx)).into_any_element());
                 corpo.push(cartao("dia-salas").child(self.salas_el(d, m, &t, cx)).into_any_element());
-                corpo.push(cartao("dia-esperas").child(titulo_cartao("Maiores esperas", "Quanto tempo cada agente ficou de mão levantada esperando você")).child(self.esperas_el(d, &t)).into_any_element());
-                corpo.push(cartao("dia-contas").child(titulo_cartao("Por conta", "Cada conta na cor dela, com a fatia do tempo de trabalho do dia")).child(self.contas_el(d, &t)).into_any_element());
+                corpo.push(cartao("dia-esperas").child(titulo_cartao(tr!("Maiores esperas"), tr!("Quanto tempo cada agente ficou de mão levantada esperando você"))).child(self.esperas_el(d, &t)).into_any_element());
+                corpo.push(cartao("dia-contas").child(titulo_cartao(tr!("Por conta"), tr!("Cada conta na cor dela, com a fatia do tempo de trabalho do dia"))).child(self.contas_el(d, &t)).into_any_element());
             }
         }
         let dias = m.dias.clone();
@@ -220,7 +220,7 @@ impl Principal {
                                 .gap(px(14.))
                                 .px(px(22.))
                                 .pt(px(16.))
-                                .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child("Meu dia"))
+                                .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child(tr!("Meu dia")))
                                 .child(div().flex_1())
                                 .child(
                                     div()
@@ -306,7 +306,7 @@ impl Principal {
                                 .overflow_y_scroll()
                                 .when(!status.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(t.apagado).child(status)))
                                 .children(corpo)
-                                .child(div().text_size(px(11.5)).text_color(t.apagado).child(NOTA)),
+                                .child(div().text_size(px(11.5)).text_color(t.apagado).child(traducao::traduzir(NOTA))),
                         ),
                 )
                 .into_any_element(),
@@ -347,17 +347,17 @@ impl Principal {
                     .px(px(14.))
                     .rounded(px(8.))
                     .bg(t.el_fundo)
-                    .child(rotulo(Some(t.st_esperando), "Esperando você"))
+                    .child(rotulo(Some(t.st_esperando), tr!("Esperando você")))
                     .child(div().mt(px(6.)).mb(px(4.)).text_size(px(44.)).line_height(px(46.)).font_weight(FontWeight::BOLD).child(h.esperando))
                     .child(div().text_size(px(12.)).text_color(t.apagado).child(h.esperas))
-                    .children(h.maior.map(|x| div().text_size(px(12.)).text_color(t.apagado).child(format!("Maior espera: {x}"))))
+                    .children(h.maior.map(|x| div().text_size(px(12.)).text_color(t.apagado).child(trf!("Maior espera: {x}", x))))
                     .children(h.relogio.map(|x| div().text_size(px(12.)).text_color(t.apagado).child(x))),
             )
-            .child(bloco(Some(t.st_trabalhando), "Trabalhando", h.trabalhando, "soma do tempo de todos os agentes".into()))
-            .child(bloco(None, "Sessões", h.sessoes, h.subagentes))
-            .child(bloco(None, "Pedidos", h.pedidos, h.atividade))
+            .child(bloco(Some(t.st_trabalhando), tr!("Trabalhando"), h.trabalhando, tr!("soma do tempo de todos os agentes").into()))
+            .child(bloco(None, tr!("Sessões"), h.sessoes, h.subagentes))
+            .child(bloco(None, tr!("Pedidos"), h.pedidos, h.atividade))
             .child(bloco(None, "Tokens", h.tokens, h.tokens_detalhe))
-            .child(bloco(None, "Custo", h.custo, h.custo_dica))
+            .child(bloco(None, tr!("Custo"), h.custo, h.custo_dica))
             .into_any_element()
     }
 
@@ -377,7 +377,7 @@ impl Principal {
                 }
                 cx.notify();
             }))
-            .child(if tabela { "Ver gráfico" } else { "Ver tabela" })
+            .child(if tabela { tr!("Ver gráfico") } else { tr!("Ver tabela") })
     }
 
     /// Tabela de status: nome, cada status visível e o total.
@@ -388,7 +388,7 @@ impl Principal {
             .flex()
             .flex_col()
             .text_size(px(12.))
-            .child(div().flex().text_color(t.apagado).border_b_1().border_color(t.linha).child(celula(cabeca.into(), false)).children(cols.iter().map(|i| celula(md::STATUS[*i].1.into(), true))).child(celula("Total".into(), true)))
+            .child(div().flex().text_color(t.apagado).border_b_1().border_color(t.linha).child(celula(cabeca.into(), false)).children(cols.iter().map(|i| celula(traducao::traduzir(md::STATUS[*i].1).into(), true))).child(celula(tr!("Total").into(), true)))
             .children(linhas.into_iter().map(|(n, ms)| {
                 div()
                     .flex()
@@ -406,11 +406,11 @@ impl Principal {
         let cab = div()
             .flex()
             .justify_between()
-            .child(div().flex().flex_col().child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Por hora")).child(div().text_size(px(12.)).text_color(t.apagado).child("Tempo de agentes em cada hora do dia")))
+            .child(div().flex().flex_col().child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Por hora"))).child(div().text_size(px(12.)).text_color(t.apagado).child(tr!("Tempo de agentes em cada hora do dia"))))
             .child(self.botao_tabela("dia-tab-horas", m.tabela_horas, cx, t));
         if m.tabela_horas {
             let linhas = d.hours.iter().map(|h| (format!("{}h–{}h", h.hour, (h.hour + 1) % 24), h.ms)).collect();
-            return div().flex().flex_col().gap(px(10.)).child(cab).child(self.tabela_el("Hora", linhas, &vis, t)).into_any_element();
+            return div().flex().flex_col().gap(px(10.)).child(cab).child(self.tabela_el(tr!("Hora"), linhas, &vis, t)).into_any_element();
         }
         let maior = d.hours.iter().map(|h| md::total_visivel(&h.ms, &vis)).fold(0., f64::max);
         let (topo, marcas) = md::eixo(maior);
@@ -421,14 +421,14 @@ impl Principal {
             let fim = d.hours.get(i + 1).map(|x| x.t).unwrap_or(h.t + 3_600_000);
             let ja = agora >= h.t && agora < fim;
             let futuro = h.t > agora;
-            let titulo = format!("{}h–{}h{}", h.hour, (h.hour + 1) % 24, if ja { " · agora" } else if futuro { " · ainda não chegou" } else { "" });
+            let titulo = format!("{}h–{}h{}", h.hour, (h.hour + 1) % 24, if ja { tr!(" · agora") } else if futuro { tr!(" · ainda não chegou") } else { "" });
             let linhas: Vec<LinhaDaDica> = if futuro {
                 Vec::new()
             } else {
                 (0..4)
                     .filter(|s| vis[*s] && md::ms_de(&h.ms, *s) > 0.)
-                    .map(|s| (Some(s), md::tempo(md::ms_de(&h.ms, s)), md::STATUS[s].1.to_string()))
-                    .chain(std::iter::once((None, md::tempo(md::total_visivel(&h.ms, &vis)), "Total".to_string())))
+                    .map(|s| (Some(s), md::tempo(md::ms_de(&h.ms, s)), traducao::traduzir(md::STATUS[s].1).to_string()))
+                    .chain(std::iter::once((None, md::tempo(md::total_visivel(&h.ms, &vis)), tr!("Total").to_string())))
                     .collect()
             };
             let ms = h.ms;
@@ -505,15 +505,15 @@ impl Principal {
         let cab = div()
             .flex()
             .justify_between()
-            .child(div().flex().flex_col().child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Por projeto")).child(div().text_size(px(12.)).text_color(t.apagado).child("Ordenado pelo tempo esperando você")))
+            .child(div().flex().flex_col().child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Por projeto"))).child(div().text_size(px(12.)).text_color(t.apagado).child(tr!("Ordenado pelo tempo esperando você"))))
             .child(self.botao_tabela("dia-tab-salas", m.tabela_salas, cx, t));
         let salas: Vec<_> = d.rooms.iter().filter(|r| r.totals.ms.total() > 0.).collect();
         if salas.is_empty() {
-            return div().flex().flex_col().gap(px(10.)).child(cab).child(div().text_color(t.apagado).child("Nenhum projeto com tempo neste dia.")).into_any_element();
+            return div().flex().flex_col().gap(px(10.)).child(cab).child(div().text_color(t.apagado).child(tr!("Nenhum projeto com tempo neste dia."))).into_any_element();
         }
         if m.tabela_salas {
             let linhas = salas.iter().map(|r| (r.name.clone(), r.totals.ms)).collect();
-            return div().flex().flex_col().gap(px(10.)).child(cab).child(self.tabela_el("Projeto", linhas, &vis, t)).into_any_element();
+            return div().flex().flex_col().gap(px(10.)).child(cab).child(self.tabela_el(tr!("Projeto"), linhas, &vis, t)).into_any_element();
         }
         let escala = salas.iter().map(|r| md::total_visivel(&r.totals.ms, &vis)).fold(0., f64::max).max(1.);
         div()
@@ -539,8 +539,8 @@ impl Principal {
                                     .flex()
                                     .gap(px(8.))
                                     .text_size(px(12.))
-                                    .when(vis[0], |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} esperando você", md::tempo(ms.waiting)))))
-                                    .child(div().text_color(t.apagado).child(format!("{} no total", md::tempo(total)))),
+                                    .when(vis[0], |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(trf!("{tempo} esperando você", tempo = md::tempo(ms.waiting)))))
+                                    .child(div().text_color(t.apagado).child(trf!("{tempo} no total", tempo = md::tempo(total)))),
                             ),
                     )
                     .child(div().h(px(8.)).w_full().rounded(px(3.)).overflow_hidden().flex().children((0..4).filter(|s| vis[*s] && md::ms_de(&ms, *s) > 0.).map(|s| {
@@ -552,7 +552,7 @@ impl Principal {
 
     fn esperas_el(&self, d: &DayStats, t: &Tema) -> AnyElement {
         if d.waits.is_empty() {
-            return div().text_color(t.apagado).child("Nenhuma espera por você neste dia.").into_any_element();
+            return div().text_color(t.apagado).child(tr!("Nenhuma espera por você neste dia.")).into_any_element();
         }
         let maior = d.waits.iter().map(|w| w.ms).max().unwrap_or(1).max(1) as f32;
         div()
@@ -561,7 +561,7 @@ impl Principal {
             .gap(px(8.))
             .children(d.waits.iter().enumerate().map(|(i, w)| {
                 let conta = d.accounts.iter().find(|a| a.id == w.account);
-                let quando = if w.ongoing { format!("desde {}", md::hora(w.start)) } else { format!("{}–{}", md::hora(w.start), md::hora(w.end)) };
+                let quando = if w.ongoing { trf!("desde {hora}", hora = md::hora(w.start)) } else { format!("{}–{}", md::hora(w.start), md::hora(w.end)) };
                 let cor = conta.and_then(|a| crate::tema::cor(&a.color)).unwrap_or(t.apagado);
                 div()
                     .flex()
@@ -581,7 +581,7 @@ impl Principal {
                                     .gap(px(8.))
                                     .child(div().w(px(70.)).font_weight(FontWeight::BOLD).child(md::tempo(w.ms as f64)))
                                     .child(div().flex_1().h(px(6.)).rounded(px(3.)).child(div().h_full().rounded(px(3.)).w(gpui::relative((w.ms as f32 / maior).max(0.02))).bg(t.st_esperando)))
-                                    .when(w.ongoing, |d| d.child(div().text_size(px(11.5)).text_color(t.st_esperando).child("esperando agora"))),
+                                    .when(w.ongoing, |d| d.child(div().text_size(px(11.5)).text_color(t.st_esperando).child(tr!("esperando agora")))),
                             )
                             .child(
                                 div()
@@ -591,7 +591,7 @@ impl Principal {
                                     .text_size(px(12.))
                                     .child(div().px(px(4.)).rounded(px(3.)).bg(cor).text_size(px(10.5)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(0x111111)).child(conta.map(|a| a.short.clone()).unwrap_or_else(|| "?".into())))
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(w.agent_name.clone()))
-                                    .child(div().min_w_0().truncate().text_color(t.apagado).child(format!("em {} · {}{}", w.room_name, quando, w.reason.as_ref().map(|r| format!(" · {r}")).unwrap_or_default()))),
+                                    .child(div().min_w_0().truncate().text_color(t.apagado).child(trf!("em {sala} · {quando}", sala = w.room_name, quando = format!("{quando}{}", w.reason.as_ref().map(|r| format!(" · {r}")).unwrap_or_default())))),
                             ),
                     )
             }))
@@ -601,7 +601,7 @@ impl Principal {
     fn contas_el(&self, d: &DayStats, t: &Tema) -> AnyElement {
         let contas: Vec<_> = d.accounts.iter().filter(|a| a.totals.ms.total() > 0. || a.totals.counts.tokens_in > 0.).collect();
         if contas.is_empty() {
-            return div().text_color(t.apagado).child("Nenhuma conta com tempo neste dia.").into_any_element();
+            return div().text_color(t.apagado).child(tr!("Nenhuma conta com tempo neste dia.")).into_any_element();
         }
         let trabalho: f64 = d.accounts.iter().map(|a| a.totals.ms.working).sum();
         div()
@@ -613,7 +613,7 @@ impl Principal {
                 let cor = crate::tema::cor(&a.color).unwrap_or(t.apagado);
                 let c = &a.totals.counts;
                 let linha = |n: &str, v: String| div().flex().justify_between().text_size(px(12.)).child(div().text_color(t.apagado).child(n.to_string())).child(div().child(v));
-                let sessoes = format!("{} {}{}", md::inteiro(a.totals.sessions as f64), if a.totals.sessions == 1 { "sessão" } else { "sessões" }, if a.totals.subagents > 0 { format!(" · {} sub", md::inteiro(a.totals.subagents as f64)) } else { String::new() });
+                let sessoes = format!("{}{}", trn!(a.totals.sessions, "{qtd} sessão", "{qtd} sessões", qtd = md::inteiro(a.totals.sessions as f64)), if a.totals.subagents > 0 { trf!(" · {qtd} sub", qtd = md::inteiro(a.totals.subagents as f64)) } else { String::new() });
                 div()
                     .flex()
                     .flex_col()
@@ -632,11 +632,11 @@ impl Principal {
                             .child(div().text_size(px(12.)).text_color(t.apagado).child(sessoes)),
                     )
                     .child(div().h(px(6.)).w_full().rounded(px(3.)).bg(t.linha).child(div().h_full().rounded(px(3.)).w(gpui::relative((parte / 100.) as f32)).bg(cor)))
-                    .child(div().text_size(px(12.)).text_color(t.apagado).child(format!("{parte}% do trabalho do dia")))
-                    .child(linha("Trabalhando", md::tempo(a.totals.ms.working)))
-                    .child(linha("Esperando você", md::tempo(a.totals.ms.waiting)))
+                    .child(div().text_size(px(12.)).text_color(t.apagado).child(trf!("{parte}% do trabalho do dia", parte)))
+                    .child(linha(tr!("Trabalhando"), md::tempo(a.totals.ms.working)))
+                    .child(linha(tr!("Esperando você"), md::tempo(a.totals.ms.waiting)))
                     .child(linha("Tokens", md::tokens(c.tokens_in + c.tokens_out)))
-                    .child(linha("Custo", if c.cost_usd > 0. { md::dolares(c.cost_usd) } else { "—".into() }))
+                    .child(linha(tr!("Custo"), if c.cost_usd > 0. { md::dolares(c.cost_usd) } else { "—".into() }))
             }))
             .into_any_element()
     }

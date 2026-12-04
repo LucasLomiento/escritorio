@@ -256,7 +256,7 @@ pub fn nome_da_linguagem(l: &str) -> &'static str {
         "css" => "CSS",
         "html" => "HTML",
         "sql" => "SQL",
-        _ => "Texto",
+        _ => tr!("Texto"),
     }
 }
 

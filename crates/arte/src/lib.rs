@@ -5,6 +5,10 @@
 //! O avatar da barra lateral é o busto do personagem (em pé, de frente, quadro 0), recortado em 20x20 a partir de
 //! (2, 2) do sprite de 24x34 e ampliado por um fator inteiro (vizinho mais próximo). Ver [`avatar`].
 
+// os textos da interface: tr!, trf!, trn! e tm! (crates/traducao)
+#[macro_use]
+extern crate traducao;
+
 pub mod aparencia;
 pub mod cabelo;
 pub mod cor;

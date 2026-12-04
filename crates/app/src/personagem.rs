@@ -141,7 +141,7 @@ pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonag
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(div().mb(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(*titulo))
+            .child(div().mb(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(traducao::traduzir(titulo)))
             .children(linhas.iter().filter(|l| editor::linha_visivel(l.chave, &a)).map(|l| {
                 let atual = editor::valor(&a, l.chave);
                 let opcoes = editor::opcoes(&a, l.chave);
@@ -149,7 +149,7 @@ pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonag
                     .flex()
                     .items_start()
                     .gap(px(8.))
-                    .child(div().w(px(56.)).flex_none().pt(px(4.)).text_size(px(11.)).text_color(t.fraco).child(l.rotulo))
+                    .child(div().w(px(56.)).flex_none().pt(px(4.)).text_size(px(11.)).text_color(t.fraco).child(traducao::traduzir(l.rotulo)))
                     .child(div().flex().flex_wrap().gap(px(4.)).flex_1().min_w_0().children(opcoes.into_iter().map(|v| {
                         let marcado = v == atual;
                         let conflito = editor::conflito(&a, l.chave, &v).is_some();
@@ -199,11 +199,11 @@ pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonag
                         .gap(px(8.))
                         .flex_1()
                         .min_w_0()
-                        .child(div().flex().flex_col().gap(px(4.)).text_size(px(12.)).text_color(t.apagado).child("Nome").child(Input::new(&e.nome).with_size(Size::Size(px(14. / 0.875)))))
-                        .child(botao("char-sortear", "Sortear", false).self_start().on_click(move |_, w, cx| sortear(w, cx))),
+                        .child(div().flex().flex_col().gap(px(4.)).text_size(px(12.)).text_color(t.apagado).child(tr!("Nome")).child(Input::new(&e.nome).with_size(Size::Size(px(14. / 0.875)))))
+                        .child(botao("char-sortear", tr!("Sortear"), false).self_start().on_click(move |_, w, cx| sortear(w, cx))),
                 ),
         )
-        .child(div().mt(px(8.)).text_size(px(11.5)).text_color(t.apagado).child("Vale para o projeto: a próxima sessão nesta sala chega com este personagem."))
+        .child(div().mt(px(8.)).text_size(px(11.5)).text_color(t.apagado).child(tr!("Vale para o projeto: a próxima sessão nesta sala chega com este personagem.")))
         .child(div().mt(px(10.)).flex().flex_col().gap(px(10.)).children(grupos))
         .children(e.erro.clone().map(|m| div().mt(px(8.)).text_size(px(12.)).text_color(t.erro).child(m)))
         .child(
@@ -212,8 +212,8 @@ pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonag
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(botao("char-salvar", "Salvar", true).when(e.ocupado, |d| d.opacity(0.6)).on_click(move |_, w, cx| salvar(w, cx)))
-                .child(botao("char-cancelar", "Cancelar", false).on_click(move |_, w, cx| cancelar(w, cx)))
+                .child(botao("char-salvar", tr!("Salvar"), true).when(e.ocupado, |d| d.opacity(0.6)).on_click(move |_, w, cx| salvar(w, cx)))
+                .child(botao("char-cancelar", tr!("Cancelar"), false).on_click(move |_, w, cx| cancelar(w, cx)))
                 .when(custom, |d| {
                     d.child(
                         div()
@@ -223,7 +223,7 @@ pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonag
                             .text_color(t.apagado)
                             .hover(|d| d.text_color(t.texto))
                             .on_click(move |_, w, cx| reset(w, cx))
-                            .child(if e.confirmar_reset { "Confirmar: voltar ao sorteio" } else { "Voltar ao sorteio" }),
+                            .child(if e.confirmar_reset { tr!("Confirmar: voltar ao sorteio") } else { tr!("Voltar ao sorteio") }),
                     )
                 }),
         )

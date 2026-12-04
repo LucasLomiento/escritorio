@@ -55,7 +55,7 @@ fn u64_em(b: &[u8], o: usize) -> u64 {
 }
 
 fn ruim(msg: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, format!("zip inválido: {msg}"))
+    io::Error::new(io::ErrorKind::InvalidData, trf!("zip inválido: {msg}", msg))
 }
 
 /// As entradas do zip, pelo diretório central.
@@ -66,7 +66,7 @@ pub fn entradas(r: &mut dyn LerPular) -> io::Result<Vec<Entrada>> {
     r.seek(SeekFrom::Start(tam - cauda_n as u64))?;
     let mut cauda = vec![0u8; cauda_n];
     r.read_exact(&mut cauda)?;
-    let fim = (0..cauda_n.saturating_sub(21)).rev().find(|&i| u32_em(&cauda, i) == 0x0605_4b50).ok_or_else(|| ruim("sem diretório central"))?;
+    let fim = (0..cauda_n.saturating_sub(21)).rev().find(|&i| u32_em(&cauda, i) == 0x0605_4b50).ok_or_else(|| ruim(tr!("sem diretório central")))?;
     let mut n = u16_em(&cauda, fim + 10) as u64;
     let mut dir_tam = u32_em(&cauda, fim + 12) as u64;
     let mut dir_ini = u32_em(&cauda, fim + 16) as u64;
@@ -77,14 +77,14 @@ pub fn entradas(r: &mut dyn LerPular) -> io::Result<Vec<Entrada>> {
         let mut z = [0u8; 56];
         r.read_exact(&mut z)?;
         if u32_em(&z, 0) != 0x0606_4b50 {
-            return Err(ruim("ZIP64 sem o fim do diretório"));
+            return Err(ruim(tr!("ZIP64 sem o fim do diretório")));
         }
         n = u64_em(&z, 32);
         dir_tam = u64_em(&z, 40);
         dir_ini = u64_em(&z, 48);
     }
     if dir_tam > 256 << 20 || dir_ini + dir_tam > tam {
-        return Err(ruim("diretório central fora do arquivo"));
+        return Err(ruim(tr!("diretório central fora do arquivo")));
     }
     r.seek(SeekFrom::Start(dir_ini))?;
     let mut dir = vec![0u8; dir_tam as usize];
@@ -99,7 +99,7 @@ pub fn entradas(r: &mut dyn LerPular) -> io::Result<Vec<Entrada>> {
         let mut local = u32_em(&dir, o + 42) as u64;
         let fim_reg = o + 46 + nn + ne + nc;
         if fim_reg > dir.len() {
-            return Err(ruim("entrada cortada"));
+            return Err(ruim(tr!("entrada cortada")));
         }
         let nome = String::from_utf8_lossy(&dir[o + 46..o + 46 + nn]).into_owned();
         // ZIP64 no campo extra: os valores que estouraram, nesta ordem
@@ -147,7 +147,7 @@ pub fn abrir_entrada(mut r: Box<dyn LerPular>, e: &Entrada, envolver: impl FnOnc
     let mut cab = [0u8; 30];
     r.read_exact(&mut cab)?;
     if u32_em(&cab, 0) != 0x0403_4b50 {
-        return Err(ruim("cabeçalho local"));
+        return Err(ruim(tr!("cabeçalho local")));
     }
     let pular = u16_em(&cab, 26) as i64 + u16_em(&cab, 28) as i64;
     r.seek(SeekFrom::Current(pular))?;
@@ -155,7 +155,7 @@ pub fn abrir_entrada(mut r: Box<dyn LerPular>, e: &Entrada, envolver: impl FnOnc
     match e.metodo {
         0 => Ok(dados),
         8 => Ok(Box::new(flate2::read::DeflateDecoder::new(dados))),
-        m => Err(io::Error::new(io::ErrorKind::Unsupported, format!("compressão {m} no zip não suportada"))),
+        m => Err(io::Error::new(io::ErrorKind::Unsupported, trf!("compressão {m} no zip não suportada", m))),
     }
 }
 

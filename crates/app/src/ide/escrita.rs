@@ -22,14 +22,14 @@ pub fn versao_no_disco(raiz: &Path, rel: &str) -> Option<String> {
 
 fn sem_git(rel: &str) -> Result<(), String> {
     if rel.split('/').any(|p| p == ".git") {
-        return Err("a pasta .git não é alterada pela IDE".into());
+        return Err(tr!("a pasta .git não é alterada pela IDE").into());
     }
     Ok(())
 }
 
 fn nome_valido(nome: &str) -> Result<(), String> {
     if nome.is_empty() || nome == "." || nome == ".." || nome.contains('\0') || nome.len() > 255 {
-        return Err(format!("nome inválido: {nome}"));
+        return Err(trf!("nome inválido: {nome}", nome));
     }
     Ok(())
 }
@@ -44,18 +44,18 @@ pub enum Salvar {
 /// (um agente mexeu), devolve `Mudou`, a não ser que `forcar`. Grava no lugar (mesmo inode: permissões e links ficam).
 pub fn salvar(raiz: &Path, rel: &str, texto: &str, versao: Option<&str>, forcar: bool) -> Result<Salvar, String> {
     if texto.len() as u64 > MAX_TEXT_BYTES {
-        return Err("arquivo grande demais para o editor".into());
+        return Err(tr!("arquivo grande demais para o editor").into());
     }
     // arquivo avulso (aberto por um link de fora da sala): o próprio caminho; senão, dentro da sala
     let real = if nucleo::caminhos::e_absoluto(rel) {
-        resolver_aba(raiz, rel).ok_or("não encontrado")?
+        resolver_aba(raiz, rel).ok_or(tr!("não encontrado"))?
     } else {
-        let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or("caminho ausente")?;
-        resolver_dentro(raiz, &r).ok_or("não encontrado")?
+        let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or(tr!("caminho ausente"))?;
+        resolver_dentro(raiz, &r).ok_or(tr!("não encontrado"))?
     };
     sem_git(&real.to_string_lossy())?;
     if !real.is_file() {
-        return Err("não é um arquivo".into());
+        return Err(tr!("não é um arquivo").into());
     }
     if !forcar {
         let atual = std::fs::read(&real).map(|b| versao_de(&b)).map_err(|e| e.to_string())?;
@@ -70,7 +70,7 @@ pub fn salvar(raiz: &Path, rel: &str, texto: &str, versao: Option<&str>, forcar:
 /// Onde fica um item novo: a parte que já existe é resolvida (e conferida dentro da sala); o resto são nomes novos,
 /// criados como pastas no meio do caminho (como no Zed: "pasta/nova/arquivo.ts" cria as pastas).
 fn novo_local(raiz: &Path, rel: &str) -> Result<(String, PathBuf), String> {
-    let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or("caminho ausente")?;
+    let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or(tr!("caminho ausente"))?;
     sem_git(&r)?;
     let partes: Vec<&str> = r.split('/').collect();
     for p in &partes {
@@ -79,14 +79,14 @@ fn novo_local(raiz: &Path, rel: &str) -> Result<(String, PathBuf), String> {
     for k in (0..=partes.len()).rev() {
         let Some(real) = resolver_dentro(raiz, &partes[..k].join("/")) else { continue };
         if k == partes.len() {
-            return Err(format!("já existe: {r}"));
+            return Err(trf!("já existe: {r}", r));
         }
         if !real.is_dir() {
-            return Err(format!("{} não é uma pasta", partes[..k].join("/")));
+            return Err(trf!("{pasta} não é uma pasta", pasta = partes[..k].join("/")));
         }
         let primeiro = real.join(partes[k]);
         if primeiro.symlink_metadata().is_ok() {
-            return Err(format!("já existe: {}", partes[..=k].join("/")));
+            return Err(trf!("já existe: {r}", r = partes[..=k].join("/")));
         }
         let meio: PathBuf = partes[k..partes.len() - 1].iter().fold(real.clone(), |p, n| p.join(n));
         if k + 1 < partes.len() {
@@ -94,7 +94,7 @@ fn novo_local(raiz: &Path, rel: &str) -> Result<(String, PathBuf), String> {
         }
         return Ok((r.clone(), meio.join(partes[partes.len() - 1])));
     }
-    Err("pasta do projeto não encontrada".into())
+    Err(tr!("pasta do projeto não encontrada").into())
 }
 
 /// Cria um arquivo vazio ou uma pasta (com as pastas do meio do caminho).
@@ -110,14 +110,14 @@ pub fn criar(raiz: &Path, rel: &str, pasta: bool) -> Result<String, String> {
 
 /// O lugar de um item que já existe, sem seguir o próprio item (um link é renomeado ou apagado como link).
 fn local_de(raiz: &Path, rel: &str) -> Result<(String, PathBuf), String> {
-    let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or("a pasta da sala não pode ser alterada")?;
+    let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or(tr!("a pasta da sala não pode ser alterada"))?;
     sem_git(&r)?;
     let (pai, nome) = match r.rsplit_once('/') {
         Some((p, n)) => (p.to_string(), n.to_string()),
         None => (String::new(), r.clone()),
     };
     nome_valido(&nome)?;
-    let pai_real = resolver_dentro(raiz, &pai).ok_or("não encontrado")?;
+    let pai_real = resolver_dentro(raiz, &pai).ok_or(tr!("não encontrado"))?;
     Ok((r, pai_real.join(nome)))
 }
 
@@ -125,14 +125,14 @@ fn local_de(raiz: &Path, rel: &str) -> Result<(String, PathBuf), String> {
 pub fn renomear(raiz: &Path, de: &str, para: &str) -> Result<String, String> {
     let (origem, full) = local_de(raiz, de)?;
     if full.symlink_metadata().is_err() {
-        return Err("não encontrado".into());
+        return Err(tr!("não encontrado").into());
     }
-    let destino = relativo_seguro(para).ok_or("caminho inválido")?;
+    let destino = relativo_seguro(para).ok_or(tr!("caminho inválido"))?;
     if destino == origem {
         return Ok(destino);
     }
     if destino.starts_with(&format!("{origem}/")) {
-        return Err("não dá para mover uma pasta para dentro dela mesma".into());
+        return Err(tr!("não dá para mover uma pasta para dentro dela mesma").into());
     }
     let (r, alvo) = novo_local(raiz, &destino)?;
     std::fs::rename(&full, &alvo).map_err(|e| e.to_string())?;
@@ -145,7 +145,7 @@ pub fn para_lixeira(raiz: &Path, rels: &[String]) -> Result<Vec<String>, String>
     for rel in rels {
         let (r, full) = local_de(raiz, rel)?;
         if !lixeira(&full) {
-            return Err(format!("não deu para mandar para a lixeira: {r}"));
+            return Err(trf!("não deu para mandar para a lixeira: {r}", r));
         }
         foram.push(r);
     }

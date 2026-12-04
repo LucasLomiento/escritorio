@@ -1,0 +1,108 @@
+# Catálogo inglês: "português" = "English" (ver crates/traducao/src/lib.rs).
+
+[configuracoes]
+"Pesquisar configurações" = "Search settings"
+"Nenhuma configuração encontrada para “{consulta}”." = "No settings found for “{consulta}”."
+"Nenhum resultado" = "No results"
+"{n} configuração encontrada" = "{n} setting found"
+"{n} configurações encontradas" = "{n} settings found"
+
+# as categorias
+"Barra de cima" = "Top Bar"
+"Barra lateral" = "Sidebar"
+"Aparência" = "Appearance"
+"Editor" = "Editor"
+"Celular" = "Mobile"
+"Avisos" = "Notifications"
+"Sons" = "Sounds"
+"Idioma" = "Language"
+"Servidores de linguagem" = "Language Servers"
+"Atualizações" = "Updates"
+"Sobre" = "About"
+
+# Barra de cima e Barra lateral
+"Mostrar uso das contas" = "Show account usage"
+"Cartões com o uso de 5 horas e da semana de cada conta, na barra de cima." = "Cards with each account's 5-hour and weekly usage, in the top bar."
+"Mostrar sempre as sessões de fora" = "Always show outside sessions"
+"Sessões do Claude abertas fora do Escritório (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa." = "Claude sessions opened outside Escritório (in a system terminal) join the sidebar on their own. When off, they wait in the icon in the top corner, which asks whether to import them."
+
+# Aparência
+"Tema de cores" = "Color Theme"
+"Seguir o {editor} ({tema})" = "Follow {editor} ({tema})"
+"Seguir o {editor}" = "Follow {editor}"
+"Seguir o Zed" = "Follow Zed"
+"Padrão do app" = "App default"
+"Temas instalados no {nome_do_editor}" = "Themes installed in {nome_do_editor}"
+"{tipo} · extensão" = "{tipo} · extension"
+"As cores da interface, do editor e do terminal, a fonte e a altura da linha do editor vêm do VS Code (com as personalizações do settings.json dele). Mudou lá, muda aqui." = "The colors of the interface, editor and terminal, and the editor's font and line height come from VS Code (with the customizations in its settings.json). Change them there and they change here."
+"As cores e as fontes vêm do settings.json do Zed. Mudou lá, muda aqui." = "Colors and fonts come from Zed's settings.json. Change them there and they change here."
+"As cores do Escritório." = "Escritório's own colors."
+"{texto} (as cores que o servidor de linguagem dá a parâmetros, propriedades, constantes…, como no VS Code)." = "{texto} (the colors the language server gives to parameters, properties, constants…, as in VS Code)."
+
+# Editor
+"Quebra de linha automática" = "Word wrap"
+"Linhas compridas continuam embaixo, no mesmo recuo, em vez de rolar para o lado. Alt+Z liga e desliga." = "Long lines continue below, at the same indentation, instead of scrolling sideways. Alt+Z toggles it."
+"Guardar alterações não salvas ao fechar (como o VS Code)" = "Keep unsaved changes on close (like VS Code)"
+"O texto das abas com mudança sem salvar fica guardado na pasta de dados do app e volta, com o ● de modificado, quando a sala abre de novo (também depois de uma queda). Desligado, fechar a janela pergunta se salva." = "The text of tabs with unsaved changes is kept in the app's data folder and comes back, with the ● modified marker, when the room opens again (also after a crash). When off, closing the window asks whether to save."
+"Editor externo" = "External editor"
+"Com que programa o botão da barra da IDE abre a pasta do projeto." = "Which program the IDE bar button opens the project folder with."
+"A variável ESCRITORIO_EDITOR ({v}) está definida e vale no lugar desta escolha." = "The ESCRITORIO_EDITOR variable ({v}) is set and overrides this choice."
+"O comando do editor; a pasta vai no fim. Ex.: subl -n" = "The editor command; the folder goes at the end. E.g.: subl -n"
+"O botão da barra da IDE abre a pasta com {programa}." = "The IDE bar button opens the folder with {programa}."
+"Não achei esse programa: confira o comando." = "Couldn't find that program: check the command."
+"Não achei o {editor} neste computador: instale ou escolha outro." = "Couldn't find {editor} on this computer: install it or choose another."
+
+# Terminal
+"Terminal encaixado embaixo da IDE" = "Terminal docked below the IDE"
+"Como no VS Code: um painel embaixo do editor, com uma aba para cada terminal. Desligado, o terminal abre numa janela flutuante por cima da IDE. Ctrl+` ou Ctrl+J abre e fecha." = "As in VS Code: a panel below the editor, with one tab per terminal. When off, the terminal opens in a floating window over the IDE. Ctrl+` or Ctrl+J toggles it."
+"Shell do terminal" = "Terminal shell"
+"O programa que o terminal comum abre." = "The program a plain terminal opens."
+"Abre {programa}." = "Opens {programa}."
+"Automático: o PowerShell 7, se houver; senão o Windows PowerShell ou o Prompt de Comando. Vale para os terminais abertos depois." = "Automatic: PowerShell 7 if installed; otherwise Windows PowerShell or Command Prompt. Applies to terminals opened afterwards."
+"Automático: o shell da variável SHELL (senão o bash). Vale para os terminais abertos depois." = "Automatic: the shell in the SHELL variable (otherwise bash). Applies to terminals opened afterwards."
+
+# Celular, Avisos e Sons
+"Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Escritório. Vale para as sessões abertas depois, no terminal (o Novo agente também tem a opção)." = "Opens sessions with Claude Code's Remote Control, so you can continue the conversation in the Claude app on your phone or at claude.ai/code. Claude Code makes the connection, not Escritório. Applies to sessions opened afterwards, in the terminal (New agent has the option too)."
+"Notificações do sistema" = "System notifications"
+"Avisa quando alguém precisa de você ou conclui e a janela do Escritório está em segundo plano." = "Notifies you when someone needs you or finishes while the Escritório window is in the background."
+"Sons de aviso" = "Notification sounds"
+"Um sino quando alguém precisa de você e um estalo quando uma tarefa termina." = "A bell when someone needs you and a click when a task finishes."
+"Volume" = "Volume"
+"O volume do sino e do estalo." = "The volume of the bell and the click."
+
+# Idioma
+"Idioma da interface" = "Display language"
+"O texto de todo o app. O Automático segue o idioma do sistema: português se ele estiver em português, senão inglês." = "The text of the whole app. Automatic follows the system language: Portuguese if it is in Portuguese, otherwise English."
+
+# Servidores de linguagem
+"Servidores instalados" = "Installed servers"
+"Os erros sublinhados, o autocompletar, o ir para a definição e o renomear (F2) da IDE vêm destes programas, quando estão instalados no computador (o app não baixa nenhum)." = "The IDE's squiggly errors, autocomplete, go to definition and rename (F2) come from these programs when they are installed on the computer (the app never downloads any)."
+"usa o {prog}: {caminho}" = "uses {prog}: {caminho}"
+"não encontrado ({programas})" = "not found ({programas})"
+"Para trocar, desligar ou juntar outros servidores: {arquivo}" = "To change, disable or add servers: {arquivo}"
+"Procurar de novo" = "Search again"
+"Procurando…" = "Searching…"
+"Python: rigor da checagem de tipos" = "Python: type checking mode"
+"Os erros de tipo do basedpyright ou do pyright (sobrecarga que não casa, valor que pode ser None…). O VS Code (Pylance) vem desligado; o básico, o padrão e o rigoroso mostram cada vez mais. Um pyrightconfig.json ou o [tool.pyright] (ou [tool.basedpyright]) do pyproject.toml do projeto vale por cima." = "Type errors from basedpyright or pyright (an overload that doesn't match, a value that may be None…). VS Code (Pylance) defaults to off; basic, standard and strict show more and more. A pyrightconfig.json or the [tool.pyright] (or [tool.basedpyright]) section of the project's pyproject.toml takes precedence."
+"desligado" = "off"
+"básico" = "basic"
+"rigoroso" = "strict"
+"Seguir o VS Code" = "Follow VS Code"
+"Desligado" = "Off"
+"Básico" = "Basic"
+"Padrão" = "Standard"
+"Rigoroso" = "Strict"
+"Agora: segue o VS Code ({rigor})." = "Now: follows VS Code ({rigor})."
+"Agora: escolhido aqui, {rigor} (no VS Code: {do_vscode})." = "Now: set here, {rigor} (in VS Code: {do_vscode})."
+
+# Atualizações
+"Pasta das atualizações" = "Updates folder"
+"O app não procura versões na internet: ele olha esta pasta (por exemplo target\\pacote do seu clone, onde o pacote\\windows\\gerar.ps1 deixa o instalador). Ao abrir e a cada 30 minutos." = "The app doesn't look for versions on the internet: it checks this folder (for example target\\pacote in your clone, where pacote\\windows\\gerar.ps1 puts the installer). On startup and every 30 minutes."
+"Nenhuma pasta escolhida: desligado." = "No folder chosen: off."
+"Escolher pasta…" = "Choose Folder…"
+"Limpar" = "Clear"
+"Procurar agora" = "Check Now"
+"Versão atual: {versao}" = "Current version: {versao}"
+
+# Sobre
+"Uso pessoal: roda só neste computador e não fala com nenhum serviço de fora." = "Personal use: runs only on this computer and doesn't talk to any outside service."

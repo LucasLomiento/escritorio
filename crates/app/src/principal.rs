@@ -151,6 +151,8 @@ pub struct Principal {
     /// A categoria escolhida na barra lateral das Configurações e o campo de busca delas.
     config_categoria: crate::configuracoes::Categoria,
     config_busca: Entity<InputState>,
+    /// O idioma dos textos de exemplo (placeholder) dos campos que vivem com a janela: trocar o idioma os refaz.
+    idioma_campos: traducao::Idioma,
     /// O feed de atividade aberto (embaixo, acima da barra de atividade), a rolagem dele e quantos eventos tinha.
     feed_aberto: bool,
     feed_rolagem: gpui::ScrollHandle,
@@ -184,7 +186,7 @@ pub struct Principal {
 
 impl Principal {
     pub fn novo(escritorio: Entity<Escritorio>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let busca = cx.new(|cx| InputState::new(window, cx).placeholder("Buscar agente, projeto ou conta"));
+        let busca = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Buscar agente, projeto ou conta")));
         let subs = vec![
             cx.observe(&escritorio, |_, _, cx| cx.notify()),
             cx.subscribe_in(&escritorio, window, |this: &mut Principal, _, ev: &crate::escritorio::AvisosNovos, window, cx| this.receber_avisos(&ev.0, window, cx)),
@@ -270,14 +272,14 @@ impl Principal {
             }
         });
         let cmd_inicial = crate::preferencias::Preferencias::global(cx).editor_comando.clone();
-        let comando_editor = cx.new(|cx| InputState::new(window, cx).placeholder("Comando do editor, ex.: subl -n").default_value(cmd_inicial));
+        let comando_editor = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Comando do editor, ex.: subl -n")).default_value(cmd_inicial));
         let sub_editor = cx.subscribe(&comando_editor, |_, campo, ev: &InputEvent, cx| {
             if let InputEvent::Change = ev {
                 let v = campo.read(cx).value().to_string();
                 crate::preferencias::Preferencias::mudar(cx, |p| p.editor_comando = v);
             }
         });
-        let config_busca = cx.new(|cx| InputState::new(window, cx).placeholder("Pesquisar configurações"));
+        let config_busca = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Pesquisar configurações")));
         let sub_config_busca = cx.subscribe(&config_busca, |_, _, ev: &InputEvent, cx| {
             if let InputEvent::Change = ev {
                 cx.notify();
@@ -333,6 +335,7 @@ impl Principal {
             comando_editor,
             config_categoria: Default::default(),
             config_busca,
+            idioma_campos: traducao::idioma(),
             feed_aberto,
             feed_rolagem: gpui::ScrollHandle::new(),
             feed_visto: std::cell::Cell::new(0),
@@ -427,7 +430,7 @@ impl Principal {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(botao("lateral", "panel-left", self.lateral_aberta).tooltip(crate::dica::dica("Painel lateral ( [ )")).on_click(cx.listener(|this, _, _, cx| {
+                    .child(botao("lateral", "panel-left", self.lateral_aberta).tooltip(crate::dica::dica(tr!("Painel lateral ( [ )"))).on_click(cx.listener(|this, _, _, cx| {
                         this.lateral_aberta = !this.lateral_aberta;
                         cx.notify();
                     })))
@@ -448,9 +451,9 @@ impl Principal {
                     .items_center()
                     .gap(px(2.))
                     .ml(px(14.))
-                    .when(mostra_agentes, |d| d.child(contador(c.agentes, if c.agentes == 1 { "agente" } else { "agentes" }, t.texto, t.apagado)))
-                    .child(contador(c.trabalhando, "trabalhando", t.texto, t.apagado))
-                    .when(mostra_salas, |d| d.child(contador(c.subagentes, if c.subagentes == 1 { "subagente" } else { "subagentes" }, t.texto, t.apagado)))
+                    .when(mostra_agentes, |d| d.child(contador(c.agentes, if c.agentes == 1 { tr!("agente") } else { tr!("agentes") }, t.texto, t.apagado)))
+                    .child(contador(c.trabalhando, tr!("trabalhando"), t.texto, t.apagado))
+                    .when(mostra_salas, |d| d.child(contador(c.subagentes, if c.subagentes == 1 { tr!("subagente") } else { tr!("subagentes") }, t.texto, t.apagado)))
                     .when(c.shells > 0, |d| {
                         d.child(
                             div()
@@ -484,7 +487,7 @@ impl Principal {
                                 div()
                                     .text_size(px(12.5))
                                     .text_color(if ativo { t.st_esperando } else { t.apagado })
-                                    .child(if esperando == 1 { "precisa de você" } else { "precisam de você" }),
+                                    .child(if esperando == 1 { tr!("precisa de você") } else { tr!("precisam de você") }),
                             )
                     }),
             )
@@ -498,7 +501,7 @@ impl Principal {
                     .child(
                         botao("tarefas", "list-checks", self.todas_tarefas.is_some())
                             .relative()
-                            .tooltip(crate::dica::dica("Tarefas de todos os projetos"))
+                            .tooltip(crate::dica::dica(tr!("Tarefas de todos os projetos")))
                             .on_click(cx.listener(|this, _, _, cx| this.alternar_todas_tarefas(cx)))
                             .when(self.tarefas_urgentes > 0, |d| {
                                 d.child(
@@ -521,16 +524,16 @@ impl Principal {
                                 )
                             }),
                     )
-                    .child(botao("estatisticas", "chart-column", self.meu_dia.is_some()).tooltip(crate::dica::dica("Meu dia: para onde foi o tempo (D)")).on_click(cx.listener(|this, _, _, cx| this.alternar_meu_dia(cx))))
-                    .child(botao("historico", "rotate-ccw-clock", self.historico.is_some()).tooltip(crate::dica::dica("Histórico de sessões")).on_click(cx.listener(|this, _, window, cx| this.alternar_historico(window, cx))))
+                    .child(botao("estatisticas", "chart-column", self.meu_dia.is_some()).tooltip(crate::dica::dica(tr!("Meu dia: para onde foi o tempo (D)"))).on_click(cx.listener(|this, _, _, cx| this.alternar_meu_dia(cx))))
+                    .child(botao("historico", "rotate-ccw-clock", self.historico.is_some()).tooltip(crate::dica::dica(tr!("Histórico de sessões"))).on_click(cx.listener(|this, _, window, cx| this.alternar_historico(window, cx))))
                     .children(self.botao_externos(snap, &t, cx))
-                    .child(botao("novo-agente", "user-plus", self.novo.is_some()).tooltip(crate::dica::dica("Novo agente: começa uma sessão do Claude Code")).on_click(cx.listener(|this, _, _, cx| {
+                    .child(botao("novo-agente", "user-plus", self.novo.is_some()).tooltip(crate::dica::dica(tr!("Novo agente: começa uma sessão do Claude Code"))).on_click(cx.listener(|this, _, _, cx| {
                         this.novo = if this.novo.is_some() { None } else { Some(crate::novo_agente::NovoAgente::novo()) };
                         this.externos_aberto = false;
                         cx.notify();
                     })))
-                    .child(botao("feed", "panel-bottom", self.feed_aberto).tooltip(crate::dica::dica("Feed de atividade ( ] )")).on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx))))
-                    .child(botao("configuracoes", "settings", self.config_aberta).tooltip(crate::dica::dica("Configurações")).on_click(cx.listener(|this, _, window, cx| {
+                    .child(botao("feed", "panel-bottom", self.feed_aberto).tooltip(crate::dica::dica(tr!("Feed de atividade ( ] )"))).on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx))))
+                    .child(botao("configuracoes", "settings", self.config_aberta).tooltip(crate::dica::dica(tr!("Configurações"))).on_click(cx.listener(|this, _, window, cx| {
                         this.config_aberta = !this.config_aberta;
                         if this.config_aberta {
                             // abre com a busca vazia e o cursor nela, como no VS Code
@@ -541,7 +544,7 @@ impl Principal {
                         }
                         cx.notify();
                     })))
-                    .child(botao("ajuda", "circle-question-mark", self.ajuda_aberta).tooltip(crate::dica::dica("Ajuda (?)")).on_click(cx.listener(|this, _, _, cx| {
+                    .child(botao("ajuda", "circle-question-mark", self.ajuda_aberta).tooltip(crate::dica::dica(tr!("Ajuda (?)"))).on_click(cx.listener(|this, _, _, cx| {
                         this.ajuda_aberta = !this.ajuda_aberta;
                         cx.notify();
                     }))),
@@ -623,11 +626,11 @@ impl Principal {
             .iter()
             .map(|e| {
                 let estado = match e.status {
-                    AgentStatus::Working => "trabalhando",
-                    AgentStatus::Waiting => "precisa de você",
-                    AgentStatus::Shell => "esperando o shell",
-                    AgentStatus::Offline => "parado",
-                    _ => "pronto",
+                    AgentStatus::Working => tr!("trabalhando"),
+                    AgentStatus::Waiting => tr!("precisa de você"),
+                    AgentStatus::Shell => tr!("esperando o shell"),
+                    AgentStatus::Offline => tr!("parado"),
+                    _ => tr!("pronto"),
                 };
                 let desde = if agora - e.status_since >= 60_000 { format!(" · {}", modelo::format_duration(agora - e.status_since)) } else { String::new() };
                 let atividade = e.activity.as_ref().map(|a| format!(" · {a}")).unwrap_or_default();
@@ -661,14 +664,14 @@ impl Principal {
                             .flex()
                             .flex_none()
                             .gap(px(6.))
-                            .child(botao(format!("imp:{}", e.id), "Importar", true).on_click(cx.listener(move |this, _, _, cx| {
+                            .child(botao(format!("imp:{}", e.id), tr!("Importar"), true).on_click(cx.listener(move |this, _, _, cx| {
                                 let id = id1.clone();
                                 this.escritorio.read(cx).no_nucleo(move |n| {
                                     let _ = n.importar_externo(&id);
                                 });
                             })))
                             .when(!e.ignorada, |d| {
-                                d.child(botao(format!("ign:{}", e.id), "Não importar", false).on_click(cx.listener(move |this, _, _, cx| {
+                                d.child(botao(format!("ign:{}", e.id), tr!("Não importar"), false).on_click(cx.listener(move |this, _, _, cx| {
                                     let id = id2.clone();
                                     this.escritorio.read(cx).no_nucleo(move |n| {
                                         let _ = n.ignorar_externo(&id);
@@ -702,8 +705,8 @@ impl Principal {
                     .px(px(14.))
                     .pt(px(12.))
                     .pb(px(8.))
-                    .child(div().font_weight(FontWeight::BOLD).child("Sessões abertas fora do Escritório"))
-                    .child(div().text_size(px(12.)).text_color(t.apagado).child("Importar para a barra lateral? Elas aparecem lá como as abertas aqui.")),
+                    .child(div().font_weight(FontWeight::BOLD).child(tr!("Sessões abertas fora do Escritório")))
+                    .child(div().text_size(px(12.)).text_color(t.apagado).child(tr!("Importar para a barra lateral? Elas aparecem lá como as abertas aqui."))),
             )
             .child(div().flex().flex_col().px(px(6.)).children(itens))
             .child(
@@ -716,7 +719,7 @@ impl Principal {
                     .border_t_1()
                     .border_color(t.linha)
                     .when(pendentes >= 2, |d| {
-                        d.child(botao("imp-todas".into(), "Importar todas", false).on_click(cx.listener(move |this, _, _, cx| {
+                        d.child(botao("imp-todas".into(), tr!("Importar todas"), false).on_click(cx.listener(move |this, _, _, cx| {
                             let ids = ids.clone();
                             this.escritorio.read(cx).no_nucleo(move |n| {
                                 for id in ids {
@@ -748,7 +751,7 @@ impl Principal {
                                     .justify_center()
                                     .when(mostrar_todas, |d| d.bg(t.destaque).child(icone("check").size(px(11.)).text_color(t.elevado))),
                             )
-                            .child("Mostrar sempre (sem perguntar)"),
+                            .child(tr!("Mostrar sempre (sem perguntar)")),
                     ),
             )
             .into_any_element()
@@ -828,7 +831,7 @@ impl Principal {
                 let fechada = com_projetos && self.secoes_fechadas.contains(&chave);
                 // "Sem projeto" vazio não aparece; sem projetos na sala, a seção não tem cabeçalho
                 if com_projetos && !(secao.projeto.is_none() && secao.nos.is_empty()) {
-                    let nome = secao.projeto.map(|p| p.name.clone()).unwrap_or_else(|| "Sem projeto".into());
+                    let nome = secao.projeto.map(|p| p.name.clone()).unwrap_or_else(|| tr!("Sem projeto").into());
                     let pasta = secao.projeto.and_then(|p| p.folder.clone()).map(|f| format!("{f}/")).unwrap_or_default();
                     let n = secao.nos.len();
                     let sem = secao.projeto.is_none();
@@ -996,7 +999,7 @@ impl Principal {
                                     this.abrir_projeto(menus::ModoProjeto::Criar { sala, agente: None }, f32::from(p.x) - 120., f32::from(p.y) + 14., window, cx);
                                 }
                             }))
-                            .tooltip(crate::dica::dica("Novo projeto nesta sala"))
+                            .tooltip(crate::dica::dica(tr!("Novo projeto nesta sala")))
                             .child(icone("folder-plus").size(px(14.)).text_color(t.apagado)),
                     )
                     // o quadradinho da cor da sala; com o mouse em cima (ou recolhida), a setinha que recolhe no lugar dele
@@ -1115,7 +1118,7 @@ impl Principal {
                         .into_any_element()
                 })
                 .collect();
-            let legenda = if no.sub_total == 1 { "1 subagente".to_string() } else { format!("{} subagentes", no.sub_total) };
+            let legenda = trn!(no.sub_total, "{n} subagente", "{n} subagentes");
             el = el.child(
                 div()
                     .flex()
@@ -1234,7 +1237,7 @@ impl Principal {
                 .items_center()
                 .justify_center()
                 .rounded(px(6.))
-                .tooltip(crate::dica::dica(if esperando { "Terminal: precisa de você" } else { "Terminal" }))
+                .tooltip(crate::dica::dica(if esperando { tr!("Terminal: precisa de você") } else { "Terminal" }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     let aberto = this.conversa_aberta && this.conversa.read(cx).agente_id.as_deref() == Some(id_t.as_str());
@@ -1581,7 +1584,7 @@ impl Principal {
             (e.snapshot.clone(), e.sessoes())
         };
         let Some(s) = s else {
-            self.erro_sala = Some("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).".into());
+            self.erro_sala = Some(tr!("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).").into());
             return;
         };
         // a sala pelo id (ou, no desenvolvimento, uma pasta qualquer)
@@ -1626,22 +1629,22 @@ impl Principal {
             return;
         }
         if novo.gravando.is_some() || novo.transcrevendo {
-            novo.status = Some(("Espere o ditado terminar.".into(), true));
+            novo.status = Some((tr!("Espere o ditado terminar.").into(), true));
             cx.notify();
             return;
         }
         let Some((pasta, pedido)) = novo.pedido(cx) else {
-            novo.status = Some(("Escolha o projeto.".into(), true));
+            novo.status = Some((tr!("Escolha o projeto.").into(), true));
             cx.notify();
             return;
         };
         if !std::path::Path::new(&pasta).is_dir() {
-            novo.status = Some((format!("Não abriu: a pasta {pasta} não existe."), true));
+            novo.status = Some((trf!("Não abriu: a pasta {pasta} não existe.", pasta), true));
             cx.notify();
             return;
         }
         let Some(s) = self.escritorio.read(cx).sessoes() else {
-            novo.status = Some(("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).".into(), true));
+            novo.status = Some((tr!("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).").into(), true));
             cx.notify();
             return;
         };
@@ -1650,9 +1653,9 @@ impl Principal {
         novo.ocupado = true;
         novo.status = Some((
             match arquivos.len() {
-                0 => "Abrindo…".to_string(),
-                1 => "Guardando o anexo…".to_string(),
-                n => format!("Guardando os anexos ({n})…"),
+                0 => tr!("Abrindo…").to_string(),
+                1 => tr!("Guardando o anexo…").to_string(),
+                n => trf!("Guardando os anexos ({n})…", n),
             },
             false,
         ));
@@ -1663,12 +1666,12 @@ impl Principal {
                 .background_executor()
                 .spawn(async move {
                     let id: String = format!("{:x}", agora ^ (std::process::id() as i64)).chars().rev().take(8).collect();
-                    let caminhos = crate::novo_agente::gravar_anexos(&crate::novo_agente::pasta_dos_anexos(), &format!("{}-{id}", crate::novo_agente::carimbo(agora)), &arquivos).map_err(|e| format!("Não abriu: os anexos não foram guardados ({e})"))?;
+                    let caminhos = crate::novo_agente::gravar_anexos(&crate::novo_agente::pasta_dos_anexos(), &format!("{}-{id}", crate::novo_agente::carimbo(agora)), &arquivos).map_err(|e| trf!("Não abriu: os anexos não foram guardados ({e})", e))?;
                     let pedido = match (pedido, caminhos.is_empty()) {
                         (p, true) => p,
                         (p, false) => Some(crate::novo_agente::pedido_com_anexos(p.as_deref().unwrap_or(""), &caminhos)),
                     };
-                    s.criar_terminal(sessoes::NovaSessao { cwd: pasta, prompt: pedido, controle_remoto, ..Default::default() }).map_err(|e| format!("Não abriu: {}", e.mensagem))
+                    s.criar_terminal(sessoes::NovaSessao { cwd: pasta, prompt: pedido, controle_remoto, ..Default::default() }).map_err(|e| trf!("Não abriu: {erro}", erro = e.mensagem))
                 })
                 .await;
             let _ = this.update(cx, |p: &mut Principal, cx| {
@@ -1706,7 +1709,7 @@ impl Principal {
                 }
             }
             AcaoNovo::Anexar => {
-                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Anexar".into()) });
+                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("Anexar").into()) });
                 cx.spawn(async move |this, cx| {
                     let Ok(Ok(Some(caminhos))) = escolha.await else { return };
                     let _ = this.update(cx, |p: &mut Principal, cx| {
@@ -1720,7 +1723,7 @@ impl Principal {
                 .detach();
             }
             AcaoNovo::Procurar => {
-                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Escolher".into()) });
+                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr!("Escolher").into()) });
                 cx.spawn_in(window, async move |this, cx| {
                     // cancelar o diálogo não muda nada
                     let Ok(Ok(Some(pastas))) = escolha.await else { return };
@@ -1741,7 +1744,7 @@ impl Principal {
                 if let Some(g) = novo.gravando.take() {
                     let Some(w) = novo.whisper.clone() else { return };
                     novo.transcrevendo = true;
-                    novo.status = Some(("Transcrevendo…".into(), false));
+                    novo.status = Some((tr!("Transcrevendo…").into(), false));
                     cx.spawn_in(window, async move |this, cx| {
                         let r = cx
                             .background_executor()
@@ -1756,12 +1759,12 @@ impl Principal {
                             if let Some(n) = p.novo.as_mut() {
                                 n.transcrevendo = false;
                                 match r {
-                                    Ok((texto, _)) if texto.trim().is_empty() => n.status = Some(("Não entendi nada na gravação.".into(), true)),
+                                    Ok((texto, _)) if texto.trim().is_empty() => n.status = Some((tr!("Não entendi nada na gravação.").into(), true)),
                                     Ok((texto, idioma)) => {
                                         n.inserir_ditado(&texto, window, cx);
                                         n.status = Some((crate::ditado::aviso_pronto(&idioma).into(), false));
                                     }
-                                    Err(e) => n.status = Some((format!("O ditado não saiu: {e}"), true)),
+                                    Err(e) => n.status = Some((trf!("O ditado não saiu: {e}", e), true)),
                                 }
                             }
                             cx.notify();
@@ -1772,7 +1775,7 @@ impl Principal {
                     match crate::ditado::Gravacao::comecar() {
                         Ok(g) => {
                             novo.gravando = Some(g);
-                            novo.status = Some(("Gravando: fale e clique em Parar.".into(), false));
+                            novo.status = Some((tr!("Gravando: fale e clique em Parar.").into(), false));
                             // o relógio do botão e o limite de 3 minutos
                             cx.spawn_in(window, async move |this, cx| loop {
                                 cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
@@ -1794,7 +1797,7 @@ impl Principal {
                             })
                             .detach();
                         }
-                        Err(e) => novo.status = Some((format!("O ditado não saiu: {e}"), true)),
+                        Err(e) => novo.status = Some((trf!("O ditado não saiu: {e}", e), true)),
                     }
                 }
             }
@@ -1904,14 +1907,14 @@ impl Principal {
         };
         let nome = a.name.clone();
         let t = cx.background_executor().spawn(async move {
-            let n = nucleo_fonte.ok_or("as sessões só abrem com o app lendo o ~/.claude")?;
+            let n = nucleo_fonte.ok_or(tr!("as sessões só abrem com o app lendo o ~/.claude"))?;
             if a.guardado || a.status == AgentStatus::Offline {
-                let ok = n.lock().map_err(|_| "o núcleo travou")?.remover(&id);
-                return if ok { Ok(()) } else { Err("agente não encontrado".to_string()) };
+                let ok = n.lock().map_err(|_| tr!("o núcleo travou"))?.remover(&id);
+                return if ok { Ok(()) } else { Err(tr!("agente não encontrado").to_string()) };
             }
-            let s = s.ok_or("para demitir um agente trabalhando, o terminal precisa estar ligado")?;
+            let s = s.ok_or(tr!("para demitir um agente trabalhando, o terminal precisa estar ligado"))?;
             s.encerrar_agente(&id).map_err(|e| e.mensagem)?;
-            n.lock().map_err(|_| "o núcleo travou")?.demitido(&id);
+            n.lock().map_err(|_| tr!("o núcleo travou"))?.demitido(&id);
             Ok::<(), String>(())
         });
         cx.spawn(async move |this, cx| {
@@ -1967,7 +1970,7 @@ impl Principal {
             .items_center()
             .justify_center()
             .p(px(32.))
-            .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child("Escolha um projeto"))
+            .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(tr!("Escolha um projeto")))
             .child(
                 div()
                     .mt(px(10.))
@@ -1976,7 +1979,7 @@ impl Principal {
                     .text_size(px(16.))
                     .line_height(px(24.))
                     .text_color(t.apagado)
-                    .child("Clique numa sala ou num agente na barra lateral para ver os arquivos, as alterações e o histórico do projeto."),
+                    .child(tr!("Clique numa sala ou num agente na barra lateral para ver os arquivos, as alterações e o histórico do projeto.")),
             )
             .child(div().mt(px(22.)).w(px(560.)).flex().flex_col().gap(px(2.)).children(linhas))
     }
@@ -2160,7 +2163,7 @@ impl Principal {
             .py(px(4.))
             .px(px(6.))
             .text_size(px(12.5))
-            .when(vazio, |d| d.child(div().p(px(12.)).text_color(t.apagado).child("Os eventos dos agentes aparecem aqui assim que acontecem.")))
+            .when(vazio, |d| d.child(div().p(px(12.)).text_color(t.apagado).child(tr!("Os eventos dos agentes aparecem aqui assim que acontecem."))))
             .children(linhas)
     }
 
@@ -2191,7 +2194,7 @@ impl Principal {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.texto)
                     .on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx)))
-                    .child("Atividade"),
+                    .child(tr!("Atividade")),
             )
             .child(div().flex_1().min_w_0().truncate().text_color(t.apagado).child(ultima.unwrap_or_default()))
             .children(self.ide.as_ref().and_then(|(_, ide)| ide.read(cx).status(cx)).map(|st| {
@@ -2207,8 +2210,8 @@ impl Principal {
                     .children(st.linhas.map(|l| div().text_color(t.apagado).child(l)))
                     .child(div().text_color(t.apagado).child(st.info))
                     .children(st.lsp.map(|l| l.desenhar(&t)))
-                    .when(st.sujo, |d| d.child(div().text_color(t.vc_modificado).child("não salvo · Ctrl+S")))
-                    .when(st.somente_leitura, |d| d.child(div().text_color(t.apagado).child("somente leitura")))
+                    .when(st.sujo, |d| d.child(div().text_color(t.vc_modificado).child(tr!("não salvo · Ctrl+S"))))
+                    .when(st.somente_leitura, |d| d.child(div().text_color(t.apagado).child(tr!("somente leitura"))))
                     .when(st.editor, |d| {
                         d.child(
                             div()
@@ -2240,6 +2243,12 @@ impl Render for Principal {
             (e.snapshot.clone(), e.agora)
         };
         self.atualizar_titulo(&snap, window);
+        if self.idioma_campos != traducao::idioma() {
+            self.idioma_campos = traducao::idioma();
+            self.busca.update(cx, |c, cx| c.set_placeholder(tr!("Buscar agente, projeto ou conta"), window, cx));
+            self.comando_editor.update(cx, |c, cx| c.set_placeholder(tr!("Comando do editor, ex.: subl -n"), window, cx));
+            self.config_busca.update(cx, |c, cx| c.set_placeholder(tr!("Pesquisar configurações"), window, cx));
+        }
         self.limpar_notificacoes(window.is_window_active(), cx);
         let toasts = self.render_toasts(&snap, cx);
         let form = self.render_form(window, cx);

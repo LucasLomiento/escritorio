@@ -195,10 +195,10 @@ fn diff_input(old_raw: &str, new_raw: &str) -> Entrada {
 
 fn task_status(s: &str) -> &str {
     match s {
-        "completed" => "concluída",
-        "in_progress" => "em andamento",
-        "pending" => "pendente",
-        "deleted" => "removida",
+        "completed" => tr!("concluída"),
+        "in_progress" => tr!("em andamento"),
+        "pending" => tr!("pendente"),
+        "deleted" => tr!("removida"),
         outro => outro,
     }
 }
@@ -213,7 +213,7 @@ fn todo_list(raw: Option<&Value>) -> (String, usize, usize) {
                 Some("in_progress") => "◐",
                 _ => "☐",
             };
-            let titulo = texto(t.get("content")).or_else(|| texto(t.get("subject"))).or_else(|| texto(t.get("title"))).unwrap_or("(sem título)");
+            let titulo = texto(t.get("content")).or_else(|| texto(t.get("subject"))).or_else(|| texto(t.get("title"))).unwrap_or(tr!("(sem título)"));
             format!("{mark} {titulo}")
         })
         .collect();
@@ -283,7 +283,7 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> V
         }
         "TodoWrite" => {
             let (list, done, total) = todo_list(input.get("todos"));
-            let title = if total > 0 { format!("TodoWrite({done}/{total} concluídas)") } else { "TodoWrite".into() };
+            let title = if total > 0 { trf!("TodoWrite({done}/{total} concluídas)", done, total) } else { "TodoWrite".into() };
             return com(title, text_input(Some(&list), InputKind::Text));
         }
         "TaskCreate" => return com(titled("TaskCreate", s("subject")), text_input(s("description"), InputKind::Text)),

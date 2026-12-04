@@ -53,10 +53,10 @@ fn erro_de_regex(e: regex::Error) -> String {
         regex::Error::Syntax(s) => {
             let linha = s.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
             let linha = linha.strip_prefix("error:").unwrap_or(linha).trim();
-            format!("Expressão regular inválida: {linha}")
+            trf!("Expressão regular inválida: {linha}", linha)
         }
-        regex::Error::CompiledTooBig(_) => "Expressão regular grande demais.".into(),
-        _ => "Expressão regular inválida.".into(),
+        regex::Error::CompiledTooBig(_) => tr!("Expressão regular grande demais.").into(),
+        _ => tr!("Expressão regular inválida.").into(),
     }
 }
 
@@ -82,7 +82,7 @@ impl Busca {
     /// Monta a busca; erro se o texto estiver vazio ou a expressão não valer.
     pub fn nova(op: &Opcoes) -> Result<Busca, String> {
         if op.texto.is_empty() {
-            return Err("Digite o que buscar.".into());
+            return Err(tr!("Digite o que buscar.").into());
         }
         let padrao = if op.regex { op.texto.clone() } else { regex::escape(&op.texto) };
         // `^` e `$` valem por linha (também antes de um \r\n), como no VS Code
@@ -392,11 +392,11 @@ fn conjunto(s: &str) -> Result<Option<GlobSet>, String> {
             continue;
         }
         for g in [base.to_string(), format!("{base}/**")] {
-            let glob = GlobBuilder::new(&g).literal_separator(true).case_insensitive(cfg!(windows)).build().map_err(|e| format!("Padrão inválido ({p}): {}", e.kind()))?;
+            let glob = GlobBuilder::new(&g).literal_separator(true).case_insensitive(cfg!(windows)).build().map_err(|e| trf!("Padrão inválido ({p}): {erro}", p, erro = e.kind()))?;
             b.add(glob);
         }
     }
-    b.build().map(Some).map_err(|e| format!("Padrão inválido: {e}"))
+    b.build().map(Some).map_err(|e| trf!("Padrão inválido: {e}", e))
 }
 
 impl Filtro {

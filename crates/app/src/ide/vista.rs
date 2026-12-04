@@ -248,15 +248,16 @@ fn na_pasta(foco: &str, c: &str) -> bool {
 fn quando(em: i64) -> String {
     let s = ((crate::escritorio::agora_ms() - em) / 1000).max(0);
     if s < 60 {
-        "agora".into()
+        tr!("agora").into()
     } else if s < 3600 {
-        format!("há {} min", s / 60)
+        trf!("há {n} min", n = s / 60)
     } else if s < 86_400 {
-        format!("há {} h", s / 3600)
+        trf!("há {n} h", n = s / 3600)
     } else if s < 86_400 * 30 {
-        format!("há {} d", s / 86_400)
+        trf!("há {n} d", n = s / 86_400)
     } else {
-        chrono::DateTime::from_timestamp_millis(em).map(|d| d.with_timezone(&chrono::Local).format("%d/%m/%Y").to_string()).unwrap_or_default()
+        let formato = if traducao::ingles() { "%b %-d, %Y" } else { "%d/%m/%Y" };
+        chrono::DateTime::from_timestamp_millis(em).map(|d| d.with_timezone(&chrono::Local).format(formato).to_string()).unwrap_or_default()
     }
 }
 
@@ -575,7 +576,7 @@ impl Ide {
             let _ = this.update(cx, |ide: &mut Ide, cx| {
                 match f {
                     Some(f) => ide.commit_aberto = Some((sha, f)),
-                    None => ide.aviso("Não deu para ler o commit.".into()),
+                    None => ide.aviso(tr!("Não deu para ler o commit.").into()),
                 }
                 cx.notify();
             });
@@ -794,7 +795,7 @@ impl Ide {
                 return;
             }
         if self.grupos >= MAX_GRUPOS {
-            self.nota("O editor já está dividido.".into());
+            self.nota(tr!("O editor já está dividido.").into());
             cx.notify();
             return;
         }
@@ -938,9 +939,9 @@ impl Ide {
         }
         match ler(&self.raiz, &rel) {
             Some(Conteudo::Texto(t)) => self.criar_editor(aba, t, true, window, cx),
-            Some(Conteudo::Grande(n)) => aba.vista = Vista::Aviso(format!("Arquivo grande demais para mostrar ({}).", tamanho(n))),
-            Some(Conteudo::Binario(n)) => aba.vista = Vista::Aviso(format!("Arquivo binário ({}).", tamanho(n))),
-            None => aba.vista = Vista::Aviso("Não foi possível abrir o arquivo.".into()),
+            Some(Conteudo::Grande(n)) => aba.vista = Vista::Aviso(trf!("Arquivo grande demais para mostrar ({tamanho}).", tamanho = tamanho(n))),
+            Some(Conteudo::Binario(n)) => aba.vista = Vista::Aviso(trf!("Arquivo binário ({tamanho}).", tamanho = tamanho(n))),
+            None => aba.vista = Vista::Aviso(tr!("Não foi possível abrir o arquivo.").into()),
         }
     }
 
@@ -1058,12 +1059,12 @@ impl Ide {
                                 let st = cx.new(|cx| DiffState::new([f], cx).with_mode(modo).with_context_lines(Some(3)).with_min_collapsed_lines(8));
                                 Vista::Diff(st, rotulo_antes, rotulo_depois)
                             }
-                            None => Vista::Aviso("Não deu para mostrar a diferença.".into()),
+                            None => Vista::Aviso(tr!("Não deu para mostrar a diferença.").into()),
                         }
                     }
-                    Some(git::Lados::Grande) => Vista::Aviso("Arquivo grande demais para comparar.".into()),
-                    Some(git::Lados::Binario) => Vista::Aviso("Arquivo binário: não dá para mostrar a diferença.".into()),
-                    None => Vista::Aviso("Não deu para ler as versões do arquivo.".into()),
+                    Some(git::Lados::Grande) => Vista::Aviso(tr!("Arquivo grande demais para comparar.").into()),
+                    Some(git::Lados::Binario) => Vista::Aviso(tr!("Arquivo binário: não dá para mostrar a diferença.").into()),
+                    None => Vista::Aviso(tr!("Não deu para ler as versões do arquivo.").into()),
                 };
                 cx.notify();
             });
@@ -1099,7 +1100,7 @@ impl Ide {
                 x,
                 y,
                 vec![
-                    ItemMenu::novo("Salvar e fechar", move |_, cx| {
+                    ItemMenu::novo(tr!("Salvar e fechar"), move |_, cx| {
                         let _ = fraca.update(cx, |ide: &mut Ide, cx| {
                             if let Some(i) = ide.abas.iter().position(|a| a.id == id1 && a.grupo == g) {
                                 ide.salvar_aba(i, false, cx);
@@ -1110,14 +1111,14 @@ impl Ide {
                         });
                     })
                     .atalho("Ctrl+S"),
-                    ItemMenu::novo("Fechar sem salvar", move |_, cx| {
+                    ItemMenu::novo(tr!("Fechar sem salvar"), move |_, cx| {
                         let _ = f2.update(cx, |ide: &mut Ide, cx| {
                             if let Some(i) = ide.abas.iter().position(|a| a.id == id2 && a.grupo == g) {
                                 ide.fechar_aba(i, true, 0., 0., cx);
                             }
                         });
                     })
-                    .dica(Some(format!("O que foi digitado em {titulo} se perde"))),
+                    .dica(Some(trf!("O que foi digitado em {titulo} se perde", titulo))),
                 ],
             ));
             cx.notify();
@@ -1169,7 +1170,7 @@ impl Ide {
             Ok(Salvar::Mudou) => a.conflito = true,
             Err(e) => {
                 let nome = nome_de(&a.caminho);
-                self.aviso(format!("Não salvou {nome}: {e}"));
+                self.aviso(trf!("Não salvou {nome}: {e}", nome, e));
             }
         }
         cx.notify();
@@ -1211,8 +1212,8 @@ impl Ide {
         let valor = caminho.as_ref().map(|c| nome_de(c)).unwrap_or_default();
         let campo = cx.new(|cx| {
             let mut c = InputState::new(window, cx).placeholder(match tipo {
-                TipoEdicao::Arquivo => "nome do arquivo",
-                TipoEdicao::Pasta => "nome da pasta",
+                TipoEdicao::Arquivo => tr!("nome do arquivo"),
+                TipoEdicao::Pasta => tr!("nome da pasta"),
                 TipoEdicao::Renomear => "",
             });
             c.set_value(valor, window, cx);
@@ -1326,12 +1327,12 @@ impl Ide {
         if caminhos.is_empty() {
             return;
         }
-        let nome = if caminhos.len() == 1 { nome_de(&caminhos[0]) } else { format!("{} itens", caminhos.len()) };
+        let nome = if caminhos.len() == 1 { nome_de(&caminhos[0]) } else { trf!("{n} itens", n = caminhos.len()) };
         self.menu = None;
         self.confirmacao = Some(Confirmacao {
-            titulo: format!("Mandar {nome} para a lixeira?"),
-            texto: "Dá para recuperar pela lixeira do sistema (no gerenciador de arquivos).".into(),
-            botao: "Mandar para a lixeira".into(),
+            titulo: trf!("Mandar {nome} para a lixeira?", nome),
+            texto: tr!("Dá para recuperar pela lixeira do sistema (no gerenciador de arquivos).").into(),
+            botao: tr!("Mandar para a lixeira").into(),
             acao: Rc::new(move |ide, cx| ide.apagar_de_vez(caminhos.clone(), cx)),
         });
         cx.notify();
@@ -1361,7 +1362,7 @@ impl Ide {
         for d in pais {
             self.carregar_pasta(&d, cx);
         }
-        self.nota(if foram.len() == 1 { format!("{} foi para a lixeira.", nome_de(&foram[0])) } else { format!("{} itens foram para a lixeira.", foram.len()) });
+        self.nota(if foram.len() == 1 { trf!("{nome} foi para a lixeira.", nome = nome_de(&foram[0])) } else { trf!("{n} itens foram para a lixeira.", n = foram.len()) });
         self.reler_git(cx);
     }
 
@@ -1370,7 +1371,7 @@ impl Ide {
             return;
         }
         self.recortados = Some(caminhos);
-        self.nota("Recortado: escolha a pasta e use Colar (Ctrl+V).".into());
+        self.nota(tr!("Recortado: escolha a pasta e use Colar (Ctrl+V).").into());
         cx.notify();
     }
 
@@ -1383,7 +1384,7 @@ impl Ide {
                 continue;
             }
             if dir == de || dir.starts_with(&format!("{de}/")) {
-                self.aviso("Não dá para mover uma pasta para dentro dela mesma.".into());
+                self.aviso(tr!("Não dá para mover uma pasta para dentro dela mesma.").into());
                 break;
             }
             let para = if dir.is_empty() { nome_de(&de) } else { format!("{dir}/{}", nome_de(&de)) };
@@ -1412,7 +1413,7 @@ impl Ide {
         let texto: Vec<String> = caminhos.iter().map(|c| if relativo { if c.is_empty() { ".".into() } else { c.clone() } } else if c.is_empty() { raiz.clone() } else { absoluto(c) }).collect();
         let texto = texto.join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()));
-        self.nota(if caminhos.len() > 1 { format!("{} caminhos copiados.", caminhos.len()) } else { format!("Caminho copiado: {texto}") });
+        self.nota(if caminhos.len() > 1 { trf!("{n} caminhos copiados.", n = caminhos.len()) } else { trf!("Caminho copiado: {texto}", texto) });
     }
 
     /// Copia o arquivo (para colar no Slack, no gerenciador de arquivos...): a lista de URIs no `wl-copy`; no Windows, o
@@ -1429,7 +1430,7 @@ impl Ide {
             return;
         }
         let nome = nome_de(&caminhos[0]);
-        self.nota(if caminhos.len() > 1 { format!("{} itens copiados: cole no Slack ou no gerenciador de arquivos.", caminhos.len()) } else { format!("{nome} copiado: cole no Slack ou no gerenciador de arquivos.") });
+        self.nota(if caminhos.len() > 1 { trf!("{n} itens copiados: cole no Slack ou no gerenciador de arquivos.", n = caminhos.len()) } else { trf!("{nome} copiado: cole no Slack ou no gerenciador de arquivos.", nome) });
     }
 
     #[cfg(not(windows))]
@@ -1457,25 +1458,25 @@ impl Ide {
             return;
         }
         let nome = nome_de(&caminhos[0]);
-        self.nota(if caminhos.len() > 1 { format!("{} itens copiados: cole no Slack ou no gerenciador de arquivos.", caminhos.len()) } else { format!("{nome} copiado: cole no Slack ou no gerenciador de arquivos.") });
+        self.nota(if caminhos.len() > 1 { trf!("{n} itens copiados: cole no Slack ou no gerenciador de arquivos.", n = caminhos.len()) } else { trf!("{nome} copiado: cole no Slack ou no gerenciador de arquivos.", nome) });
     }
 
     fn mencionar(&mut self, caminho: &str, linhas: Option<(usize, usize)>, window: &mut Window, cx: &mut Context<Self>) {
         let texto = texto_da_mencao(caminho, linhas);
         let ok = self.ao_mencionar.clone().is_some_and(|f| f(format!("{texto} "), window, cx));
         if !ok {
-            self.aviso("Nenhum terminal interativo aberto neste projeto: abra um com Nova sessão ou Continuar conversa.".into());
+            self.aviso(tr!("Nenhum terminal interativo aberto neste projeto: abra um com Nova sessão ou Continuar conversa.").into());
         }
     }
 
     /// Ctrl+>: o trecho selecionado (ou a linha do cursor) para o terminal.
     fn mencionar_selecao(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(a) = self.ativa().and_then(|i| self.abas.get(i)) else {
-            self.aviso("Abra um arquivo para mandar um trecho.".into());
+            self.aviso(tr!("Abra um arquivo para mandar um trecho.").into());
             return;
         };
         let (Vista::Editor(ed), None) = (&a.vista, &a.diff) else {
-            self.aviso("Abra um arquivo para mandar um trecho.".into());
+            self.aviso(tr!("Abra um arquivo para mandar um trecho.").into());
             return;
         };
         let (caminho, linhas) = (a.caminho.clone(), linhas_selecionadas(ed, cx));
@@ -1490,7 +1491,7 @@ impl Ide {
         let s = ee::Sistema::deste_computador();
         let nome = ee::rotulo(editor, &livre, &s);
         let Some(c) = ee::comando(editor, &livre, &s) else {
-            self.aviso("Escreva o comando do editor nas Configurações, em Editor externo.".into());
+            self.aviso(tr!("Escreva o comando do editor nas Configurações, em Editor externo.").into());
             return;
         };
         let alvo = match &self.foco_proj {
@@ -1501,7 +1502,7 @@ impl Ide {
         let alvo = alvo.to_string_lossy().trim_start_matches(r"\\?\").to_string();
         let ok = sessoes::sem_janela(&mut std::process::Command::new(&c.programa)).args(&c.args).arg(&alvo).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok();
         if !ok {
-            self.aviso(format!("Não deu para abrir o {nome}. Escolha outro editor nas Configurações."));
+            self.aviso(trf!("Não deu para abrir o {nome}. Escolha outro editor nas Configurações.", nome));
         }
     }
 
@@ -1550,34 +1551,34 @@ impl Ide {
             let dir = self.pasta_de(if um { Some(caminhos[0].as_str()) } else { None });
             let (d1, d2, d3) = (dir.clone(), dir.clone(), dir.clone());
             let (c1, c2, c3) = (caminhos.clone(), caminhos.clone(), caminhos.clone());
-            itens.push(ItemMenu::novo("Novo arquivo…", acao(Box::new(move |ide, w, cx| ide.iniciar_edicao(TipoEdicao::Arquivo, d1.clone(), None, w, cx)))));
-            itens.push(ItemMenu::novo("Nova pasta…", acao(Box::new(move |ide, w, cx| ide.iniciar_edicao(TipoEdicao::Pasta, d2.clone(), None, w, cx)))));
+            itens.push(ItemMenu::novo(tr!("Novo arquivo…"), acao(Box::new(move |ide, w, cx| ide.iniciar_edicao(TipoEdicao::Arquivo, d1.clone(), None, w, cx)))));
+            itens.push(ItemMenu::novo(tr!("Nova pasta…"), acao(Box::new(move |ide, w, cx| ide.iniciar_edicao(TipoEdicao::Pasta, d2.clone(), None, w, cx)))));
             itens.push(ItemMenu::Sep);
             itens.push(
-                ItemMenu::novo("Renomear…", acao(Box::new(move |ide, w, cx| ide.iniciar_edicao(TipoEdicao::Renomear, pai(&c1[0]), Some(c1[0].clone()), w, cx))))
+                ItemMenu::novo(tr!("Renomear…"), acao(Box::new(move |ide, w, cx| ide.iniciar_edicao(TipoEdicao::Renomear, pai(&c1[0]), Some(c1[0].clone()), w, cx))))
                     .atalho("F2")
                     .desativado(!um),
             );
-            itens.push(ItemMenu::novo("Recortar", acao(Box::new(move |ide, _, cx| ide.recortar(c2.clone(), cx)))).atalho("Ctrl+X"));
+            itens.push(ItemMenu::novo(tr!("Recortar"), acao(Box::new(move |ide, _, cx| ide.recortar(c2.clone(), cx)))).atalho("Ctrl+X"));
             let tem = self.recortados.as_ref().is_some_and(|r| !r.is_empty());
             itens.push(
-                ItemMenu::novo("Colar", acao(Box::new(move |ide, _, cx| ide.colar(d3.clone(), cx))))
+                ItemMenu::novo(tr!("Colar"), acao(Box::new(move |ide, _, cx| ide.colar(d3.clone(), cx))))
                     .atalho("Ctrl+V")
                     .desativado(!tem)
-                    .dica(tem.then(|| format!("Move para {}", if dir.is_empty() { "a pasta da sala".to_string() } else { dir.clone() }))),
+                    .dica(tem.then(|| if dir.is_empty() { tr!("Move para a pasta da sala").to_string() } else { trf!("Move para {pasta}", pasta = dir) })),
             );
-            itens.push(ItemMenu::novo("Mandar para a lixeira", acao(Box::new(move |ide, _, cx| ide.apagar_itens(c3.clone(), cx)))).atalho("Delete"));
+            itens.push(ItemMenu::novo(tr!("Mandar para a lixeira"), acao(Box::new(move |ide, _, cx| ide.apagar_itens(c3.clone(), cx)))).atalho("Delete"));
             itens.push(ItemMenu::Sep);
         }
         let (c4, c5, c6) = (caminhos.clone(), caminhos.clone(), caminhos.clone());
-        itens.push(ItemMenu::novo(if um { "Copiar arquivo" } else { "Copiar itens" }, acao(Box::new(move |ide, _, cx| ide.copiar_arquivos(&c4, cx)))).atalho("Ctrl+C"));
-        itens.push(ItemMenu::novo("Copiar caminho", acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c5, false, cx)))).atalho("Ctrl+Alt+C"));
-        itens.push(ItemMenu::novo("Copiar caminho relativo", acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c6, true, cx)))).atalho("Ctrl+Alt+Shift+C"));
+        itens.push(ItemMenu::novo(if um { tr!("Copiar arquivo") } else { tr!("Copiar itens") }, acao(Box::new(move |ide, _, cx| ide.copiar_arquivos(&c4, cx)))).atalho("Ctrl+C"));
+        itens.push(ItemMenu::novo(tr!("Copiar caminho"), acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c5, false, cx)))).atalho("Ctrl+Alt+C"));
+        itens.push(ItemMenu::novo(tr!("Copiar caminho relativo"), acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c6, true, cx)))).atalho("Ctrl+Alt+Shift+C"));
         if um {
             let (c7, c8) = (caminhos[0].clone(), caminhos[0].clone());
             itens.push(ItemMenu::Sep);
-            itens.push(ItemMenu::novo("Mandar para o terminal", acao(Box::new(move |ide, w, cx| ide.mencionar(&c7, None, w, cx)))));
-            itens.push(ItemMenu::novo("Mostrar na pasta", acao(Box::new(move |ide, _, _| ide.mostrar_na_pasta(&c8)))));
+            itens.push(ItemMenu::novo(tr!("Mandar para o terminal"), acao(Box::new(move |ide, w, cx| ide.mencionar(&c7, None, w, cx)))));
+            itens.push(ItemMenu::novo(tr!("Mostrar na pasta"), acao(Box::new(move |ide, _, _| ide.mostrar_na_pasta(&c8)))));
         }
         self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();
@@ -1594,13 +1595,13 @@ impl Ide {
             x,
             y,
             vec![
-                ItemMenu::novo("Novo arquivo…", move |w, cx| {
+                ItemMenu::novo(tr!("Novo arquivo…"), move |w, cx| {
                     let _ = f1.update(cx, |ide: &mut Ide, cx| ide.iniciar_edicao(TipoEdicao::Arquivo, d1.clone(), None, w, cx));
                 }),
-                ItemMenu::novo("Nova pasta…", move |w, cx| {
+                ItemMenu::novo(tr!("Nova pasta…"), move |w, cx| {
                     let _ = f2.update(cx, |ide: &mut Ide, cx| ide.iniciar_edicao(TipoEdicao::Pasta, d2.clone(), None, w, cx));
                 }),
-                ItemMenu::novo("Colar", move |_, cx| {
+                ItemMenu::novo(tr!("Colar"), move |_, cx| {
                     let _ = f3.update(cx, |ide: &mut Ide, cx| ide.colar(d3.clone(), cx));
                 })
                 .atalho("Ctrl+V")
@@ -1625,20 +1626,20 @@ impl Ide {
             x,
             y,
             vec![
-                ItemMenu::novo("Mandar para o terminal", move |w, cx| {
+                ItemMenu::novo(tr!("Mandar para o terminal"), move |w, cx| {
                     let _ = f1.update(cx, |ide: &mut Ide, cx| ide.mencionar(&caminho, Some((ini, fim)), w, cx));
                 })
                 .atalho("Ctrl+>"),
-                ItemMenu::novo("Copiar referência", move |_, cx| {
+                ItemMenu::novo(tr!("Copiar referência"), move |_, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(r2.clone()));
                     let _ = f2.update(cx, |ide: &mut Ide, cx| {
-                        ide.nota(format!("Copiado: {r2}"));
+                        ide.nota(trf!("Copiado: {r2}", r2));
                         cx.notify();
                     });
                 })
                 .dica(Some(referencia)),
                 ItemMenu::Sep,
-                ItemMenu::novo("Copiar", move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()))).atalho("Ctrl+C"),
+                ItemMenu::novo(tr!("Copiar"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()))).atalho("Ctrl+C"),
             ],
         ));
         cx.notify();
@@ -1659,7 +1660,7 @@ impl Ide {
 
     fn abrir_busca(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let campo = cx.new(|cx| {
-            let c = InputState::new(window, cx).placeholder("Nome do arquivo…");
+            let c = InputState::new(window, cx).placeholder(tr!("Nome do arquivo…"));
             c.focus(window, cx);
             c
         });
@@ -1971,7 +1972,7 @@ impl Ide {
             (Vista::Editor(e), None) => lsp::status(e, cx),
             _ => None,
         };
-        Some(Status { caminho: nome, cursor, linhas: (linhas > 0).then(|| format!("{linhas} {}", if linhas == 1 { "linha" } else { "linhas" })), info, sujo: a.sujo, somente_leitura: !editavel, editor: editavel, lsp })
+        Some(Status { caminho: nome, cursor, linhas: (linhas > 0).then(|| trn!(linhas, "{n} linha", "{n} linhas")), info, sujo: a.sujo, somente_leitura: !editavel, editor: editavel, lsp })
     }
 }
 

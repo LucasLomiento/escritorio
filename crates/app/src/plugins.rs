@@ -32,11 +32,11 @@ pub const MAX_TEXTO: usize = 20_000;
 /// Primeira porta tentada: a que os plugins usam sem `ESCRITORIO_PORT` (de outra janela aberta, a seguinte livre).
 pub const PORTA_PADRAO: u16 = 4747;
 
-pub const ERRO_NAO_BUSCOU: &str = "a sessão não buscou a mensagem: o plugin escritorio-mensagens está instalado e a sessão aberta?";
-pub const ERRO_NAO_CONFIRMOU: &str = "a sessão não confirmou a entrega";
-pub const ERRO_SAIU: &str = "o agente saiu do escritório";
-pub const ERRO_RECUSOU: &str = "a sessão não aceitou a mensagem";
-pub const ERRO_TROCOU: &str = "a conversa do agente mudou (/clear ou /resume) antes da entrega";
+pub const ERRO_NAO_BUSCOU: &str = tm!("a sessão não buscou a mensagem: o plugin escritorio-mensagens está instalado e a sessão aberta?");
+pub const ERRO_NAO_CONFIRMOU: &str = tm!("a sessão não confirmou a entrega");
+pub const ERRO_SAIU: &str = tm!("o agente saiu do escritório");
+pub const ERRO_RECUSOU: &str = tm!("a sessão não aceitou a mensagem");
+pub const ERRO_TROCOU: &str = tm!("a conversa do agente mudou (/clear ou /resume) antes da entrega");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Situacao {
@@ -95,23 +95,23 @@ impl Mensagens {
     /// Mensagem da gaveta. `Err` com o motivo (o texto fica na caixa).
     pub fn mandar(&mut self, a: &AgentInfo, texto: &str, agora: i64) -> Result<Envio, String> {
         if texto.trim().is_empty() {
-            return Err("a mensagem está vazia".into());
+            return Err(tr!("a mensagem está vazia").into());
         }
         if texto.chars().count() > MAX_TEXTO {
-            return Err("a mensagem passa de 20.000 caracteres".into());
+            return Err(trf!("a mensagem passa de {n} caracteres", n = traducao::milhar(MAX_TEXTO as u64)));
         }
         if a.kind != AgentKind::Main {
-            return Err("subagentes não recebem mensagens: mande para o agente principal".into());
+            return Err(tr!("subagentes não recebem mensagens: mande para o agente principal").into());
         }
         if !presente(a) {
-            return Err("o agente já saiu do escritório".into());
+            return Err(tr!("o agente já saiu do escritório").into());
         }
         if !self.pode(&a.id, agora) {
-            return Err("a sessão não está com o plugin escritorio-mensagens conectado".into());
+            return Err(tr!("a sessão não está com o plugin escritorio-mensagens conectado").into());
         }
         let abertas = self.itens.iter().filter(|i| i.envio.agente == a.id && matches!(i.envio.situacao, Situacao::Fila | Situacao::Enviada)).count();
         if abertas >= MAX_ABERTAS {
-            return Err(format!("já há {MAX_ABERTAS} mensagens esperando a entrega para este agente: espere a sessão buscar"));
+            return Err(trf!("já há {n} mensagens esperando a entrega para este agente: espere a sessão buscar", n = MAX_ABERTAS));
         }
         self.seq += 1;
         let id = format!("m-{agora:x}-{}-{:x}", self.seq, std::process::id());
@@ -171,7 +171,7 @@ impl Mensagens {
                         id: format!("{}#msg:{}", i.envio.agente, i.envio.id),
                         kind: ActivityKind::Communicate,
                         icon: "✉️".into(),
-                        text: "Mensagem pelo Escritório".into(),
+                        text: tr!("Mensagem pelo Escritório").into(),
                         detail: (!detalhe.is_empty()).then_some(detalhe),
                         tool: Some("EscritorioMessage".into()),
                         at: agora,
@@ -182,7 +182,7 @@ impl Mensagens {
                 });
             } else {
                 i.envio.situacao = Situacao::Falhou;
-                i.envio.erro = Some(nucleo::atividade::truncate(erro.as_deref().unwrap_or(ERRO_RECUSOU), 300));
+                i.envio.erro = Some(nucleo::atividade::truncate(erro.as_deref().unwrap_or(traducao::traduzir(ERRO_RECUSOU)), 300));
             }
             i.texto.clear();
         }
@@ -210,7 +210,7 @@ impl Mensagens {
             };
             if let Some(e) = erro {
                 i.envio.situacao = Situacao::Falhou;
-                i.envio.erro = Some(e.to_string());
+                i.envio.erro = Some(traducao::traduzir(e).to_string());
                 i.envio.em = agora;
                 if !i.atrasada {
                     i.texto.clear();

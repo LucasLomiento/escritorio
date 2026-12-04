@@ -289,14 +289,14 @@ impl Escritorio {
     pub fn salvar_personagem(&mut self, agent_id: &str, nome: &str, seed: u32, parts: Option<serde_json::Map<String, serde_json::Value>>) -> Result<(), String> {
         let nome = nome.trim();
         if nome.is_empty() {
-            return Err("Dê um nome ao personagem.".into());
+            return Err(tr!("Dê um nome ao personagem.").into());
         }
         self.office.set_character(agent_id, nome, seed, parts)
     }
 
     /// "Voltar ao sorteio".
     pub fn personagem_sorteado(&mut self, agent_id: &str) -> Result<(), String> {
-        if self.office.reset_character(agent_id) { Ok(()) } else { Err("agente não encontrado".into()) }
+        if self.office.reset_character(agent_id) { Ok(()) } else { Err(tr!("agente não encontrado").into()) }
     }
 
     // ------------------------------------------------------------ projetos dentro das salas
@@ -308,12 +308,12 @@ impl Escritorio {
         if f.is_empty() {
             return Ok(None);
         }
-        let raiz = self.office.room_path(sala).ok_or("sala não encontrada")?;
-        let raiz_real = std::fs::canonicalize(raiz).map_err(|_| "sala não encontrada".to_string())?;
-        let real = std::fs::canonicalize(raiz_real.join(f)).map_err(|_| format!("a subpasta {f} não existe na sala"))?;
-        let rel = real.strip_prefix(&raiz_real).map_err(|_| format!("a subpasta {f} não existe na sala"))?;
+        let raiz = self.office.room_path(sala).ok_or(tr!("sala não encontrada"))?;
+        let raiz_real = std::fs::canonicalize(raiz).map_err(|_| tr!("sala não encontrada").to_string())?;
+        let real = std::fs::canonicalize(raiz_real.join(f)).map_err(|_| trf!("a subpasta {f} não existe na sala", f))?;
+        let rel = real.strip_prefix(&raiz_real).map_err(|_| trf!("a subpasta {f} não existe na sala", f))?;
         if !real.is_dir() {
-            return Err(format!("{f} não é uma pasta"));
+            return Err(trf!("{f} não é uma pasta", f));
         }
         let rel = rel.to_string_lossy().to_string();
         Ok((!rel.is_empty()).then_some(rel))
@@ -321,22 +321,22 @@ impl Escritorio {
 
     pub fn criar_projeto(&mut self, sala: &str, nome: &str, pasta: Option<&str>) -> Result<crate::tipos::ProjectInfo, String> {
         if self.office.room_path(sala).is_none() {
-            return Err("sala não encontrada".into());
+            return Err(tr!("sala não encontrada").into());
         }
         let pasta = self.subpasta(sala, pasta)?;
-        let p = self.office.deps.projetos.as_mut().ok_or("projetos desligados")?.criar(sala, nome, pasta.as_deref())?;
+        let p = self.office.deps.projetos.as_mut().ok_or(tr!("projetos desligados"))?.criar(sala, nome, pasta.as_deref())?;
         self.office.projetos_mudaram(Some(sala));
         Ok(Projetos::info(&p))
     }
 
     /// Muda o nome e/ou a subpasta (`Some("")` tira a subpasta).
     pub fn editar_projeto(&mut self, id: &str, nome: Option<&str>, pasta: Option<&str>) -> Result<crate::tipos::ProjectInfo, String> {
-        let sala = self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or("projeto não encontrado")?;
+        let sala = self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or(tr!("projeto não encontrado"))?;
         let pasta = match pasta {
             None => None,
             Some(f) => Some(self.subpasta(&sala, Some(f))?.unwrap_or_default()),
         };
-        let p = self.office.deps.projetos.as_mut().ok_or("projetos desligados")?.editar(id, nome, pasta.as_deref())?.ok_or("projeto não encontrado")?;
+        let p = self.office.deps.projetos.as_mut().ok_or(tr!("projetos desligados"))?.editar(id, nome, pasta.as_deref())?.ok_or(tr!("projeto não encontrado"))?;
         self.office.projetos_mudaram(None);
         Ok(Projetos::info(&p))
     }
@@ -344,7 +344,7 @@ impl Escritorio {
     /// Apaga o projeto; as conversas voltam para "Sem projeto".
     pub fn apagar_projeto(&mut self, id: &str) -> Result<(), String> {
         if !self.office.deps.projetos.as_mut().is_some_and(|p| p.apagar(id)) {
-            return Err("projeto não encontrado".into());
+            return Err(tr!("projeto não encontrado").into());
         }
         self.office.projetos_mudaram(None);
         Ok(())
@@ -354,22 +354,22 @@ impl Escritorio {
     /// (id `conta:pid`, sem sessão ainda).
     pub fn atribuir_projeto(&mut self, agent_id: &str, projeto: Option<&str>) -> Result<(), String> {
         let sala_do_projeto = match projeto {
-            Some(id) => Some(self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or("projeto não encontrado")?),
+            Some(id) => Some(self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or(tr!("projeto não encontrado"))?),
             None => None,
         };
         let a = self.office.get(agent_id).cloned();
         if let Some(a) = &a {
             if a.kind != crate::tipos::AgentKind::Main {
-                return Err("só a conversa principal vai para um projeto (os subagentes vão junto)".into());
+                return Err(tr!("só a conversa principal vai para um projeto (os subagentes vão junto)").into());
             }
             if sala_do_projeto.as_ref().is_some_and(|s| *s != a.room_id) {
-                return Err("o projeto é de outra sala".into());
+                return Err(tr!("o projeto é de outra sala").into());
             }
         } else if !regex_lite_conta_pid(agent_id) {
-            return Err("agente não encontrado".into());
+            return Err(tr!("agente não encontrado").into());
         }
         let (conta, sessao) = (a.as_ref().map(|a| a.account.clone()), a.as_ref().map(|a| a.session_id.clone()));
-        self.office.deps.projetos.as_mut().ok_or("projetos desligados")?.atribuir(agent_id, conta.as_deref(), sessao.as_deref(), projeto)?;
+        self.office.deps.projetos.as_mut().ok_or(tr!("projetos desligados"))?.atribuir(agent_id, conta.as_deref(), sessao.as_deref(), projeto)?;
         self.office.mark_dirty();
         Ok(())
     }

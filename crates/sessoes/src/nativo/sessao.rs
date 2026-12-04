@@ -26,7 +26,7 @@ fn modelo_valido(m: &str) -> bool {
 
 fn validar_imagens(imagens: Vec<Imagem>) -> Result<Vec<Imagem>, Erro> {
     if imagens.len() > IMAGENS_MAX {
-        return Err(Erro::novo(400, "imagens inválidas"));
+        return Err(Erro::novo(400, tr!("imagens inválidas")));
     }
     for i in &imagens {
         let ok = TIPOS_IMAGEM.contains(&i.media_type.as_str())
@@ -34,7 +34,7 @@ fn validar_imagens(imagens: Vec<Imagem>) -> Result<Vec<Imagem>, Erro> {
             && i.data.len() <= IMAGEM_MAX
             && i.data.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
         if !ok {
-            return Err(Erro::novo(400, "imagem inválida (PNG, JPEG, GIF ou WebP, até 7 MB)"));
+            return Err(Erro::novo(400, tr!("imagem inválida (PNG, JPEG, GIF ou WebP, até 7 MB)")));
         }
     }
     Ok(imagens)
@@ -117,12 +117,12 @@ impl SessaoNativa {
     pub fn enviar(&mut self, texto: &str, imagens: Vec<Imagem>) -> Result<NativoNaFila, Erro> {
         self.vivo()?;
         if len16(texto) > TEXTO_MAX || texto.contains('\0') {
-            return Err(Erro::novo(400, "mensagem inválida"));
+            return Err(Erro::novo(400, tr!("mensagem inválida")));
         }
         let lista = validar_imagens(imagens)?;
         let t = texto.replace("\r\n", "\n").replace('\r', "\n");
         if trim(&t).is_empty() && lista.is_empty() {
-            return Err(Erro::novo(400, "mensagem vazia"));
+            return Err(Erro::novo(400, tr!("mensagem vazia")));
         }
         self.mandar(&mensagem_do_usuario(&t, &lista));
         let item = self.leitor.enviada(&t, lista.len() as u32);
@@ -141,7 +141,7 @@ impl SessaoNativa {
     pub fn mudar_modo(&mut self, modo: &str) -> Result<(), Erro> {
         self.vivo()?;
         if !MODES.contains(&modo) {
-            return Err(Erro::novo(400, "modo desconhecido"));
+            return Err(Erro::novo(400, tr!("modo desconhecido")));
         }
         let id = self.novo_id("modo");
         self.mandar(&pedido_de_controle(&id, json!({"subtype": "set_permission_mode", "mode": modo})));
@@ -153,7 +153,7 @@ impl SessaoNativa {
     pub fn mudar_modelo(&mut self, modelo: &str) -> Result<(), Erro> {
         self.vivo()?;
         if !modelo_valido(modelo) {
-            return Err(Erro::novo(400, "modelo inválido"));
+            return Err(Erro::novo(400, tr!("modelo inválido")));
         }
         let id = self.novo_id("modelo");
         self.mandar(&pedido_de_controle(&id, json!({"subtype": "set_model", "model": modelo})));
@@ -211,7 +211,7 @@ impl SessaoNativa {
 
     fn vivo(&self) -> Result<(), Erro> {
         if self.leitor.encerrado.is_some() {
-            return Err(Erro::novo(409, "a sessão já foi encerrada"));
+            return Err(Erro::novo(409, tr!("a sessão já foi encerrada")));
         }
         Ok(())
     }
@@ -267,10 +267,10 @@ impl SessaoNativa {
                 self.registrados.insert(request_id.to_string(), id);
             }
             Registrado::FerramentaNaoSuportada => {
-                self.responder(&pedido, json!({"behavior": "deny", "message": "O Escritório não conseguiu mostrar esta pergunta. Pergunte de outro jeito, em texto."}));
+                self.responder(&pedido, json!({"behavior": "deny", "message": tr!("O Escritório não conseguiu mostrar esta pergunta. Pergunte de outro jeito, em texto.")}));
             }
             Registrado::Invalido => {
-                self.responder(&pedido, json!({"behavior": "deny", "message": "O Escritório não conseguiu mostrar este pedido."}));
+                self.responder(&pedido, json!({"behavior": "deny", "message": tr!("O Escritório não conseguiu mostrar este pedido.")}));
             }
             Registrado::Demais => {
                 self.a_registrar.insert(request_id.to_string());

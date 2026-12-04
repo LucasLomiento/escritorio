@@ -35,14 +35,14 @@ fn janela(w: Option<&UsageWindow>, buscado: i64, agora: i64, periodo: i64) -> Op
         None => agora - buscado >= periodo,
     };
     if renovada {
-        return Some(Janela { pct: None, reinicio: "↻ renovada".into() });
+        return Some(Janela { pct: None, reinicio: tr!("↻ renovada").into() });
     }
     let pct = w.utilization.clamp(0., 100.).round();
     let reinicio = match w.resets_at {
         None => String::new(),
         Some(r) if r - agora < DIA => {
             let d = r - agora;
-            format!("↻ {}", if d < 60_000 { "em menos de 1 min".to_string() } else { format!("em {}", duracao(d)) })
+            if d < 60_000 { tr!("↻ em menos de 1 min").to_string() } else { trf!("↻ em {tempo}", tempo = duracao(d)) }
         }
         Some(r) => {
             use chrono::{Datelike, TimeZone};
@@ -50,7 +50,9 @@ fn janela(w: Option<&UsageWindow>, buscado: i64, agora: i64, periodo: i64) -> Op
             let hora = x.format("%H:%M");
             let semana = ["seg.", "ter.", "qua.", "qui.", "sex.", "sáb.", "dom."];
             if (x.date_naive() - h.date_naive()).num_days() == 1 {
-                format!("↻ amanhã, {hora}")
+                trf!("↻ amanhã, {hora}", hora)
+            } else if traducao::ingles() {
+                format!("↻ {}, {hora}", traducao::dia_da_semana(x.weekday().num_days_from_sunday(), true))
             } else {
                 format!("↻ {}, {hora}", semana[x.weekday().num_days_from_monday() as usize])
             }
@@ -62,15 +64,15 @@ fn janela(w: Option<&UsageWindow>, buscado: i64, agora: i64, periodo: i64) -> Op
 fn ha(at: i64, agora: i64) -> String {
     let d = agora - at;
     if d < 5_000 {
-        "agora".into()
+        tr!("agora").into()
     } else if d < 60_000 {
-        format!("há {} s", d / 1000)
+        trf!("há {n} s", n = d / 1000)
     } else if d < 3_600_000 {
-        format!("há {} min", d / 60_000)
+        trf!("há {n} min", n = d / 60_000)
     } else if d < DIA {
-        format!("há {} h", d / 3_600_000)
+        trf!("há {n} h", n = d / 3_600_000)
     } else {
-        format!("há {} d", d / DIA)
+        trf!("há {n} d", n = d / DIA)
     }
 }
 
@@ -151,7 +153,7 @@ impl Principal {
                                 )
                                 .when(com_janelas, |d| {
                                     let u = u.expect("com janelas");
-                                    d.child(medidor("5h", janela(u.five_hour.as_ref(), u.fetched_at, agora, 5 * 3_600_000), antigo)).child(medidor("Semana", janela(u.seven_day.as_ref(), u.fetched_at, agora, 7 * DIA), antigo))
+                                    d.child(medidor("5h", janela(u.five_hour.as_ref(), u.fetched_at, agora, 5 * 3_600_000), antigo)).child(medidor(tr!("Semana"), janela(u.seven_day.as_ref(), u.fetched_at, agora, 7 * DIA), antigo))
                                 })
                                 .when(!com_janelas, |d| {
                                     d.child(
@@ -161,7 +163,7 @@ impl Principal {
                                             .gap(px(8.))
                                             .text_size(px(11.5))
                                             .text_color(t.apagado)
-                                            .child("sem dados de uso")
+                                            .child(tr!("sem dados de uso"))
                                             .child(
                                                 div()
                                                     .id(SharedString::from(format!("uso-ativar:{}", a.id)))
@@ -171,7 +173,7 @@ impl Principal {
                                                         this.ajuda_aberta = true;
                                                         cx.notify();
                                                     }))
-                                                    .child("Como ativar"),
+                                                    .child(tr!("Como ativar")),
                                             ),
                                     )
                                 }),

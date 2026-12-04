@@ -48,10 +48,10 @@ impl TipoUi {
 
     pub fn nome(self) -> &'static str {
         match self {
-            TipoUi::Escuro => "escuro",
-            TipoUi::Claro => "claro",
-            TipoUi::ContrasteEscuro => "alto contraste escuro",
-            TipoUi::ContrasteClaro => "alto contraste claro",
+            TipoUi::Escuro => tr!("escuro"),
+            TipoUi::Claro => tr!("claro"),
+            TipoUi::ContrasteEscuro => tr!("alto contraste escuro"),
+            TipoUi::ContrasteClaro => tr!("alto contraste claro"),
         }
     }
 

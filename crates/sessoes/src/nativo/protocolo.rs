@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 use nucleo::atividade::describe_tool;
 use nucleo::tipos::{AoVivo, Ms, NativoComando, NativoEstado, NativoModelo, NativoNaFila};
 use serde_json::{Map, Value, json};
+use traducao::traduzir;
 
 use crate::js::{self, corta16, len16, numero, objeto, texto};
 use crate::permissoes::Resposta;
@@ -111,8 +112,9 @@ pub enum Efeito {
 const AO_VIVO_MAX: usize = 200_000;
 const FILA_MAX: usize = 50;
 
-const PENSANDO: &str = "Pensando";
-const COMPACTANDO: &str = "Compactando a conversa";
+// as fases aparecem na conversa: traduzidas ao entrar (`traducao::traduzir`)
+const PENSANDO: &str = tm!("Pensando");
+const COMPACTANDO: &str = tm!("Compactando a conversa");
 
 fn verdadeiro(v: Option<&Value>) -> bool {
     match v {
@@ -227,7 +229,7 @@ impl Leitor {
         let at = at.unwrap_or_else(|| (self.agora)());
         self.ocupado = true;
         self.desde.get_or_insert(at);
-        self.fase.get_or_insert_with(|| PENSANDO.into());
+        self.fase.get_or_insert_with(|| traduzir(PENSANDO).into());
     }
 
     fn terminar(&mut self) {
@@ -319,12 +321,12 @@ impl Leitor {
                     Some("requesting") => {
                         self.comecar(None);
                         if self.ferramentas.is_empty() {
-                            self.fase = Some(PENSANDO.into());
+                            self.fase = Some(traduzir(PENSANDO).into());
                         }
                     }
                     Some("compacting") => {
                         self.comecar(None);
-                        self.fase = Some(COMPACTANDO.into());
+                        self.fase = Some(traduzir(COMPACTANDO).into());
                     }
                     _ => {}
                 }
@@ -341,8 +343,9 @@ impl Leitor {
                     self.fase = Some(d.to_string());
                 }
             }
-            Some("compact_boundary") if self.fase.as_deref() == Some(COMPACTANDO) => {
-                self.fase = Some(PENSANDO.into());
+            // nos dois idiomas: o idioma pode ter mudado no meio da compactação
+            Some("compact_boundary") if self.fase.as_deref().is_some_and(|f| f == COMPACTANDO || f == traducao::em_ingles(COMPACTANDO)) => {
+                self.fase = Some(traduzir(PENSANDO).into());
             }
             _ => {}
         }
@@ -363,16 +366,16 @@ impl Leitor {
                 match tipo {
                     Some("thinking") | Some("redacted_thinking") => {
                         vivo.pensando = true;
-                        self.fase = Some(PENSANDO.into());
+                        self.fase = Some(traduzir(PENSANDO).into());
                     }
                     Some("text") => {
                         // um bloco de texto novo: o anterior (com uuid) já está indo para o transcript
                         *vivo = AoVivo { id: vivo.id.clone(), texto: String::new(), pensando: false, uuid: None };
-                        self.fase = Some("Escrevendo".into());
+                        self.fase = Some(tr!("Escrevendo").into());
                     }
                     Some("tool_use") => {
                         if let Some(nome) = texto(b.and_then(|b| b.get("name"))) {
-                            self.fase = Some(format!("Preparando {nome}"));
+                            self.fase = Some(trf!("Preparando {nome}", nome));
                         }
                     }
                     _ => {}
@@ -458,7 +461,7 @@ impl Leitor {
                 }
             }
             if resultado {
-                self.fase = Some(self.ferramentas.last().map(|f| f.1.clone()).unwrap_or_else(|| PENSANDO.into()));
+                self.fase = Some(self.ferramentas.last().map(|f| f.1.clone()).unwrap_or_else(|| traduzir(PENSANDO).into()));
                 return;
             }
         }
@@ -509,7 +512,7 @@ impl Leitor {
                         Some(Value::String(s)) => s.clone(),
                         Some(v) => v.to_string(),
                     };
-                    format!("o turno terminou com erro ({s})")
+                    trf!("o turno terminou com erro ({s})", s)
                 }
             });
         }
@@ -547,7 +550,7 @@ impl Leitor {
         let id = texto(r.get("request_id"));
         if r.get("subtype").and_then(Value::as_str) == Some("error") {
             if id != Some(ID_INICIO) {
-                self.erro = Some(texto(r.get("error")).map(|e| corta(e, 600)).unwrap_or_else(|| "o Claude recusou o pedido".into()));
+                self.erro = Some(texto(r.get("error")).map(|e| corta(e, 600)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into()));
             }
             return;
         }
@@ -678,7 +681,7 @@ pub fn resposta_da_decisao(d: &DecisaoTomada, pedido: &PedidoNativo) -> Value {
                 input.insert("answers".into(), Value::Object(answers));
                 json!({"behavior": "allow", "updatedInput": input})
             }
-            None => json!({"behavior": "deny", "message": "O Escritório não conseguiu entregar as respostas. Pergunte de novo."}),
+            None => json!({"behavior": "deny", "message": tr!("O Escritório não conseguiu entregar as respostas. Pergunte de novo.")}),
         },
         DecisaoTomada::Aprovar { sugestao } => {
             let mut r = json!({"behavior": "allow", "updatedInput": pedido.input});
@@ -691,8 +694,8 @@ pub fn resposta_da_decisao(d: &DecisaoTomada, pedido: &PedidoNativo) -> Value {
         DecisaoTomada::Recusar { motivo, interromper } => {
             let motivo = motivo.as_deref().map(|m| corta(js::trim(m), 1_000)).filter(|m| !m.is_empty());
             let message = match motivo {
-                Some(m) => format!("Recusado pelo usuário no Escritório: {m}"),
-                None => "Recusado pelo usuário no Escritório.".into(),
+                Some(m) => trf!("Recusado pelo usuário no Escritório: {m}", m),
+                None => tr!("Recusado pelo usuário no Escritório.").into(),
             };
             let mut r = json!({"behavior": "deny", "message": message});
             if *interromper {

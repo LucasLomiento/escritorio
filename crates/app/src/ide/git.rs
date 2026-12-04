@@ -294,7 +294,7 @@ pub fn lados(cwd: &Path, rel: &str, orig: Option<&str>, r: Option<&str>) -> Opti
                 Some(_) => return Some(Lados::Binario),
                 None => None,
             };
-            (mostrar(cwd, "HEAD", &orig), disco, "HEAD".to_string(), "no disco".to_string())
+            (mostrar(cwd, "HEAD", &orig), disco, "HEAD".to_string(), tr!("no disco").to_string())
         }
     };
     let grande = |b: &Option<Vec<u8>>| b.as_ref().is_some_and(|b| b.len() as u64 > super::MAX_TEXT_BYTES);

@@ -580,7 +580,7 @@ impl Office {
             info.parts = c.parts.clone().map(serde_json::Value::Object);
         }
         if p.status == AgentStatus::Waiting {
-            info.waiting_for = Some(p.waiting_for.clone().unwrap_or_else(|| "responder no terminal".into()));
+            info.waiting_for = Some(p.waiting_for.clone().unwrap_or_else(|| tr!("responder no terminal").into()));
         }
         let mut rec = AgentRecord::new(info);
         if p.status == AgentStatus::Working {
@@ -593,8 +593,8 @@ impl Office {
         let room = self.room_name(&room_id);
         let conta = acc.map(|a| format!(" ({a})")).unwrap_or_default();
         let texto = match titulo {
-            Some(t) => format!("👋 {t} chegou em {room}{conta}"),
-            None => format!("👋 Sessão nova em {room}{conta}"),
+            Some(t) => trf!("👋 {t} chegou em {room}{conta}", t, room, conta),
+            None => trf!("👋 Sessão nova em {room}{conta}", room, conta),
         };
         self.notice(NoticeKind::Arrive, &p.id, NoticeLevel::Info, texto, Some(&room_id), None, None);
         self.mark_dirty();
@@ -630,7 +630,7 @@ impl Office {
     pub fn set_status(&mut self, id: &str, status: AgentStatus, waiting_for: Option<&str>) {
         let Some(rec) = self.agents.get(id) else { return };
         let prev = rec.info.status;
-        let reason: Option<String> = (status == AgentStatus::Waiting).then(|| waiting_for.unwrap_or("responder no terminal").to_string());
+        let reason: Option<String> = (status == AgentStatus::Waiting).then(|| waiting_for.unwrap_or(tr!("responder no terminal")).to_string());
         if prev == status && rec.info.waiting_for == reason {
             return;
         }
@@ -655,7 +655,7 @@ impl Office {
             // Terminou o turno com shell(s) rodando: o balão e o aviso falam da espera, não de "concluiu".
             let label = self.shell_summary(id).0;
             let sufixo = label.map(|l| format!(": {l}")).unwrap_or_default();
-            self.notice(NoticeKind::Shell, id, NoticeLevel::Info, format!("⏳ {nome} está esperando o shell em {room}{sufixo}"), Some(&room_id), None, Some(SHELL_NOTICE_DEDUPE_MS));
+            self.notice(NoticeKind::Shell, id, NoticeLevel::Info, trf!("⏳ {nome} está esperando o shell em {room}{sufixo}", nome, room, sufixo), Some(&room_id), None, Some(SHELL_NOTICE_DEDUPE_MS));
         }
         if prev == AgentStatus::Shell && status != AgentStatus::Shell {
             let rec = &mut self.agents[id];
@@ -677,7 +677,7 @@ impl Office {
                 self.agents[id].synth_wait = Some(Sintetizada { id: act_id, prev: prev_activity });
             }
             let r = reason.clone().unwrap_or_default();
-            self.notice(NoticeKind::Wait, id, NoticeLevel::Alert, format!("✋ {nome} precisa de você em {room}: {r}"), Some(&room_id), None, None);
+            self.notice(NoticeKind::Wait, id, NoticeLevel::Alert, trf!("✋ {nome} precisa de você em {room}: {r}", nome, room, r), Some(&room_id), None, None);
         }
         if prev == AgentStatus::Waiting && status != AgentStatus::Waiting {
             let rec = &mut self.agents[id];
@@ -704,7 +704,7 @@ impl Office {
                 self.add_activity(id, act, true, Opcoes::default());
                 self.agents[id].synth_done = Some((act_id, now));
             }
-            self.notice(NoticeKind::Done, id, NoticeLevel::Success, format!("✅ {nome} concluiu em {room}"), Some(&room_id), None, None);
+            self.notice(NoticeKind::Done, id, NoticeLevel::Success, trf!("✅ {nome} concluiu em {room}", nome, room), Some(&room_id), None, None);
         }
         self.mark_dirty();
     }
@@ -801,9 +801,9 @@ impl Office {
         let room = self.room_name(&room_id);
         let nome = self.nome_exibido(info);
         let (texto, nivel) = if outcome == ShellOutcome::Ok {
-            (format!("✅ {nome}: shell terminou em {room} — {}", job.label), NoticeLevel::Success)
+            (trf!("✅ {nome}: shell terminou em {room} — {rotulo}", nome, room, rotulo = job.label), NoticeLevel::Success)
         } else {
-            (format!("❌ {nome}: shell falhou em {room} — {}", job.label), NoticeLevel::Warn)
+            (trf!("❌ {nome}: shell falhou em {room} — {rotulo}", nome, room, rotulo = job.label), NoticeLevel::Warn)
         };
         let chave = format!("{id}|shellDone|{}", job.id);
         self.notice(NoticeKind::ShellDone, id, nivel, texto, Some(&room_id), Some(chave), None);
@@ -853,7 +853,7 @@ impl Office {
         let info = &self.agents[id].info;
         let room_id = info.room_id.clone();
         let nome = self.nome_exibido(info);
-        self.notice(NoticeKind::Leave, id, NoticeLevel::Info, format!("🚪 {nome} encerrou a sessão"), Some(&room_id), None, None);
+        self.notice(NoticeKind::Leave, id, NoticeLevel::Info, trf!("🚪 {nome} encerrou a sessão", nome), Some(&room_id), None, None);
         self.mark_dirty();
     }
 
@@ -936,8 +936,9 @@ impl Office {
         if notify {
             let info = &self.agents[id].info;
             let parent = info.parent_id.as_ref().and_then(|p| self.agents.get(p)).map(|r| self.nome_exibido(&r.info));
-            let what = info.title.as_ref().map_or("o trabalho".to_string(), |t| format!("“{t}”"));
-            let texto = format!("📦 {} entregou {what} para {}", self.nome_exibido(info), parent.unwrap_or_else(|| "o agente principal".into()));
+            let what = info.title.as_ref().map_or(tr!("o trabalho").to_string(), |t| format!("“{t}”"));
+            let pai = parent.unwrap_or_else(|| tr!("o agente principal").into());
+            let texto = trf!("📦 {nome} entregou {what} para {pai}", nome = self.nome_exibido(info), what, pai);
             let room_id = info.room_id.clone();
             self.notice(NoticeKind::Deliver, id, NoticeLevel::Success, texto, Some(&room_id), None, None);
         }
@@ -1215,7 +1216,7 @@ impl Office {
                 id: format!("{id}#parado"),
                 kind: ActivityKind::Wait,
                 icon: "💤".into(),
-                text: "Parado: clique para continuar a conversa".into(),
+                text: tr!("Parado: clique para continuar a conversa").into(),
                 detail: None,
                 tool: None,
                 at: g.last_event_at,
@@ -1271,7 +1272,7 @@ impl Office {
     /// Salva o personagem do projeto (a sala) a partir de um agente principal presente: nome, seed e peças. Erro com o
     /// motivo (nome em uso, agente não encontrado).
     pub fn set_character(&mut self, id: &str, name: &str, seed: u32, parts: Option<serde_json::Map<String, serde_json::Value>>) -> Result<(), String> {
-        let Some(rec) = self.agents.get(id).filter(|r| r.info.kind == AgentKind::Main && r.remove_at.is_none()) else { return Err("agente não encontrado".into()) };
+        let Some(rec) = self.agents.get(id).filter(|r| r.info.kind == AgentKind::Main && r.remove_at.is_none()) else { return Err(tr!("agente não encontrado").into()) };
         let (room, session, look) = (rec.info.room_id.clone(), rec.info.session_id.clone(), rec.info.look);
         // quem está saindo conta aqui: ao reabrir dentro do período de graça, ele volta com o nome dele
         if let Some(c) = self.name_conflict(name, id, &room, true) {
@@ -1301,7 +1302,7 @@ impl Office {
             rec.info.custom = true;
         }
         let info = self.agents[id].info.clone();
-        let texto = format!("✏️ {} mudou de visual em {}", self.nome_exibido(&info), self.room_name(&room));
+        let texto = trf!("✏️ {nome} mudou de visual em {sala}", nome = self.nome_exibido(&info), sala = self.room_name(&room));
         self.notice(NoticeKind::Character, id, NoticeLevel::Info, texto, Some(&room), None, Some(0));
         self.mark_dirty();
         Ok(())
@@ -1427,10 +1428,11 @@ impl Office {
                 return t.to_string();
             }
             let t = info.title.as_deref().map(crate::js::trim).unwrap_or("");
-            return if t.is_empty() { "Nova conversa".into() } else { t.to_string() };
+            return if t.is_empty() { tr!("Nova conversa").into() } else { t.to_string() };
         }
         let t = info.title.as_deref().map(crate::js::trim).unwrap_or("");
-        if t.is_empty() { info.role.clone() } else { t.to_string() }
+        // o papel guardado pode estar em português ("Agente principal"): traduzido na hora de mostrar
+        if t.is_empty() { traducao::traduzir(&info.role).to_string() } else { t.to_string() }
     }
 
     /// O agente com o nome exibido no lugar do nome de personagem (que vai para `personagem`).
@@ -1444,10 +1446,10 @@ impl Office {
 
     /// Renomeia a conversa de um agente principal (vazio volta ao título automático). Ok ou o erro.
     pub fn renomear(&mut self, id: &str, titulo: &str) -> Result<(), String> {
-        let rec = self.agents.get(id).filter(|r| r.info.kind == AgentKind::Main && !is_demo_id(id)).ok_or("agente não encontrado")?;
+        let rec = self.agents.get(id).filter(|r| r.info.kind == AgentKind::Main && !is_demo_id(id)).ok_or(tr!("agente não encontrado"))?;
         let (account, session) = (rec.info.account.clone(), rec.info.session_id.clone());
         let now = self.now;
-        let t = self.deps.titulos.as_mut().ok_or("renomear está desligado")?;
+        let t = self.deps.titulos.as_mut().ok_or(tr!("renomear está desligado"))?;
         t.set(&account, &session, titulo, now);
         self.mark_dirty();
         Ok(())
@@ -1495,9 +1497,9 @@ impl Office {
 
     /// Importa uma sessão de fora: ela passa a aparecer (e vale para a mesma conversa).
     pub fn importar_externo(&mut self, id: &str) -> Result<(), String> {
-        let rec = self.agents.get(id).filter(|r| r.info.kind == AgentKind::Main).ok_or("sessão não encontrada")?;
+        let rec = self.agents.get(id).filter(|r| r.info.kind == AgentKind::Main).ok_or(tr!("sessão não encontrada"))?;
         let (account, session) = (rec.info.account.clone(), rec.info.session_id.clone());
-        let fora = self.deps.visibilidade.as_mut().map(|v| &mut v.fora).ok_or("sessão não encontrada")?;
+        let fora = self.deps.visibilidade.as_mut().map(|v| &mut v.fora).ok_or(tr!("sessão não encontrada"))?;
         fora.importar(&account, &session);
         self.mark_dirty();
         Ok(())
@@ -1505,9 +1507,9 @@ impl Office {
 
     /// "Não importar": a sessão sai da contagem (continua na lista, para mudar de ideia).
     pub fn ignorar_externo(&mut self, id: &str) -> Result<(), String> {
-        let rec = self.agents.get(id).filter(|r| r.info.kind == AgentKind::Main).ok_or("sessão não encontrada")?;
+        let rec = self.agents.get(id).filter(|r| r.info.kind == AgentKind::Main).ok_or(tr!("sessão não encontrada"))?;
         let (account, session) = (rec.info.account.clone(), rec.info.session_id.clone());
-        let fora = self.deps.visibilidade.as_mut().map(|v| &mut v.fora).ok_or("sessão não encontrada")?;
+        let fora = self.deps.visibilidade.as_mut().map(|v| &mut v.fora).ok_or(tr!("sessão não encontrada"))?;
         fora.ignorar(&account, &session);
         self.mark_dirty();
         Ok(())
@@ -1668,11 +1670,11 @@ impl Office {
             if r.info.id == id || (r.remove_at.is_some() && !leaving) || name_key(&r.info.name) != key {
                 continue;
             }
-            return Some(format!("{} já está no escritório em {}", r.info.name, self.room_name(&r.info.room_id)));
+            return Some(trf!("{nome} já está no escritório em {sala}", nome = r.info.name, sala = self.room_name(&r.info.room_id)));
         }
         for (n, room) in self.deps.names.reserved_names(Some(room_id)) {
             if name_key(&n) == key {
-                return Some(format!("{n} já é o personagem de {}", self.room_name(&room)));
+                return Some(trf!("{nome} já é o personagem de {sala}", nome = n, sala = self.room_name(&room)));
             }
         }
         None
@@ -1698,7 +1700,7 @@ impl Office {
         }
         self.rooms.insert(room_id.to_string(), Sala { path: room_id.to_string(), created_at: now });
         self.recompute_room_names();
-        let texto = format!("🏗️ Nova sala: {}", self.room_name(room_id));
+        let texto = trf!("🏗️ Nova sala: {sala}", sala = self.room_name(room_id));
         self.notice(NoticeKind::Room, room_id, NoticeLevel::Info, texto, Some(room_id), None, None);
     }
 

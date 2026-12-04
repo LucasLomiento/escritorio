@@ -203,7 +203,7 @@ impl Ide {
         if disco == Disco::Sumiu && !matches!(aba.vista, Vista::Editor(_)) {
             self.criar_editor(aba, String::new(), true, window, cx);
             aba.versao = None;
-            self.nota(format!("{} não existe mais no disco: o texto não salvo voltou (salvar cria o arquivo de novo).", super::nome_de(&aba.caminho)));
+            self.nota(trf!("{nome} não existe mais no disco: o texto não salvo voltou (salvar cria o arquivo de novo).", nome = super::nome_de(&aba.caminho)));
         }
         let Vista::Editor(ed) = &aba.vista else { return };
         let texto = g.texto.clone();
@@ -252,9 +252,9 @@ impl Ide {
                 let f = f.with_language(super::linguagem(&caminho));
                 let modo = self.modo_diff;
                 let st = cx.new(|cx| gpui_kit::component::diff::DiffState::new([f], cx).with_mode(modo).with_context_lines(Some(3)).with_min_collapsed_lines(8));
-                Vista::Diff(st, "No disco".into(), "Não salvo (aqui)".into())
+                Vista::Diff(st, tr!("No disco").into(), tr!("Não salvo (aqui)").into())
             }
-            None => Vista::Aviso("O texto daqui é igual ao do disco.".into()),
+            None => Vista::Aviso(tr!("O texto daqui é igual ao do disco.").into()),
         };
         let id = format!("comparar:{caminho}");
         if let Some(j) = self.abas.iter().position(|a| a.id == id) {

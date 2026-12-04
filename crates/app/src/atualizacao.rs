@@ -102,11 +102,11 @@ pub fn sha256_do_arquivo(caminho: &Path) -> std::io::Result<String> {
 pub fn conferir(setup: &Path) -> Result<(), String> {
     let arq = arquivo_sha256(setup);
     let nome = arq.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let texto = std::fs::read_to_string(&arq).map_err(|_| format!("falta o {nome} ao lado do instalador"))?;
-    let esperado = ler_sha256(&texto).ok_or_else(|| format!("o {nome} não tem um SHA-256 válido"))?;
-    let achado = sha256_do_arquivo(setup).map_err(|e| format!("não consegui ler o instalador ({e})"))?;
+    let texto = std::fs::read_to_string(&arq).map_err(|_| trf!("falta o {nome} ao lado do instalador", nome))?;
+    let esperado = ler_sha256(&texto).ok_or_else(|| trf!("o {nome} não tem um SHA-256 válido", nome))?;
+    let achado = sha256_do_arquivo(setup).map_err(|e| trf!("não consegui ler o instalador ({e})", e))?;
     if achado != esperado {
-        return Err(format!("o instalador não confere com o {nome} (mudou ou está incompleto)"));
+        return Err(trf!("o instalador não confere com o {nome} (mudou ou está incompleto)", nome));
     }
     Ok(())
 }
@@ -128,11 +128,11 @@ pub enum Resultado {
 impl Resultado {
     pub fn texto(&self) -> String {
         match self {
-            Resultado::EmDia => "Você está na versão mais nova.".into(),
-            Resultado::Disponivel(i) => format!("Versão {} disponível.", i.versao),
-            Resultado::Recusado { versao, motivo } => format!("A versão {versao} está na pasta, mas não será instalada: {motivo}."),
-            Resultado::SemInstalador => "Nenhum instalador na pasta (Escritorio-<versão>-setup.exe).".into(),
-            Resultado::Erro(e) => format!("Não deu para procurar: {e}."),
+            Resultado::EmDia => tr!("Você está na versão mais nova.").into(),
+            Resultado::Disponivel(i) => trf!("Versão {versao} disponível.", versao = i.versao),
+            Resultado::Recusado { versao, motivo } => trf!("A versão {versao} está na pasta, mas não será instalada: {motivo}.", versao, motivo),
+            Resultado::SemInstalador => tr!("Nenhum instalador na pasta (Escritorio-<versão>-setup.exe).").into(),
+            Resultado::Erro(e) => trf!("Não deu para procurar: {e}.", e),
         }
     }
 }
@@ -141,7 +141,7 @@ impl Resultado {
 pub fn procurar(pasta: &Path, atual: Versao) -> Resultado {
     let lista = match listar(pasta) {
         Ok(l) => l,
-        Err(e) => return Resultado::Erro(format!("não consegui ler a pasta {} ({e})", pasta.display())),
+        Err(e) => return Resultado::Erro(trf!("não consegui ler a pasta {pasta} ({e})", pasta = pasta.display(), e)),
     };
     if lista.is_empty() {
         return Resultado::SemInstalador;
@@ -155,7 +155,7 @@ pub fn procurar(pasta: &Path, atual: Versao) -> Resultado {
 
 /// "1 sessão aberta" / "3 sessões abertas".
 pub fn sessoes_abertas(n: usize) -> String {
-    if n == 1 { "1 sessão aberta".into() } else { format!("{n} sessões abertas") }
+    trn!(n, "{n} sessão aberta", "{n} sessões abertas")
 }
 
 /// Abre o instalador desligado do app: sem console, num grupo próprio e, se der, fora do job em que o app estiver (o
@@ -184,7 +184,7 @@ pub fn abrir_instalador(setup: &Path) -> std::io::Result<u32> {
 
 #[cfg(not(windows))]
 pub fn abrir_instalador(_setup: &Path) -> std::io::Result<u32> {
-    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "a atualização por pasta é só do Windows"))
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, tr!("a atualização por pasta é só do Windows")))
 }
 
 #[cfg(test)]

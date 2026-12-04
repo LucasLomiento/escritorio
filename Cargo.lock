@@ -344,6 +344,7 @@ version = "0.1.7"
 dependencies = [
  "serde",
  "serde_json",
+ "traducao",
 ]
 
 [[package]]
@@ -1618,6 +1619,7 @@ dependencies = [
  "smallvec",
  "tempfile",
  "terminal",
+ "traducao",
  "tree-sitter",
  "unicode-normalization",
  "windows 0.62.2",
@@ -3990,6 +3992,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sessoes",
+ "traducao",
  "windows-sys 0.61.2",
 ]
 
@@ -4268,6 +4271,7 @@ version = "0.1.7"
 dependencies = [
  "flate2",
  "quick-xml",
+ "traducao",
 ]
 
 [[package]]
@@ -4462,6 +4466,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "traducao",
  "url",
  "windows-sys 0.61.2",
 ]
@@ -6343,6 +6348,7 @@ dependencies = [
  "serde_json",
  "sha1_smol",
  "tempfile",
+ "traducao",
  "uds_windows",
  "windows-sys 0.61.2",
 ]
@@ -7164,6 +7170,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
+]
+
+[[package]]
+name = "traducao"
+version = "0.1.7"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

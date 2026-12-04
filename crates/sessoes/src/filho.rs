@@ -103,8 +103,8 @@ pub(crate) fn abrir_tubo(spec: &Spec) -> io::Result<Aberto> {
         });
     }
     let mut filho = cmd.spawn()?;
-    let stdin = filho.stdin.take().ok_or_else(|| io::Error::other("o Claude Code não abriu"))?;
-    let stdout = filho.stdout.take().ok_or_else(|| io::Error::other("o Claude Code não abriu"))?;
+    let stdin = filho.stdin.take().ok_or_else(|| io::Error::other(tr!("o Claude Code não abriu")))?;
+    let stdout = filho.stdout.take().ok_or_else(|| io::Error::other(tr!("o Claude Code não abriu")))?;
     let encerrador = Encerrador { pid: filho.id(), tubo: true };
     Ok(Aberto { filho, leitura: File::from(OwnedFd::from(stdout)), escrita: File::from(OwnedFd::from(stdin)), mestre: None, encerrador })
 }

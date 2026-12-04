@@ -272,7 +272,7 @@ fn tratar(ev: Evento, cx: &mut App) {
                 resposta.responder(false, Some("nenhum arquivo do projeto aberto no editor".into()));
                 return;
             };
-            let r = janela.update(cx, |_, window, cx| aplicar_edicao(&edicao, &sala, window, cx)).unwrap_or_else(|_| Err("a janela fechou".into()));
+            let r = janela.update(cx, |_, window, cx| aplicar_edicao(&edicao, &sala, window, cx)).unwrap_or_else(|_| Err(tr!("a janela fechou").into()));
             match r {
                 Ok(res) => {
                     resposta.responder(true, None);
@@ -280,7 +280,7 @@ fn tratar(ev: Evento, cx: &mut App) {
                 }
                 Err(e) => {
                     let o_que = rotulo.map(|r| format!(" ({r})")).unwrap_or_default();
-                    avisar(&ide, format!("Não deu para aplicar a edição do servidor{o_que}: {e}"), true, cx);
+                    avisar(&ide, trf!("Não deu para aplicar a edição do servidor{o_que}: {e}", o_que, e), true, cx);
                     resposta.responder(false, Some(e));
                 }
             }
@@ -360,7 +360,7 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
             match rel {
                 Some(rel) => ide.abrir_caminho(&rel, pos, cx),
                 None => {
-                    ide.aviso(format!("A definição fica fora do projeto: {}", destino.display()));
+                    ide.aviso(trf!("A definição fica fora do projeto: {caminho}", caminho = destino.display()));
                     cx.notify();
                 }
             }
@@ -537,7 +537,7 @@ fn aplicar_edicao(e: &WorkspaceEdit, sala: &Path, window: &mut Window, cx: &mut 
 fn aplicar_operacao(op: &Operacao, sala: &Path, base: &Path, mudados: &mut Vec<(PathBuf, MudancaArquivo)>, window: &mut Window, cx: &mut App) -> Result<usize, String> {
     use crate::ide::escrita;
     let rel = |c: &Path| -> Result<String, String> {
-        c.strip_prefix(base).ok().map(|r| r.to_string_lossy().replace('\\', "/")).filter(|r| !r.is_empty()).ok_or_else(|| format!("fora do projeto: {}", c.display()))
+        c.strip_prefix(base).ok().map(|r| r.to_string_lossy().replace('\\', "/")).filter(|r| !r.is_empty()).ok_or_else(|| trf!("fora do projeto: {caminho}", caminho = c.display()))
     };
     match op {
         Operacao::Editar { caminho, edicoes } => {
@@ -549,9 +549,9 @@ fn aplicar_operacao(op: &Operacao, sala: &Path, base: &Path, mudados: &mut Vec<(
                 return Ok(edicoes.len());
             }
             let r = rel(caminho)?;
-            let full = crate::ide::resolver_dentro(sala, &r).ok_or_else(|| format!("{r} não encontrado"))?;
+            let full = crate::ide::resolver_dentro(sala, &r).ok_or_else(|| trf!("{r} não encontrado", r))?;
             let bytes = std::fs::read(&full).map_err(|e| format!("{r}: {e}"))?;
-            let texto = String::from_utf8(bytes).map_err(|_| format!("{r} não está em UTF-8"))?;
+            let texto = String::from_utf8(bytes).map_err(|_| trf!("{r} não está em UTF-8", r))?;
             let novo = edicao::aplicar_em_texto(&texto, edicoes, &mut []).map_err(|e| format!("{r}: {e}"))?;
             if novo != texto {
                 escrita::salvar(sala, &r, &novo, None, true).map_err(|e| format!("{r}: {e}"))?;
@@ -566,7 +566,7 @@ fn aplicar_operacao(op: &Operacao, sala: &Path, base: &Path, mudados: &mut Vec<(
                     escrita::salvar(sala, &r, "", None, true).map_err(|e| format!("{r}: {e}"))?;
                     mudados.push((caminho.clone(), MudancaArquivo::Mudado));
                 } else if !ignorar_se_existe {
-                    return Err(format!("{r} já existe"));
+                    return Err(trf!("{r} já existe", r));
                 }
                 return Ok(0);
             }
@@ -582,7 +582,7 @@ fn aplicar_operacao(op: &Operacao, sala: &Path, base: &Path, mudados: &mut Vec<(
                 } else if *ignorar_se_existe {
                     return Ok(0);
                 } else {
-                    return Err(format!("{rp} já existe"));
+                    return Err(trf!("{r} já existe", r = rp));
                 }
             }
             escrita::renomear(sala, &rd, &rp).map_err(|e| format!("{rd}: {e}"))?;
@@ -593,10 +593,10 @@ fn aplicar_operacao(op: &Operacao, sala: &Path, base: &Path, mudados: &mut Vec<(
         Operacao::Apagar { caminho, recursivo, ignorar_se_nao_existe } => {
             let r = rel(caminho)?;
             if !caminho.exists() {
-                return if *ignorar_se_nao_existe { Ok(0) } else { Err(format!("{r} não existe")) };
+                return if *ignorar_se_nao_existe { Ok(0) } else { Err(trf!("{r} não existe", r)) };
             }
             if caminho.is_dir() && !recursivo && std::fs::read_dir(caminho).is_ok_and(|mut d| d.next().is_some()) {
-                return Err(format!("a pasta {r} não está vazia"));
+                return Err(trf!("a pasta {r} não está vazia", r));
             }
             // apagar manda para a lixeira, como na árvore
             escrita::para_lixeira(sala, std::slice::from_ref(&r)).map_err(|e| format!("{r}: {e}"))?;
@@ -700,7 +700,7 @@ fn abrir_renomear(ed: WeakEntity<EditorState>, window: &mut Window, cx: &mut App
     };
     let caps = p.doc.capacidades();
     if !caps.renomear {
-        avisar(&ide, "O servidor de linguagem deste arquivo não renomeia.".into(), true, cx);
+        avisar(&ide, tr!("O servidor de linguagem deste arquivo não renomeia.").into(), true, cx);
         return;
     }
     let texto = entidade.read(cx).text().clone();
@@ -710,7 +710,7 @@ fn abrir_renomear(ed: WeakEntity<EditorState>, window: &mut Window, cx: &mut App
     let palavra = palavra_em(&texto, offset);
     if !caps.preparar_renomear {
         if palavra.is_empty() {
-            avisar(&ide, "Não há nada para renomear aqui.".into(), true, cx);
+            avisar(&ide, tr!("Não há nada para renomear aqui.").into(), true, cx);
         } else {
             mostrar_campo(ed, ide, pos, palavra, window, cx);
         }
@@ -727,8 +727,8 @@ fn abrir_renomear(ed: WeakEntity<EditorState>, window: &mut Window, cx: &mut App
                     let nome = nome.or(da_faixa).filter(|n| !n.is_empty()).unwrap_or(palavra);
                     mostrar_campo(ed, ide, pos, nome, window, cx);
                 }
-                Ok(Ok(Renomeavel::Nao)) => avisar(&ide, "Não há nada para renomear aqui.".into(), true, cx),
-                Ok(Err(e)) => avisar(&ide, format!("Não dá para renomear: {e}"), true, cx),
+                Ok(Ok(Renomeavel::Nao)) => avisar(&ide, tr!("Não há nada para renomear aqui.").into(), true, cx),
+                Ok(Err(e)) => avisar(&ide, trf!("Não dá para renomear: {e}", e), true, cx),
                 Err(_) => {}
             });
         });
@@ -784,17 +784,17 @@ fn confirmar_renomear(window: &mut Window, cx: &mut App) {
                 Ok(Ok(Some(e))) => aplicar_edicao(&e, &sala, window, cx).map(Some),
                 Ok(Ok(None)) => Ok(None),
                 Ok(Err(e)) => Err(e),
-                Err(_) => Err("o servidor não respondeu".into()),
+                Err(_) => Err(tr!("o servidor não respondeu").into()),
             });
             match r {
                 Ok(Ok(Some(res))) => {
                     depois_de_aplicar(&ide2, &res, cx);
-                    let arquivos = if res.arquivos == 1 { "1 arquivo".to_string() } else { format!("{} arquivos", res.arquivos) };
-                    let trocas = if res.trocas == 1 { "1 troca".to_string() } else { format!("{} trocas", res.trocas) };
-                    avisar(&ide2, format!("Renomeado para “{novo}”: {trocas} em {arquivos}."), false, cx);
+                    let arquivos = trn!(res.arquivos, "{n} arquivo", "{n} arquivos");
+                    let trocas = trn!(res.trocas, "{n} troca", "{n} trocas");
+                    avisar(&ide2, trf!("Renomeado para “{novo}”: {trocas} em {arquivos}.", novo, trocas, arquivos), false, cx);
                 }
-                Ok(Ok(None)) => avisar(&ide2, "O servidor não mandou nada para renomear.".into(), true, cx),
-                Ok(Err(e)) => avisar(&ide2, format!("Não deu para renomear: {e}"), true, cx),
+                Ok(Ok(None)) => avisar(&ide2, tr!("O servidor não mandou nada para renomear.").into(), true, cx),
+                Ok(Err(e)) => avisar(&ide2, trf!("Não deu para renomear: {e}", e), true, cx),
                 Err(_) => {}
             }
         });
@@ -833,7 +833,7 @@ pub(super) fn renomear_el(t: &Tema, cx: &mut Context<Ide>) -> Option<AnyElement>
                             cx.stop_propagation();
                         }
                     })
-                    .child(div().text_size(px(12.)).text_color(t.apagado).child("Renomear símbolo (Enter confirma, Esc cancela)"))
+                    .child(div().text_size(px(12.)).text_color(t.apagado).child(tr!("Renomear símbolo (Enter confirma, Esc cancela)")))
                     .child(Input::new(&campo)),
             )
             .into_any_element(),
@@ -863,7 +863,7 @@ pub(super) fn status(ed: &Entity<EditorState>, cx: &App) -> Option<StatusLsp> {
     let d = l.por_editor.get(&ed.entity_id())?;
     let (programa, estado) = l.estados.get(&d.chave).cloned().unwrap_or_else(|| (d.chave.servidor.clone(), Estado::Iniciando));
     let (texto, tipo) = match estado {
-        Estado::Iniciando => (format!("{programa}: iniciando…"), TipoStatus::Ocupado),
+        Estado::Iniciando => (trf!("{programa}: iniciando…", programa), TipoStatus::Ocupado),
         Estado::Trabalhando(t) => (format!("{programa}: {t}"), TipoStatus::Ocupado),
         Estado::Pronto => (programa, TipoStatus::Pronto),
         Estado::Indisponivel(m) => (m, TipoStatus::Indisponivel),
@@ -876,7 +876,6 @@ pub(super) fn status(ed: &Entity<EditorState>, cx: &App) -> Option<StatusLsp> {
 
 impl StatusLsp {
     pub fn desenhar(self, t: &Tema) -> AnyElement {
-        let plural = |n: usize, um: &str, varios: &str| format!("{n} {}", if n == 1 { um } else { varios });
         div()
             .flex()
             .flex_none()
@@ -884,9 +883,9 @@ impl StatusLsp {
             .gap(gpui::px(8.))
             .max_w(gpui::px(420.))
             .child(div().truncate().text_color(t.apagado).child(SharedString::from(self.texto)))
-            .when(self.tipo == TipoStatus::Pronto && self.erros == 0 && self.avisos == 0, |d| d.child(div().text_color(t.apagado).child("sem problemas")))
-            .when(self.erros > 0, |d| d.child(div().text_color(t.erro).child(plural(self.erros, "erro", "erros"))))
-            .when(self.avisos > 0, |d| d.child(div().text_color(t.aviso).child(plural(self.avisos, "aviso", "avisos"))))
+            .when(self.tipo == TipoStatus::Pronto && self.erros == 0 && self.avisos == 0, |d| d.child(div().text_color(t.apagado).child(tr!("sem problemas"))))
+            .when(self.erros > 0, |d| d.child(div().text_color(t.erro).child(trn!(self.erros, "{n} erro", "{n} erros"))))
+            .when(self.avisos > 0, |d| d.child(div().text_color(t.aviso).child(trn!(self.avisos, "{n} aviso", "{n} avisos"))))
             .into_any_element()
     }
 }
@@ -1461,7 +1460,7 @@ impl CodeActionProvider for Provedor {
             // em todos os arquivos que ela toca (os abertos no editor, os outros no disco)
             match aplicar_edicao(e, &self.sala, window, cx) {
                 Ok(r) => depois_de_aplicar(&self.ide, &r, cx),
-                Err(e) => avisar(&self.ide, format!("Não deu para aplicar “{}”: {e}", action.title), true, cx),
+                Err(e) => avisar(&self.ide, trf!("Não deu para aplicar “{acao}”: {e}", acao = action.title, e), true, cx),
             }
         }
         match action.command {

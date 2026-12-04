@@ -115,27 +115,25 @@ impl Drop for Procura {
     }
 }
 
-/// "1.234" (o separador de milhar do português).
+/// "1.234" (o separador de milhar do português; "1,234" em inglês).
 fn milhar(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('.');
-        }
-        out.push(c);
-    }
-    out
+    traducao::milhar(n as u64)
+}
+
+/// "1 arquivo", "12 arquivos".
+fn arquivos_n(n: usize) -> String {
+    if n == 1 { trf!("{n} arquivo", n = milhar(n)) } else { trf!("{n} arquivos", n = milhar(n)) }
 }
 
 /// "12 resultados em 3 arquivos".
 pub fn resumo(total: usize, arquivos: usize) -> String {
-    format!("{} {} em {} {}", milhar(total), if total == 1 { "resultado" } else { "resultados" }, milhar(arquivos), if arquivos == 1 { "arquivo" } else { "arquivos" })
+    let resultados = if total == 1 { trf!("{n} resultado", n = milhar(total)) } else { trf!("{n} resultados", n = milhar(total)) };
+    trf!("{resultados} em {arquivos}", resultados, arquivos = arquivos_n(arquivos))
 }
 
 /// "1 ocorrência", "12 ocorrências".
 fn ocorrencias(n: usize) -> String {
-    if n == 1 { "1 ocorrência".into() } else { format!("{} ocorrências", milhar(n)) }
+    if n == 1 { tr!("1 ocorrência").into() } else { trf!("{n} ocorrências", n = milhar(n)) }
 }
 
 /// Tabulação vira espaço no trecho (a lista não alinha colunas).
@@ -149,10 +147,10 @@ impl Ide {
             return;
         }
         let novo = |dica: &'static str, window: &mut Window, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).placeholder(dica));
-        let campo = novo("Buscar", window, cx);
-        let troca = novo("Substituir", window, cx);
-        let incluir = novo("ex.: *.rs, src/**", window, cx);
-        let excluir = novo("ex.: *.min.js, dist", window, cx);
+        let campo = novo(tr!("Buscar"), window, cx);
+        let troca = novo(tr!("Substituir"), window, cx);
+        let incluir = novo(tr!("ex.: *.rs, src/**"), window, cx);
+        let excluir = novo(tr!("ex.: *.min.js, dist"), window, cx);
         let mut subs = Vec::new();
         for c in [&campo, &incluir, &excluir] {
             subs.push(cx.subscribe_in(c, window, |this: &mut Ide, _, ev: &InputEvent, _, cx| match ev {
@@ -288,7 +286,7 @@ impl Ide {
             .is_ok();
         if !iniciou {
             p.buscando = false;
-            p.erro = Some("Não deu para começar a busca.".into());
+            p.erro = Some(tr!("Não deu para começar a busca.").into());
             cx.notify();
             return;
         }
@@ -403,7 +401,7 @@ impl Ide {
     fn pedir_substituicao(&mut self, so: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.procura.as_ref() else { return };
         if p.buscando && so.is_none() {
-            self.nota("Espere a busca terminar para substituir tudo.".into());
+            self.nota(tr!("Espere a busca terminar para substituir tudo.").into());
             cx.notify();
             return;
         }
@@ -415,17 +413,17 @@ impl Ide {
         let troca = p.troca.read(cx).value().to_string();
         let arquivos = alvos.len();
         let titulo = match &so {
-            Some(c) => format!("Substituir {} em {}?", ocorrencias(n), nome_de(c)),
-            None => format!("Substituir {} em {}?", ocorrencias(n), if arquivos == 1 { "1 arquivo".to_string() } else { format!("{} arquivos", milhar(arquivos)) }),
+            Some(c) => trf!("Substituir {ocorrencias} em {alvo}?", ocorrencias = ocorrencias(n), alvo = nome_de(c)),
+            None => trf!("Substituir {ocorrencias} em {alvo}?", ocorrencias = ocorrencias(n), alvo = arquivos_n(arquivos)),
         };
-        let por = if troca.is_empty() { "nada (apagar)".to_string() } else { format!("“{troca}”") };
-        let texto = format!("Vai entrar {por} no lugar. Os arquivos abertos mudam no editor (Ctrl+Z desfaz; falta salvar); os outros são gravados no disco.");
+        let por = if troca.is_empty() { tr!("nada (apagar)").to_string() } else { format!("“{troca}”") };
+        let texto = trf!("Vai entrar {por} no lugar. Os arquivos abertos mudam no editor (Ctrl+Z desfaz; falta salvar); os outros são gravados no disco.", por);
         let janela = window.window_handle();
         let fraca = cx.entity().downgrade();
         self.confirmacao = Some(Confirmacao {
             titulo,
             texto,
-            botao: "Substituir".into(),
+            botao: tr!("Substituir").into(),
             acao: Rc::new(move |_, cx| {
                 // a troca no editor precisa da janela: depois desta tecla ou clique
                 let (fraca, so) = (fraca.clone(), so.clone());
@@ -472,13 +470,13 @@ impl Ide {
             }
             // fechado: no disco, só dentro da sala e só UTF-8
             let Some(real) = crate::ide::resolver_dentro(&self.raiz, &c) else {
-                erros.push(format!("{c}: não encontrado"));
+                erros.push(trf!("{c}: não encontrado", c));
                 continue;
             };
             let texto = match std::fs::read(&real).map(String::from_utf8) {
                 Ok(Ok(t)) => t,
                 Ok(Err(_)) => {
-                    erros.push(format!("{c}: não está em UTF-8"));
+                    erros.push(trf!("{c}: não está em UTF-8", c));
                     continue;
                 }
                 Err(e) => {
@@ -501,10 +499,11 @@ impl Ide {
         }
         lsp::avisar_mudados(&no_disco, cx);
         if erros.is_empty() {
-            self.nota(format!("{} {} em {} {}.", milhar(trocas), if trocas == 1 { "ocorrência substituída" } else { "ocorrências substituídas" }, milhar(arquivos), if arquivos == 1 { "arquivo" } else { "arquivos" }));
+            let trocadas = if trocas == 1 { trf!("{n} ocorrência substituída", n = milhar(trocas)) } else { trf!("{n} ocorrências substituídas", n = milhar(trocas)) };
+            self.nota(trf!("{trocadas} em {arquivos}.", trocadas, arquivos = arquivos_n(arquivos)));
         } else {
-            let mais = if erros.len() > 1 { format!(" (e mais {})", erros.len() - 1) } else { String::new() };
-            self.aviso(format!("Substituídas {}; não deu em {}{mais}", ocorrencias(trocas), erros[0]));
+            let mais = if erros.len() > 1 { trf!(" (e mais {n})", n = erros.len() - 1) } else { String::new() };
+            self.aviso(trf!("Substituídas {ocorrencias}; não deu em {erro}{mais}", ocorrencias = ocorrencias(trocas), erro = erros[0], mais));
         }
         if !no_disco.is_empty() {
             self.reler_git(cx);
@@ -578,7 +577,7 @@ impl Ide {
                     .justify_center()
                     .rounded(px(3.))
                     .hover(|d| d.bg(t.hover))
-                    .tooltip(crate::dica::dica(if tem_troca { "Esconder o Substituir" } else { "Substituir" }))
+                    .tooltip(crate::dica::dica(if tem_troca { tr!("Esconder o Substituir") } else { tr!("Substituir") }))
                     .on_click(cx.listener(|this, _, _, cx| this.alternar_troca(cx)))
                     .child(ico(if tem_troca { "chevron-down" } else { "chevron-right" }).size(px(14.)).text_color(t.apagado)),
             )
@@ -591,9 +590,9 @@ impl Ide {
                     .gap(px(4.))
                     .child(
                         caixa(&p.campo)
-                            .child(alternancia("busca-aa", "case-sensitive", p.maiusculas, "Diferenciar maiúsculas e minúsculas", Alternancia::Maiusculas))
-                            .child(alternancia("busca-ab", "whole-word", p.palavra, "Palavra inteira", Alternancia::Palavra))
-                            .child(alternancia("busca-re", "regex", p.regex, "Expressão regular (grupos na troca: $1, ${nome})", Alternancia::Regex)),
+                            .child(alternancia("busca-aa", "case-sensitive", p.maiusculas, tr!("Diferenciar maiúsculas e minúsculas"), Alternancia::Maiusculas))
+                            .child(alternancia("busca-ab", "whole-word", p.palavra, tr!("Palavra inteira"), Alternancia::Palavra))
+                            .child(alternancia("busca-re", "regex", p.regex, tr!("Expressão regular (grupos na troca: $1, ${nome})"), Alternancia::Regex)),
                     )
                     .when(tem_troca, |d| {
                         d.child(
@@ -602,7 +601,7 @@ impl Ide {
                                 .items_center()
                                 .gap(px(2.))
                                 .child(div().flex_1().min_w_0().child(caixa(&p.troca)))
-                                .child(botao("busca-trocar-tudo", "replace-all", "Substituir tudo").on_click(cx.listener(|this, _, window, cx| this.pedir_substituicao(None, window, cx)))),
+                                .child(botao("busca-trocar-tudo", "replace-all", tr!("Substituir tudo")).on_click(cx.listener(|this, _, window, cx| this.pedir_substituicao(None, window, cx)))),
                         )
                     })
                     .child(
@@ -614,16 +613,16 @@ impl Ide {
                                 .text_size(px(11.5))
                                 .text_color(t.apagado)
                                 .hover(|d| d.bg(t.hover).text_color(t.texto))
-                                .tooltip(crate::dica::dica("Arquivos a incluir e a excluir"))
+                                .tooltip(crate::dica::dica(tr!("Arquivos a incluir e a excluir")))
                                 .on_click(cx.listener(|this, _, _, cx| this.alternar_detalhes(cx)))
-                                .child(if p.detalhes { "menos opções" } else { "…" }),
+                                .child(if p.detalhes { tr!("menos opções") } else { "…" }),
                         ),
                     )
                     .when(p.detalhes, |d| {
-                        d.child(rotulo("arquivos a incluir"))
+                        d.child(rotulo(tr!("arquivos a incluir")))
                             .child(caixa(&p.incluir))
-                            .child(rotulo("arquivos a excluir"))
-                            .child(caixa(&p.excluir).child(alternancia("busca-ign", "eye-off", !p.ignorados, "Usar o .gitignore e o .ignore (desligado: busca também nos ignorados e ocultos)", Alternancia::Ignorados)))
+                            .child(rotulo(tr!("arquivos a excluir")))
+                            .child(caixa(&p.excluir).child(alternancia("busca-ign", "eye-off", !p.ignorados, tr!("Usar o .gitignore e o .ignore (desligado: busca também nos ignorados e ocultos)"), Alternancia::Ignorados)))
                     }),
             );
         // o resumo: "12 resultados em 3 arquivos", o aviso do limite, buscando…
@@ -632,13 +631,13 @@ impl Ide {
         } else if p.feita.is_none() {
             None
         } else if p.arquivos.is_empty() {
-            Some((if p.buscando { "Buscando…".into() } else { "Nenhum resultado. Confira as opções e os arquivos excluídos (o .gitignore vale).".into() }, false))
+            Some((if p.buscando { tr!("Buscando…").into() } else { tr!("Nenhum resultado. Confira as opções e os arquivos excluídos (o .gitignore vale).").into() }, false))
         } else {
             let mut s = resumo(p.total, p.arquivos.len());
             if p.limitado {
-                s.push_str(&format!(" (mostrando os primeiros {}; refine a busca)", milhar(busca::MAX_RESULTADOS)));
+                s.push_str(&trf!(" (mostrando os primeiros {n}; refine a busca)", n = milhar(busca::MAX_RESULTADOS)));
             } else if p.buscando {
-                s.push_str(" · buscando…");
+                s.push_str(tr!(" · buscando…"));
             }
             Some((s, false))
         };
@@ -656,7 +655,7 @@ impl Ide {
                 .child(div().flex_1().min_w_0().child(s))
                 .when(!p.arquivos.is_empty(), |d| {
                     d.child(
-                        botao("busca-recolher", if todos_recolhidos { "chevrons-up-down" } else { "chevrons-down-up" }, if todos_recolhidos { "Abrir todos" } else { "Recolher todos" })
+                        botao("busca-recolher", if todos_recolhidos { "chevrons-up-down" } else { "chevrons-down-up" }, if todos_recolhidos { tr!("Abrir todos") } else { tr!("Recolher todos") })
                             .on_click(cx.listener(|this, _, _, cx| this.recolher_todos(cx))),
                     )
                 })
@@ -715,7 +714,7 @@ impl Ide {
                                         .opacity(0.)
                                         .group_hover("busca-arq", |s| s.opacity(1.))
                                         .hover(|d| d.bg(t.el_hover))
-                                        .tooltip(crate::dica::dica("Substituir neste arquivo"))
+                                        .tooltip(crate::dica::dica(tr!("Substituir neste arquivo")))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             cx.stop_propagation();
                                             this.pedir_substituicao(Some(c.clone()), window, cx);

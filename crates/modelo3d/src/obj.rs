@@ -60,7 +60,7 @@ pub fn ler<R: BufRead>(mut r: R, abrir_mtl: &dyn Fn(&str) -> Option<Vec<u8>>) ->
             Some("v") => {
                 let v: Vec<f32> = it.take(6).filter_map(|s| s.parse().ok()).collect();
                 if v.len() < 3 {
-                    return Err(format!("vértice inválido no OBJ: {}", l.trim()));
+                    return Err(trf!("vértice inválido no OBJ: {linha}", linha = l.trim()));
                 }
                 m.vertices.push([v[0], v[1], v[2]]);
                 if v.len() == 6 {
@@ -101,10 +101,10 @@ pub fn ler<R: BufRead>(mut r: R, abrir_mtl: &dyn Fn(&str) -> Option<Vec<u8>>) ->
                 let n = m.vertices.len() as i64;
                 for tok in it {
                     // "i", "i/t", "i/t/n" ou "i//n": vale o primeiro número
-                    let i: i64 = tok.split('/').next().and_then(|s| s.parse().ok()).ok_or_else(|| format!("face inválida no OBJ: {}", l.trim()))?;
+                    let i: i64 = tok.split('/').next().and_then(|s| s.parse().ok()).ok_or_else(|| trf!("face inválida no OBJ: {linha}", linha = l.trim()))?;
                     let i = if i < 0 { n + i } else { i - 1 };
                     if i < 0 || i >= n {
-                        return Err(format!("face aponta para vértice que não existe: {}", l.trim()));
+                        return Err(trf!("face aponta para vértice que não existe: {linha}", linha = l.trim()));
                     }
                     face.push(i as u32);
                 }
@@ -129,7 +129,7 @@ pub fn ler<R: BufRead>(mut r: R, abrir_mtl: &dyn Fn(&str) -> Option<Vec<u8>>) ->
                     cor_tri.push(cor);
                 }
                 if m.triangulos.len() >= MAX_TRIANGULOS {
-                    m.aviso = Some(format!("O arquivo passa de {MAX_TRIANGULOS} triângulos: mostrando só esses."));
+                    m.aviso = Some(trf!("O arquivo passa de {max} triângulos: mostrando só esses.", max = traducao::milhar(MAX_TRIANGULOS as u64)));
                     break;
                 }
             }

@@ -113,7 +113,7 @@ impl Principal {
             let _ = eu.update(cx, |p: &mut Principal, cx| {
                 let agente = p.escritorio.read(cx).snapshot.agents.first().map(|a| (a.id.clone(), a.name.clone(), a.account.clone(), a.session_id.clone()));
                 let (etiqueta, titulo, conta, sessao) = agente.unwrap_or_else(|| ("teste".into(), "Escritório".into(), String::new(), String::new()));
-                let corpo = "Notificação de teste: clique para abrir".to_string();
+                let corpo = tr!("Notificação de teste: clique para abrir").to_string();
                 crate::notificacoes::mostrar(&crate::notificacoes::Pedido { etiqueta, titulo, corpo, tipo: crate::notificacoes::Tipo::Concluiu, conta, sessao });
             });
         })
@@ -263,7 +263,7 @@ impl Principal {
                                         cx.notify();
                                     }
                                 }))
-                                .child("Responder"),
+                                .child(tr!("Responder")),
                         )
                     })
                     .child(

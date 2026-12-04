@@ -198,7 +198,7 @@ fn tamanho(cols: u16, rows: u16) -> COORD {
 fn largo(s: &OsStr) -> io::Result<Vec<u16>> {
     let mut v: Vec<u16> = s.encode_wide().collect();
     if v.contains(&0) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "caractere nulo no comando"));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, tr!("caractere nulo no comando")));
     }
     v.push(0);
     Ok(v)
@@ -208,7 +208,7 @@ fn largo(s: &OsStr) -> io::Result<Vec<u16>> {
 fn citar(arg: &OsStr, sempre: bool, out: &mut Vec<u16>) -> io::Result<()> {
     let s: Vec<u16> = arg.encode_wide().collect();
     if s.contains(&0) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "caractere nulo no comando"));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, tr!("caractere nulo no comando")));
     }
     let especial = |c: u16| c == b' ' as u16 || c == b'\t' as u16 || c == b'"' as u16 || c == b'\n' as u16 || c == 0x0b;
     if !sempre && !s.is_empty() && !s.iter().copied().any(especial) {
@@ -255,7 +255,7 @@ fn bloco_de_ambiente(spec: &Spec) -> io::Result<Vec<u16>> {
     for (k, v) in pares {
         let par = format!("{k}={v}");
         if par.contains('\0') {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "caractere nulo no ambiente"));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, tr!("caractere nulo no ambiente")));
         }
         out.extend(par.encode_utf16());
         out.push(0);
@@ -352,8 +352,8 @@ pub(crate) fn abrir_tubo(spec: &Spec) -> io::Result<Aberto> {
     let mut filho = cmd.spawn()?;
     // SAFETY: handles válidos (o job e o processo que acabou de abrir).
     unsafe { AssignProcessToJobObject(job.as_raw_handle() as HANDLE, filho.as_raw_handle() as HANDLE) };
-    let stdin = filho.stdin.take().ok_or_else(|| io::Error::other("o Claude Code não abriu"))?;
-    let stdout = filho.stdout.take().ok_or_else(|| io::Error::other("o Claude Code não abriu"))?;
+    let stdin = filho.stdin.take().ok_or_else(|| io::Error::other(tr!("o Claude Code não abriu")))?;
+    let stdout = filho.stdout.take().ok_or_else(|| io::Error::other(tr!("o Claude Code não abriu")))?;
     // SAFETY: o handle do processo é válido enquanto `filho` existir; a cópia passa a ter dono próprio.
     let processo = unsafe { std::os::windows::io::BorrowedHandle::borrow_raw(filho.as_raw_handle()) }.try_clone_to_owned()?;
     let encerrador = Encerrador { job, processo, codigo: 128, console: None, encerrando: AtomicBool::new(false) };

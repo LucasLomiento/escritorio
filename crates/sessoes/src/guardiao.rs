@@ -95,7 +95,7 @@ pub fn rodar(args: &[OsString]) -> ! {
     let mut texto = String::new();
     let spec: Spec = match io::stdin().read_to_string(&mut texto).map_err(|e| e.to_string()).and_then(|_| serde_json::from_str(&texto).map_err(|e| e.to_string())) {
         Ok(s) => s,
-        Err(e) => falhar(&format!("pedido inválido: {e}")),
+        Err(e) => falhar(&trf!("pedido inválido: {e}", e)),
     };
     match iniciar(spec) {
         Ok(g) => atender(g),

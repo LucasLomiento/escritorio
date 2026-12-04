@@ -4,7 +4,7 @@
 use super::{Campos, Lista, Repeticao, Tarefa, Urgencia};
 use crate::menu::{ItemMenu, Menu};
 use crate::tema::Tema;
-use chrono::{Duration, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     anchored, deferred, div, point, px, svg, AnyElement, AppContext, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
@@ -46,6 +46,8 @@ pub struct VistaTarefas {
     pub lista: Lista,
     lido: Option<SystemTime>,
     nova: Option<Entity<InputState>>,
+    /// O idioma da dica da caixa nova (trocou, a dica é refeita).
+    idioma_da_caixa: traducao::Idioma,
     /// O campo aberto numa tarefa e o estado dele.
     campo: Option<(Campo, Entity<InputState>)>,
     /// A lista das feitas, separadas por dia, no lugar das abertas.
@@ -98,7 +100,7 @@ pub fn caixa(id: SharedString, feita: bool, pequena: bool, t: &Tema) -> gpui::St
 impl VistaTarefas {
     pub fn nova(sala: PathBuf, nome: String, cx: &mut Context<Self>) -> Self {
         let arquivo = super::arquivo_da_sala(&sala);
-        let mut v = VistaTarefas { sala, nome, arquivo, lista: Lista::default(), lido: None, nova: None, campo: None, vendo_feitas: false, menu: None, erro: None, foco: cx.focus_handle(), _subs: Vec::new() };
+        let mut v = VistaTarefas { sala, nome, arquivo, lista: Lista::default(), lido: None, nova: None, idioma_da_caixa: traducao::idioma(), campo: None, vendo_feitas: false, menu: None, erro: None, foco: cx.focus_handle(), _subs: Vec::new() };
         v.reler(cx);
         // o Claude (ou outro editor) mexe no arquivo: relê quando ele muda
         cx.spawn(async move |this, cx| loop {
@@ -157,9 +159,9 @@ impl VistaTarefas {
             Ok(l) => {
                 self.lista = l;
                 self.lido = mtime(&self.arquivo);
-                self.erro = sumiu.then(|| "Essa tarefa mudou no arquivo (talvez pelo Claude). A lista foi relida.".into());
+                self.erro = sumiu.then(|| tr!("Essa tarefa mudou no arquivo (talvez pelo Claude). A lista foi relida.").into());
             }
-            Err(e) => self.erro = Some(format!("Não consegui gravar {}: {e}", self.arquivo.display())),
+            Err(e) => self.erro = Some(trf!("Não consegui gravar {arquivo}: {e}", arquivo = self.arquivo.display(), e)),
         }
         cx.notify();
     }
@@ -260,7 +262,7 @@ impl VistaTarefas {
             Campo::Prazo(a) => match super::ler_data(&valor, super::hoje()) {
                 Some(d) => self.definir_prazo(a, Some(d), cx),
                 None if valor.is_empty() => {}
-                None => self.erro = Some(format!("Não entendi a data “{valor}”. Use hoje, amanhã, sexta, +3, 05/12 ou 2026-12-05.")),
+                None => self.erro = Some(trf!("Não entendi a data “{valor}”. Use hoje, amanhã, sexta, +3, 05/12 ou 2026-12-05.", valor)),
             },
         }
         cx.notify();
@@ -317,26 +319,26 @@ impl VistaTarefas {
                 None => it,
             }
         };
-        let fmt = |d: NaiveDate| d.format("%d/%m").to_string();
+        let fmt = |d: NaiveDate| traducao::dia_mes(d.day(), d.month());
         let sexta = super::ler_data("sexta", hoje).unwrap_or(hoje);
         let segunda = super::ler_data("seg", hoje + Duration::days(1)).unwrap_or(hoje);
         let mut itens = vec![
-            opcao("Hoje".into(), Some(hoje), Some(fmt(hoje))),
-            opcao("Amanhã".into(), Some(hoje + Duration::days(1)), Some(fmt(hoje + Duration::days(1)))),
+            opcao(tr!("Hoje").into(), Some(hoje), Some(fmt(hoje))),
+            opcao(tr!("Amanhã").into(), Some(hoje + Duration::days(1)), Some(fmt(hoje + Duration::days(1)))),
         ];
         if sexta > hoje + Duration::days(1) {
-            itens.push(opcao("Sexta".into(), Some(sexta), Some(fmt(sexta))));
+            itens.push(opcao(tr!("Sexta").into(), Some(sexta), Some(fmt(sexta))));
         }
-        itens.push(opcao("Segunda que vem".into(), Some(segunda), Some(fmt(segunda))));
-        itens.push(opcao("Daqui a uma semana".into(), Some(hoje + Duration::days(7)), Some(fmt(hoje + Duration::days(7)))));
+        itens.push(opcao(tr!("Segunda que vem").into(), Some(segunda), Some(fmt(segunda))));
+        itens.push(opcao(tr!("Daqui a uma semana").into(), Some(hoje + Duration::days(7)), Some(fmt(hoje + Duration::days(7)))));
         let (f, a2) = (fraca.clone(), a.clone());
         itens.push(ItemMenu::Sep);
-        itens.push(ItemMenu::novo("Outra data…", move |w, cx| {
+        itens.push(ItemMenu::novo(tr!("Outra data…"), move |w, cx| {
             let a = a2.clone();
-            let _ = f.update(cx, |v: &mut VistaTarefas, cx| v.abrir_campo(Campo::Prazo(a), String::new(), "sexta, 05/12, +3…", w, cx));
+            let _ = f.update(cx, |v: &mut VistaTarefas, cx| v.abrir_campo(Campo::Prazo(a), String::new(), tr!("sexta, 05/12, +3…"), w, cx));
         }));
         if tem {
-            itens.push(opcao("Sem prazo".into(), None, None));
+            itens.push(opcao(tr!("Sem prazo").into(), None, None));
         }
         self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();
@@ -356,21 +358,21 @@ impl VistaTarefas {
         };
         let texto = t.texto().to_string();
         let mut itens = vec![
-            acao("Editar o texto", Box::new(move |v, a, w, cx| v.abrir_campo(Campo::Texto(a), texto.clone(), "Texto da tarefa", w, cx))),
-            acao("Adicionar checkpoint", Box::new(|v, a, w, cx| v.abrir_campo(Campo::Checkpoint(a), String::new(), "Checkpoint (Enter adiciona)", w, cx))),
+            acao(tr!("Editar o texto"), Box::new(move |v, a, w, cx| v.abrir_campo(Campo::Texto(a), texto.clone(), tr!("Texto da tarefa"), w, cx))),
+            acao(tr!("Adicionar checkpoint"), Box::new(|v, a, w, cx| v.abrir_campo(Campo::Checkpoint(a), String::new(), tr!("Checkpoint (Enter adiciona)"), w, cx))),
         ];
         if t.pai.is_none() {
             itens.push(ItemMenu::Sep);
             for r in Repeticao::TODAS {
                 let marca = if t.campos.repete == Some(r) { "✓ " } else { "" };
-                itens.push(acao(&format!("{marca}Repetir {}", r.texto()), Box::new(move |v, a, _, cx| v.definir_repeticao(a, Some(r), cx))));
+                itens.push(acao(&trf!("{marca}Repetir {repeticao}", marca, repeticao = r.rotulo()), Box::new(move |v, a, _, cx| v.definir_repeticao(a, Some(r), cx))));
             }
             if t.campos.repete.is_some() {
-                itens.push(acao("Não repetir", Box::new(|v, a, _, cx| v.definir_repeticao(a, None, cx))));
+                itens.push(acao(tr!("Não repetir"), Box::new(|v, a, _, cx| v.definir_repeticao(a, None, cx))));
             }
         }
         itens.push(ItemMenu::Sep);
-        itens.push(acao("Apagar", Box::new(|v, a, _, cx| v.apagar(a, cx))));
+        itens.push(acao(tr!("Apagar"), Box::new(|v, a, _, cx| v.apagar(a, cx))));
         self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();
     }
@@ -378,10 +380,15 @@ impl VistaTarefas {
     // ------------------------------------------------------------------ desenho
 
     fn garantir_caixa(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.nova.is_some() {
+        if let Some(c) = &self.nova {
+            // o idioma pode ter mudado desde que a caixa nasceu
+            if self.idioma_da_caixa != traducao::idioma() {
+                self.idioma_da_caixa = traducao::idioma();
+                c.update(cx, |c, cx| c.set_placeholder(tr!("Nova tarefa…  (#seção  @sexta  !semana)"), window, cx));
+            }
             return;
         }
-        let c = cx.new(|cx| InputState::new(window, cx).placeholder("Nova tarefa…  (#seção  @sexta  !semana)"));
+        let c = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Nova tarefa…  (#seção  @sexta  !semana)")));
         let sub = cx.subscribe_in(&c, window, |this: &mut VistaTarefas, _, ev: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { .. } = ev {
                 this.adicionar_da_caixa(window, cx);
@@ -407,17 +414,17 @@ impl VistaTarefas {
             }
         }
         if abertas == 0 {
-            return if self.lista.tarefas.is_empty() { String::new() } else { "nada aberto".into() };
+            return if self.lista.tarefas.is_empty() { String::new() } else { tr!("nada aberto").into() };
         }
-        let mut partes = vec![if abertas == 1 { "1 aberta".to_string() } else { format!("{abertas} abertas") }];
+        let mut partes = vec![trn!(abertas, "{n} aberta", "{n} abertas")];
         if atrasadas > 0 {
-            partes.push(if atrasadas == 1 { "1 atrasada".into() } else { format!("{atrasadas} atrasadas") });
+            partes.push(trn!(atrasadas, "{n} atrasada", "{n} atrasadas"));
         }
         if para_hoje > 0 {
-            partes.push(format!("{para_hoje} para hoje"));
+            partes.push(trf!("{n} para hoje", n = para_hoje));
         }
         if semana > 0 {
-            partes.push(format!("{semana} esta semana"));
+            partes.push(trf!("{n} esta semana", n = semana));
         }
         partes.join(" · ")
     }
@@ -458,20 +465,20 @@ impl VistaTarefas {
             );
         }
         if let Some(r) = tarefa.campos.repete {
-            meta.push(div().flex().items_center().gap(px(4.)).text_color(t.apagado).child(ico("repeat").size(px(12.)).text_color(t.apagado)).child(r.texto()).into_any_element());
+            meta.push(div().flex().items_center().gap(px(4.)).text_color(t.apagado).child(ico("repeat").size(px(12.)).text_color(t.apagado)).child(r.rotulo()).into_any_element());
         }
         if !filhos.is_empty() {
             meta.push(div().text_color(if feitos == filhos.len() { t.sucesso } else { t.apagado }).child(format!("{feitos}/{}", filhos.len())).into_any_element());
         }
         let do_claude = (tarefa.feita && tarefa.campos.feita_pelo_claude) || (!tarefa.feita && tarefa.campos.criada_pelo_claude);
         if do_claude {
-            let dica = if tarefa.feita { "Marcada pelo Claude" } else { "Anotada pelo Claude" };
+            let dica = if tarefa.feita { tr!("Marcada pelo Claude") } else { tr!("Anotada pelo Claude") };
             meta.push(div().id(id("claude")).tooltip(crate::dica::dica(dica)).child(ico("bot").size(px(13.)).text_color(t.apagado)).into_any_element());
         }
         let quando = if tarefa.feita {
-            tarefa.campos.concluida.map(|d| format!("feita {}", super::rotulo_dia_passado(d, hoje)))
+            tarefa.campos.concluida.map(|d| trf!("feita {quando}", quando = super::rotulo_dia_passado(d, hoje)))
         } else {
-            tarefa.campos.criada.map(|d| format!("anotada {}", super::rotulo_dia_passado(d, hoje)))
+            tarefa.campos.criada.map(|d| trf!("anotada {quando}", quando = super::rotulo_dia_passado(d, hoje)))
         };
         let botao = |nome: &'static str, icone: &'static str, dica: Option<&'static str>| {
             div()
@@ -514,7 +521,7 @@ impl VistaTarefas {
                     if e.click_count >= 2 {
                         let a = this.alvo(i);
                         let v = this.lista.tarefas[i].texto().to_string();
-                        this.abrir_campo(Campo::Texto(a), v, "Texto da tarefa", w, cx);
+                        this.abrir_campo(Campo::Texto(a), v, tr!("Texto da tarefa"), w, cx);
                     }
                 }))
                 .child(div().max_w_full().text_color(if tarefa.feita { t.apagado } else { t.texto }).when(tarefa.feita, |d| d.line_through()).child(tarefa.texto().to_string()))
@@ -548,9 +555,9 @@ impl VistaTarefas {
                         .when(!tarefa.feita, |d| {
                             d.child(botao("b-prazo", "calendar", None).on_click(cx.listener(move |this, e: &ClickEvent, _, cx| this.menu_prazo(i, f32::from(e.position().x), f32::from(e.position().y), cx))))
                                 .when(!sub, |d| {
-                                    d.child(botao("b-check", "plus", Some("Adicionar checkpoint")).on_click(cx.listener(move |this, _, w, cx| {
+                                    d.child(botao("b-check", "plus", Some(tr!("Adicionar checkpoint"))).on_click(cx.listener(move |this, _, w, cx| {
                                         let a = this.alvo(i);
-                                        this.abrir_campo(Campo::Checkpoint(a), String::new(), "Checkpoint (Enter adiciona)", w, cx);
+                                        this.abrir_campo(Campo::Checkpoint(a), String::new(), tr!("Checkpoint (Enter adiciona)"), w, cx);
                                     })))
                                 })
                         })
@@ -641,10 +648,10 @@ pub fn troca<const N: usize>(opcoes: [(&'static str, usize, bool); N], t: &Tema,
 
 /// O título de um dia nas feitas: "ONTEM  28 feitas · 23 pelo Claude", com um texto a mais no fim (os projetos).
 pub fn cabecalho_dia(dia: Option<NaiveDate>, hoje: NaiveDate, n: usize, claude: usize, extra: Option<String>, t: &Tema, ui: f32) -> AnyElement {
-    let rotulo = dia.map(|d| super::rotulo_dia(d, hoje)).unwrap_or_else(|| "Sem data".into());
-    let mut conta = if n == 1 { "1 feita".to_string() } else { format!("{n} feitas") };
+    let rotulo = dia.map(|d| super::rotulo_dia(d, hoje)).unwrap_or_else(|| tr!("Sem data").into());
+    let mut conta = trn!(n, "{n} feita", "{n} feitas");
     if claude > 0 {
-        conta += &format!(" · {claude} pelo Claude");
+        conta += &trf!(" · {n} pelo Claude", n = claude);
     }
     div()
         .flex()
@@ -788,14 +795,14 @@ impl Render for VistaTarefas {
                                 .invisible()
                                 .group_hover(SharedString::from("secao"), |d| d.visible())
                                 .hover(|d| d.bg(t.hover))
-                                .tooltip(crate::dica::dica("Anotar nesta seção"))
+                                .tooltip(crate::dica::dica(tr!("Anotar nesta seção")))
                                 .on_click(cx.listener(move |this, _, w, cx| this.anotar_na_secao(Some(n2.clone()), w, cx)))
                                 .child(ico("plus").size(px(12.)).text_color(t.apagado)),
                         )
                         .into_any_element(),
                 );
                 if itens.is_empty() {
-                    corpo.push(div().pl(px(32.)).py(px(4.)).text_size(px(ui * 0.85)).text_color(t.fraco).child("Tudo feito aqui.").into_any_element());
+                    corpo.push(div().pl(px(32.)).py(px(4.)).text_size(px(ui * 0.85)).text_color(t.fraco).child(tr!("Tudo feito aqui.")).into_any_element());
                 }
             }
             for i in itens {
@@ -836,11 +843,11 @@ impl Render for VistaTarefas {
                     .gap(px(12.))
                     .px(px(28.))
                     .pt(px(20.))
-                    .child(div().text_size(px(ui * 1.1)).font_weight(FontWeight::BOLD).child("Tarefas"))
+                    .child(div().text_size(px(ui * 1.1)).font_weight(FontWeight::BOLD).child(tr!("Tarefas")))
                     .child(div().text_color(t.apagado).child(resumo))
                     .child(div().flex_1())
                     .child(troca(
-                        [("Abertas", abertas, !vendo_feitas), ("Feitas", feitas, vendo_feitas)],
+                        [(tr!("Abertas"), abertas, !vendo_feitas), (tr!("Feitas"), feitas, vendo_feitas)],
                         &t,
                         cx.listener(|this, i: &usize, _, cx| {
                             this.vendo_feitas = *i == 1;
@@ -858,7 +865,7 @@ impl Render for VistaTarefas {
                             .rounded(px(6.))
                             .text_color(t.apagado)
                             .hover(|d| d.bg(t.hover).text_color(t.texto))
-                            .tooltip(crate::dica::dica("O Markdown destas tarefas (o Claude lê e marca nele)"))
+                            .tooltip(crate::dica::dica(tr!("O Markdown destas tarefas (o Claude lê e marca nele)")))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 // ainda sem tarefas: cria o arquivo com o cabeçalho, para abrir
                                 if !arquivo.exists() {
@@ -867,7 +874,7 @@ impl Render for VistaTarefas {
                                 cx.emit(EventoTarefas::AbrirArquivo(arquivo.clone()))
                             }))
                             .child(ico("file-text").size(px(13.)).text_color(t.apagado))
-                            .child("Abrir o .md"),
+                            .child(tr!("Abrir o .md")),
                     ),
             )
             .when(!vendo_feitas, |d| d.child(
@@ -907,7 +914,7 @@ impl Render for VistaTarefas {
                     .px(px(22.))
                     .pt(px(8.))
                     .pb(px(40.))
-                    .when(sem_feitas, |d| d.child(div().mt(px(40.)).flex().justify_center().text_color(t.apagado).child("Nada marcado como feito ainda.")))
+                    .when(sem_feitas, |d| d.child(div().mt(px(40.)).flex().justify_center().text_color(t.apagado).child(tr!("Nada marcado como feito ainda."))))
                     .when(vazio, |d| {
                         d.child(
                             div()
@@ -917,9 +924,9 @@ impl Render for VistaTarefas {
                                 .items_center()
                                 .gap(px(8.))
                                 .text_color(t.apagado)
-                                .child(div().text_size(px(ui)).text_color(t.texto).child("Nenhuma tarefa neste projeto ainda"))
-                                .child("Escreva acima e aperte Enter. #seção agrupa por área, @sexta (ou @05/12) põe prazo e !semana repete.")
-                                .child("O Claude das sessões abertas aqui também lê esta lista, anota quando você pedir e marca o que terminar."),
+                                .child(div().text_size(px(ui)).text_color(t.texto).child(tr!("Nenhuma tarefa neste projeto ainda")))
+                                .child(tr!("Escreva acima e aperte Enter. #seção agrupa por área, @sexta (ou @05/12) põe prazo e !semana repete."))
+                                .child(tr!("O Claude das sessões abertas aqui também lê esta lista, anota quando você pedir e marca o que terminar.")),
                         )
                     })
                     .children(corpo),

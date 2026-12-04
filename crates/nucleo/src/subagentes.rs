@@ -147,11 +147,11 @@ pub fn parse_journal(text: &str) -> IndexMap<String, JournalAgent> {
     out
 }
 
-/// Papel exibido para o subagente.
+/// Papel exibido para o subagente (fica guardado: o genérico vai em português e é traduzido na hora de mostrar).
 pub fn subagent_role(meta: Option<&SubagentMeta>, spawn_type: Option<&str>) -> String {
     let t = meta.and_then(|m| m.agent_type.as_deref()).or(spawn_type);
     match t {
-        None | Some("") => "Subagente".into(),
+        None | Some("") => tm!("Subagente").into(),
         Some("workflow-subagent") => "Workflow".into(),
         Some(t) => t.into(),
     }

@@ -78,11 +78,25 @@ impl Preferencias {
         cx.global::<Preferencias>()
     }
 
-    /// Muda e grava.
+    /// Muda e grava. Mudar o idioma troca o texto de todas as janelas na hora.
     pub fn mudar(cx: &mut App, f: impl FnOnce(&mut Preferencias)) {
         let mut p = cx.global::<Preferencias>().clone();
+        let idioma = p.idioma.clone();
         f(&mut p);
         p.gravar();
+        let mudou_idioma = p.idioma != idioma;
         cx.set_global(p);
+        if mudou_idioma {
+            aplicar_idioma(cx);
+            cx.refresh_windows();
+        }
     }
+}
+
+/// Põe a interface no idioma da preferência ("auto" segue o do sistema): os textos do app (`traducao`) e os dos
+/// componentes do gpui-kit (a busca no editor, as linhas recolhidas do diff).
+pub fn aplicar_idioma(cx: &App) {
+    let i = traducao::da_preferencia(&Preferencias::global(cx).idioma);
+    traducao::definir(i);
+    gpui_kit::component::set_locale(i.etiqueta());
 }

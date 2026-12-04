@@ -186,7 +186,7 @@ static SECRET_PATTERNS: LazyLock<Vec<(Regex, Troca)>> = LazyLock::new(|| {
     use Troca::{Aspas, Texto};
     vec![
         // Blocos de chave privada (PEM).
-        (re(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", "g"), Texto("[chave privada]")),
+        (re(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", "g"), Texto(tm!("[chave privada]"))),
         // Cabeçalhos com credenciais: Authorization, Cookie, X-Api-Key...
         (
             re(r#"\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|private-token)(\s*:\s*)[^'"\n]+"#, "gi"),
@@ -241,7 +241,7 @@ pub fn mask_secrets(s: &str) -> String {
     let mut out = s.to_string();
     for (re, troca) in SECRET_PATTERNS.iter() {
         let novo = match troca {
-            Troca::Texto(rep) => re.replace_all(&out, *rep),
+            Troca::Texto(rep) => re.replace_all(&out, traducao::traduzir(rep)),
             Troca::Aspas { fixos } => re.replace_all(&out, |c: &Captures| {
                 let mut r = String::new();
                 for g in 1..=*fixos {
@@ -581,8 +581,8 @@ fn files_label(files: &[String]) -> Option<String> {
     match names.len() {
         0 => None,
         1 => Some(names[0].clone()),
-        2 => Some(format!("{} e {}", names[0], names[1])),
-        n => Some(format!("{} e mais {}", names[0], n - 1)),
+        2 => Some(trf!("{a} e {b}", a = names[0], b = names[1])),
+        n => Some(trf!("{a} e mais {n}", a = names[0], n = n - 1)),
     }
 }
 
@@ -605,7 +605,7 @@ static HTTP_SCHEME: LazyLock<Regex> = LazyLock::new(|| re(r"^https?:\/\/", "i"))
 
 /// "Testando a API local (:4763/api/snapshot)" ou "Chamando api.github.com".
 fn describe_http(args: &[String]) -> String {
-    const GENERICO: &str = "Fazendo uma requisição HTTP";
+    let generico = || tr!("Fazendo uma requisição HTTP").to_string();
     let clean = without_redirects(args);
     let mut target: Option<String> = None;
     let mut i = 0;
@@ -628,19 +628,19 @@ fn describe_http(args: &[String]) -> String {
         }
         i += 1;
     }
-    let Some(target) = target.filter(|t| !t.is_empty()) else { return GENERICO.into() };
+    let Some(target) = target.filter(|t| !t.is_empty()) else { return generico() };
     let texto = if HTTP_SCHEME.is_match(&target) { target } else { format!("http://{target}") };
-    let Ok(url) = Url::parse(&texto) else { return GENERICO.into() };
+    let Ok(url) = Url::parse(&texto) else { return generico() };
     let host = url.host_str().unwrap_or("");
     let host = host.strip_prefix('[').unwrap_or(host);
     let host = host.strip_suffix(']').unwrap_or(host);
     if host == "localhost" || host == "0.0.0.0" || host == "::1" || host.starts_with("127.") {
         let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
         let path = format!("{port}{}", url.path());
-        let o_que = if url.path().starts_with("/api") { "Testando a API local" } else { "Testando o servidor local" };
+        let o_que = if url.path().starts_with("/api") { tr!("Testando a API local") } else { tr!("Testando o servidor local") };
         return format!("{o_que} ({})", truncate(&path, 22));
     }
-    format!("Chamando {}", host.strip_prefix("www.").unwrap_or(host))
+    trf!("Chamando {host}", host = host.strip_prefix("www.").unwrap_or(host))
 }
 
 static PT_WORDS: LazyLock<Regex> =
@@ -679,27 +679,27 @@ fn lang(prog: &str) -> Option<&'static str> {
 
 fn git_text(sub: &str) -> Option<(&'static str, &'static str)> {
     Some(match sub {
-        "commit" => ("📦", "Fazendo commit"),
-        "push" => ("🚀", "Enviando commits (git push)"),
-        "pull" => ("⬇️", "Atualizando do remoto (git pull)"),
-        "fetch" => ("⬇️", "Buscando do remoto (git fetch)"),
-        "checkout" | "switch" => ("🌿", "Trocando de branch"),
-        "merge" => ("🔀", "Fazendo merge"),
-        "rebase" => ("🔀", "Fazendo rebase"),
-        "status" => ("🌿", "Conferindo o git status"),
-        "diff" => ("🌿", "Conferindo as mudanças (diff)"),
-        "show" => ("🌿", "Olhando um commit (git show)"),
-        "log" => ("🌿", "Lendo o histórico do git"),
-        "add" => ("🌿", "Preparando arquivos (git add)"),
-        "stash" => ("🌿", "Guardando mudanças (stash)"),
-        "clone" => ("⬇️", "Clonando repositório"),
-        "branch" => ("🌿", "Conferindo as branches"),
-        "worktree" => ("🌿", "Mexendo nas worktrees"),
-        "reset" => ("🌿", "Desfazendo mudanças (git reset)"),
-        "restore" => ("🌿", "Restaurando arquivos (git restore)"),
-        "tag" => ("🏷️", "Mexendo nas tags"),
-        "blame" => ("🌿", "Vendo quem mudou cada linha"),
-        "cherry-pick" => ("🍒", "Trazendo um commit (cherry-pick)"),
+        "commit" => ("📦", tr!("Fazendo commit")),
+        "push" => ("🚀", tr!("Enviando commits (git push)")),
+        "pull" => ("⬇️", tr!("Atualizando do remoto (git pull)")),
+        "fetch" => ("⬇️", tr!("Buscando do remoto (git fetch)")),
+        "checkout" | "switch" => ("🌿", tr!("Trocando de branch")),
+        "merge" => ("🔀", tr!("Fazendo merge")),
+        "rebase" => ("🔀", tr!("Fazendo rebase")),
+        "status" => ("🌿", tr!("Conferindo o git status")),
+        "diff" => ("🌿", tr!("Conferindo as mudanças (diff)")),
+        "show" => ("🌿", tr!("Olhando um commit (git show)")),
+        "log" => ("🌿", tr!("Lendo o histórico do git")),
+        "add" => ("🌿", tr!("Preparando arquivos (git add)")),
+        "stash" => ("🌿", tr!("Guardando mudanças (stash)")),
+        "clone" => ("⬇️", tr!("Clonando repositório")),
+        "branch" => ("🌿", tr!("Conferindo as branches")),
+        "worktree" => ("🌿", tr!("Mexendo nas worktrees")),
+        "reset" => ("🌿", tr!("Desfazendo mudanças (git reset)")),
+        "restore" => ("🌿", tr!("Restaurando arquivos (git restore)")),
+        "tag" => ("🏷️", tr!("Mexendo nas tags")),
+        "blame" => ("🌿", tr!("Vendo quem mudou cada linha")),
+        "cherry-pick" => ("🍒", tr!("Trazendo um commit (cherry-pick)")),
         _ => return None,
     })
 }
@@ -777,7 +777,7 @@ fn describe_words(w: &[String], depth: u32) -> Option<ActivityDescription> {
     let mk = |kind, icon, t: &str| Some(make(kind, icon, t, None));
 
     if TEST_CMD.is_match(&text) {
-        return mk(K::Test, "🧪", "Rodando testes");
+        return mk(K::Test, "🧪", tr!("Rodando testes"));
     }
     if prog == "git" {
         let mut i = 0;
@@ -788,7 +788,7 @@ fn describe_words(w: &[String], depth: u32) -> Option<ActivityDescription> {
         return match git_text(sub) {
             Some((icon, t)) => mk(K::Git, icon, t),
             None if !sub.is_empty() => mk(K::Git, "🌿", &format!("git {sub}")),
-            None => mk(K::Git, "🌿", "Usando o git"),
+            None => mk(K::Git, "🌿", tr!("Usando o git")),
         };
     }
     if prog == "gh" {
@@ -796,35 +796,35 @@ fn describe_words(w: &[String], depth: u32) -> Option<ActivityDescription> {
         return mk(K::Git, "🐙", js::trim(&t));
     }
     if INSTALL_CMD.is_match(&text) {
-        return mk(K::Run, "📦", "Instalando dependências");
+        return mk(K::Run, "📦", tr!("Instalando dependências"));
     }
     if (prog == "tsc" && args.iter().any(|a| a == "--noEmit")) || TYPECHECK_CMD.is_match(&text) {
-        return mk(K::Run, "🔍", "Conferindo os tipos (TypeScript)");
+        return mk(K::Run, "🔍", tr!("Conferindo os tipos (TypeScript)"));
     }
     if BUILD_CMD.is_match(&text) {
-        return mk(K::Run, "🏗️", "Compilando o projeto");
+        return mk(K::Run, "🏗️", tr!("Compilando o projeto"));
     }
     if DEV_CMD.is_match(&text) || vite_dev(&text) {
-        return mk(K::Run, "▶️", if PREVIEW.is_match(&text) { "Subindo o preview do build" } else { "Subindo o servidor de dev" });
+        return mk(K::Run, "▶️", if PREVIEW.is_match(&text) { tr!("Subindo o preview do build") } else { tr!("Subindo o servidor de dev") });
     }
     if LINT_CMD.is_match(&text) {
-        return mk(K::Run, "🧹", "Rodando o linter");
+        return mk(K::Run, "🧹", tr!("Rodando o linter"));
     }
     if em(prog, &["npm", "pnpm", "yarn", "bun"]) && arg(0) == Some("run") && arg(1).is_some_and(|a| !a.is_empty()) {
-        return mk(K::Run, "▶️", &format!("Rodando o script {}", args[1]));
+        return mk(K::Run, "▶️", &trf!("Rodando o script {script}", script = args[1]));
     }
     if prog == "docker" || prog == "docker-compose" {
         let partes: Vec<&str> = args.iter().filter(|a| !a.starts_with('-')).take(2).map(String::as_str).collect();
         return mk(K::Run, "🐳", js::trim(&format!("Docker: {}", partes.join(" "))));
     }
     if em(prog, &["kubectl", "helm", "terraform", "aws", "gcloud", "az", "flyctl", "fly", "vercel", "wrangler", "netlify", "railway"]) {
-        return mk(K::Run, "☁️", &format!("Mexendo na nuvem ({prog})"));
+        return mk(K::Run, "☁️", &trf!("Mexendo na nuvem ({prog})", prog));
     }
     if em(prog, &["curl", "wget", "http", "https", "xh"]) {
         return mk(K::Web, "🌐", &describe_http(args));
     }
     if em(prog, &["psql", "mysql", "sqlite3", "redis-cli", "mongosh", "mongo", "duckdb"]) {
-        return mk(K::Run, "🗄️", "Consultando o banco de dados");
+        return mk(K::Run, "🗄️", tr!("Consultando o banco de dados"));
     }
     if em(prog, &["rg", "grep", "egrep", "fgrep", "ag", "ack", "git-grep"]) {
         let pat = match args.iter().position(|a| a == "-e" || a == "--regexp") {
@@ -833,34 +833,34 @@ fn describe_words(w: &[String], depth: u32) -> Option<ActivityDescription> {
         };
         let shown = pat.map(|p| GREP_ESC.replace_all(&GREP_ALT.replace_all(&p, " | "), "${1}").into_owned());
         return match shown.filter(|s| !s.is_empty()) {
-            Some(s) => mk(K::Search, "🔎", &format!("Buscando “{}”", truncate(&s, 24))),
-            None => mk(K::Search, "🔎", "Buscando no código"),
+            Some(s) => mk(K::Search, "🔎", &trf!("Buscando “{texto}”", texto = truncate(&s, 24))),
+            None => mk(K::Search, "🔎", tr!("Buscando no código")),
         };
     }
     if em(prog, &["ls", "find", "tree", "fd", "du", "df", "eza", "exa"]) {
-        return mk(K::Read, "📂", "Explorando pastas");
+        return mk(K::Read, "📂", tr!("Explorando pastas"));
     }
     if prog == "cd" || prog == "pushd" {
-        return mk(K::Read, "📂", "Mudando de pasta");
+        return mk(K::Read, "📂", tr!("Mudando de pasta"));
     }
     if em(prog, &["cat", "tee", "echo", "printf"]) {
         // `cat > arquivo <<EOF`, `cat <<'EOF' >> arquivo`, `echo x > arquivo`, `tee [-a] arquivo`: escrevendo.
         let written = if prog == "tee" { positionals(args, &[]).into_iter().next() } else { stdout_target(args) };
         if let Some(wr) = written.filter(|wr| looks_like_file(wr) && wr != "/dev/null") {
-            return mk(K::Write, "📝", &format!("Escrevendo {}", basename(&wr)));
+            return mk(K::Write, "📝", &trf!("Escrevendo {arquivo}", arquivo = basename(&wr)));
         }
         if prog == "tee" {
-            return mk(K::Write, "📝", "Escrevendo um arquivo");
+            return mk(K::Write, "📝", tr!("Escrevendo um arquivo"));
         }
         if prog != "cat" {
-            return mk(K::Run, "💬", "Mostrando texto no terminal");
+            return mk(K::Run, "💬", tr!("Mostrando texto no terminal"));
         }
     }
     if em(prog, &["sed", "gsed", "perl"]) && args.iter().any(|a| a.starts_with("-i") || a.starts_with("--in-place") || a.starts_with("-pi")) {
         let last = positionals(args, &["-e", "-f"]).pop();
         return match last.filter(|l| looks_like_file(l) && l.contains(['.', '/'])) {
-            Some(l) => mk(K::Edit, "✏️", &format!("Editando {}", basename(&l))),
-            None => mk(K::Edit, "✏️", "Editando via terminal"),
+            Some(l) => mk(K::Edit, "✏️", &trf!("Editando {arquivo}", arquivo = basename(&l))),
+            None => mk(K::Edit, "✏️", tr!("Editando via terminal")),
         };
     }
     if em(
@@ -890,67 +890,67 @@ fn describe_words(w: &[String], depth: u32) -> Option<ActivityDescription> {
         if prog == "wc" {
             let n = files.iter().filter(|f| looks_like_file(f)).count();
             let t = if n > 2 {
-                format!("Contando linhas de {n} arquivos")
+                trf!("Contando linhas de {n} arquivos", n)
             } else if let Some(l) = &label {
-                format!("Contando linhas de {l}")
+                trf!("Contando linhas de {arquivo}", arquivo = l)
             } else {
-                "Contando linhas".into()
+                tr!("Contando linhas").into()
             };
             return mk(K::Read, "🔢", &t);
         }
         if prog == "tail" && args.iter().any(|a| a == "-f" || a == "-F") {
-            return mk(K::Read, "📜", &label.map_or("Acompanhando um log".into(), |l| format!("Acompanhando {l}")));
+            return mk(K::Read, "📜", &label.map_or(tr!("Acompanhando um log").into(), |l| trf!("Acompanhando {arquivo}", arquivo = l)));
         }
         if prog == "jq" && label.is_none() {
-            return mk(K::Read, "🔎", "Filtrando JSON");
+            return mk(K::Read, "🔎", tr!("Filtrando JSON"));
         }
         if em(prog, &["sort", "uniq", "cut", "column"]) && label.is_none() {
             return None;
         }
-        return mk(K::Read, "📖", &label.map_or("Lendo arquivo".into(), |l| format!("Lendo {l}")));
+        return mk(K::Read, "📖", &label.map_or(tr!("Lendo arquivo").into(), |l| trf!("Lendo {arquivo}", arquivo = l)));
     }
     if em(prog, &["rm", "mv", "cp", "mkdir", "rmdir", "touch", "chmod", "chown", "ln", "rsync", "tar", "zip", "unzip", "gzip", "gunzip", "xattr"]) {
-        return mk(K::Run, "🗂️", "Organizando arquivos");
+        return mk(K::Run, "🗂️", tr!("Organizando arquivos"));
     }
     if prog == "sleep" || prog == "wait" {
-        return mk(K::Wait, "⏳", "Aguardando um pouco");
+        return mk(K::Wait, "⏳", tr!("Aguardando um pouco"));
     }
     if prog == "open" || prog == "xdg-open" {
-        return mk(K::Run, "🖥️", "Abrindo no computador");
+        return mk(K::Run, "🖥️", tr!("Abrindo no computador"));
     }
     if em(prog, &["code", "cursor", "subl", "vim", "nvim", "nano", "emacs"]) {
-        return mk(K::Edit, "✏️", "Abrindo no editor");
+        return mk(K::Edit, "✏️", tr!("Abrindo no editor"));
     }
     if em(prog, &["pkill", "kill", "killall"]) {
-        return mk(K::Run, "🛑", "Parando um processo");
+        return mk(K::Run, "🛑", tr!("Parando um processo"));
     }
     if prog == "lsof" {
         let port = args.iter().find_map(|a| LSOF_PORT.captures(a).map(|c| c[1].to_string()));
-        return mk(K::Run, "🔌", &port.map_or("Conferindo processos e portas".into(), |p| format!("Conferindo quem usa a porta {p}")));
+        return mk(K::Run, "🔌", &port.map_or(tr!("Conferindo processos e portas").into(), |p| trf!("Conferindo quem usa a porta {porta}", porta = p)));
     }
     if em(prog, &["ps", "pgrep", "top", "htop", "jobs"]) {
-        return mk(K::Run, "🔍", "Conferindo processos");
+        return mk(K::Run, "🔍", tr!("Conferindo processos"));
     }
     if em(prog, &["which", "whereis", "type"]) || (prog == "command" && matches!(arg(0), Some("-v" | "-V"))) {
-        return mk(K::Search, "🔎", "Procurando um programa");
+        return mk(K::Search, "🔎", tr!("Procurando um programa"));
     }
     if em(prog, &["diff", "cmp", "comm", "colordiff", "delta"]) {
-        return mk(K::Read, "🔀", "Comparando arquivos");
+        return mk(K::Read, "🔀", tr!("Comparando arquivos"));
     }
     if prog == "date" {
-        return mk(K::Run, "🕒", "Conferindo a data e a hora");
+        return mk(K::Run, "🕒", tr!("Conferindo a data e a hora"));
     }
     if prog == "env" || prog == "printenv" {
-        return mk(K::Run, "🔍", "Conferindo variáveis de ambiente");
+        return mk(K::Run, "🔍", tr!("Conferindo variáveis de ambiente"));
     }
     if em(prog, &["stat", "file", "md5", "md5sum", "shasum", "sha256sum", "realpath", "readlink"]) {
-        return mk(K::Read, "🔍", "Conferindo um arquivo");
+        return mk(K::Read, "🔍", tr!("Conferindo um arquivo"));
     }
     if prog == "claude" {
-        return mk(K::Run, "🤖", "Rodando o Claude Code");
+        return mk(K::Run, "🤖", tr!("Rodando o Claude Code"));
     }
     if prog == "pbcopy" || prog == "pbpaste" {
-        return mk(K::Run, "📋", "Usando a área de transferência");
+        return mk(K::Run, "📋", tr!("Usando a área de transferência"));
     }
     if em(prog, &["bash", "sh", "zsh", "fish"]) {
         if let Some(c) = args.iter().position(|a| a == "-c")
@@ -960,7 +960,7 @@ fn describe_words(w: &[String], depth: u32) -> Option<ActivityDescription> {
             return describe_line(corpo, depth + 1).desc;
         }
         let script = positionals(args, &[]).into_iter().find(|s| looks_like_file(s));
-        return mk(K::Run, "▶️", &script.map_or("Executando um script de shell".into(), |s| format!("Executando {}", basename(&s))));
+        return mk(K::Run, "▶️", &script.map_or(tr!("Executando um script de shell").into(), |s| trf!("Executando {arquivo}", arquivo = basename(&s))));
     }
     if em(prog, &["node", "python", "python3", "ruby", "php", "deno", "bun", "tsx", "ts-node", "perl", "java"]) || (prog == "go" && arg(0) == Some("run")) {
         // Ignora flags, redirecionamentos/heredoc e código inline (-e/-c '...').
@@ -975,17 +975,17 @@ fn describe_words(w: &[String], depth: u32) -> Option<ActivityDescription> {
             && primeiro != "-m"
             && primeiro != "-c"
         {
-            return mk(K::Run, "▶️", &format!("Executando {}", basename(s)));
+            return mk(K::Run, "▶️", &trf!("Executando {arquivo}", arquivo = basename(s)));
         }
         if primeiro == "-m"
             && let Some(m) = list.get(1).filter(|m| !m.is_empty())
         {
-            return mk(K::Run, "▶️", &format!("Executando o módulo {m}"));
+            return mk(K::Run, "▶️", &trf!("Executando o módulo {modulo}", modulo = m));
         }
-        return mk(K::Run, "▶️", &format!("Executando um script {}", lang(prog).unwrap_or(prog)));
+        return mk(K::Run, "▶️", &trf!("Executando um script {linguagem}", linguagem = lang(prog).unwrap_or(prog)));
     }
     if CAMINHO_LOCAL.is_match(first) || SCRIPT_EXT.is_match(first) {
-        return mk(K::Run, "▶️", &format!("Executando {prog}"));
+        return mk(K::Run, "▶️", &trf!("Executando {arquivo}", arquivo = prog));
     }
     None
 }
@@ -1077,7 +1077,7 @@ fn describe_line(text: &str, depth: u32) -> LineDescription {
             return if inner.desc.is_some() {
                 inner
             } else {
-                LineDescription { desc: Some(make(ActivityKind::Run, "🔁", "Repetindo um comando em lote", None)), prog: None }
+                LineDescription { desc: Some(make(ActivityKind::Run, "🔁", tr!("Repetindo um comando em lote"), None)), prog: None }
             };
         }
         return LineDescription { desc: describe_words(&main, depth), prog: main.into_iter().next() };
@@ -1087,10 +1087,10 @@ fn describe_line(text: &str, depth: u32) -> LineDescription {
 
 static PROG_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z][\w.+-]{0,23}$", ""));
 
-/// Descreve um comando de shell (ferramenta Bash) em português. A heurística olha a primeira linha
+/// Descreve um comando de shell (ferramenta Bash) no idioma da interface. A heurística olha a primeira linha
 /// com um comando de verdade (pula `X=1`, `cd`, `set -e`, comentários), o primeiro segmento útil
-/// (antes de `|`, `&&`, `;`) e os argumentos. O `description` do Bash só vira texto se estiver em
-/// português (o modelo costuma escrevê-lo em inglês); senão vai para o detalhe.
+/// (antes de `|`, `&&`, `;`) e os argumentos. O `description` do Bash só vira texto se estiver no idioma
+/// da interface (o modelo costuma escrevê-lo em inglês: serve na interface em inglês); senão vai para o detalhe.
 pub fn describe_command(command: &str, description: Option<&str>) -> ActivityDescription {
     let detail = js::trim(command);
     let found = describe_line(js::corta16(detail, 8_000), 0);
@@ -1099,12 +1099,12 @@ pub fn describe_command(command: &str, description: Option<&str>) -> ActivityDes
     }
     let desc = description.map(js::trim).filter(|d| !d.is_empty());
     if let Some(d) = desc
-        && looks_portuguese(d)
+        && looks_portuguese(d) != traducao::ingles()
     {
         return make(ActivityKind::Run, "💻", d, Some(detail));
     }
     let prog = basename(found.prog.as_deref().unwrap_or(""));
-    let text = if PROG_NAME.is_match(&prog) { format!("Rodando {prog}") } else { "Rodando um comando no terminal".into() };
+    let text = if PROG_NAME.is_match(&prog) { trf!("Rodando {programa}", programa = prog) } else { tr!("Rodando um comando no terminal").into() };
     let detalhe = match desc {
         Some(d) => format!("{d} — {detail}"),
         None => detail.to_string(),
@@ -1132,34 +1132,34 @@ fn describe_mcp(name: &str, input: &Map<String, Value>) -> ActivityDescription {
     if tem(&s, &["playwright", "chrome", "browser", "puppeteer"]) {
         let url = txt(input, "url");
         if tool.contains("navigate") {
-            let t = if url.is_empty() { "Navegando no navegador".into() } else { format!("Abrindo {}", domain_of(url)) };
+            let t = if url.is_empty() { tr!("Navegando no navegador").into() } else { trf!("Abrindo {site}", site = domain_of(url)) };
             return make(K::Browser, "🧭", &t, Some(url));
         }
         if tool.contains("screenshot") {
-            return make(K::Browser, "📸", "Tirando print da página", None);
+            return make(K::Browser, "📸", tr!("Tirando print da página"), None);
         }
         if tool.contains("click") {
-            return make(K::Browser, "🖱️", "Clicando na página", None);
+            return make(K::Browser, "🖱️", tr!("Clicando na página"), None);
         }
         if tem(&tool, &["type", "fill", "form"]) {
-            return make(K::Browser, "⌨️", "Preenchendo formulário", None);
+            return make(K::Browser, "⌨️", tr!("Preenchendo formulário"), None);
         }
         if tem(&tool, &["snapshot", "read", "get_page", "find"]) {
-            return make(K::Browser, "🧭", "Lendo a página", None);
+            return make(K::Browser, "🧭", tr!("Lendo a página"), None);
         }
-        return make(K::Browser, "🧭", &format!("Navegador: {}", humanize(&tool)), None);
+        return make(K::Browser, "🧭", &trf!("Navegador: {acao}", acao = humanize(&tool)), None);
     }
     if s.contains("github") {
         return make(K::Mcp, "🐙", &format!("GitHub: {}", humanize(&tool)), None);
     }
     if tem(&s, &["gmail", "mail"]) {
-        return make(K::Mcp, "✉️", &format!("E-mail: {}", humanize(&tool)), None);
+        return make(K::Mcp, "✉️", &trf!("E-mail: {acao}", acao = humanize(&tool)), None);
     }
     if tem(&s, &["drive", "docs", "notion", "confluence"]) {
         return make(K::Mcp, "📄", &format!("{srv}: {}", humanize(&tool)), None);
     }
     if tem(&s, &["sql", "postgres", "mysql", "mongo", "elastic", "redis", "db"]) {
-        return make(K::Mcp, "🗄️", &format!("Banco ({srv}): {}", humanize(&tool)), None);
+        return make(K::Mcp, "🗄️", &trf!("Banco ({srv}): {acao}", srv, acao = humanize(&tool)), None);
     }
     make(K::Mcp, "🔌", &format!("{srv}: {}", humanize(&tool)), None)
 }
@@ -1182,97 +1182,107 @@ pub fn describe_tool(name: &str, raw_input: &Value) -> ActivityDescription {
     match name {
         "Read" => {
             if IMAGE_EXT.is_match(file) {
-                return make(K::Read, "🖼️", &format!("Olhando {}", basename(file)), arquivo);
+                return make(K::Read, "🖼️", &trf!("Olhando {arquivo}", arquivo = basename(file)), arquivo);
             }
             if PDF_EXT.is_match(file) {
-                return make(K::Read, "📕", &format!("Lendo {}", basename(file)), arquivo);
+                return make(K::Read, "📕", &trf!("Lendo {arquivo}", arquivo = basename(file)), arquivo);
             }
-            let t = if file.is_empty() { "Lendo arquivo".into() } else { format!("Lendo {}", basename(file)) };
+            let t = if file.is_empty() { tr!("Lendo arquivo").into() } else { trf!("Lendo {arquivo}", arquivo = basename(file)) };
             make(K::Read, "📖", &t, arquivo)
         }
         "Edit" | "MultiEdit" => {
-            let t = if file.is_empty() { "Editando arquivo".into() } else { format!("Editando {}", basename(file)) };
+            let t = if file.is_empty() { tr!("Editando arquivo").into() } else { trf!("Editando {arquivo}", arquivo = basename(file)) };
             make(K::Edit, "✏️", &t, arquivo)
         }
         "Write" => {
-            let t = if file.is_empty() { "Escrevendo arquivo".into() } else { format!("Escrevendo {}", basename(file)) };
+            let t = if file.is_empty() { tr!("Escrevendo arquivo").into() } else { trf!("Escrevendo {arquivo}", arquivo = basename(file)) };
             make(K::Write, "📝", &t, arquivo)
         }
-        "NotebookEdit" => make(K::Edit, "📓", &format!("Editando notebook {}", basename(file)), arquivo),
-        "Glob" => make(K::Search, "🔎", &format!("Procurando {}", truncate(ou(s("pattern"), "arquivos"), 30)), Some(s("pattern"))),
+        "NotebookEdit" => make(K::Edit, "📓", &trf!("Editando notebook {arquivo}", arquivo = basename(file)), arquivo),
+        "Glob" => {
+            let padrao = truncate(ou(s("pattern"), tr!("arquivos")), 30);
+            make(K::Search, "🔎", &trf!("Procurando {padrao}", padrao), Some(s("pattern")))
+        }
         "Grep" => {
             let pat = s("pattern");
-            let t = if pat.is_empty() { "Buscando no código".into() } else { format!("Buscando “{}”", truncate(pat, 26)) };
+            let t = if pat.is_empty() { tr!("Buscando no código").into() } else { trf!("Buscando “{texto}”", texto = truncate(pat, 26)) };
             make(K::Search, "🔎", &t, Some(pat))
         }
         "LS" => {
             let b = basename(file);
-            make(K::Read, "📂", &format!("Listando {}", ou(&b, "pasta")), arquivo)
+            let pasta = ou(&b, tr!("pasta"));
+            make(K::Read, "📂", &trf!("Listando {pasta}", pasta), arquivo)
         }
         "Bash" => describe_command(s("command"), Some(s("description"))),
-        "BashOutput" | "TaskOutput" => make(K::Run, "📟", "Conferindo saída do terminal", None),
-        "Monitor" => make(K::Run, "📟", "Monitorando um processo", Some(ou(s("description"), s("command")))),
-        "KillShell" | "KillBash" | "TaskStop" => make(K::Run, "🛑", "Parando um processo", None),
+        "BashOutput" | "TaskOutput" => make(K::Run, "📟", tr!("Conferindo saída do terminal"), None),
+        "Monitor" => make(K::Run, "📟", tr!("Monitorando um processo"), Some(ou(s("description"), s("command")))),
+        "KillShell" | "KillBash" | "TaskStop" => make(K::Run, "🛑", tr!("Parando um processo"), None),
         "WebSearch" => {
             let q = s("query");
-            let t = if q.is_empty() { "Pesquisando na web".into() } else { format!("Pesquisando “{}”", truncate(q, 28)) };
+            let t = if q.is_empty() { tr!("Pesquisando na web").into() } else { trf!("Pesquisando “{texto}”", texto = truncate(q, 28)) };
             make(K::Web, "🌐", &t, Some(q))
         }
         "WebFetch" => {
             let url = s("url");
-            let t = if url.is_empty() { "Lendo uma página".into() } else { format!("Lendo {}", domain_of(url)) };
+            let t = if url.is_empty() { tr!("Lendo uma página").into() } else { trf!("Lendo {arquivo}", arquivo = domain_of(url)) };
             make(K::Web, "🌐", &t, Some(url))
         }
         "TodoWrite" => {
             let todos: Vec<&Value> = input.get("todos").and_then(Value::as_array).map(|a| a.iter().filter(|t| js::e_objeto(Some(t))).collect()).unwrap_or_default();
             let done = todos.iter().filter(|t| js::campo(Some(t), "status").and_then(Value::as_str) == Some("completed")).count();
-            let detalhe = (!todos.is_empty()).then(|| format!("{done}/{} concluídas", todos.len()));
-            make(K::Plan, "🗒️", "Atualizando a lista de tarefas", detalhe.as_deref())
+            let detalhe = (!todos.is_empty()).then(|| trf!("{feitas}/{total} concluídas", feitas = done, total = todos.len()));
+            make(K::Plan, "🗒️", tr!("Atualizando a lista de tarefas"), detalhe.as_deref())
         }
-        "TaskCreate" => make(K::Plan, "🗒️", &format!("Nova tarefa: {}", ou(s("subject"), "sem título")), Some(s("description"))),
+        "TaskCreate" => {
+            let titulo = ou(s("subject"), tr!("sem título"));
+            make(K::Plan, "🗒️", &trf!("Nova tarefa: {titulo}", titulo), Some(s("description")))
+        }
         "TaskUpdate" => match s("status") {
-            "completed" => make(K::Plan, "✅", &format!("Concluiu a tarefa #{}", s("taskId")), None),
-            "in_progress" => make(K::Plan, "🗒️", &format!("Começou a tarefa #{}", s("taskId")), None),
-            _ => make(K::Plan, "🗒️", &format!("Atualizando a tarefa #{}", s("taskId")), None),
+            "completed" => make(K::Plan, "✅", &trf!("Concluiu a tarefa #{id}", id = s("taskId")), None),
+            "in_progress" => make(K::Plan, "🗒️", &trf!("Começou a tarefa #{id}", id = s("taskId")), None),
+            _ => make(K::Plan, "🗒️", &trf!("Atualizando a tarefa #{id}", id = s("taskId")), None),
         },
-        "TaskList" | "TaskGet" => make(K::Plan, "🗒️", "Revisando as tarefas", None),
-        "EnterPlanMode" => make(K::Plan, "🧭", "Entrando no modo de planejamento", None),
-        "ExitPlanMode" => make(K::Plan, "🧭", "Apresentando o plano", None),
+        "TaskList" | "TaskGet" => make(K::Plan, "🗒️", tr!("Revisando as tarefas"), None),
+        "EnterPlanMode" => make(K::Plan, "🧭", tr!("Entrando no modo de planejamento"), None),
+        "ExitPlanMode" => make(K::Plan, "🧭", tr!("Apresentando o plano"), None),
         "Agent" | "Task" => {
             let d = s("description");
-            let t = if d.is_empty() { "Chamando um subagente".into() } else { format!("Delegando: {d}") };
+            let t = if d.is_empty() { tr!("Chamando um subagente").into() } else { trf!("Delegando: {tarefa}", tarefa = d) };
             let detalhe: Vec<&str> = [s("subagent_type"), s("prompt")].into_iter().filter(|x| !x.is_empty()).collect();
             make(K::Delegate, "👥", &t, Some(&detalhe.join(" — ")))
         }
-        "Workflow" => make(K::Delegate, "🕸️", "Orquestrando um workflow", None),
-        "StructuredOutput" => make(K::Communicate, "📤", "Entregando o resultado", None),
-        "ListAgents" => make(K::Communicate, "👥", "Conferindo a equipe", None),
-        "SendMessage" => make(K::Communicate, "💬", &format!("Mensagem para {}", ou(s("to"), "outro agente")), Some(s("message"))),
+        "Workflow" => make(K::Delegate, "🕸️", tr!("Orquestrando um workflow"), None),
+        "StructuredOutput" => make(K::Communicate, "📤", tr!("Entregando o resultado"), None),
+        "ListAgents" => make(K::Communicate, "👥", tr!("Conferindo a equipe"), None),
+        "SendMessage" => {
+            let destino = ou(s("to"), tr!("outro agente"));
+            make(K::Communicate, "💬", &trf!("Mensagem para {destino}", destino), Some(s("message")))
+        }
         "AskUserQuestion" => {
             let qs = input.get("questions").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
             let questions = ask_questions(qs);
             let primeira = js::campo(qs.first(), "question").and_then(Value::as_str);
-            let mut d = make(K::Ask, "❓", "Fazendo uma pergunta a você", primeira);
+            let mut d = make(K::Ask, "❓", tr!("Fazendo uma pergunta a você"), primeira);
             d.questions = questions;
             d
         }
-        "Skill" => make(K::Skill, "🧩", &format!("Usando a skill {}", ou(s("skill"), s("command"))), None),
-        "SlashCommand" => make(K::Skill, "⌨️", &format!("Rodando {}", s("command")), None),
-        "ToolSearch" => make(K::Other, "🧰", "Procurando ferramentas", None),
-        "ListMcpResourcesTool" | "ReadMcpResourceTool" => make(K::Mcp, "🔌", "Lendo recursos MCP", None),
-        "Artifact" => make(K::Other, "🖼️", "Publicando uma página", None),
-        "ArtifactData" | "ArtifactComments" => make(K::Other, "🖼️", "Atualizando uma página publicada", None),
-        "CronCreate" | "CronDelete" | "CronList" | "ScheduleWakeup" | "RemoteTrigger" => make(K::Plan, "⏰", "Agendando uma tarefa", None),
-        "EnterWorktree" | "ExitWorktree" => make(K::Git, "🌿", "Trocando de worktree", None),
-        "PushNotification" | "SendUserFile" => make(K::Communicate, "📣", "Enviando algo para você", None),
+        "Skill" => make(K::Skill, "🧩", &trf!("Usando a skill {skill}", skill = ou(s("skill"), s("command"))), None),
+        "SlashCommand" => make(K::Skill, "⌨️", &trf!("Rodando {programa}", programa = s("command")), None),
+        "ToolSearch" => make(K::Other, "🧰", tr!("Procurando ferramentas"), None),
+        "ListMcpResourcesTool" | "ReadMcpResourceTool" => make(K::Mcp, "🔌", tr!("Lendo recursos MCP"), None),
+        "Artifact" => make(K::Other, "🖼️", tr!("Publicando uma página"), None),
+        "ArtifactData" | "ArtifactComments" => make(K::Other, "🖼️", tr!("Atualizando uma página publicada"), None),
+        "CronCreate" | "CronDelete" | "CronList" | "ScheduleWakeup" | "RemoteTrigger" => make(K::Plan, "⏰", tr!("Agendando uma tarefa"), None),
+        "EnterWorktree" | "ExitWorktree" => make(K::Git, "🌿", tr!("Trocando de worktree"), None),
+        "PushNotification" | "SendUserFile" => make(K::Communicate, "📣", tr!("Enviando algo para você"), None),
         _ if name.starts_with("mcp__") => describe_mcp(name, input),
-        _ => make(K::Other, "🛠️", &format!("Usando {name}"), None),
+        _ => make(K::Other, "🛠️", &trf!("Usando {ferramenta}", ferramenta = name), None),
     }
 }
 
 /// Atividade para um prompt do usuário.
 pub fn describe_prompt(text: &str) -> ActivityDescription {
-    make(ActivityKind::Prompt, "📨", &format!("Nova tarefa: “{}”", truncate(text, 30)), Some(text))
+    make(ActivityKind::Prompt, "📨", &trf!("Nova tarefa: “{texto}”", texto = truncate(text, 30)), Some(text))
 }
 
 pub fn format_duration(ms: f64) -> String {
@@ -1282,9 +1292,9 @@ pub fn format_duration(ms: f64) -> String {
     }
     let m = s / 60;
     if m < 60 {
-        return if s % 60 != 0 { format!("{m}min {}s", s % 60) } else { format!("{m}min") };
+        return if s % 60 != 0 { trf!("{m}min {s}s", m, s = s % 60) } else { trf!("{m}min", m) };
     }
-    if m % 60 != 0 { format!("{}h {}min", m / 60, m % 60) } else { format!("{}h", m / 60) }
+    if m % 60 != 0 { trf!("{h}h {m}min", h = m / 60, m = m % 60) } else { format!("{}h", m / 60) }
 }
 
 // ------------------------------------------------------------------ shells (espera por comandos)
@@ -1300,11 +1310,11 @@ pub fn describe_shell_job(name: &str, raw_input: &Value) -> ShellJobDescription 
     let label = if !description.is_empty() {
         truncate(&mask_secrets(js::corta16(description, MAX_TEXT * 8)), MAX_TEXT)
     } else if kind == ShellKind::Monitor {
-        if ws.is_empty() { "Monitorando um processo".into() } else { format!("Escutando {}", domain_of(ws)) }
+        if ws.is_empty() { tr!("Monitorando um processo").into() } else { trf!("Escutando {site}", site = domain_of(ws)) }
     } else if !command.is_empty() {
         describe_command(command, None).text
     } else {
-        "Comando no terminal".into()
+        tr!("Comando no terminal").into()
     };
     let command = (!command.is_empty()).then(|| truncate(&mask_secrets(js::corta16(command, MAX_DETAIL * 4)), MAX_DETAIL));
     ShellJobDescription { label, command, kind }
@@ -1328,53 +1338,53 @@ pub mod special {
     use super::*;
 
     pub fn think() -> ActivityDescription {
-        make(ActivityKind::Think, "💭", "Pensando…", None)
+        make(ActivityKind::Think, "💭", tr!("Pensando…"), None)
     }
     pub fn respond(text: Option<&str>) -> ActivityDescription {
-        make(ActivityKind::Respond, "💬", "Escrevendo a resposta", text)
+        make(ActivityKind::Respond, "💬", tr!("Escrevendo a resposta"), text)
     }
     pub fn turn_done(ms: Option<f64>) -> ActivityDescription {
         match ms.filter(|m| *m != 0.0 && !m.is_nan()) {
-            Some(m) => make(ActivityKind::Done, "✅", &format!("Concluiu em {}", format_duration(m)), None),
-            None => make(ActivityKind::Done, "✅", "Concluiu", None),
+            Some(m) => make(ActivityKind::Done, "✅", &trf!("Concluiu em {tempo}", tempo = format_duration(m)), None),
+            None => make(ActivityKind::Done, "✅", tr!("Concluiu"), None),
         }
     }
     pub fn error(tool: Option<&str>, detail: Option<&str>) -> ActivityDescription {
-        let t = vazio_e_none(tool).map_or("Algo deu errado".into(), |t| format!("Erro em {t}"));
+        let t = vazio_e_none(tool).map_or(tr!("Algo deu errado").into(), |t| trf!("Erro em {ferramenta}", ferramenta = t));
         make(ActivityKind::Error, "⚠️", &t, detail)
     }
     pub fn interrupted() -> ActivityDescription {
-        make(ActivityKind::Wait, "✋", "Interrompido por você", None)
+        make(ActivityKind::Wait, "✋", tr!("Interrompido por você"), None)
     }
     pub fn compact() -> ActivityDescription {
-        make(ActivityKind::Compact, "🧹", "Organizando a memória (compactando)", None)
+        make(ActivityKind::Compact, "🧹", tr!("Organizando a memória (compactando)"), None)
     }
     pub fn waiting(reason: Option<&str>) -> ActivityDescription {
-        let t = vazio_e_none(reason).map_or("Precisa de você".into(), |r| format!("Precisa de você: {r}"));
+        let t = vazio_e_none(reason).map_or(tr!("Precisa de você").into(), |r| trf!("Precisa de você: {motivo}", motivo = r));
         make(ActivityKind::Wait, "✋", &t, None)
     }
     pub fn background_result(summary: Option<&str>) -> ActivityDescription {
-        make(ActivityKind::Other, "📬", "Recebeu resultado em segundo plano", summary)
+        make(ActivityKind::Other, "📬", tr!("Recebeu resultado em segundo plano"), summary)
     }
     pub fn api_retry() -> ActivityDescription {
-        make(ActivityKind::Wait, "🔁", "Instabilidade na API, tentando de novo", None)
+        make(ActivityKind::Wait, "🔁", tr!("Instabilidade na API, tentando de novo"), None)
     }
     pub fn rejected(tool: Option<&str>) -> ActivityDescription {
-        let t = vazio_e_none(tool).map_or("Você recusou a ação".into(), |t| format!("Você recusou: {t}"));
+        let t = vazio_e_none(tool).map_or(tr!("Você recusou a ação").into(), |t| trf!("Você recusou: {ferramenta}", ferramenta = t));
         make(ActivityKind::Wait, "🚫", &t, None)
     }
     pub fn cleared() -> ActivityDescription {
-        make(ActivityKind::Compact, "🧽", "Começou uma conversa nova (/clear)", None)
+        make(ActivityKind::Compact, "🧽", tr!("Começou uma conversa nova (/clear)"), None)
     }
     pub fn supervising() -> ActivityDescription {
-        make(ActivityKind::Delegate, "👥", "Acompanhando os subagentes", None)
+        make(ActivityKind::Delegate, "👥", tr!("Acompanhando os subagentes"), None)
     }
     pub fn answered(question: Option<&str>) -> ActivityDescription {
-        make(ActivityKind::Ask, "💬", "Recebeu a sua resposta", question)
+        make(ActivityKind::Ask, "💬", tr!("Recebeu a sua resposta"), question)
     }
     /// Balão do status 'shell': "Esperando o shell: <rótulo>" (ou "Esperando 2 shells: ..."). `n` padrão do TS: 1.
     pub fn waiting_shell(label: Option<&str>, n: u32, detail: Option<&str>) -> MarkedDescription {
-        let prefixo = if n > 1 { format!("Esperando {n} shells: ") } else { "Esperando o shell: ".into() };
+        let prefixo = if n > 1 { trf!("Esperando {n} shells: ", n) } else { tr!("Esperando o shell: ").into() };
         MarkedDescription { desc: make(ActivityKind::Wait, "⏳", &fit_label(&prefixo, label, ""), detail), tool: SHELL_WAIT_TOOL, error: false }
     }
     /// Fim de um shell em segundo plano (marcador 'ShellDone'): sucesso "Shell terminou: <rótulo> (<duração>)",
@@ -1382,16 +1392,16 @@ pub mod special {
     pub fn shell_done(label: Option<&str>, outcome: ShellOutcome, ms: Option<f64>, detail: Option<&str>) -> MarkedDescription {
         match outcome {
             ShellOutcome::Failed => {
-                MarkedDescription { desc: make(ActivityKind::Run, "❌", &fit_label("Shell falhou: ", label, ""), detail), tool: SHELL_DONE_TOOL, error: true }
+                MarkedDescription { desc: make(ActivityKind::Run, "❌", &fit_label(tr!("Shell falhou: "), label, ""), detail), tool: SHELL_DONE_TOOL, error: true }
             }
             ShellOutcome::Killed => MarkedDescription {
-                desc: make(ActivityKind::Run, "🛑", &fit_label("Shell interrompido: ", label, ""), detail),
+                desc: make(ActivityKind::Run, "🛑", &fit_label(tr!("Shell interrompido: "), label, ""), detail),
                 tool: SHELL_DONE_TOOL,
                 error: true,
             },
             ShellOutcome::Ok => {
                 let took = ms.filter(|m| *m >= 1_000.0).map(|m| format!(" ({})", format_duration(m))).unwrap_or_default();
-                MarkedDescription { desc: make(ActivityKind::Run, "✅", &fit_label("Shell terminou: ", label, &took), detail), tool: SHELL_DONE_TOOL, error: false }
+                MarkedDescription { desc: make(ActivityKind::Run, "✅", &fit_label(tr!("Shell terminou: "), label, &took), detail), tool: SHELL_DONE_TOOL, error: false }
             }
         }
     }
@@ -1399,20 +1409,20 @@ pub mod special {
 
 /// Traduz o `waitingFor` do registro de sessões do Claude Code.
 pub fn describe_waiting_for(raw: Option<&str>) -> String {
-    let Some(raw) = vazio_e_none(raw) else { return "responder no terminal".into() };
+    let Some(raw) = vazio_e_none(raw) else { return tr!("responder no terminal").into() };
     let r = raw.to_lowercase();
     match r.as_str() {
-        "input needed" => return "responder uma pergunta".into(),
-        "worker request" => return "aprovar o pedido de um worker".into(),
-        "sandbox request" => return "aprovar acesso do sandbox".into(),
-        "dialog open" => return "fechar um diálogo aberto".into(),
+        "input needed" => return tr!("responder uma pergunta").into(),
+        "worker request" => return tr!("aprovar o pedido de um worker").into(),
+        "sandbox request" => return tr!("aprovar acesso do sandbox").into(),
+        "dialog open" => return tr!("fechar um diálogo aberto").into(),
         _ => {}
     }
     if r.contains("permission") || r.contains("approve") || r.contains("allow") {
-        return "aprovar uma permissão".into();
+        return tr!("aprovar uma permissão").into();
     }
     if r.contains("trust") {
-        return "confiar nesta pasta".into();
+        return tr!("confiar nesta pasta").into();
     }
     truncate(raw, 40)
 }

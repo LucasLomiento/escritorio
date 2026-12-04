@@ -124,7 +124,7 @@ impl Principal {
         cx.notify();
         cx.spawn(async move |_, cx| {
             let caminho = i.caminho.clone();
-            let r = cx.background_spawn(async move { at::conferir(&caminho).and_then(|()| at::abrir_instalador(&caminho).map_err(|e| format!("não consegui abrir o instalador ({e})"))) }).await;
+            let r = cx.background_spawn(async move { at::conferir(&caminho).and_then(|()| at::abrir_instalador(&caminho).map_err(|e| trf!("não consegui abrir o instalador ({e})", e))) }).await;
             cx.update(|cx| match r {
                 Ok(pid) => {
                     log::info!("instalador da versão {} aberto (PID {pid}); o app fecha", i.versao);
@@ -133,7 +133,7 @@ impl Principal {
                 Err(motivo) => {
                     let e = cx.global_mut::<Atualizacoes>();
                     e.abrindo = false;
-                    e.falha = Some(format!("A versão {} não foi instalada: {motivo}.", i.versao));
+                    e.falha = Some(trf!("A versão {versao} não foi instalada: {motivo}.", versao = i.versao, motivo));
                     cx.refresh_windows();
                 }
             });
@@ -166,7 +166,7 @@ impl Principal {
                 .hover(|d| d.bg(t.hover))
                 .child(texto.to_string())
         };
-        let titulo = if abrindo { format!("Abrindo o instalador da versão {}…", i.versao) } else { format!("Versão {} disponível", i.versao) };
+        let titulo = if abrindo { trf!("Abrindo o instalador da versão {versao}…", versao = i.versao) } else { trf!("Versão {versao} disponível", versao = i.versao) };
         let v = i.versao;
         let depois = move |b: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>| {
             b.on_click(cx.listener(move |_, _, _, cx| {
@@ -184,17 +184,17 @@ impl Principal {
                 .child(icone("circle-fading-arrow-up").flex_none().size(px(16.)).text_color(t.destaque))
                 .child(div().flex_1().min_w_0().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(titulo))
                 .when(compacto, |d| {
-                    d.child(depois(botao("depois", "Depois", false), cx))
-                        .child(botao("instalar", "Instalar", true).on_click(cx.listener(|this, _, _, cx| this.pedir_instalar(cx))))
+                    d.child(depois(botao("depois", tr!("Depois"), false), cx))
+                        .child(botao("instalar", tr!("Instalar"), true).on_click(cx.listener(|this, _, _, cx| this.pedir_instalar(cx))))
                 }),
         );
         if let Some(f) = falha {
             corpo = corpo.child(div().text_size(px(12.)).text_color(t.erro).child(f));
         }
         if confirmar {
-            corpo = corpo.child(div().text_size(px(12.)).text_color(t.apagado).line_height(gpui::relative(1.4)).child(format!(
-                "{}. O Escritório fecha para instalar e abre de novo sozinho; as sessões seguem rodando e voltam quando ele abrir. Se alguma não voltar, a conversa continua salva e dá para continuá-la depois.",
-                at::sessoes_abertas(vivas)
+            corpo = corpo.child(div().text_size(px(12.)).text_color(t.apagado).line_height(gpui::relative(1.4)).child(trf!(
+                "{sessoes}. O Escritório fecha para instalar e abre de novo sozinho; as sessões seguem rodando e voltam quando ele abrir. Se alguma não voltar, a conversa continua salva e dá para continuá-la depois.",
+                sessoes = at::sessoes_abertas(vivas)
             )));
         }
         let acoes = if abrindo || compacto {
@@ -205,11 +205,11 @@ impl Principal {
                     .flex()
                     .justify_end()
                     .gap(px(6.))
-                    .child(botao("cancelar", "Cancelar", false).on_click(cx.listener(|_, _, _, cx| {
+                    .child(botao("cancelar", tr!("Cancelar"), false).on_click(cx.listener(|_, _, _, cx| {
                         cx.global_mut::<Atualizacoes>().confirmar = false;
                         cx.notify();
                     })))
-                    .child(botao("confirmar", "Fechar e instalar", true).on_click(cx.listener(|this, _, _, cx| this.instalar(cx)))),
+                    .child(botao("confirmar", tr!("Fechar e instalar"), true).on_click(cx.listener(|this, _, _, cx| this.instalar(cx)))),
             )
         } else {
             // depois de uma falha: tentar de novo (a procura pode ter mudado) ou deixar para depois
@@ -218,8 +218,8 @@ impl Principal {
                     .flex()
                     .justify_end()
                     .gap(px(6.))
-                    .child(depois(botao("depois", "Depois", false), cx))
-                    .child(botao("instalar", "Tentar de novo", true).on_click(cx.listener(|this, _, _, cx| this.pedir_instalar(cx)))),
+                    .child(depois(botao("depois", tr!("Depois"), false), cx))
+                    .child(botao("instalar", tr!("Tentar de novo"), true).on_click(cx.listener(|this, _, _, cx| this.pedir_instalar(cx)))),
             )
         };
         Some(
