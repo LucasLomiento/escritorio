@@ -50,7 +50,7 @@ impl Ide {
                 }))
         };
         let branch = self.git.clone().map(|g| {
-            let b = g.branch.clone().or_else(|| g.head.as_ref().map(|h| format!("commit {h}"))).unwrap_or_else(|| "sem commits".into());
+            let b = g.branch.clone().or_else(|| g.head.as_ref().map(|h| format!("commit {h}"))).unwrap_or_else(|| tr!("sem commits").into());
             let sinc = if g.a_frente.unwrap_or(0) > 0 || g.atras.unwrap_or(0) > 0 { format!(" ↑{} ↓{}", g.a_frente.unwrap_or(0), g.atras.unwrap_or(0)) } else { String::new() };
             format!("{b}{sinc}")
         });
@@ -75,10 +75,10 @@ impl Ide {
                 div()
                     .flex()
                     .gap(px(2.))
-                    .child(painel("ide-p-arquivos", "Arquivos", Painel::Arquivos, None, false))
-                    .child(painel("ide-p-buscar", "Buscar", Painel::Buscar, None, false).on_click(cx.listener(|this, _, window, cx| this.abrir_procura(false, window, cx))))
-                    .when(repo, |d| d.child(painel("ide-p-alteracoes", "Alterações", Painel::Alteracoes, Some(n), false)).child(painel("ide-p-historico", "Histórico", Painel::Historico, None, false)))
-                    .child(painel("ide-p-tarefas", "Tarefas", Painel::Tarefas, Some(if urgentes > 0 { urgentes } else { abertas }), urgentes > 0)),
+                    .child(painel("ide-p-arquivos", tr!("Arquivos"), Painel::Arquivos, None, false))
+                    .child(painel("ide-p-buscar", tr!("Buscar"), Painel::Buscar, None, false).on_click(cx.listener(|this, _, window, cx| this.abrir_procura(false, window, cx))))
+                    .when(repo, |d| d.child(painel("ide-p-alteracoes", tr!("Alterações"), Painel::Alteracoes, Some(n), false)).child(painel("ide-p-historico", tr!("Histórico"), Painel::Historico, None, false)))
+                    .child(painel("ide-p-tarefas", tr!("Tarefas"), Painel::Tarefas, Some(if urgentes > 0 { urgentes } else { abertas }), urgentes > 0)),
             )
             .child(
                 div()
@@ -140,15 +140,15 @@ impl Ide {
                     .child(
                         botao("ide-buscar")
                             .on_click(cx.listener(|this, _, window, cx| this.abrir_busca(window, cx)))
-                            .child("Buscar arquivo")
+                            .child(tr!("Buscar arquivo"))
                             .child(div().px(px(5.)).rounded(px(4.)).border_1().border_color(t.linha).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(11.)).text_color(t.apagado).child("Ctrl P")),
                     )
-                    .child(botao("ide-reler").tooltip(crate::dica::dica("Atualizar a árvore e o git")).on_click(cx.listener(|this, _, _, cx| this.recarregar_tudo(cx))).child(ico("refresh-cw").size(px(13.)).text_color(t.apagado)))
+                    .child(botao("ide-reler").tooltip(crate::dica::dica(tr!("Atualizar a árvore e o git"))).on_click(cx.listener(|this, _, _, cx| this.recarregar_tudo(cx))).child(ico("refresh-cw").size(px(13.)).text_color(t.apagado)))
                     .child({
                         // o nome do editor escolhido nas Configurações (ou o de `ESCRITORIO_EDITOR`)
                         let p = crate::preferencias::Preferencias::global(cx);
                         let nome = crate::editor_externo::rotulo(crate::editor_externo::Editor::escolhido(&p.editor), &p.editor_comando, &crate::editor_externo::Sistema::deste_computador());
-                        botao("ide-editor").tooltip(crate::dica::dica(format!("Abrir a pasta no {nome}"))).on_click(cx.listener(|this, _, _, cx| {
+                        botao("ide-editor").tooltip(crate::dica::dica(trf!("Abrir a pasta no {nome}", nome))).on_click(cx.listener(|this, _, _, cx| {
                             this.abrir_no_editor(cx);
                             cx.notify();
                         })).child(nome)
@@ -172,7 +172,7 @@ impl Ide {
         // arquivos apagados não estão no disco: aparecem no fim da raiz para não sumirem da vista
         let apagados: Vec<Mudanca> = mud.values().filter(|c| c.tipo == TipoGit::Apagado && na_pasta(&raiz, &c.caminho)).cloned().collect();
         if !apagados.is_empty() {
-            linhas.push(div().mx(px(12.)).mt(px(12.)).mb(px(4.)).text_size(px(12.)).text_color(t.apagado).child("APAGADOS").into_any_element());
+            linhas.push(div().mx(px(12.)).mt(px(12.)).mb(px(4.)).text_size(px(12.)).text_color(t.apagado).child(tr!("APAGADOS")).into_any_element());
             for c in apagados {
                 let c2 = c.clone();
                 linhas.push(
@@ -299,12 +299,12 @@ impl Ide {
 
     fn alteracoes(&self, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
         let Some(g) = self.git.clone() else {
-            return div().p(px(16.)).text_color(t.apagado).child("Esta pasta não é um repositório git.").into_any_element();
+            return div().p(px(16.)).text_color(t.apagado).child(tr!("Esta pasta não é um repositório git.")).into_any_element();
         };
         let foco = self.pasta_foco();
         let mudancas: Vec<Mudanca> = g.mudancas.iter().filter(|m| na_pasta(&foco, &m.caminho)).cloned().collect();
         if mudancas.is_empty() {
-            let texto = if foco.is_empty() { "Nada mudou desde o último commit.".to_string() } else { format!("Nada mudou em {foco}/ desde o último commit.") };
+            let texto = if foco.is_empty() { tr!("Nada mudou desde o último commit.").to_string() } else { trf!("Nada mudou em {foco}/ desde o último commit.", foco) };
             return div().p(px(16.)).text_color(t.apagado).child(texto).into_any_element();
         }
         let (mais, menos) = mudancas.iter().fold((0, 0), |s, m| (s.0 + m.mais.unwrap_or(0), s.1 + m.menos.unwrap_or(0)));
@@ -321,7 +321,7 @@ impl Ide {
                     .pb(px(8.))
                     .text_size(px(t.fontes.ui_tamanho * 0.8125))
                     .text_color(t.apagado)
-                    .child(format!("{} arquivos", mudancas.len()))
+                    .child(trn!(mudancas.len(), "{n} arquivo", "{n} arquivos"))
                     .child(div().text_color(t.vc_criado).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.)).child(format!("+{mais}")))
                     .child(div().text_color(t.vc_apagado).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.)).child(format!("−{menos}"))),
             )
@@ -416,7 +416,7 @@ impl Ide {
                         }))
                     }),
             )
-            .child(div().px(px(12.)).pt(px(6.)).pb(px(8.)).text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child("Commits recentes"))
+            .child(div().px(px(12.)).pt(px(6.)).pb(px(8.)).text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child(tr!("Commits recentes")))
             .children(commits.into_iter().map(|c| {
                 let aberto = commit_aberto.as_ref().is_some_and(|(s, _)| *s == c.sha);
                 let sha = c.sha.clone();
@@ -591,7 +591,7 @@ impl Ide {
                                 .text_color(t.apagado)
                                 .hover(|d| d.bg(t.hover).text_color(t.texto))
                                 .on_click(cx.listener(|this, _, _, cx| this.trocar_modo_diff(cx)))
-                                .child(if self.modo_diff == DiffMode::Split { "Lado a lado" } else { "Uma coluna" }),
+                                .child(if self.modo_diff == DiffMode::Split { tr!("Lado a lado") } else { tr!("Uma coluna") }),
                         )
                     })
                     .when_some(md, |d, previa| {
@@ -609,7 +609,7 @@ impl Ide {
                                     this.focar_grupo(g, cx);
                                     this.alternar_previa(cx);
                                 }))
-                                .child("Prévia"),
+                                .child(tr!("Prévia")),
                         )
                     })
                     .when(self.grupos < MAX_GRUPOS, |d| {
@@ -622,7 +622,7 @@ impl Ide {
                                 .justify_center()
                                 .rounded(px(6.))
                                 .hover(|d| d.bg(t.hover))
-                                .tooltip(crate::dica::dica("Dividir à direita (Ctrl+\\)"))
+                                .tooltip(crate::dica::dica(tr!("Dividir à direita (Ctrl+\\)")))
                                 .on_click(cx.listener(|this, _, window, cx| this.dividir(window, cx)))
                                 .child(ico("columns-2").size(px(15.)).text_color(t.apagado)),
                         )
@@ -722,7 +722,7 @@ impl Ide {
                     .p(px(40.))
                     .text_size(px(t.fontes.ui_tamanho))
                     .text_color(t.apagado)
-                    .child(div().max_w(px(320.)).text_center().child("Abra um arquivo na árvore ou arraste uma aba para cá."))
+                    .child(div().max_w(px(320.)).text_center().child(tr!("Abra um arquivo na árvore ou arraste uma aba para cá.")))
                     .child(
                         div()
                             .id(SharedString::from(format!("fechar-grupo:{g}")))
@@ -732,7 +732,7 @@ impl Ide {
                             .bg(t.el_fundo)
                             .hover(|d| d.bg(t.el_hover).text_color(t.texto))
                             .on_click(cx.listener(move |this, _, _, cx| this.fechar_grupo(g, cx)))
-                            .child("Fechar o grupo"),
+                            .child(tr!("Fechar o grupo")),
                     )
                     .into_any_element();
             }
@@ -744,7 +744,7 @@ impl Ide {
                 .p(px(40.))
                 .text_size(px(t.fontes.ui_tamanho))
                 .text_color(t.apagado)
-                .child(div().max_w(px(320.)).text_center().child("Abra um arquivo na árvore, uma alteração ou use Ctrl+P."))
+                .child(div().max_w(px(320.)).text_center().child(tr!("Abra um arquivo na árvore, uma alteração ou use Ctrl+P.")))
                 .into_any_element();
         };
         let a = &&self.abas[i];
@@ -846,18 +846,18 @@ impl Ide {
                         .shadow_lg()
                         .text_size(px(t.fontes.ui_tamanho * 0.8125))
                         .child(div().mr(px(6.)).min_w_0().truncate().child(if a.recuperado {
-                            format!("{nome} mudou no disco desde a alteração não salva.")
+                            trf!("{nome} mudou no disco desde a alteração não salva.", nome)
                         } else {
-                            format!("{nome} mudou no disco enquanto você editava (talvez um agente).")
+                            trf!("{nome} mudou no disco enquanto você editava (talvez um agente).", nome)
                         }))
-                        .child(botao_conflito(t, "conflito-comparar", "Comparar").on_click(cx.listener(move |this, _, _, cx| this.comparar_com_disco(i, cx))))
+                        .child(botao_conflito(t, "conflito-comparar", tr!("Comparar")).on_click(cx.listener(move |this, _, _, cx| this.comparar_com_disco(i, cx))))
                         .child(
-                            botao_conflito(t, "conflito-manter", "Manter a minha")
-                                .tooltip(crate::dica::dica("Fica com o texto daqui (o próximo Ctrl+S grava por cima do disco)"))
+                            botao_conflito(t, "conflito-manter", tr!("Manter a minha"))
+                                .tooltip(crate::dica::dica(tr!("Fica com o texto daqui (o próximo Ctrl+S grava por cima do disco)")))
                                 .on_click(cx.listener(move |this, _, _, cx| this.manter_a_minha(i, cx))),
                         )
-                        .when(!a.recuperado, |d| d.child(botao_conflito(t, "conflito-meu", "Salvar a minha por cima").on_click(cx.listener(move |this, _, _, cx| this.salvar_aba(i, true, cx)))))
-                        .child(botao_conflito(t, "conflito-disco", "Usar a do disco").on_click(cx.listener(move |this, _, window, cx| this.descartar(i, window, cx)))),
+                        .when(!a.recuperado, |d| d.child(botao_conflito(t, "conflito-meu", tr!("Salvar a minha por cima")).on_click(cx.listener(move |this, _, _, cx| this.salvar_aba(i, true, cx)))))
+                        .child(botao_conflito(t, "conflito-disco", tr!("Usar a do disco")).on_click(cx.listener(move |this, _, window, cx| this.descartar(i, window, cx)))),
                 )
         });
         div().relative().size_full().child(conteudo).children(conflito).into_any_element()
@@ -908,7 +908,7 @@ impl Ide {
                                 .overflow_y_scroll()
                                 .p(px(4.))
                                 .when(carregando, |d| d.child(div().px(px(14.)).py(px(12.)).text_color(t.apagado).child("…")))
-                                .when(!carregando && achados.is_empty(), |d| d.child(div().px(px(14.)).py(px(12.)).text_color(t.apagado).child("Nenhum arquivo com esse nome.")))
+                                .when(!carregando && achados.is_empty(), |d| d.child(div().px(px(14.)).py(px(12.)).text_color(t.apagado).child(tr!("Nenhum arquivo com esse nome."))))
                                 .children(achados.into_iter().enumerate().map(|(i, f)| {
                                     let (pasta, nome) = match f.rsplit_once('/') {
                                         Some((p, n)) => (p.to_string(), n.to_string()),
@@ -971,7 +971,7 @@ impl Ide {
                                 .justify_end()
                                 .gap(px(6.))
                                 .mt(px(4.))
-                                .child(div().id("conf-nao").px(px(12.)).py(px(4.)).rounded(px(6.)).bg(t.el_fundo).hover(|d| d.bg(t.el_hover)).on_click(cx.listener(|this, _, _, cx| this.responder_confirmacao(false, cx))).child("Cancelar"))
+                                .child(div().id("conf-nao").px(px(12.)).py(px(4.)).rounded(px(6.)).bg(t.el_fundo).hover(|d| d.bg(t.el_hover)).on_click(cx.listener(|this, _, _, cx| this.responder_confirmacao(false, cx))).child(tr!("Cancelar")))
                                 .child(div().id("conf-sim").px(px(12.)).py(px(4.)).rounded(px(6.)).bg(t.el_fundo).text_color(t.erro).hover(|d| d.bg(t.el_hover)).on_click(cx.listener(|this, _, _, cx| this.responder_confirmacao(true, cx))).child(botao)),
                         ),
                 )

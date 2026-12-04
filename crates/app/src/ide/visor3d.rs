@@ -61,25 +61,17 @@ fn assinatura(p: &PathBuf) -> Option<(u64, SystemTime)> {
     Some((m.len(), m.modified().ok()?))
 }
 
-/// 12.345 (separador de milhar do português).
+/// 12.345 (12,345 em inglês).
 fn milhar(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('.');
-        }
-        out.push(c);
-    }
-    out
+    traducao::milhar(n as u64)
 }
 
-/// Medida em mm com vírgula e sem zeros à toa.
+/// Medida em mm com vírgula (ponto em inglês) e sem zeros à toa.
 fn medida(x: f32) -> String {
     let casas = if x >= 100. { 1 } else { 2 };
     let s = format!("{x:.casas$}");
     let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
-    s.replace('.', ",")
+    traducao::decimal(s)
 }
 
 impl Visor3d {
@@ -123,7 +115,7 @@ impl Visor3d {
         let caminho = self.caminho.clone();
         let (p1, p2) = (p.clone(), p.clone());
         cx.spawn(async move |this, cx| {
-            let r = cx.background_executor().spawn(async move { modelo3d::carregar(&caminho, &p2).and_then(|m| m.caixa().map(|c| (m, c)).ok_or_else(|| "o modelo está vazio".to_string())) }).await;
+            let r = cx.background_executor().spawn(async move { modelo3d::carregar(&caminho, &p2).and_then(|m| m.caixa().map(|c| (m, c)).ok_or_else(|| tr!("o modelo está vazio").to_string())) }).await;
             let _ = this.update(cx, |v: &mut Visor3d, cx| {
                 // outra leitura começou depois desta (o arquivo mudou de novo)
                 if !matches!(&v.estado, Estado::Carregando(q) if q.ptr_eq(&p1)) {
@@ -185,7 +177,7 @@ impl Visor3d {
     /// Texto curto para a barra de status.
     pub fn resumo(&self) -> Option<String> {
         match &self.estado {
-            Estado::Pronto(m, _) => Some(format!("{} triângulos", milhar(m.triangulos.len()))),
+            Estado::Pronto(m, _) => Some(trf!("{n} triângulos", n = milhar(m.triangulos.len()))),
             _ => None,
         }
     }
@@ -378,10 +370,10 @@ impl Render for Visor3d {
         let (malha, caixa) = match &self.estado {
             Estado::Carregando(p) => {
                 let f = p.fracao();
-                let texto = if f > 0.005 { format!("Carregando o modelo… {}%", (f * 100.) as u32) } else { "Carregando o modelo…".to_string() };
+                let texto = if f > 0.005 { trf!("Carregando o modelo… {pct}%", pct = (f * 100.) as u32) } else { tr!("Carregando o modelo…").to_string() };
                 return div().relative().size_full().child(centro(texto, t.apagado)).into_any_element();
             }
-            Estado::Erro(e) => return div().relative().size_full().child(centro(format!("Não foi possível abrir o modelo: {e}"), t.apagado)).into_any_element(),
+            Estado::Erro(e) => return div().relative().size_full().child(centro(trf!("Não foi possível abrir o modelo: {e}", e), t.apagado)).into_any_element(),
             Estado::Pronto(m, c) => (m.clone(), *c),
         };
         let ent = cx.entity();
@@ -416,17 +408,17 @@ impl Render for Visor3d {
             .inset_0()
         };
         let tam = caixa.tamanho();
-        let mut info = format!("{} × {} × {} mm · {} triângulos", medida(tam[0]), medida(tam[1]), medida(tam[2]), milhar(malha.triangulos.len()));
+        let mut info = trf!("{x} × {y} × {z} mm · {n} triângulos", x = medida(tam[0]), y = medida(tam[1]), z = medida(tam[2]), n = milhar(malha.triangulos.len()));
         // a placa escolhida, com o nome que o fatiador deu
         if let Some(p) = self.placa.and_then(|i| self.inteira.as_ref()?.placas.get(i)) {
-            let nome = if p.nome.is_empty() { format!("Placa {}", p.numero) } else { format!("Placa {}: {}", p.numero, p.nome) };
+            let nome = if p.nome.is_empty() { trf!("Placa {n}", n = p.numero) } else { trf!("Placa {n}: {nome}", n = p.numero, nome = p.nome) };
             info = format!("{nome} · {info}");
         }
         // o seletor de placas: as vazias ficam apagadas e sem clique
         let placas = self.inteira.as_ref().map(|m| {
-            let mut bts = vec![botao("v3d-placas-todas", "Todas", self.placa.is_none(), &t).on_click(cx.listener(|v, _, _, cx| v.escolher_placa(None, cx))).into_any_element()];
+            let mut bts = vec![botao("v3d-placas-todas", tr!("Todas"), self.placa.is_none(), &t).on_click(cx.listener(|v, _, _, cx| v.escolher_placa(None, cx))).into_any_element()];
             for (i, p) in m.placas.iter().enumerate() {
-                let b = botao(("v3d-placa", i), format!("Placa {}", p.numero), self.placa == Some(i), &t);
+                let b = botao(("v3d-placa", i), trf!("Placa {n}", n = p.numero), self.placa == Some(i), &t);
                 bts.push(if p.triangulos.is_empty() {
                     b.text_color(t.fraco).hover(|d| d).cursor_default().into_any_element()
                 } else {
@@ -450,13 +442,13 @@ impl Render for Visor3d {
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .child(div().mr(px(8.)).px(px(8.)).py(px(3.)).rounded(px(6.)).bg(t.elevado).text_color(t.texto).child(info))
             .child(div().flex().items_center().gap(px(2.)).p(px(2.)).rounded(px(8.)).bg(t.elevado).children([
-                botao("v3d-frente", "Frente", false, &t).on_click(cx.listener(|v, _, _, cx| v.vista(VistaPadrao::Frente, cx))).into_any_element(),
-                botao("v3d-topo", "Topo", false, &t).on_click(cx.listener(|v, _, _, cx| v.vista(VistaPadrao::Topo, cx))).into_any_element(),
-                botao("v3d-lado", "Lado", false, &t).on_click(cx.listener(|v, _, _, cx| v.vista(VistaPadrao::Lado, cx))).into_any_element(),
+                botao("v3d-frente", tr!("Frente"), false, &t).on_click(cx.listener(|v, _, _, cx| v.vista(VistaPadrao::Frente, cx))).into_any_element(),
+                botao("v3d-topo", tr!("Topo"), false, &t).on_click(cx.listener(|v, _, _, cx| v.vista(VistaPadrao::Topo, cx))).into_any_element(),
+                botao("v3d-lado", tr!("Lado"), false, &t).on_click(cx.listener(|v, _, _, cx| v.vista(VistaPadrao::Lado, cx))).into_any_element(),
                 botao("v3d-iso", "Iso", false, &t).on_click(cx.listener(|v, _, _, cx| v.vista(VistaPadrao::Iso, cx))).into_any_element(),
                 div().w(px(1.)).h(px(14.)).mx(px(2.)).bg(t.linha).into_any_element(),
-                botao("v3d-enquadrar", "Enquadrar", false, &t).on_click(cx.listener(|v, _, _, cx| v.vista(VistaPadrao::Iso, cx))).into_any_element(),
-                botao("v3d-arestas", "Arestas", self.arestas, &t).on_click(cx.listener(|v, _, _, cx| v.alternar_arestas(cx))).into_any_element(),
+                botao("v3d-enquadrar", tr!("Enquadrar"), false, &t).on_click(cx.listener(|v, _, _, cx| v.vista(VistaPadrao::Iso, cx))).into_any_element(),
+                botao("v3d-arestas", tr!("Arestas"), self.arestas, &t).on_click(cx.listener(|v, _, _, cx| v.alternar_arestas(cx))).into_any_element(),
             ]))
             .children(placas);
         let rodape = div()
@@ -469,7 +461,7 @@ impl Render for Visor3d {
             .gap(px(12.))
             .text_size(pequeno)
             .text_color(t.fraco)
-            .child(div().px(px(6.)).py(px(2.)).rounded(px(6.)).bg(t.janela.opacity(0.7)).child("Arraste para girar · roda: zoom · botão direito ou Shift: mover · duplo clique: enquadrar"))
+            .child(div().px(px(6.)).py(px(2.)).rounded(px(6.)).bg(t.janela.opacity(0.7)).child(tr!("Arraste para girar · roda: zoom · botão direito ou Shift: mover · duplo clique: enquadrar")))
             .children(malha.aviso.clone().map(|a| div().px(px(6.)).py(px(2.)).rounded(px(6.)).bg(t.elevado).text_color(t.aviso).child(SharedString::from(a))));
         div()
             .id("visor-3d")

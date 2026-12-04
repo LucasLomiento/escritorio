@@ -42,7 +42,7 @@ fn ler_ate<R: Read>(r: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
 
 fn ler_binario<R: Read>(mut r: R, n: u64, tam: u64) -> Result<Malha, String> {
     if tam < 84 {
-        return Err("STL curto demais".into());
+        return Err(tr!("STL curto demais").into());
     }
     // o número do cabeçalho às vezes mente: vale o que cabe no arquivo
     let cabem = (tam - 84) / 50;
@@ -50,7 +50,7 @@ fn ler_binario<R: Read>(mut r: R, n: u64, tam: u64) -> Result<Malha, String> {
     let mut m = Malha::default();
     let lim = (n as usize).min(MAX_TRIANGULOS);
     if (n as usize) > MAX_TRIANGULOS {
-        m.aviso = Some(format!("O arquivo tem {n} triângulos: mostrando os primeiros {MAX_TRIANGULOS}."));
+        m.aviso = Some(trf!("O arquivo tem {n} triângulos: mostrando os primeiros {max}.", n = traducao::milhar(n), max = traducao::milhar(MAX_TRIANGULOS as u64)));
     }
     m.vertices.reserve(lim * 3);
     m.triangulos.reserve(lim);
@@ -150,7 +150,7 @@ fn ler_ascii<R: BufRead>(mut r: R) -> Result<Malha, String> {
         }
         let v: Vec<f32> = it.take(3).filter_map(|s| s.parse().ok()).collect();
         if v.len() != 3 {
-            return Err(format!("vértice inválido no STL: {}", l.trim()));
+            return Err(trf!("vértice inválido no STL: {linha}", linha = l.trim()));
         }
         m.vertices.push([v[0], v[1], v[2]]);
         soltos += 1;
@@ -159,7 +159,7 @@ fn ler_ascii<R: BufRead>(mut r: R) -> Result<Malha, String> {
             let b = m.vertices.len() as u32 - 3;
             m.triangulos.push([b, b + 1, b + 2]);
             if m.triangulos.len() >= MAX_TRIANGULOS {
-                m.aviso = Some(format!("O arquivo passa de {MAX_TRIANGULOS} triângulos: mostrando só esses."));
+                m.aviso = Some(trf!("O arquivo passa de {max} triângulos: mostrando só esses.", max = traducao::milhar(MAX_TRIANGULOS as u64)));
                 break;
             }
         }

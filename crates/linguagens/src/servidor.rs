@@ -211,7 +211,7 @@ impl Ator {
         let achado = self.def.comandos.iter().find_map(|c| localizar(c).map(|l| (l, c[0].clone())));
         let Some((lanc, nome)) = achado else {
             let nomes: Vec<&str> = self.def.comandos.iter().filter_map(|c| c.first().map(String::as_str)).collect();
-            let msg = if nomes.len() == 1 { format!("{} não encontrado", nomes[0]) } else { format!("nenhum servidor de {} encontrado ({})", self.def.nome, nomes.join(", ")) };
+            let msg = if nomes.len() == 1 { trf!("{programa} não encontrado", programa = nomes[0]) } else { trf!("nenhum servidor de {linguagem} encontrado ({programas})", linguagem = self.def.nome, programas = nomes.join(", ")) };
             self.estado(Estado::Indisponivel(msg));
             return;
         };
@@ -225,7 +225,7 @@ impl Ator {
         let mut filho = match cmd.spawn() {
             Ok(f) => f,
             Err(e) => {
-                self.estado(Estado::Indisponivel(format!("{} não abriu: {e}", self.programa)));
+                self.estado(Estado::Indisponivel(trf!("{programa} não abriu: {e}", programa = self.programa, e)));
                 return;
             }
         };
@@ -297,7 +297,7 @@ impl Ator {
         let v = match r {
             Ok(v) => v,
             Err(e) => {
-                self.estado(Estado::Indisponivel(format!("{} não iniciou: {}", self.programa, e.mensagem)));
+                self.estado(Estado::Indisponivel(trf!("{programa} não iniciou: {e}", programa = self.programa, e = e.mensagem)));
                 self.parar_processo();
                 return;
             }
@@ -357,13 +357,13 @@ impl Ator {
         let motivo = self.ultima_linha_de_erro();
         if !self.ja_ficou_pronto {
             let m = motivo.map(|m| format!(": {m}")).unwrap_or_default();
-            self.estado(Estado::Indisponivel(format!("{} não iniciou{m}", self.programa)));
+            self.estado(Estado::Indisponivel(trf!("{programa} não iniciou{m}", programa = self.programa, m)));
             return;
         }
         self.quedas += 1;
         if self.quedas > MAX_QUEDAS {
             let m = motivo.map(|m| format!(": {m}")).unwrap_or_default();
-            self.estado(Estado::Indisponivel(format!("{} parou de responder{m}", self.programa)));
+            self.estado(Estado::Indisponivel(trf!("{programa} parou de responder{m}", programa = self.programa, m)));
             return;
         }
         log::warn!("lsp {}: caiu ({}), reabrindo", self.programa, motivo.unwrap_or_default());
@@ -800,7 +800,7 @@ impl Ator {
         d.sem_anterior = id.map(|id| (id, dados));
         let _ = resp.send(match tokens {
             Some(tokens) => Ok(Some(Semanticos { legenda: leg, linguagem: d.linguagem.clone(), tokens })),
-            None => Err("o texto mudou antes da resposta".into()),
+            None => Err(tr!("o texto mudou antes da resposta").into()),
         });
     }
 

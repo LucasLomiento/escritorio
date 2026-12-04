@@ -216,7 +216,7 @@ pub fn formato(caminho: &str) -> Option<Formato> {
 
 /// Lê o arquivo (pela extensão). Feito para rodar fora da thread da interface: arquivos grandes levam segundos.
 pub fn carregar(caminho: &Path, p: &Progresso) -> Result<Malha, String> {
-    let fmt = formato(&caminho.to_string_lossy()).ok_or("formato 3D desconhecido")?;
+    let fmt = formato(&caminho.to_string_lossy()).ok_or(tr!("formato 3D desconhecido"))?;
     let r = match fmt {
         Formato::Stl => {
             let f = std::fs::File::open(caminho).map_err(|e| e.to_string())?;
@@ -239,7 +239,7 @@ pub fn carregar(caminho: &Path, p: &Progresso) -> Result<Malha, String> {
     };
     match r {
         Err(e) if p.cancelado() => Err(format!("{CANCELADO} ({e})")),
-        Ok(m) if m.triangulos.is_empty() => Err("o arquivo não tem nenhum triângulo".into()),
+        Ok(m) if m.triangulos.is_empty() => Err(tr!("o arquivo não tem nenhum triângulo").into()),
         r => r,
     }
 }
@@ -247,7 +247,7 @@ pub fn carregar(caminho: &Path, p: &Progresso) -> Result<Malha, String> {
 /// Lê de bytes na memória (os testes; `nome` dá o formato).
 pub fn carregar_bytes(nome: &str, dados: Vec<u8>) -> Result<Malha, String> {
     let p = Progresso::default();
-    match formato(nome).ok_or("formato 3D desconhecido")? {
+    match formato(nome).ok_or(tr!("formato 3D desconhecido"))? {
         Formato::Stl => stl::ler(io::Cursor::new(dados), &p),
         Formato::Obj => obj::ler(io::Cursor::new(dados), &|_| None),
         Formato::TresMf => tresmf::ler(&zip::Fonte::Memoria(Arc::new(dados)), &p),

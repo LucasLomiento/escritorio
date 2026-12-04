@@ -159,7 +159,7 @@ fn ler_modelo<R: BufRead>(r: R, contagem: &AtomicUsize) -> Result<Modelo, String
         })
     };
     loop {
-        let ev = xml.read_event_into(&mut buf).map_err(|e| format!("XML inválido no 3MF: {e}"))?;
+        let ev = xml.read_event_into(&mut buf).map_err(|e| trf!("XML inválido no 3MF: {e}", e))?;
         let (e, vazio): (&BytesStart, bool) = match &ev {
             Event::Start(e) => (e, false),
             Event::Empty(e) => (e, true),
@@ -367,7 +367,7 @@ fn caminho_raiz(f: &Fonte, es: &[Entrada]) -> String {
 }
 
 fn ler_parte(f: &Fonte, es: &[Entrada], nome: &str, p: &Progresso, contagem: &AtomicUsize) -> Result<Modelo, String> {
-    let e = zip::achar(es, nome).ok_or_else(|| format!("o 3MF não tem {nome}"))?;
+    let e = zip::achar(es, nome).ok_or_else(|| trf!("o 3MF não tem {nome}", nome))?;
     let pp = p.clone();
     let r = zip::abrir_entrada(f.abrir().map_err(|e| e.to_string())?, e, move |r| Box::new(Contador::novo(r, &pp))).map_err(|e| e.to_string())?;
     ler_modelo(BufReader::with_capacity(1 << 17, r), contagem)
@@ -651,7 +651,7 @@ impl Montagem<'_> {
 pub fn ler(f: &Fonte, p: &Progresso) -> Result<Malha, String> {
     let es = {
         let mut r = f.abrir().map_err(|e| e.to_string())?;
-        zip::entradas(&mut *r).map_err(|e| format!("o 3MF não é um zip válido: {e}"))?
+        zip::entradas(&mut *r).map_err(|e| trf!("o 3MF não é um zip válido: {e}", e))?
     };
     p.somar_total(es.iter().filter(|e| e.nome.to_lowercase().ends_with(".model")).map(|e| e.comprimido).sum());
     let raiz_nome = caminho_raiz(f, &es);
@@ -729,9 +729,9 @@ pub fn ler(f: &Fonte, p: &Progresso) -> Result<Malha, String> {
         return Err(e.clone());
     }
     if cortado || saida.triangulos.len() >= MAX_TRIANGULOS {
-        saida.aviso = Some(format!("O modelo passa de {} milhões de triângulos: mostrando só uma parte.", MAX_TRIANGULOS / 1_000_000));
+        saida.aviso = Some(trf!("O modelo passa de {n} milhões de triângulos: mostrando só uma parte.", n = MAX_TRIANGULOS / 1_000_000));
     } else if mt.faltou || !erros.is_empty() {
-        saida.aviso = Some("Parte do modelo não pôde ser lida.".into());
+        saida.aviso = Some(tr!("Parte do modelo não pôde ser lida.").into());
     }
     Ok(saida)
 }

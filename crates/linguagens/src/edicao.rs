@@ -17,7 +17,7 @@ pub enum Operacao {
 }
 
 fn caminho(u: &Uri) -> Result<PathBuf, String> {
-    uri_para_caminho(u).map(|c| normalizar(&c)).ok_or_else(|| format!("endereço fora do disco: {}", u.as_str()))
+    uri_para_caminho(u).map(|c| normalizar(&c)).ok_or_else(|| trf!("endereço fora do disco: {uri}", uri = u.as_str()))
 }
 
 fn texto_da_edicao(e: &OneOf<TextEdit, lsp_types::AnnotatedTextEdit>) -> TextEdit {
@@ -145,7 +145,7 @@ pub fn aplicar_em_texto(texto: &str, edicoes: &[TextEdit], marcas: &mut [usize])
     v.sort_by_key(|(a, b, _)| (*a, *b));
     for par in v.windows(2) {
         if par[1].0 < par[0].1 {
-            return Err("o servidor mandou edições sobrepostas".into());
+            return Err(tr!("o servidor mandou edições sobrepostas").into());
         }
     }
     let mut out = String::with_capacity(texto.len());

@@ -50,7 +50,7 @@ impl Editor {
             Editor::VsCode => "VS Code",
             Editor::Cursor => "Cursor",
             Editor::Windsurf => "Windsurf",
-            Editor::Outro => "Outro",
+            Editor::Outro => tr!("Outro"),
         }
     }
 
