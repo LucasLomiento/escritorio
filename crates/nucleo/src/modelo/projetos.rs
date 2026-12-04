@@ -140,7 +140,7 @@ impl Projetos {
     pub fn criar(&mut self, sala: &str, nome: &str, pasta: Option<&str>) -> Result<Projeto, String> {
         let n = limpar_nome(nome);
         if n.is_empty() {
-            return Err("o projeto precisa de um nome".into());
+            return Err(tr!("o projeto precisa de um nome").into());
         }
         let mut id = id_aleatorio();
         while self.projetos.contains_key(&id) {
@@ -160,7 +160,7 @@ impl Projetos {
         if let Some(nome) = nome {
             let n = limpar_nome(nome);
             if n.is_empty() {
-                return Err("o projeto precisa de um nome".into());
+                return Err(tr!("o projeto precisa de um nome").into());
             }
             p.nome = n;
         }
@@ -188,7 +188,7 @@ impl Projetos {
         if let Some(p) = projeto
             && !self.projetos.contains_key(p)
         {
-            return Err("projeto não encontrado".into());
+            return Err(tr!("projeto não encontrado").into());
         }
         match projeto {
             Some(p) => {

@@ -312,7 +312,7 @@ fn todo_list(raw: Option<&Value>) -> (String, usize, usize) {
     };
     let lines: Vec<String> = items
         .iter()
-        .map(|t| format!("{} {}", mark(t.get("status")), s(t.get("content")).or(s(t.get("subject"))).or(s(t.get("title"))).unwrap_or("(sem título)")))
+        .map(|t| format!("{} {}", mark(t.get("status")), s(t.get("content")).or(s(t.get("subject"))).or(s(t.get("title"))).unwrap_or(tr!("(sem título)"))))
         .collect();
     let done = items.iter().filter(|t| t.get("status").and_then(Value::as_str) == Some("completed")).count();
     (lines.join("\n"), done, items.len())
@@ -336,10 +336,10 @@ fn questions_text(raw: Option<&Value>) -> String {
 
 fn task_status(st: &str) -> &str {
     match st {
-        "completed" => "concluída",
-        "in_progress" => "em andamento",
-        "pending" => "pendente",
-        "deleted" => "removida",
+        "completed" => tr!("concluída"),
+        "in_progress" => tr!("em andamento"),
+        "pending" => tr!("pendente"),
+        "deleted" => tr!("removida"),
         x => x,
     }
 }
@@ -386,7 +386,7 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> T
         }
         "TodoWrite" => {
             let (list, done, total) = todo_list(input.get("todos"));
-            let title = if total > 0 { format!("TodoWrite({done}/{total} concluídas)") } else { "TodoWrite".into() };
+            let title = if total > 0 { trf!("TodoWrite({feitas}/{total} concluídas)", feitas = done, total) } else { "TodoWrite".into() };
             return v(title, text_input(Some(&list), InputKind::Text));
         }
         "TaskCreate" => return v(titled("TaskCreate", g("subject")), text_input(g("description"), InputKind::Text)),
@@ -444,8 +444,8 @@ fn result_text(content: Option<&Value>) -> String {
                             parts.push(t.to_string());
                         }
                     }
-                    Some("image") => parts.push("[imagem]".into()),
-                    Some("document") => parts.push("[documento]".into()),
+                    Some("image") => parts.push(tr!("[imagem]").into()),
+                    Some("document") => parts.push(tr!("[documento]").into()),
                     Some("tool_reference") => {
                         if let Some(t) = b.get("tool_name").and_then(Value::as_str) {
                             parts.push(t.to_string());
@@ -640,7 +640,7 @@ impl TerminalParser {
                 Some(Value::String(x)) => x.clone(),
                 other => result_text(other),
             };
-            self.sys(c, "Resumo da conversa compactada", SystemLevel::Info, Some(&text), None);
+            self.sys(c, tr!("Resumo da conversa compactada"), SystemLevel::Info, Some(&text), None);
             return;
         }
         let blocos = match content {
@@ -688,7 +688,7 @@ impl TerminalParser {
     fn user_text(&mut self, c: &Ctx, raw: &str, images: usize) {
         let sem = if raw.contains("<system-reminder>") { REMINDER.replace_all(raw, "").into_owned() } else { raw.to_string() };
         let text = js::trim(&sem);
-        let pics = if images > 0 { vec!["[imagem]"; images.min(10)].join(" ") } else { String::new() };
+        let pics = if images > 0 { vec![tr!("[imagem]"); images.min(10)].join(" ") } else { String::new() };
         if text.is_empty() {
             if !pics.is_empty() {
                 self.user_entry(c, &pics);
@@ -699,7 +699,7 @@ impl TerminalParser {
             return self.notification(c, text);
         }
         if INTERRUPTED.is_match(text) {
-            return self.sys(c, "Interrompido pelo usuário", SystemLevel::Warn, None, None);
+            return self.sys(c, tr!("Interrompido pelo usuário"), SystemLevel::Warn, None, None);
         }
         if text.starts_with("Caveat:") {
             return;
@@ -718,7 +718,7 @@ impl TerminalParser {
             Some("local-command-stdout" | "local-command-stderr" | "command-stdout" | "command-stderr") => {
                 let out: Vec<&str> = OUTPUT_TAGS.iter().filter_map(|t| inner(text, t).map(js::trim)).filter(|x| !x.is_empty()).collect();
                 if !out.is_empty() {
-                    let label = self.last_command.as_ref().map_or("Saída do comando".to_string(), |c| format!("Saída de {c}"));
+                    let label = self.last_command.as_ref().map_or(tr!("Saída do comando").to_string(), |c| trf!("Saída de {comando}", comando = c));
                     self.sys(c, &label, SystemLevel::Info, Some(&out.join("\n")), None);
                 }
             }
@@ -730,8 +730,8 @@ impl TerminalParser {
             }
             Some("bash-stdout" | "bash-stderr") => {
                 let out: Vec<&str> = [inner(text, "bash-stdout"), inner(text, "bash-stderr")].into_iter().flatten().map(js::trim).filter(|x| !x.is_empty()).collect();
-                let detail = if out.is_empty() { "(sem saída)".to_string() } else { out.join("\n") };
-                self.sys(c, "Saída do comando", SystemLevel::Info, Some(&detail), None);
+                let detail = if out.is_empty() { tr!("(sem saída)").to_string() } else { out.join("\n") };
+                self.sys(c, tr!("Saída do comando"), SystemLevel::Info, Some(&detail), None);
             }
             Some("scheduled-task") => {
                 let body = SCHEDULED_ABRE.replace(text, "");
@@ -766,11 +766,11 @@ impl TerminalParser {
         let result = inner(text, "result").map(js::trim).filter(|x| !x.is_empty());
         let event = inner(text, "event").map(js::trim).filter(|x| !x.is_empty());
         let (label, level) = match status.as_deref() {
-            Some("completed") => ("Tarefa em segundo plano concluída", SystemLevel::Info),
-            Some("failed" | "error") => ("Tarefa em segundo plano falhou", SystemLevel::Warn),
-            Some("killed" | "stopped" | "cancelled") => ("Tarefa em segundo plano interrompida", SystemLevel::Warn),
-            _ if event.is_some() => ("Evento de tarefa em segundo plano", SystemLevel::Info),
-            _ => ("Notificação de tarefa em segundo plano", SystemLevel::Info),
+            Some("completed") => (tr!("Tarefa em segundo plano concluída"), SystemLevel::Info),
+            Some("failed" | "error") => (tr!("Tarefa em segundo plano falhou"), SystemLevel::Warn),
+            Some("killed" | "stopped" | "cancelled") => (tr!("Tarefa em segundo plano interrompida"), SystemLevel::Warn),
+            _ if event.is_some() => (tr!("Evento de tarefa em segundo plano"), SystemLevel::Info),
+            _ => (tr!("Notificação de tarefa em segundo plano"), SystemLevel::Info),
         };
         let summary = n.summary.as_deref().map(|x| one_line(x, 160, true)).unwrap_or_default();
         let detail: Vec<&str> = [if summary.ends_with('…') { n.summary.as_deref() } else { None }, event, result].into_iter().flatten().filter(|x| !x.is_empty()).collect();
@@ -790,12 +790,12 @@ impl TerminalParser {
         if error && REJECTED.is_match(js::corta16(&raw, 300)) {
             let feedback = USER_SAID.captures(&raw).map(|m| js::trim(&m[1]).to_string()).filter(|f| !f.is_empty());
             raw = match feedback {
-                Some(f) => format!("Recusado pelo usuário: {f}"),
-                None => "Recusado pelo usuário".into(),
+                Some(f) => trf!("Recusado pelo usuário: {motivo}", motivo = f),
+                None => tr!("Recusado pelo usuário").into(),
             };
         }
         let p = prepare(&raw, RESULT_MAX, Some(RESULT_MAX_LINES), true);
-        let text = if p.text.is_empty() { "(sem saída)".to_string() } else { p.text };
+        let text = if p.text.is_empty() { tr!("(sem saída)").to_string() } else { p.text };
         self.emit(TerminalEntry::Result { id: format!("{id}:r"), at: c.at, tool_use_id: id, text, error, truncated: p.truncated });
     }
 
@@ -839,7 +839,7 @@ impl TerminalParser {
         let synthetic = m.get("model").and_then(Value::as_str) == Some("<synthetic>");
         if c.j.get("isApiErrorMessage") == Some(&Value::Bool(true)) || (synthetic && s(c.j.get("error")).is_some()) {
             let text = blocks.iter().filter_map(|b| rec(Some(b)).and_then(|b| b.get("text")).and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
-            let text = if text.is_empty() { "Erro da API".to_string() } else { text };
+            let text = if text.is_empty() { tr!("Erro da API").to_string() } else { text };
             return self.sys_content(c, &text, SystemLevel::Error, None, None);
         }
         let msg_id = s(m.get("id")).map_or(c.uuid.clone(), String::from);
@@ -900,9 +900,9 @@ impl TerminalParser {
         match j.get("subtype").and_then(Value::as_str) {
             Some("compact_boundary") => {
                 let texto = match rec(j.get("compactMetadata")).and_then(|m| m.get("trigger")).and_then(Value::as_str) {
-                    Some("manual") => "Conversa compactada (/compact)",
-                    Some("auto") => "Conversa compactada automaticamente",
-                    _ => "Conversa compactada",
+                    Some("manual") => tr!("Conversa compactada (/compact)"),
+                    Some("auto") => tr!("Conversa compactada automaticamente"),
+                    _ => tr!("Conversa compactada"),
                 };
                 self.sys(c, texto, SystemLevel::Info, None, None);
             }
@@ -918,14 +918,18 @@ impl TerminalParser {
                     Some(Value::Number(n)) if n.as_f64().is_some_and(|f| f != 0.0) => Some(js::numero(n)),
                     _ => None,
                 };
-                let retry = if attempt.is_some() { format!(" — tentando de novo{}", max.map(|m| format!(" (até {m} vezes)")).unwrap_or_default()) } else { String::new() };
+                let retry = match (attempt, max) {
+                    (Some(_), Some(m)) => trf!(" — tentando de novo (até {m} vezes)", m),
+                    (Some(_), None) => tr!(" — tentando de novo").to_string(),
+                    _ => String::new(),
+                };
                 let why = why.map(|w| format!(": {}", one_line(w, 140, true))).unwrap_or_default();
-                self.sys(c, &format!("Erro da API{why}{retry}"), SystemLevel::Error, None, None);
+                self.sys(c, &trf!("Erro da API{motivo}{retry}", motivo = why, retry), SystemLevel::Error, None, None);
             }
             Some("local_command") => self.user_text(c, content, 0),
             Some("turn_duration") => {
                 if let Some(ms) = j.get("durationMs").and_then(Value::as_f64).filter(|m| *m >= 0.0) {
-                    self.sys(c, &format!("Turno concluído em {}", format_duration(ms)), SystemLevel::Info, None, None);
+                    self.sys(c, &trf!("Turno concluído em {tempo}", tempo = format_duration(ms)), SystemLevel::Info, None, None);
                 }
             }
             Some("informational") => {
@@ -937,7 +941,7 @@ impl TerminalParser {
                 self.sys_content(c, content, level, None, None);
             }
             Some("model_refusal_fallback") => self.sys_content(c, content, SystemLevel::Warn, None, None),
-            Some("away_summary") => self.sys_content(c, content, SystemLevel::Info, Some("Recapitulação"), None),
+            Some("away_summary") => self.sys_content(c, content, SystemLevel::Info, Some(tr!("Recapitulação")), None),
             _ => {
                 // stop_hook_summary, bridge_status... só erros passam.
                 if j.get("level").and_then(Value::as_str) == Some("error") {

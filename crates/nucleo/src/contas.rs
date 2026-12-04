@@ -371,7 +371,7 @@ pub fn detect_accounts(dirs: &[String], home: &str, env: &Ambiente) -> Vec<Detec
             DetectedAccount {
                 id: p.id.clone(),
                 config_dir: ov("configDir").unwrap_or(p.dir.clone()),
-                name: ov("name").unwrap_or_else(|| format!("Conta {short}")),
+                name: ov("name").unwrap_or_else(|| trf!("Conta {short}", short)),
                 color: ov("color").unwrap_or_else(|| ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()].to_string()),
                 short,
                 email,

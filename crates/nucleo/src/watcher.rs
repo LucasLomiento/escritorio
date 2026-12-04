@@ -380,7 +380,8 @@ impl ClaudeWatcher {
                 account: account_id.to_string(),
                 session_id: entry.session_id.clone(),
                 cwd: entry.cwd.clone(),
-                role: entry.agent.as_ref().map_or("Agente principal".to_string(), |a| format!("Agente {a}")),
+                // o papel fica guardado: o do principal vai em português e é traduzido na hora de mostrar
+                role: entry.agent.as_ref().map_or(tm!("Agente principal").to_string(), |a| trf!("Agente {tipo}", tipo = a)),
                 started_at: entry.started_at.unwrap_or(now),
                 status: st.status.unwrap_or(AgentStatus::Idle),
                 waiting_for: st.waiting_for,
@@ -502,7 +503,7 @@ fn report_shell_done(n: &Nucleo, office: &mut Office, fin: &ShellFinish, live: b
         owner = n.key.clone();
     }
     let exit = fin.summary.as_deref().and_then(|s| EXIT_CODE.captures(s)).map(|c| c[1].to_string());
-    let partes: Vec<String> = [exit.map(|e| format!("Código de saída {e}")), job.command.clone()].into_iter().flatten().filter(|s| !s.is_empty()).collect();
+    let partes: Vec<String> = [exit.map(|e| trf!("Código de saída {codigo}", codigo = e)), job.command.clone()].into_iter().flatten().filter(|s| !s.is_empty()).collect();
     let detail = if partes.is_empty() { fin.summary.clone().filter(|s| !s.is_empty()) } else { Some(partes.join(" — ")) };
     let input = ShellDoneInput { id: job.task_id.clone().unwrap_or_else(|| job.tool_use_id.clone()), label: job.label.clone(), started_at: job.started_at, command: job.command.clone() };
     office.shell_done(&owner, &input, fin.outcome, fin.at, live, detail.as_deref());
