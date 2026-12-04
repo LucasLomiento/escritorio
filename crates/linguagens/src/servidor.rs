@@ -62,6 +62,8 @@ pub(crate) enum Cmd {
     RespostaEdicao { id: Value, geracao: u64, aplicada: bool, motivo: Option<String> },
     /// Arquivos que o app mudou no disco.
     Arquivos(Vec<(Uri, MudancaArquivo)>),
+    /// A configuração mudou: o servidor pede de novo (`workspace/didChangeConfiguration`).
+    Configuracao,
     Encerrar,
 }
 
@@ -130,10 +132,12 @@ pub(crate) struct Ator {
     programa: String,
     /// `initializationOptions` desta partida (as da definição, com o que depende de onde o servidor está instalado).
     opcoes: Option<serde_json::Value>,
+    /// As respostas ao `workspace/configuration`.
+    camadas: Option<crate::configuracao::Camadas>,
 }
 
 impl Ator {
-    pub(crate) fn novo(def: Definicao, chave: Chave, tx: Sender<Entrada>, eventos: UnboundedSender<Evento>, caps: Arc<Mutex<Capacidades>>) -> Self {
+    pub(crate) fn novo(def: Definicao, chave: Chave, tx: Sender<Entrada>, eventos: UnboundedSender<Evento>, caps: Arc<Mutex<Capacidades>>, camadas: Option<crate::configuracao::Camadas>) -> Self {
         let programa = def.nome.clone();
         Ator {
             def,
@@ -160,6 +164,7 @@ impl Ator {
             estado_enviado_em: Instant::now() - INTERVALO_PROGRESSO,
             cauda_erros: Arc::new(Mutex::new(VecDeque::new())),
             programa,
+            camadas,
         }
     }
 
@@ -539,6 +544,11 @@ impl Ator {
                     self.notificar("workspace/didChangeWatchedFiles", json!({ "changes": changes }));
                 }
             }
+            Cmd::Configuracao => {
+                if self.pronto {
+                    self.notificar("workspace/didChangeConfiguration", json!({ "settings": null }));
+                }
+            }
             Cmd::Encerrar => {}
         }
     }
@@ -878,10 +888,11 @@ impl Ator {
             }
             Mensagem::Requisicao { id, metodo, params } => {
                 let resultado = match metodo.as_str() {
-                    // sem configuração própria: cada servidor fica com o padrão dele
+                    // as seções pedidas, montadas do settings.json do VS Code e das escolhas do app (as que ninguém
+                    // define vão nulas: o servidor fica com o padrão dele)
                     "workspace/configuration" => {
-                        let n = params.get("items").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
-                        Ok(Value::Array(vec![Value::Null; n]))
+                        let camadas = self.camadas.as_ref().map(|c| c(&self.chave.raiz)).unwrap_or_default();
+                        Ok(crate::configuracao::resposta(&camadas, &params))
                     }
                     "workspace/workspaceFolders" => {
                         let nome = self.chave.raiz.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -1018,6 +1029,7 @@ fn capacidades_do_cliente() -> Value {
         "workspace": {
             "workspaceFolders": true,
             "configuration": true,
+            "didChangeConfiguration": { "dynamicRegistration": false },
             "applyEdit": true,
             "workspaceEdit": {
                 "documentChanges": true,

@@ -193,12 +193,38 @@ pub fn procurar_servidores(cx: &mut App) {
     .detach();
 }
 
-fn secao_linguagens(t: &Tema) -> gpui::Div {
+fn secao_linguagens(t: &Tema, p: &Preferencias) -> gpui::Div {
     let achados = SERVIDORES.lock().ok().and_then(|s| s.clone());
     let pequeno = |texto: String| div().text_size(px(11.5)).text_color(t.apagado).child(texto);
     let s = secao(t, "Servidores de linguagem", false).child(pequeno(
         "Os erros sublinhados, o autocompletar, o ir para a definição e o renomear (F2) da IDE vêm destes programas, quando estão instalados no computador (o app não baixa nenhum).".into(),
     ));
+    // o rigor da checagem de tipos do Python: o do VS Code (como o Pylance) ou um escolhido aqui
+    let do_vscode = crate::ide::rigor_python_do_vscode();
+    let nome = |r: &str| match r {
+        "off" => "desligado",
+        "basic" => "básico",
+        "standard" => "padrão",
+        "strict" => "rigoroso",
+        _ => "?",
+    };
+    let estado = if p.rigor_python.is_empty() {
+        format!("segue o VS Code ({})", nome(&do_vscode))
+    } else {
+        format!("escolhido aqui: {} (no VS Code: {})", nome(&p.rigor_python), nome(&do_vscode))
+    };
+    let opcoes = [("", "Seguir o VS Code"), ("off", "Desligado"), ("basic", "Básico"), ("standard", "Padrão"), ("strict", "Rigoroso")];
+    let s = s.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(format!("Python: rigor da checagem de tipos — {estado}")))
+            .child(escolhas(t, "rigor-python", &opcoes, &p.rigor_python, crate::ide::mudar_rigor_python))
+            .child(pequeno(
+                "Os erros de tipo do pyright (sobrecarga que não casa, valor que pode ser None…). O VS Code (Pylance) vem desligado; o básico, o padrão e o rigoroso mostram cada vez mais. Um pyrightconfig.json ou o [tool.pyright] do pyproject.toml do projeto vale por cima.".into(),
+            )),
+    );
     let Some((arquivo, lista)) = achados else { return s.child(pequeno("Procurando…".into())) };
     s.children(lista.into_iter().map(|x| {
         let exts = x.extensoes.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" ");
@@ -424,7 +450,7 @@ pub fn render(
                 }))
                 .child(div().text_size(px(11.5)).text_color(t.apagado).child("Vale para os menus e botões.")),
         )
-        .child(secao_linguagens(t))
+        .child(secao_linguagens(t, p))
         .when(cfg!(windows), |d| d.child(secao_atualizacoes(t, p, ao_instalar, cx)))
         .child(
             secao(t, "Sobre", false)
