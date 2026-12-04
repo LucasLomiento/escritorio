@@ -19,7 +19,7 @@
 "não é uma sessão nativa" = "not a native session"
 "a sessão ainda não tem id para continuar no outro modo" = "the session has no id yet to continue in the other mode"
 "a sessão não encerrou para trocar de modo" = "the session didn't close to switch modes"
-"tomada perdida" = "result lost"
+"tomada perdida" = "takeover lost"
 "esta sessão já acabou; para seguir com ela, use Continuar conversa" = "this session has ended; to keep going, use Continue conversation"
 "não sei a pasta desta sessão" = "this session's folder is unknown"
 "a sessão no outro terminal não encerrou nem à força; ela continua aberta lá" = "the session in the other terminal didn't close, not even by force; it's still open there"
