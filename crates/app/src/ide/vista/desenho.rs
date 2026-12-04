@@ -13,6 +13,12 @@ fn cor_do_git(t: &Tema, tipo: TipoGit) -> gpui::Hsla {
     }
 }
 
+/// Um botão do aviso de "mudou no disco".
+fn botao_conflito(t: &Tema, id: &'static str, rotulo: &'static str) -> gpui::Stateful<gpui::Div> {
+    let hover = t.hover;
+    div().id(id).flex_none().px(px(8.)).py(px(3.)).rounded(px(6.)).hover(move |d| d.bg(hover)).child(rotulo)
+}
+
 fn ico(nome: &str) -> gpui::Svg {
     svg().path(SharedString::from(format!("icons/{nome}.svg")))
 }
@@ -462,18 +468,29 @@ impl Ide {
             .bg(t.abas)
             .border_b_1()
             .border_color(t.linha)
+            // as abas rolam para o lado (a roda do mouse, em pé, vira rolagem de lado aqui); a ativa sempre aparece
+            .child(
+                div()
+                    .id(SharedString::from(format!("abas-rolagem:{g}")))
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_stretch()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.rolagem_abas[g])
             .children(abas.iter().enumerate().filter(|(_, a)| a.grupo == g).map(|(i, a)| {
                 let on = Some(i) == ativa;
                 let nome = a.caminho.rsplit('/').next().unwrap_or(&a.caminho).to_string();
                 let eh_diff = a.diff.is_some();
-                let grupo = SharedString::from(format!("aba-g:{}", a.id));
-                let arrastada = arrastando && self.arrasto.as_deref() == Some(a.id.as_str());
+                let grupo = SharedString::from(format!("aba-g:{}:{g}", a.id));
+                let arrastada = arrastando && self.arrasto.as_ref().is_some_and(|(id, de)| *id == a.id && *de == g);
                 let fraca = cx.entity().downgrade();
                 let (id_arrasto, nome_arrasto) = (a.id.clone(), nome.clone());
                 div()
-                    .id(SharedString::from(format!("aba:{}", a.id)))
+                    .id(SharedString::from(format!("aba:{}:{g}", a.id)))
                     .group(grupo.clone())
                     .relative()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(7.))
@@ -501,10 +518,10 @@ impl Ide {
                         }
                     }))
                     // arrastar muda a ordem ou leva a aba para o outro grupo
-                    .on_drag(ArrastoAba { id: id_arrasto }, move |a, _, _, cx| {
+                    .on_drag(ArrastoAba { id: id_arrasto, grupo: g }, move |a, _, _, cx| {
                         let id = a.id.clone();
                         let _ = fraca.update(cx, |ide: &mut Ide, cx| {
-                            ide.arrasto = Some(id);
+                            ide.arrasto = Some((id, g));
                             ide.alvo = None;
                             cx.notify();
                         });
@@ -517,14 +534,14 @@ impl Ide {
                             this.definir_alvo(grupos::alvo_sobre(&this.abas, i, direita), cx);
                         }
                     }))
-                    .on_drop(cx.listener(|this, a: &ArrastoAba, _, cx| this.soltar_aba(a, cx)))
+                    .on_drop(cx.listener(|this, a: &ArrastoAba, window, cx| this.soltar_aba(a, window, cx)))
                     .when(on && marca_foco, |d| d.child(div().absolute().left_0().right_0().top_0().h(px(1.)).bg(t.foco)))
                     .when(alvo.is_some_and(|x| x.antes == Some(i)), |d| d.child(marcador()))
                     .child(icones::de_arquivo(&nome, 16., t.escuro).when(!on, |s| s.opacity(0.75)))
                     .child(div().text_color(if eh_diff { t.vc_modificado } else if on { t.texto } else { t.apagado }).when(a.provisoria, |d| d.italic()).child(nome))
                     .child(
                         div()
-                            .id(SharedString::from(format!("fechar:{}", a.id)))
+                            .id(SharedString::from(format!("fechar:{}:{g}", a.id)))
                             .size(px(20.))
                             .flex()
                             .items_center()
@@ -553,8 +570,9 @@ impl Ide {
                             this.definir_alvo(Some(Alvo { grupo: g, antes: None }), cx);
                         }
                     }))
-                    .on_drop(cx.listener(|this, a: &ArrastoAba, _, cx| this.soltar_aba(a, cx)))
+                    .on_drop(cx.listener(|this, a: &ArrastoAba, window, cx| this.soltar_aba(a, window, cx)))
                     .when(alvo.is_some_and(|x| x.antes.is_none()), |d| d.child(marcador())),
+            ),
             )
             .child(
                 div()
@@ -605,7 +623,7 @@ impl Ide {
                                 .rounded(px(6.))
                                 .hover(|d| d.bg(t.hover))
                                 .tooltip(crate::dica::dica("Dividir à direita (Ctrl+\\)"))
-                                .on_click(cx.listener(|this, _, _, cx| this.dividir(cx)))
+                                .on_click(cx.listener(|this, _, window, cx| this.dividir(window, cx)))
                                 .child(ico("columns-2").size(px(15.)).text_color(t.apagado)),
                         )
                     }),
@@ -617,7 +635,7 @@ impl Ide {
     /// conteúdo recebe o soltar: no outro grupo, leva a aba para ele; com um grupo só, a metade da direita divide.
     fn grupo_el(&self, g: usize, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
         let tem_abas = self.grupos > 1 || self.abas.iter().any(|a| a.grupo == g);
-        let origem = self.arrasto.as_ref().and_then(|id| self.abas.iter().find(|a| a.id == *id)).map(|a| a.grupo);
+        let origem = self.arrasto.as_ref().map(|(_, de)| *de);
         let arrastando = cx.has_active_drag() && origem.is_some();
         let camada = arrastando.then(|| {
             let origem = origem.unwrap_or(0);
@@ -643,13 +661,16 @@ impl Ide {
                     };
                     this.definir_alvo(alvo, cx);
                 }))
-                .on_drop(cx.listener(|this, a: &ArrastoAba, _, cx| this.soltar_aba(a, cx)))
+                .on_drop(cx.listener(|this, a: &ArrastoAba, window, cx| this.soltar_aba(a, window, cx)))
                 .when(dividir, |d| d.child(div().absolute().top_0().bottom_0().right_0().w(gpui::relative(0.5)).bg(t.foco.opacity(0.12)).border_1().border_color(t.foco.opacity(0.6))))
                 .when(mover, |d| d.child(div().absolute().inset_0().bg(t.foco.opacity(0.12)).border_1().border_color(t.foco.opacity(0.6))))
         });
+        // com o editor dividido, o da esquerda tem a largura da divisória e o da direita fica com o resto
+        let proporcao = (self.grupos > 1 && g == 0).then_some(self.proporcao);
         div()
             .id(SharedString::from(format!("ide-grupo:{g}")))
-            .flex_1()
+            .when_some(proporcao, |d, p| d.flex_none().w(gpui::relative(p)))
+            .when(proporcao.is_none(), |d| d.flex_1())
             .min_w_0()
             .h_full()
             .flex()
@@ -659,6 +680,32 @@ impl Ide {
             .capture_any_mouse_down(cx.listener(move |this, _, _, cx| this.focar_grupo(g, cx)))
             .when(tem_abas, |d| d.child(self.abas_el(g, t, cx)))
             .child(div().relative().flex_1().min_h_0().child(self.corpo(g, t, cx)).children(camada))
+            .into_any_element()
+    }
+
+    /// A divisória entre os dois grupos: puxar muda as larguras (cada um com um mínimo); o duplo clique volta a metade
+    /// a metade.
+    fn divisoria_el(&self, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
+        let foco = t.foco;
+        div()
+            .id("ide-divisoria")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(gpui::relative(self.proporcao))
+            .ml(px(-3.))
+            .w(px(6.))
+            .flex()
+            .justify_center()
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .group("ide-divisoria")
+            .child(div().w(px(2.)).h_full().group_hover("ide-divisoria", move |d| d.bg(foco.opacity(0.7))))
+            .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                if ev.click_count() >= 2 {
+                    this.igualar_grupos(cx);
+                }
+            }))
+            .on_drag(ArrastoDivisoria, |_, _, _, cx| cx.new(|_| crate::janela_movel::Nada))
             .into_any_element()
     }
 
@@ -777,11 +824,16 @@ impl Ide {
                 .top(px(10.))
                 .left_0()
                 .right_0()
+                .px(px(8.))
                 .flex()
                 .justify_center()
                 .child(
                     div()
+                        // num grupo estreito, o texto encurta (com "…") e os botões descem de linha
+                        .max_w_full()
+                        .min_w_0()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(6.))
                         .py(px(6.))
@@ -793,9 +845,19 @@ impl Ide {
                         .bg(t.elevado)
                         .shadow_lg()
                         .text_size(px(t.fontes.ui_tamanho * 0.8125))
-                        .child(div().mr(px(6.)).truncate().child(format!("{nome} mudou no disco enquanto você editava (talvez um agente).")))
-                        .child(div().id("conflito-meu").px(px(8.)).py(px(3.)).rounded(px(6.)).hover(|d| d.bg(t.hover)).on_click(cx.listener(move |this, _, _, cx| this.salvar_aba(i, true, cx))).child("Salvar o meu por cima"))
-                        .child(div().id("conflito-disco").px(px(8.)).py(px(3.)).rounded(px(6.)).hover(|d| d.bg(t.hover)).on_click(cx.listener(move |this, _, window, cx| this.descartar(i, window, cx))).child("Ficar com o do disco")),
+                        .child(div().mr(px(6.)).min_w_0().truncate().child(if a.recuperado {
+                            format!("{nome} mudou no disco desde a alteração não salva.")
+                        } else {
+                            format!("{nome} mudou no disco enquanto você editava (talvez um agente).")
+                        }))
+                        .child(botao_conflito(t, "conflito-comparar", "Comparar").on_click(cx.listener(move |this, _, _, cx| this.comparar_com_disco(i, cx))))
+                        .child(
+                            botao_conflito(t, "conflito-manter", "Manter a minha")
+                                .tooltip(crate::dica::dica("Fica com o texto daqui (o próximo Ctrl+S grava por cima do disco)"))
+                                .on_click(cx.listener(move |this, _, _, cx| this.manter_a_minha(i, cx))),
+                        )
+                        .when(!a.recuperado, |d| d.child(botao_conflito(t, "conflito-meu", "Salvar a minha por cima").on_click(cx.listener(move |this, _, _, cx| this.salvar_aba(i, true, cx)))))
+                        .child(botao_conflito(t, "conflito-disco", "Usar a do disco").on_click(cx.listener(move |this, _, window, cx| this.descartar(i, window, cx)))),
                 )
         });
         div().relative().size_full().child(conteudo).children(conflito).into_any_element()
@@ -965,7 +1027,7 @@ impl Render for Ide {
             .id("ide")
             .track_focus(&self.foco)
             .key_context("Ide")
-            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.teclas_antes(e, cx)))
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.teclas_antes(e, window, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.teclas(e, window, cx)))
             .relative()
             .size_full()
@@ -998,12 +1060,19 @@ impl Render for Ide {
                         let grupos: Vec<AnyElement> = (0..self.grupos).map(|g| self.grupo_el(g, &t, cx)).collect();
                         // arrastando uma aba para fora das barras e dos grupos, ela não cai em lugar nenhum
                         div()
+                            .relative()
                             .flex_1()
                             .min_w_0()
                             .h_full()
                             .flex()
                             .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<ArrastoAba>, _, cx| this.definir_alvo(None, cx)))
+                            // puxando a divisória entre os grupos
+                            .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<ArrastoDivisoria>, _, cx| {
+                                let x = f32::from(ev.event.position.x - ev.bounds.left());
+                                this.puxar_divisoria(x, f32::from(ev.bounds.size.width), cx);
+                            }))
                             .children(grupos)
+                            .when(self.grupos > 1, |d| d.child(self.divisoria_el(&t, cx)))
                     }),
             ))
             .children(self.busca_el(&t, cx))

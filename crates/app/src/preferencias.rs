@@ -10,6 +10,9 @@ pub struct Preferencias {
     pub mostrar_uso: bool,
     /// Quebra de linha automática no editor (Alt+Z).
     pub quebra_de_linha: bool,
+    /// O texto das abas não salvas fica guardado ao fechar o app (e ~1,5 s depois de editar) e volta ao reabrir a sala,
+    /// como o "hot exit" do VS Code (`ide/vista/nao_salvos.rs`). Desligado, fechar a janela pergunta.
+    pub guardar_nao_salvos: bool,
     /// Notificação do sistema quando alguém precisa de você ou conclui e a janela está em segundo plano.
     pub notificacoes: bool,
     /// Sino quando alguém precisa de você; estalo quando uma tarefa termina.
@@ -45,7 +48,7 @@ pub struct Preferencias {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, shell: String::new(), controle_remoto: false, pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, shell: String::new(), controle_remoto: false, pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new() }
     }
 }
 

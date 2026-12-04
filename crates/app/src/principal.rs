@@ -3,6 +3,7 @@
 
 pub(crate) mod atualizacao_ui;
 mod avisos_ui;
+mod fechar_ui;
 mod historico_ui;
 mod menus;
 mod uso_ui;
@@ -159,6 +160,8 @@ pub struct Principal {
     envios: std::collections::HashMap<String, mensagem_ui::EstadoEnvio>,
     /// A IDE da sala selecionada (id da sala, vista).
     ide: Option<(String, Entity<crate::ide::Ide>)>,
+    /// Fechando a janela com abas não salvas (e a opção de guardá-las desligada): os nomes, para a pergunta.
+    pergunta_fechar: Option<Vec<String>>,
     /// Escala da tela (o avatar é desenhado já nela).
     escala_tela: f32,
     /// Esta vista (para os menus e campos chamarem de volta).
@@ -271,6 +274,11 @@ impl Principal {
                 crate::preferencias::Preferencias::mudar(cx, |p| p.editor_comando = v);
             }
         });
+        // fechar a janela: o texto não salvo da IDE fica guardado (ou, com a opção desligada, ela pergunta antes)
+        {
+            let f = cx.entity().downgrade();
+            window.on_window_should_close(cx, move |_, cx| f.update(cx, |p: &mut Principal, cx| p.pode_fechar(cx)).unwrap_or(true));
+        }
         // caminhos clicados na conversa e nos terminais abrem na IDE (a da sala onde o caminho fica)
         {
             let f = cx.entity().downgrade();
@@ -322,6 +330,7 @@ impl Principal {
             rascunhos: Default::default(),
             envios: Default::default(),
             ide: None,
+            pergunta_fechar: None,
             escala_tela: window.scale_factor(),
             eu: cx.entity().downgrade(),
             menu: None,
@@ -1333,7 +1342,11 @@ impl Principal {
         }
         // as abas da sala que sai ficam guardadas (voltam quando ela voltar)
         if let Some((_, velha)) = &self.ide {
-            velha.update(cx, |i, cx| i.guardar_abas(cx));
+            velha.update(cx, |i, cx| {
+                i.guardar_abas(cx);
+                // o texto não salvo também (os editores saem com a IDE; voltam quando a sala voltar)
+                i.guardar_nao_salvos(true, cx);
+            });
         }
         let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
         let curto = modelo::caminho_curto(&sala.path, casa.as_deref());
@@ -2347,6 +2360,7 @@ impl Render for Principal {
             )
             .when(self.feed_aberto, |d| d.child(self.painel_feed(&snap, agora, cx)))
             .child(self.rodape(&snap, cx))
+            .children(self.render_pergunta_fechar(&t, cx))
             // a janela da conversa, com as alças de redimensionar nas bordas (fora da tela toda)
             .children(caixa_conversa.map(|(b, max)| {
                 let c = self.conversa.clone();
