@@ -463,8 +463,13 @@ pub fn carregar(cx: &mut App) {
         match crate::tema_vscode::carregar(&temas_vscode, &settings_vscode, forcado.as_deref()) {
             Some((lido, escolhido)) => {
                 vigiados.push(escolhido.caminho.clone());
-                let quem = if lido.semantico_do_usuario.is_some() { "no settings.json" } else { "pelo tema" };
-                semantico_texto = Some(format!("Realce semântico: {} {quem}", if lido.semantico() { "ligado" } else { "desligado" }));
+                // montado no idioma da hora: trocar de idioma só o refaz na próxima leitura do tema
+                semantico_texto = Some(match (lido.semantico(), lido.semantico_do_usuario.is_some()) {
+                    (true, true) => tr!("Realce semântico: ligado no settings.json"),
+                    (true, false) => tr!("Realce semântico: ligado pelo tema"),
+                    (false, true) => tr!("Realce semântico: desligado no settings.json"),
+                    (false, false) => tr!("Realce semântico: desligado pelo tema"),
+                }.to_string());
                 if lido.semantico() {
                     let contrib = crate::tema_semantico::Contribuicoes::da_instalacao(inst);
                     semantico = Some(std::sync::Arc::new(crate::tema_semantico::RealceSemantico::novo(&lido, contrib)));
