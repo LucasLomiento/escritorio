@@ -185,7 +185,7 @@ pub fn render(
         .child(secao(t, "Avisos", false).child(linha(
             "notif",
             "Notificações do sistema",
-            "Avisa quando alguém precisa de você e a janela do Escritório está em segundo plano.",
+            "Avisa quando alguém precisa de você ou conclui e a janela do Escritório está em segundo plano.",
             p.notificacoes,
             t,
             |_, cx| Preferencias::mudar(cx, |p| p.notificacoes = !p.notificacoes),

@@ -10,7 +10,7 @@ pub struct Preferencias {
     pub mostrar_uso: bool,
     /// Quebra de linha automática no editor (Alt+Z).
     pub quebra_de_linha: bool,
-    /// Notificação do sistema quando alguém precisa de você e a janela está em segundo plano.
+    /// Notificação do sistema quando alguém precisa de você ou conclui e a janela está em segundo plano.
     pub notificacoes: bool,
     /// Sino quando alguém precisa de você; estalo quando uma tarefa termina.
     pub sons: bool,

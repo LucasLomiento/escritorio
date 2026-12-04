@@ -27,6 +27,7 @@ mod modelo;
 mod nativo_ui;
 mod personagem;
 mod plugins;
+mod notificacoes;
 mod novo_agente;
 mod painel;
 mod preferencias;
@@ -89,6 +90,8 @@ fn main() {
         fontes::carregar(cx);
         cx.set_global(preferencias::Preferencias::carregar());
         tema::carregar(cx);
+        // no Windows, o AppUserModelID (o toast das notificações precisa dele); antes de abrir a janela
+        notificacoes::iniciar(cx);
         // os servidores de linguagem da IDE (abrem quando um arquivo da linguagem abre)
         ide::iniciar_linguagens(cx);
         let escritorio = escritorio::Escritorio::novo(cx);
