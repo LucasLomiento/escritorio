@@ -137,10 +137,11 @@ pub enum Filtro {
     SemFerramentas,
 }
 
+/// O filtro, o rótulo e a dica (traduzidos com `traducao::traduzir` ao mostrar).
 pub const FILTROS: [(Filtro, &str, &str); 3] = [
-    (Filtro::Tudo, "Tudo", "Toda a conversa"),
-    (Filtro::Prompts, "Só prompts", "Só os seus prompts e as respostas finais do agente"),
-    (Filtro::SemFerramentas, "Sem ferramentas", "Esconde as ferramentas e os resultados"),
+    (Filtro::Tudo, tm!("Tudo"), tm!("Toda a conversa")),
+    (Filtro::Prompts, tm!("Só prompts"), tm!("Só os seus prompts e as respostas finais do agente")),
+    (Filtro::SemFerramentas, tm!("Sem ferramentas"), tm!("Esconde as ferramentas e os resultados")),
 ];
 
 /// Respostas finais de cada turno: os textos sem ferramenta depois deles até o próximo prompt (ou o fim).
@@ -228,9 +229,9 @@ pub fn split_preview(raw: &str, max_lines: usize, max_chars: usize) -> Previa {
 
 pub fn more_label(escondidas: usize) -> String {
     if escondidas == 0 {
-        return "… mostrar tudo".into();
+        return tr!("… mostrar tudo").into();
     }
-    format!("… +{escondidas} {}", if escondidas == 1 { "linha" } else { "linhas" })
+    trn!(escondidas, "… +{n} linha", "… +{n} linhas")
 }
 
 /// "Bash(npm test)" -> nome em destaque + argumentos.
@@ -272,33 +273,33 @@ pub struct Rodape {
 /// A linha de estado do rodapé, imitando o Claude Code.
 pub fn rodape(a: Option<&AgentInfo>, agentes: &[AgentInfo], agora: i64) -> Rodape {
     let r = |tipo, texto: &str, desde| Rodape { tipo, texto: texto.to_string(), desde };
-    let Some(a) = a.filter(|a| a.status != AgentStatus::Offline) else { return r(TipoRodape::Encerrado, "Sessão encerrada", None) };
+    let Some(a) = a.filter(|a| a.status != AgentStatus::Offline) else { return r(TipoRodape::Encerrado, tr!("Sessão encerrada"), None) };
     if a.status == AgentStatus::Done && a.fork {
-        return r(TipoRodape::Ocioso, "Fork parado · responde de novo se receber outra mensagem", None);
+        return r(TipoRodape::Ocioso, tr!("Fork parado · responde de novo se receber outra mensagem"), None);
     }
     if a.status == AgentStatus::Done {
-        return r(TipoRodape::Encerrado, "Subagente concluído · sessão encerrada", None);
+        return r(TipoRodape::Encerrado, tr!("Subagente concluído · sessão encerrada"), None);
     }
     if let Some(w) = modelo::shell_wait_in(a, agentes, agora) {
         let rotulo = w.main.as_ref().map(|m| m.label.trim().to_string()).filter(|s| !s.is_empty());
         let mais = if w.jobs.len() > 1 { format!(" (+{})", w.jobs.len() - 1) } else { String::new() };
         let texto = match rotulo {
-            Some(l) => format!("Esperando o shell: {l}{mais}"),
-            None => "Esperando o shell terminar".into(),
+            Some(l) => trf!("Esperando o shell: {rotulo}", rotulo = format!("{l}{mais}")),
+            None => tr!("Esperando o shell terminar").into(),
         };
         return Rodape { tipo: TipoRodape::Shell, texto, desde: Some(w.since) };
     }
     match a.status {
         AgentStatus::Working => {
             let act = a.activity.as_ref().map(|x| x.text.trim().trim_end_matches('…').trim_end_matches('.').to_string()).filter(|s| !s.is_empty());
-            Rodape { tipo: TipoRodape::Trabalhando, texto: format!("{}…", act.unwrap_or_else(|| "Trabalhando".into())), desde: Some(a.status_since) }
+            Rodape { tipo: TipoRodape::Trabalhando, texto: format!("{}…", act.unwrap_or_else(|| tr!("Trabalhando").into())), desde: Some(a.status_since) }
         }
         AgentStatus::Waiting => {
-            let t = a.waiting_for.as_ref().map(|w| format!("Esperando você: {w}")).unwrap_or_else(|| "Esperando você".into());
-            let texto = if a.permission.is_some() { t } else { format!("{t} · responda no Claude Code: este pedido não chegou ao Escritório ou passou do tempo de espera") };
+            let t = a.waiting_for.as_ref().map(|w| trf!("Esperando você: {w}", w)).unwrap_or_else(|| tr!("Esperando você").into());
+            let texto = if a.permission.is_some() { t } else { trf!("{t} · responda no Claude Code: este pedido não chegou ao Escritório ou passou do tempo de espera", t) };
             Rodape { tipo: TipoRodape::Esperando, texto, desde: Some(a.status_since) }
         }
-        _ => r(TipoRodape::Ocioso, "Aguardando o próximo prompt", None),
+        _ => r(TipoRodape::Ocioso, tr!("Aguardando o próximo prompt"), None),
     }
 }
 
@@ -581,12 +582,13 @@ pub struct SessaoHistorico {
 /// O rodapé de uma sessão encerrada: "Sessão encerrada às 14:30" (hoje), "… ontem às 14:30" ou "… em 06/10 às 14:30".
 pub fn texto_encerrada(at: i64, agora: i64) -> String {
     use chrono::TimeZone;
-    let (Some(d), Some(h)) = (chrono::Local.timestamp_millis_opt(at).single(), chrono::Local.timestamp_millis_opt(agora).single()) else { return "Sessão encerrada".into() };
-    let hora = d.format("%H:%M");
+    use chrono::Datelike;
+    let (Some(d), Some(h)) = (chrono::Local.timestamp_millis_opt(at).single(), chrono::Local.timestamp_millis_opt(agora).single()) else { return tr!("Sessão encerrada").into() };
+    let hora = d.format("%H:%M").to_string();
     match (h.date_naive() - d.date_naive()).num_days() {
-        0 => format!("Sessão encerrada às {hora}"),
-        1 => format!("Sessão encerrada ontem às {hora}"),
-        _ => format!("Sessão encerrada em {} às {hora}", d.format("%d/%m")),
+        0 => trf!("Sessão encerrada às {hora}", hora),
+        1 => trf!("Sessão encerrada ontem às {hora}", hora),
+        _ => trf!("Sessão encerrada em {dia} às {hora}", dia = traducao::dia_mes(d.day(), d.month()), hora),
     }
 }
 
@@ -986,7 +988,7 @@ impl Conversa {
     /// uma sessão nova levam a janela até ela.
     fn acao_do_agente(&mut self, qual: &'static str, cx: &mut Context<Self>) {
         let (Some(s), Some(a)) = (self.sessoes.clone(), self.agente.clone()) else {
-            self.msg = Some(("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).".into(), true));
+            self.msg = Some((tr!("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).").into(), true));
             cx.notify();
             return;
         };
@@ -1002,10 +1004,10 @@ impl Conversa {
         self.confirmar = None;
         self.msg = Some((
             match qual {
-                "bifurcar" => "Bifurcando…",
-                "assumir" => "Assumindo…",
-                "encerrar" => "Encerrando…",
-                _ => "Continuando…",
+                "bifurcar" => tr!("Bifurcando…"),
+                "assumir" => tr!("Assumindo…"),
+                "encerrar" => tr!("Encerrando…"),
+                _ => tr!("Continuando…"),
             }
             .into(),
             false,
@@ -1046,7 +1048,7 @@ impl Conversa {
             let _ = this.update(cx, |c: &mut Conversa, cx| {
                 c.msg = match r {
                     Ok(_) => None,
-                    Err(e) => Some((format!("Não deu: {}", e.mensagem), true)),
+                    Err(e) => Some((trf!("Não deu: {e}", e = e.mensagem), true)),
                 };
                 // a sessão nova (bifurcada, assumida ou retomada) passa a ser a conversa mostrada
                 if let Some(agente) = nova {
@@ -1322,7 +1324,7 @@ impl Conversa {
             return;
         }
         let Some(cwd) = self.cwd.clone() else {
-            self.msg = Some(("Sem a pasta do agente para abrir o terminal.".into(), true));
+            self.msg = Some((tr!("Sem a pasta do agente para abrir o terminal.").into(), true));
             cx.notify();
             return;
         };
@@ -1342,7 +1344,7 @@ impl Conversa {
 
     pub fn novo_shell(&mut self, cwd: String, conta: Option<String>, cx: &mut Context<Self>) {
         let Some(s) = self.sessoes_do_app(cx) else {
-            self.msg = Some(("O terminal só abre com o app lendo o ~/.claude (sem os modos de desenvolvimento).".into(), true));
+            self.msg = Some((tr!("O terminal só abre com o app lendo o ~/.claude (sem os modos de desenvolvimento).").into(), true));
             cx.notify();
             return;
         };
@@ -1359,7 +1361,7 @@ impl Conversa {
                         c.shell_atual = Some(p.id);
                         c.focar_pendente = true;
                     }
-                    Err(e) => c.msg = Some((format!("O terminal não abriu: {}", e.mensagem), true)),
+                    Err(e) => c.msg = Some((trf!("O terminal não abriu: {e}", e = e.mensagem), true)),
                 }
                 cx.notify();
             });
@@ -1622,11 +1624,11 @@ impl Conversa {
         use base64::Engine;
         for (tipo, bytes) in imagens {
             if self.anexos.len() >= ANEXOS_MAX {
-                self.erro = Some(format!("No máximo {ANEXOS_MAX} imagens por mensagem."));
+                self.erro = Some(trf!("No máximo {n} imagens por mensagem.", n = ANEXOS_MAX));
                 break;
             }
             if bytes.len() > IMAGEM_MAX {
-                self.erro = Some("Imagem grande demais (até 7 MB).".into());
+                self.erro = Some(tr!("Imagem grande demais (até 7 MB).").into());
                 continue;
             }
             let formato = match tipo.as_str() {
@@ -1928,9 +1930,9 @@ impl Conversa {
                                 let status = ag.map(|g| g.status).unwrap_or(AgentStatus::Offline);
                                 let precisa = status == AgentStatus::Waiting;
                                 let dica_aba = match (sala.is_empty(), precisa) {
-                                    (_, true) if !sala.is_empty() => format!("{nome} · sala {sala} · precisa de você"),
-                                    (_, true) => format!("{nome} · precisa de você"),
-                                    (false, false) => format!("{nome} · sala {sala}"),
+                                    (_, true) if !sala.is_empty() => trf!("{nome} · sala {sala} · precisa de você", nome, sala),
+                                    (_, true) => trf!("{nome} · precisa de você", nome),
+                                    (false, false) => trf!("{nome} · sala {sala}", nome, sala),
                                     (true, false) => nome.clone(),
                                 };
                                 aba(SharedString::from(format!("aba:{id}")), ativa)
@@ -1939,14 +1941,14 @@ impl Conversa {
                                     .child(div().flex_none().size(px(6.)).rounded_full().bg(cor_status(status)))
                                     .child(div().min_w_0().truncate().child(nome))
                                     .when_some(numero, |d, n| d.child(div().flex_none().text_size(px(11.5)).text_color(t.apagado).child(n.to_string())))
-                                    .child(fechar(SharedString::from(format!("fechar-aba:{id}")), qual.clone(), "Tirar do painel (a sessão continua)", cx))
+                                    .child(fechar(SharedString::from(format!("fechar-aba:{id}")), qual.clone(), tr!("Tirar do painel (a sessão continua)"), cx))
                             }
                             Aba::Shell(id) => aba(SharedString::from(format!("aba-shell:{id}")), ativa)
                                 .tooltip(crate::dica::dica(self.shells.iter().find(|s| s.id == *id).map(|s| s.cwd.clone()).unwrap_or_default()))
                                 .child(div().flex_none().text_color(t.st_shell).child("›_"))
                                 .child(div().min_w_0().truncate().child(nome))
                                 .when_some(numero, |d, n| d.child(div().flex_none().text_size(px(11.5)).text_color(t.apagado).child(n.to_string())))
-                                .child(fechar(SharedString::from(format!("fechar-shell:{id}")), qual.clone(), "Fechar o terminal (encerra o shell)", cx)),
+                                .child(fechar(SharedString::from(format!("fechar-shell:{id}")), qual.clone(), tr!("Fechar o terminal (encerra o shell)"), cx)),
                         };
                         let q2 = qual.clone();
                         let fraca = cx.entity().downgrade();
@@ -1994,7 +1996,7 @@ impl Conversa {
                         .justify_center()
                         .rounded(px(5.))
                         .hover(|d| d.bg(t.hover))
-                        .tooltip(crate::dica::dica("Novo terminal na pasta do projeto aberto na IDE"))
+                        .tooltip(crate::dica::dica(tr!("Novo terminal na pasta do projeto aberto na IDE")))
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, _, cx| this.novo_shell_no_projeto(cx)))
                         .child(svg().path("icons/plus.svg").size(px(14.)).text_color(t.fraco)),
@@ -2032,7 +2034,7 @@ impl Conversa {
                             .child(format!("›_ {}", s.nome))
                             .on_click(cx.listener(move |this, _, _, cx| this.ativar(q2.clone(), cx)))
                             .on_aux_click(Self::fechar_no_meio(qual.clone(), cx))
-                            .child(fechar(SharedString::from(format!("fechar-shell:{}", s.id)), qual, "Fechar o terminal (encerra o shell)", cx))
+                            .child(fechar(SharedString::from(format!("fechar-shell:{}", s.id)), qual, tr!("Fechar o terminal (encerra o shell)"), cx))
                     }))
             }
         });
@@ -2077,7 +2079,7 @@ impl Conversa {
             )
             .when(movel, |d| d.on_drag(Arrasto, |_, _, _, cx| cx.new(|_| Nada)))
             .child(svg().path("icons/square-terminal.svg").size(px(16.)).text_color(t.destaque))
-            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(if hist.is_some() { "histórico" } else { "terminal" }))
+            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(if hist.is_some() { tr!("histórico") } else { "terminal" }))
             .child(
                 div()
                     .flex()
@@ -2090,9 +2092,15 @@ impl Conversa {
                     .flex_1()
                     .when(abas.is_none(), |d| d.child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(cor("#f3f6fc").filter(|_| t.escuro).unwrap_or(t.texto)).child(nome)))
                     .children(abas)
-                    .when(hist.is_none() && !self.sala.is_empty() && !self.encaixada, |d| d.child(div().flex_none().text_size(px(12.)).text_color(t.apagado).child(format!("sala {}", self.sala))))
+                    .when(hist.is_none() && !self.sala.is_empty() && !self.encaixada, |d| d.child(div().flex_none().text_size(px(12.)).text_color(t.apagado).child(trf!("sala {sala}", sala = self.sala))))
                     .when_some(hist.clone(), |d, h| {
-                        let quando = chrono::DateTime::from_timestamp_millis(h.inicio).map(|x| x.with_timezone(&chrono::Local).format("%d/%m, %H:%M").to_string()).unwrap_or_default();
+                        let quando = chrono::DateTime::from_timestamp_millis(h.inicio)
+                            .map(|x| {
+                                use chrono::Datelike;
+                                let x = x.with_timezone(&chrono::Local);
+                                format!("{}, {}", traducao::dia_mes(x.day(), x.month()), x.format("%H:%M"))
+                            })
+                            .unwrap_or_default();
                         d.child(div().flex_none().text_size(px(12.)).text_color(t.apagado).child(format!("{} · {quando}", h.projeto)))
                     }),
             );
@@ -2108,7 +2116,7 @@ impl Conversa {
             .border_b_1()
             .border_color(t.linha)
             .child(alca)
-            .when(!self.claude_na_tela() && self.shell_atual.is_none() && !self.vazia(), |d| d.child(icone_btn("buscar", "search").tooltip(crate::dica::dica("Buscar na conversa (Ctrl+F)")).on_click(cx.listener(|this, _, window, cx| {
+            .when(!self.claude_na_tela() && self.shell_atual.is_none() && !self.vazia(), |d| d.child(icone_btn("buscar", "search").tooltip(crate::dica::dica(tr!("Buscar na conversa (Ctrl+F)"))).on_click(cx.listener(|this, _, window, cx| {
                 if this.busca_aberta {
                     this.fechar_busca(cx);
                 } else {
@@ -2122,13 +2130,13 @@ impl Conversa {
                     .children(self.msg.clone().map(|(m, erro)| div().id("msg").max_w(px(220.)).truncate().text_size(px(12.)).text_color(if erro { t.erro } else { t.apagado }).tooltip(crate::dica::dica(m.clone())).child(m)))
                     // no painel, o "+" das abas abre o terminal comum
                     .when(!self.encaixada && self.agente_id.is_some(), |d| d.child(botao("terminal", "Terminal").on_click(cx.listener(|this, _, _, cx| this.abrir_shell(cx)))))
-                    .when(principal_claude, |d| d.child(botao("bifurcar", "Bifurcar").on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("bifurcar", cx)))))
-                    .when(principal_claude && parado, |d| d.child(botao("continuar", "Continuar conversa").on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("continuar", cx)))))
+                    .when(principal_claude, |d| d.child(botao("bifurcar", tr!("Bifurcar")).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("bifurcar", cx)))))
+                    .when(principal_claude && parado, |d| d.child(botao("continuar", tr!("Continuar conversa")).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("continuar", cx)))))
                     .when(principal_claude && !parado && !daqui, |d| {
-                        d.child(botao("assumir", if confirma == Some("assumir") { "Confirmar?" } else { "Assumir daqui" }).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("assumir", cx))))
+                        d.child(botao("assumir", if confirma == Some("assumir") { tr!("Confirmar?") } else { tr!("Assumir daqui") }).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("assumir", cx))))
                     })
                     .when(principal_claude && !parado, |d| {
-                        d.child(botao("encerrar", if confirma == Some("encerrar") { "Confirmar?" } else { "Encerrar" }).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("encerrar", cx))))
+                        d.child(botao("encerrar", if confirma == Some("encerrar") { tr!("Confirmar?") } else { tr!("Encerrar") }).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("encerrar", cx))))
                     }),
             )
             // o sino: outro terminal precisa de você (o número quando são vários)
@@ -2137,7 +2145,7 @@ impl Conversa {
                 d.child(
                     div()
                         .id("sino")
-                        .tooltip(crate::dica::dica("Outro terminal precisa de você"))
+                        .tooltip(crate::dica::dica(tr!("Outro terminal precisa de você")))
                         .relative()
                         .size(px(24.))
                         .flex()
@@ -2188,9 +2196,9 @@ impl Conversa {
             })
             .when(fora.is_none(), |d| {
                 d.child(icone_btn("maximizar", if max { "minimize-2" } else { "maximize-2" }).tooltip(crate::dica::dica(match (max, self.encaixada) {
-                    (true, _) => "Voltar ao tamanho",
-                    (false, true) => "Maximizar o painel",
-                    (false, false) => "Maximizar",
+                    (true, _) => tr!("Voltar ao tamanho"),
+                    (false, true) => tr!("Maximizar o painel"),
+                    (false, false) => tr!("Maximizar"),
                 })).on_click(cx.listener(|this, _, _, cx| {
                     this.max = !this.max;
                     this.pegada = None;
@@ -2201,7 +2209,7 @@ impl Conversa {
             })
             // levar para outra janela vale para a sessão do agente (não para um shell à vista)
             .when(self.ao_outra_janela.is_some() && self.agente_id.is_some() && self.shell_atual.is_none(), |d| {
-                d.child(icone_btn("outra-janela", "app-window").tooltip(crate::dica::dica("Abrir em outra janela")).on_click(cx.listener(|this, _, _, cx| {
+                d.child(icone_btn("outra-janela", "app-window").tooltip(crate::dica::dica(tr!("Abrir em outra janela"))).on_click(cx.listener(|this, _, _, cx| {
                     if let (Some(f), Some(id)) = (this.ao_outra_janela.clone(), this.agente_id.clone()) {
                         cx.defer(move |cx| f(id, cx));
                     }
@@ -2209,7 +2217,7 @@ impl Conversa {
             })
             .when(fora != Some(Fora::Extra) && self.ao_separar.is_some() && (fora.is_some() || (self.agente_id.is_some() && self.shell_atual.is_none())), |d| {
                 let icone = if fora == Some(Fora::Separada) { "square-arrow-down-left" } else { "square-arrow-out-up-right" };
-                d.child(icone_btn("separar", icone).tooltip(crate::dica::dica(if fora == Some(Fora::Separada) { "Voltar para dentro do Escritório" } else { "Levar para uma janela separada" })).on_click(cx.listener(|this, _, window, cx| {
+                d.child(icone_btn("separar", icone).tooltip(crate::dica::dica(if fora == Some(Fora::Separada) { tr!("Voltar para dentro do Escritório") } else { tr!("Levar para uma janela separada") })).on_click(cx.listener(|this, _, window, cx| {
                     if let Some(f) = this.ao_separar.clone() {
                         f(this.agente_id.clone(), window, cx);
                     }
@@ -2217,7 +2225,7 @@ impl Conversa {
             })
             // encaixar embaixo da IDE / soltar como janela flutuante (fica gravado nas Configurações)
             .when(fora.is_none(), |d| {
-                let (icone, dica) = if self.encaixada { ("picture-in-picture-2", "Soltar: terminal em janela flutuante") } else { ("panel-bottom", "Encaixar embaixo da IDE (como o VS Code)") };
+                let (icone, dica) = if self.encaixada { ("picture-in-picture-2", tr!("Soltar: terminal em janela flutuante")) } else { ("panel-bottom", tr!("Encaixar embaixo da IDE (como o VS Code)")) };
                 d.child(icone_btn("encaixar", icone).tooltip(crate::dica::dica(dica)).on_click(cx.listener(|this, _, _, cx| {
                     let embaixo = !this.encaixada;
                     crate::preferencias::Preferencias::mudar(cx, |p| p.terminal_embaixo = embaixo);
@@ -2226,7 +2234,7 @@ impl Conversa {
                     cx.notify();
                 })))
             })
-            .child(icone_btn("fechar", "x").tooltip(crate::dica::dica(if self.encaixada { "Fechar o painel (as sessões continuam; Ctrl+` reabre)" } else { "Fechar (a sessão continua)" })).on_click(cx.listener(|this, _, window, cx| {
+            .child(icone_btn("fechar", "x").tooltip(crate::dica::dica(if self.encaixada { tr!("Fechar o painel (as sessões continuam; Ctrl+` reabre)") } else { tr!("Fechar (a sessão continua)") })).on_click(cx.listener(|this, _, window, cx| {
                 if let Some(f) = &this.ao_fechar {
                     f(window, cx);
                 }
@@ -2285,7 +2293,7 @@ impl Conversa {
     fn ferramentas(&self, t: &Tema, com_claude: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let _ = com_claude;
         let com_filtros = self.shell_atual.is_none();
-        let pasta_do_shell = self.shell_visto().map(|s| format!("Terminal do sistema em {}", s.cwd)).unwrap_or_default();
+        let pasta_do_shell = self.shell_visto().map(|s| trf!("Terminal do sistema em {pasta}", pasta = s.cwd)).unwrap_or_default();
         div()
             .flex()
             .flex_none()
@@ -2328,7 +2336,7 @@ impl Conversa {
                             }
                             cx.notify();
                         }))
-                        .child(*rotulo)
+                        .child(traducao::traduzir(rotulo))
                 })),
             ))
     }
@@ -2337,7 +2345,7 @@ impl Conversa {
     fn pe_nativo(&mut self, t: &Tema, c: &CoresTerm, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::nativo_ui as nu;
         if self.caixa.is_none() {
-            let caixa = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true).auto_grow(1, 8).placeholder("Escreva para o Claude…"));
+            let caixa = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true).auto_grow(1, 8).placeholder(tr!("Escreva para o Claude…")));
             self._sub_caixa = Some(cx.subscribe_in(&caixa, window, |this: &mut Conversa, caixa, ev: &InputEvent, window, cx| {
                 if let InputEvent::Change = ev {
                     this.atualizar_sugestoes(cx);
@@ -2377,7 +2385,7 @@ impl Conversa {
         let est = self.estado.clone().unwrap_or_default();
         let fim = est.encerrado.is_some();
         let ocupado = est.ocupado;
-        let placeholder = if fim { "A sessão terminou." } else if ocupado { "Escreva: vai para a fila e ele lê quando puder…" } else { "Escreva para o Claude…" };
+        let placeholder = if fim { tr!("A sessão terminou.") } else if ocupado { tr!("Escreva: vai para a fila e ele lê quando puder…") } else { tr!("Escreva para o Claude…") };
         caixa.update(cx, |c, cx| c.set_placeholder(placeholder, window, cx));
         let pct = nu::porcentagem_contexto(est.contexto_usados, est.contexto_janela);
         let cor_modo = match est.modo.as_str() {
@@ -2407,7 +2415,7 @@ impl Conversa {
                 }),
             )
         });
-        let fila: Vec<String> = est.fila.iter().map(|f| if f.imagens > 0 { format!("{} [{} imagem(ns)]", f.texto, f.imagens) } else { f.texto.clone() }).collect();
+        let fila: Vec<String> = est.fila.iter().map(|f| if f.imagens > 0 { format!("{} {}", f.texto, trn!(f.imagens, "[{n} imagem]", "[{n} imagens]")) } else { f.texto.clone() }).collect();
         let modo = est.modo.clone();
         div()
             .relative()
@@ -2539,21 +2547,21 @@ impl Conversa {
                             cx.notify();
                         })))
                     })
-                    .children(pct.map(|p| div().text_color(if p >= 80 { t.st_esperando } else { t.apagado }).child(format!("{p}% do contexto"))))
-                    .when(!fim, |d| d.child(div().opacity(0.75).child(if ocupado { "Enter põe na fila · Esc interrompe" } else { "Enter envia · Shift+Enter quebra a linha" })))
+                    .children(pct.map(|p| div().text_color(if p >= 80 { t.st_esperando } else { t.apagado }).child(trf!("{p}% do contexto", p))))
+                    .when(!fim, |d| d.child(div().opacity(0.75).child(if ocupado { tr!("Enter põe na fila · Esc interrompe") } else { tr!("Enter envia · Shift+Enter quebra a linha") })))
                     .child(div().flex_1())
                     // continua a mesma conversa no Claude Code de verdade (para /config, /usage e o que só existe lá)
                     .when(!fim, |d| {
-                        d.child(chip("nat-terminal", "Abrir no terminal".into(), if ocupado { t.fraco } else { t.apagado }).on_click(cx.listener(move |this, _, _, cx| {
+                        d.child(chip("nat-terminal", tr!("Abrir no terminal").into(), if ocupado { t.fraco } else { t.apagado }).on_click(cx.listener(move |this, _, _, cx| {
                             if !ocupado {
                                 this.trocar_modo(sessoes::ModoSessao::Terminal, cx);
                             }
                         })))
                     })
                     .when(ocupado && !fim, |d| {
-                        d.child(chip("nat-parar", "Parar".into(), t.st_esperando).on_click(cx.listener(|this, _, _, cx| this.acao(cx, |s, id| s.interromper(id)))))
+                        d.child(chip("nat-parar", tr!("Parar").into(), t.st_esperando).on_click(cx.listener(|this, _, _, cx| this.acao(cx, |s, id| s.interromper(id)))))
                     })
-                    .child(chip("nat-enviar", "Enviar".into(), t.destaque).on_click(cx.listener(|this, _, window, cx| this.enviar(window, cx)))),
+                    .child(chip("nat-enviar", tr!("Enviar").into(), t.destaque).on_click(cx.listener(|this, _, window, cx| this.enviar(window, cx)))),
             )
             .children(self.menu.map(|qual| self.menu_rodape(qual, &est, t, cx)))
             .into_any_element()
@@ -2655,7 +2663,7 @@ impl Conversa {
 
     fn abrir_busca(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busca.is_none() {
-            let campo = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("Buscar na conversa"));
+            let campo = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder(tr!("Buscar na conversa")));
             self._sub_busca = Some(cx.subscribe_in(&campo, window, |this: &mut Conversa, campo, ev: &InputEvent, _, cx| match ev {
                 InputEvent::Change => {
                     let termo = campo.read(cx).value().to_string();
@@ -2715,14 +2723,14 @@ impl Conversa {
     /// "Abrir no terminal" / "Abrir na conversa nativa": a mesma conversa no outro modo.
     fn trocar_modo(&mut self, modo: sessoes::ModoSessao, cx: &mut Context<Self>) {
         let (Some(s), Some(p)) = (self.sessoes.clone(), self.pty.clone()) else { return };
-        self.msg = Some(("Trocando…".into(), false));
+        self.msg = Some((tr!("Trocando…").into(), false));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let id = p.id.clone();
             let r = cx.background_executor().spawn(async move { s.trocar_modo(&id, sessoes::Abrir { modo: Some(modo), ..Default::default() }) }).await;
             let nova = r.as_ref().ok().map(|p| p.agent_id.clone());
             let _ = this.update(cx, |c: &mut Conversa, cx| {
-                c.msg = r.err().map(|e| (format!("Não deu: {}", e.mensagem), true));
+                c.msg = r.err().map(|e| (trf!("Não deu: {e}", e = e.mensagem), true));
                 if let Some(agente) = nova {
                     c.abrir_agente(agente, cx);
                 }
@@ -2784,11 +2792,11 @@ impl Conversa {
                     .border_color(t.linha)
                     .text_color(t.apagado)
                     .child(div().text_color(c.dim).child(">"))
-                    .when(!parado, |d| d.child("Para responder, use o terminal do Claude Code"))
+                    .when(!parado, |d| d.child(tr!("Para responder, use o terminal do Claude Code")))
                     .when(parado, |d| {
                         d.cursor_pointer()
                             .hover(|s| s.border_color(t.destaque).text_color(t.texto))
-                            .child("Continuar conversa: reabre o Claude Code aqui")
+                            .child(tr!("Continuar conversa: reabre o Claude Code aqui"))
                             .on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("continuar", cx)))
                     })
             })
@@ -2800,16 +2808,16 @@ impl Conversa {
     fn status_nativo(&self, t: &Tema, c: &CoresTerm) -> impl IntoElement {
         let est = self.estado.clone().unwrap_or_default();
         let (glifo, cor_glifo, texto) = if est.encerrado.is_some() {
-            ("■", c.dim, "Sessão encerrada".to_string())
+            ("■", c.dim, tr!("Sessão encerrada").to_string())
         } else if est.ocupado {
-            let fase = est.fase.clone().unwrap_or_else(|| "Trabalhando".into());
+            let fase = est.fase.clone().unwrap_or_else(|| tr!("Trabalhando").into());
             let tok = est.tokens.map(|n| format!(" · {} tokens", crate::gaveta::formatar_tokens(n))).unwrap_or_default();
             let tempo = est.desde.map(|d| format!(" · {}", modelo::format_elapsed(self.agora - d))).unwrap_or_default();
             ("✻", c.pensando, format!("{fase}…{tempo}{tok}"))
         } else if self.agente.as_ref().is_some_and(|a| a.permission.is_some()) {
-            ("✋", t.st_esperando, "Esperando você".to_string())
+            ("✋", t.st_esperando, tr!("Esperando você").to_string())
         } else {
-            ("○", c.dim, "Aguardando o próximo prompt".to_string())
+            ("○", c.dim, tr!("Aguardando o próximo prompt").to_string())
         };
         div()
             .flex()
@@ -2833,7 +2841,7 @@ fn recolhivel(texto: &str, max_linhas: usize, aberto: bool, chave: String, cor_t
         return div().text_color(cor_texto).child(markdown::texto_com_links(&p.texto, &ctx_links())).into_any_element();
     }
     let mostrado = if aberto { p.texto.clone() } else { format!("{}{}", &p.texto[..p.head_end], if p.reticencias { "…" } else { "" }) };
-    let rotulo = if aberto { "recolher".to_string() } else { more_label(p.linhas_escondidas) };
+    let rotulo = if aberto { tr!("recolher").to_string() } else { more_label(p.linhas_escondidas) };
     let conversa = conversa.clone();
     div()
         .flex()
@@ -2943,7 +2951,7 @@ fn caixa_entrada(texto: String, kind: Option<InputKind>, aberto: bool, chave: St
                     div()
                         .id(SharedString::from(format!("mais:{chave}")))
                         .text_color(c.dim)
-                        .child(if aberto { "recolher".to_string() } else { more_label(p.linhas_escondidas) })
+                        .child(if aberto { tr!("recolher").to_string() } else { more_label(p.linhas_escondidas) })
                         .on_click(move |_, _, cx| {
                             let chave = chave.clone();
                             let _ = conversa.update(cx, |this, cx| {
@@ -2972,7 +2980,7 @@ fn bloco_resultado(r: &TerminalEntry, aberto: bool, chave: String, c: &CoresTerm
     let TerminalEntry::Result { text, error, truncated, .. } = r else { return div().into_any_element() };
     let texto = text.trim_end();
     let corpo: AnyElement = if texto.is_empty() {
-        div().text_color(c.dim).child(if *error { "(erro sem mensagem)" } else { "(sem saída)" }).into_any_element()
+        div().text_color(c.dim).child(if *error { tr!("(erro sem mensagem)") } else { tr!("(sem saída)") }).into_any_element()
     } else {
         recolhivel(texto, RESULT_PREVIEW_LINES, aberto, chave, if *error { c.erro } else { c.resultado }, c, conversa, ix)
     };
@@ -2980,7 +2988,7 @@ fn bloco_resultado(r: &TerminalEntry, aberto: bool, chave: String, c: &CoresTerm
         .flex()
         .mt(px(2.))
         .child(div().flex_none().w(px(celula() * 3.)).text_color(c.dim).child("⎿"))
-        .child(div().flex_1().min_w_0().flex().flex_col().child(corpo).when(*truncated, |d| d.child(div().text_color(c.dim).child("(resultado cortado)"))))
+        .child(div().flex_1().min_w_0().flex().flex_col().child(corpo).when(*truncated, |d| d.child(div().text_color(c.dim).child(tr!("(resultado cortado)")))))
         .into_any_element()
 }
 
@@ -3013,7 +3021,7 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
                                 .text_color(c.dim)
                                 .italic()
                                 .hover(|d| d.text_color(c.texto))
-                                .child("Pensando…")
+                                .child(tr!("Pensando…"))
                                 .on_click(move |_, _, cx| {
                                     let k = k.clone();
                                     let _ = conv.update(cx, |this, cx| {
@@ -3052,7 +3060,7 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
                                     .id(SharedString::from(format!("det:{key}")))
                                     .text_color(c.dim)
                                     .hover(|d| d.text_color(c.texto))
-                                    .child("detalhes")
+                                    .child(tr!("detalhes"))
                                     .on_click(move |_, _, cx| {
                                         let k = k.clone();
                                         let _ = conv.update(cx, |this, cx| {
@@ -3244,7 +3252,7 @@ impl Render for Conversa {
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().pb(px(13.)).text_size(px(11.5)).text_color(fraco).child("Conversa anterior não carregada: só as últimas entradas."))
+                    .child(div().pb(px(13.)).text_size(px(11.5)).text_color(fraco).child(tr!("Conversa anterior não carregada: só as últimas entradas.")))
                     .child(item)
                     .into_any_element()
             } else {
@@ -3336,7 +3344,7 @@ impl Render for Conversa {
                 d.children(v.map(|v| div().absolute().top(px(73.)).bottom_0().left_0().right_0().pt(px(10.)).pr(px(6.)).pb(px(6.)).pl(px(16.)).rounded_b(px(8.)).bg(c.fundo).child(v)))
             })
             .when(self.vazia(), |d| {
-                d.child(div().absolute().top(px(34.)).bottom_0().left_0().right_0().flex().items_center().justify_center().text_color(t.apagado).child("Nenhum terminal aberto. O + abre um terminal comum na pasta do projeto."))
+                d.child(div().absolute().top(px(34.)).bottom_0().left_0().right_0().flex().items_center().justify_center().text_color(t.apagado).child(tr!("Nenhum terminal aberto. O + abre um terminal comum na pasta do projeto.")))
             })
             .child(if self.shell_atual.is_some() || tela_do_claude || self.vazia() {
                 // com um terminal à vista, o rodapé da conversa sai (ele ocupa a janela toda)

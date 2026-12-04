@@ -47,7 +47,7 @@ pub fn tamanho(n: u64) -> String {
     } else if n < 1024 * 1024 {
         format!("{} KB", (n as f64 / 1024.).round())
     } else {
-        format!("{:.1} MB", n as f64 / 1024. / 1024.).replace('.', ",")
+        traducao::decimal(format!("{:.1} MB", n as f64 / 1024. / 1024.))
     }
 }
 
@@ -101,7 +101,7 @@ pub fn gravar_anexos(raiz: &Path, carimbo: &str, arquivos: &[PathBuf]) -> Result
         }
         usados.insert(nome.to_lowercase());
         let destino = pasta.join(&nome);
-        let dados = std::fs::read(a).map_err(|e| format!("não deu para ler {}: {e}", a.display()))?;
+        let dados = std::fs::read(a).map_err(|e| trf!("não deu para ler {arquivo}: {e}", arquivo = a.display(), e))?;
         let mut op = std::fs::OpenOptions::new();
         op.write(true).create_new(true);
         #[cfg(unix)]
@@ -119,7 +119,7 @@ pub fn pedido_com_anexos(pedido: &str, caminhos: &[PathBuf]) -> String {
         return pedido.to_string();
     }
     let lista: Vec<String> = caminhos.iter().map(|p| format!("- {}", p.display())).collect();
-    let cabeca = if caminhos.len() == 1 { "Anexo enviado pelo Escritório (leia antes de começar):" } else { "Anexos enviados pelo Escritório (leia antes de começar):" };
+    let cabeca = if caminhos.len() == 1 { tr!("Anexo enviado pelo Escritório (leia antes de começar):") } else { tr!("Anexos enviados pelo Escritório (leia antes de começar):") };
     let antes = if pedido.trim().is_empty() { String::new() } else { format!("{}\n\n", pedido.trim_end()) };
     format!("{antes}{cabeca}\n{}", lista.join("\n"))
 }
@@ -161,7 +161,7 @@ pub fn ha_quanto(at: i64, agora: i64) -> String {
     }
     let d = (agora - at).max(0);
     if d < 60_000 {
-        "agora".into()
+        tr!("agora").into()
     } else if d < 3_600_000 {
         format!("{} min", d / 60_000)
     } else if d < 86_400_000 {
@@ -201,7 +201,7 @@ impl NovoAgente {
     pub fn juntar(&mut self, caminhos: &[PathBuf]) {
         for p in caminhos {
             if self.anexos.len() >= ANEXOS_MAX {
-                self.status = Some((format!("No máximo {ANEXOS_MAX} anexos por pedido."), true));
+                self.status = Some((trf!("No máximo {n} anexos por pedido.", n = ANEXOS_MAX), true));
                 break;
             }
             let Ok(m) = std::fs::metadata(p) else { continue };
@@ -210,7 +210,7 @@ impl NovoAgente {
             }
             let nome = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             if m.len() > ANEXO_MAX_BYTES {
-                self.status = Some((format!("{nome} passa de 15 MB."), true));
+                self.status = Some((trf!("{nome} passa de 15 MB.", nome), true));
                 continue;
             }
             let imagem = crate::conversa::tipo_de_imagem(p).and_then(|t| {
@@ -244,10 +244,10 @@ impl NovoAgente {
 
     fn garantir_campos(&mut self, window: &mut Window, cx: &mut App) {
         if self.caminho.is_none() {
-            self.caminho = Some(cx.new(|cx| InputState::new(window, cx).placeholder("Caminho da pasta")));
+            self.caminho = Some(cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Caminho da pasta"))));
         }
         if self.pedido.is_none() {
-            self.pedido = Some(cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 8).placeholder("O que o agente deve fazer (opcional)")));
+            self.pedido = Some(cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 8).placeholder(tr!("O que o agente deve fazer (opcional)"))));
         }
     }
 
@@ -359,7 +359,7 @@ impl NovoAgente {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().text_size(px(15.)).font_weight(FontWeight::BOLD).child("Novo agente"))
+                    .child(div().flex_1().text_size(px(15.)).font_weight(FontWeight::BOLD).child(tr!("Novo agente")))
                     .child(
                         div()
                             .id("novo-fechar")
@@ -373,7 +373,7 @@ impl NovoAgente {
                             .child(svg().path("icons/x.svg").size(px(14.)).text_color(t.fraco)),
                     ),
             )
-            .child(rotulo("Projeto"))
+            .child(rotulo(tr!("Projeto")))
             .child(div().id("novo-pastas").flex().flex_col().max_h(px(220.)).overflow_y_scroll().children(itens))
             // outra pasta: o seletor de pastas do sistema, ou o caminho digitado
             .child(if self.outra {
@@ -382,18 +382,18 @@ impl NovoAgente {
                     .items_center()
                     .gap(px(6.))
                     .child(div().flex_1().min_w_0().px(px(8.)).py(px(4.)).rounded(px(6.)).border_1().border_color(t.linha).child(Input::new(&caminho).appearance(false).bordered(false)))
-                    .child(link("novo-procurar", "Procurar…").on_click(cx.listener(move |v, _, w, cx| procurar1(v, AcaoNovo::Procurar, w, cx))))
+                    .child(link("novo-procurar", tr!("Procurar…")).on_click(cx.listener(move |v, _, w, cx| procurar1(v, AcaoNovo::Procurar, w, cx))))
                     .into_any_element()
             } else {
                 div()
                     .flex()
                     .items_center()
-                    .child(link("novo-outra", "+ Outra pasta…").on_click(cx.listener(move |v, _, w, cx| procurar2(v, AcaoNovo::Procurar, w, cx))))
+                    .child(link("novo-outra", tr!("+ Outra pasta…")).on_click(cx.listener(move |v, _, w, cx| procurar2(v, AcaoNovo::Procurar, w, cx))))
                     .child(div().flex_1())
-                    .child(link("novo-digitar", "Digitar o caminho").text_size(px(12.)).on_click(cx.listener(move |v, _, w, cx| esc_outra(v, None, w, cx))))
+                    .child(link("novo-digitar", tr!("Digitar o caminho")).text_size(px(12.)).on_click(cx.listener(move |v, _, w, cx| esc_outra(v, None, w, cx))))
                     .into_any_element()
             })
-            .child(rotulo("Pedido"))
+            .child(rotulo(tr!("Pedido")))
             .child(div().px(px(8.)).py(px(6.)).rounded(px(6.)).border_1().border_color(t.linha).child(Textarea::new(&pedido).appearance(false).bordered(false)))
             .child({
                 let botao = |id: &'static str, icone: &'static str, texto: String, aceso: bool| {
@@ -417,13 +417,13 @@ impl NovoAgente {
                     .gap(px(8.))
                     .when(self.whisper.is_some(), |d| {
                         let rotulo = match (&self.gravando, self.transcrevendo) {
-                            (Some(g), _) => format!("Parar {}", crate::ditado::tempo(g.inicio.elapsed())),
-                            (None, true) => "Transcrevendo…".to_string(),
-                            (None, false) => "Ditar".to_string(),
+                            (Some(g), _) => trf!("Parar {tempo}", tempo = crate::ditado::tempo(g.inicio.elapsed())),
+                            (None, true) => tr!("Transcrevendo…").to_string(),
+                            (None, false) => tr!("Ditar").to_string(),
                         };
                         d.child(botao("novo-ditar", "mic", rotulo, self.gravando.is_some()).on_click(cx.listener(move |v, _, w, cx| a1(v, AcaoNovo::Ditar, w, cx))))
                     })
-                    .child(botao("novo-anexar", "paperclip", "Anexar".into(), false).on_click(cx.listener(move |v, _, w, cx| a2(v, AcaoNovo::Anexar, w, cx))))
+                    .child(botao("novo-anexar", "paperclip", tr!("Anexar").into(), false).on_click(cx.listener(move |v, _, w, cx| a2(v, AcaoNovo::Anexar, w, cx))))
             })
             .when(!self.anexos.is_empty(), |d| {
                 d.child(div().flex().flex_col().gap(px(2.)).children(self.anexos.iter().enumerate().map(|(i, a)| {
@@ -479,15 +479,15 @@ impl NovoAgente {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Acesso pelo celular (Remote Control)"))
-                            .child(div().text_size(px(11.5)).text_color(t.apagado).child("Continue a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code.")),
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(tr!("Acesso pelo celular (Remote Control)")))
+                            .child(div().text_size(px(11.5)).text_color(t.apagado).child(tr!("Continue a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code."))),
                     )
             })
             .child(
                 div()
                     .text_size(px(12.))
                     .text_color(t.apagado)
-                    .child("Abre o Claude Code num terminal do Escritório, na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos."),
+                    .child(tr!("Abre o Claude Code num terminal do Escritório, na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos.")),
             )
             .children(self.status.clone().map(|(s, erro)| div().text_size(px(12.)).text_color(if erro { t.erro } else { t.apagado }).child(s)))
             .child(
@@ -503,7 +503,7 @@ impl NovoAgente {
                         .hover(|d| d.bg(t.el_hover))
                         .font_weight(FontWeight::SEMIBOLD)
                         .on_click(cx.listener(move |v, _, w, cx| ao_comecar(v, w, cx)))
-                        .child("Começar"),
+                        .child(tr!("Começar")),
                 ),
             )
             .into_any_element()
