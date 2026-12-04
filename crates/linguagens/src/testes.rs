@@ -83,6 +83,12 @@ fn servidor_falso() {
     let mut hover_guardado: Option<(Value, Value)> = None;
     let mut completar_guardado: Option<Value> = None;
     let mut segurar_completar = true;
+    // o executeCommand "aplicar" espera a resposta do applyEdit que ele manda
+    let mut comando_pendente: Option<Value> = None;
+    let faixa_do_alvo = |texto: &str| {
+        let i = texto.find("alvo").unwrap_or(0);
+        json!({ "start": utf16_ate(texto, i), "end": utf16_ate(texto, i + 4) })
+    };
     let mut buf = [0u8; 4096];
     let mut entrada = std::io::stdin();
     loop {
@@ -100,9 +106,11 @@ fn servidor_falso() {
                         resultado: Ok(json!({ "capabilities": {
                             "positionEncoding": "utf-16",
                             "textDocumentSync": { "openClose": true, "change": 2 },
-                            "completionProvider": { "triggerCharacters": ["."] },
+                            "completionProvider": { "triggerCharacters": ["."], "resolveProvider": true },
                             "hoverProvider": true,
-                            "definitionProvider": true
+                            "definitionProvider": true,
+                            "renameProvider": { "prepareProvider": true },
+                            "executeCommandProvider": { "commands": ["aplicar"] }
                         }})),
                     }),
                     "textDocument/hover" => hover_guardado = Some((id, params["position"].clone())),
@@ -121,6 +129,23 @@ fn servidor_falso() {
                             let resp = json!([{ "label": "item", "textEdit": { "range": { "start": params["position"], "end": params["position"] }, "newText": "item" } }]);
                             mandar(Mensagem::Resposta { id, resultado: Ok(resp) });
                         }
+                    }
+                    "workspace/executeCommand" => {
+                        // troca o "alvo" por "FEITO" pelo applyEdit (coluna em UTF-16)
+                        comando_pendente = Some(id);
+                        let edit = json!({ "changes": { uri.as_str().unwrap_or(""): [{ "range": faixa_do_alvo(&texto), "newText": "FEITO" }] } });
+                        mandar(Mensagem::Requisicao { id: json!("srv-1"), metodo: "workspace/applyEdit".into(), params: json!({ "label": "aplicar", "edit": edit }) });
+                    }
+                    "textDocument/prepareRename" => mandar(Mensagem::Resposta { id, resultado: Ok(json!({ "range": faixa_do_alvo(&texto), "placeholder": "alvo" })) }),
+                    "textDocument/rename" => {
+                        let edit = json!({ "documentChanges": [{ "textDocument": { "uri": uri, "version": null }, "edits": [{ "range": faixa_do_alvo(&texto), "newText": params["newName"] }] }] });
+                        mandar(Mensagem::Resposta { id, resultado: Ok(edit) });
+                    }
+                    "completionItem/resolve" => {
+                        let mut item = params.clone();
+                        item["additionalTextEdits"] = json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } }, "newText": "import x;
+" }]);
+                        mandar(Mensagem::Resposta { id, resultado: Ok(item) });
                     }
                     "shutdown" => mandar(Mensagem::Resposta { id, resultado: Ok(Value::Null) }),
                     _ => mandar(Mensagem::Resposta { id, resultado: Err(crate::mensagem::ErroResposta { codigo: -32601, mensagem: metodo }) }),
@@ -158,7 +183,15 @@ fn servidor_falso() {
                     "exit" => std::process::exit(0),
                     _ => {}
                 },
-                Mensagem::Resposta { .. } => {}
+                Mensagem::Resposta { id, resultado } => {
+                    if id == json!("srv-1") {
+                        let aplicada = resultado.as_ref().ok().and_then(|r| r["applied"].as_bool()).unwrap_or(false);
+                        if let Some(id) = comando_pendente.take() {
+                            let resultado = if aplicada { Ok(Value::Null) } else { Err(crate::mensagem::ErroResposta { codigo: -32603, mensagem: "não aplicou".into() }) };
+                            mandar(Mensagem::Resposta { id, resultado });
+                        }
+                    }
+                }
             }
         }
     }
@@ -243,6 +276,63 @@ fn conversa_completa_com_servidor_falso() {
     esperar(&mut rx, 10, |e| matches!(e, Evento::Diagnosticos { diagnosticos, .. } if diagnosticos.is_empty()).then_some(()));
     g.encerrar_todos(Duration::from_secs(5));
     esperar(&mut rx, 5, |e| matches!(e, Evento::Estado { estado: Estado::Parado, .. }).then_some(()));
+}
+
+#[test]
+fn edicoes_e_renomear_com_servidor_falso() {
+    let dir = pasta("falso-edicoes");
+    let arq = dir.join("a.falso");
+    let (tx, mut rx) = unbounded();
+    let g = Gerente::novo(vec![definicao_falsa()], tx);
+    let t = "let x = '😀😀'; alvo
+";
+    let doc = g.abrir(&arq, &dir, t.into()).unwrap();
+    esperar(&mut rx, 20, |e| matches!(e, Evento::Estado { estado: Estado::Pronto, .. }).then_some(()));
+    let caps = doc.capacidades();
+    assert!(caps.renomear && caps.preparar_renomear && caps.resolver);
+    assert_eq!(caps.comandos, vec!["aplicar".to_string()]);
+    // "alvo" fica na coluna 15 em caracteres (17 em UTF-16)
+    let col = t[..t.find("alvo").unwrap()].chars().count() as u32;
+    let faixa = Range::new(Position::new(0, col), Position::new(0, col + 4));
+
+    // o comando faz o servidor pedir um applyEdit: chega aqui em caracteres; a resposta destrava o comando
+    let comando = lsp_types::Command { title: "aplicar".into(), command: "aplicar".into(), arguments: None };
+    let exec = doc.executar(comando.clone());
+    let (edicao, r) = esperar(&mut rx, 10, |e| match e {
+        Evento::AplicarEdicao { edicao, resposta, rotulo, .. } if rotulo.as_deref() == Some("aplicar") => Some((edicao.clone(), resposta.clone())),
+        _ => None,
+    });
+    let ops = edicao::operacoes(&edicao).unwrap();
+    let edicao::Operacao::Editar { caminho, edicoes } = &ops[0] else { panic!("{ops:?}") };
+    assert_eq!(caminho, doc.caminho());
+    assert_eq!(edicoes[0].range, faixa);
+    assert_eq!(edicao::aplicar_em_texto(t, edicoes, &mut []).unwrap(), "let x = '😀😀'; FEITO
+");
+    r.responder(true, None);
+    assert!(resposta(exec, 10).unwrap().is_ok());
+    // soltar sem responder conta como não aplicada (o servidor falso então falha o comando)
+    let exec = doc.executar(comando);
+    esperar(&mut rx, 10, |e| matches!(e, Evento::AplicarEdicao { .. }).then_some(()));
+    assert!(resposta(exec, 10).unwrap().is_err());
+
+    // renomear: o prepare dá a faixa e o nome; o rename volta como documentChanges, em caracteres
+    let p = resposta(doc.preparar_renomear(Position::new(0, col + 1)), 10).unwrap().unwrap();
+    assert_eq!(p, Renomeavel::Sim { faixa: Some(faixa), nome: Some("alvo".into()) });
+    let e = resposta(doc.renomear(Position::new(0, col + 1), "novo".into()), 10).unwrap().unwrap().unwrap();
+    let ops = edicao::operacoes(&e).unwrap();
+    let edicao::Operacao::Editar { edicoes, .. } = &ops[0] else { panic!("{ops:?}") };
+    assert_eq!(edicao::aplicar_em_texto(t, edicoes, &mut []).unwrap(), "let x = '😀😀'; novo
+");
+
+    // resolver um item do autocompletar traz o import
+    let it = resposta(doc.resolver(CompletionItem { label: "item".into(), ..Default::default() }), 10).unwrap().unwrap();
+    assert_eq!(it.additional_text_edits.unwrap()[0].new_text, "import x;
+");
+
+    // arquivos mudados no disco vão ao servidor do projeto (e não travam nada)
+    g.avisar_arquivos(&[(uri::normalizar(&dir.join("b.falso")), MudancaArquivo::Criado)]);
+    drop(doc);
+    g.encerrar_todos(Duration::from_secs(5));
 }
 
 #[test]
