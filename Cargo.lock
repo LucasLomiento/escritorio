@@ -6843,7 +6843,6 @@ dependencies = [
  "gpui-pre-platform",
  "regex",
  "tempfile",
- "traducao",
  "windows-sys 0.61.2",
 ]
 

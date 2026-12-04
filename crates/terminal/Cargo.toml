@@ -6,7 +6,6 @@ publish.workspace = true
 description = "Terminal desenhado pelo GPUI sobre o alacritty_terminal (o terminal interativo do Escritório)."
 
 [dependencies]
-traducao = { path = "../traducao" }
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 alacritty_terminal = "0.26"
 regex = "1"

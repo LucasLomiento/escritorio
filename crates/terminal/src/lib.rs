@@ -16,9 +16,8 @@
 //! vista.update(cx, |v, cx| { v.limpar(cx); v.redimensionar_para(a.cols, a.rows, cx); v.alimentar(a.tela.as_bytes(), cx) });
 //! ```
 
-// os textos da interface: tr!, trf!, trn! e tm! (crates/traducao)
-#[macro_use]
-extern crate traducao;
+// sem texto visível aqui por enquanto: quem precisar põe a dependência do crate `traducao` e `#[macro_use] extern crate
+// traducao;` (tr!, trf!, trn!, tm!)
 
 #[cfg(windows)]
 pub mod area_de_transferencia;

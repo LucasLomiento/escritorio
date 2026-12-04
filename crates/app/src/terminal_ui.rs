@@ -94,7 +94,7 @@ pub fn abrir(sessoes: sessoes::Sessoes, id: String, cwd: Option<String>, cx: &mu
                         v.alimentar(dados.as_bytes(), cx);
                     }
                     if fim.is_some() {
-                        v.alimentar(b"\r\n\x1b[2m[Terminal encerrado]\x1b[0m\r\n", cx);
+                        v.alimentar(format!("\r\n\x1b[2m[{}]\x1b[0m\r\n", tr!("Terminal encerrado")).as_bytes(), cx);
                     }
                 })
                 .is_ok();

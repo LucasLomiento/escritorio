@@ -1,1 +1,100 @@
 # Catálogo inglês: "português" = "English" (ver crates/traducao/src/lib.rs).
+
+[sessoes/gerente.rs]
+"terminal não encontrado" = "terminal not found"
+"o terminal já foi encerrado" = "the terminal has already been closed"
+"pedido inválido" = "invalid prompt"
+"nome inválido" = "invalid name"
+"nenhuma conversa anterior nesta pasta" = "no previous conversation in this folder"
+"agente não encontrado" = "agent not found"
+"pasta do agente desconhecida" = "unknown agent folder"
+"sessão sem id válido para retomar" = "the session has no valid id to resume"
+"sessão sem id válido para copiar" = "the session has no valid id to copy"
+"informe a pasta do projeto (caminho absoluto)" = "enter the project folder (absolute path)"
+"conta desconhecida" = "unknown account"
+"não achei um shell para abrir (defina SHELL)" = "no shell found to open (set SHELL)"
+"entrada inválida" = "invalid input"
+"sessão nativa: mande pela caixa de mensagem" = "native session: send it through the message box"
+"sessão nativa: sem tela de terminal" = "native session: no terminal screen"
+"não é uma sessão nativa" = "not a native session"
+"a sessão ainda não tem id para continuar no outro modo" = "the session has no id yet to continue in the other mode"
+"a sessão não encerrou para trocar de modo" = "the session didn't close to switch modes"
+"tomada perdida" = "result lost"
+"esta sessão já acabou; para seguir com ela, use Continuar conversa" = "this session has ended; to keep going, use Continue conversation"
+"não sei a pasta desta sessão" = "this session's folder is unknown"
+"a sessão no outro terminal não encerrou nem à força; ela continua aberta lá" = "the session in the other terminal didn't close, not even by force; it's still open there"
+"só dá para encerrar ou assumir o agente principal de uma sessão" = "only a session's main agent can be closed or taken over"
+"agente sem processo conhecido" = "the agent has no known process"
+"a sessão não está mais aberta" = "the session is no longer open"
+"o processo não é mais desta sessão" = "the process no longer belongs to this session"
+"não consegui conferir o processo desta sessão (talvez já tenha encerrado)" = "couldn't check this session's process (it may have already exited)"
+"claude stop não respondeu" = "claude stop didn't respond"
+"não consegui abrir o terminal: {e}" = "couldn't open the terminal: {e}"
+"o executável do Claude Code não roda: {bin} (confira o ESCRITORIO_CLAUDE_BIN)" = "the Claude Code executable doesn't run: {bin} (check ESCRITORIO_CLAUDE_BIN)"
+"pasta não encontrada: {pasta}" = "folder not found: {pasta}"
+"limite de {max} terminais abertos" = "limit of {max} open terminals reached"
+"não consegui abrir o Claude Code: {e}" = "couldn't open Claude Code: {e}"
+"a sessão foi encerrada, mas não abriu no outro modo ({e}); para continuar: claude --resume {sessao}" = "the session was closed but didn't open in the other mode ({e}); to continue: claude --resume {sessao}"
+"não consegui encerrar a sessão: {e}" = "couldn't close the session: {e}"
+"não consegui encerrar a sessão no outro terminal: {e}" = "couldn't close the session in the other terminal: {e}"
+"a sessão foi encerrada no outro terminal, mas não abriu aqui ({e}); para continuar: claude --resume {sessao}" = "the session was closed in the other terminal but didn't open here ({e}); to continue: claude --resume {sessao}"
+"o processo {pid} não é mais esta sessão do Claude Code (registro antigo?)" = "process {pid} is no longer this Claude Code session (stale record?)"
+"claude stop saiu com {s}" = "claude stop exited with {s}"
+
+[sessoes/conexao.rs, filho*.rs, guardiao.rs]
+"sem o comando do guardião" = "no guardian command"
+"o guardião não abriu" = "the guardian didn't start"
+"o guardião não respondeu" = "the guardian didn't respond"
+"o guardião não abriu o terminal" = "the guardian didn't open the terminal"
+"o Claude Code não abriu" = "Claude Code didn't start"
+"caractere nulo no comando" = "null character in the command"
+"caractere nulo no ambiente" = "null character in the environment"
+"pedido inválido: {e}" = "invalid request: {e}"
+
+[sessoes/nativo/protocolo.rs]
+"Pensando" = "Thinking"
+"Compactando a conversa" = "Compacting the conversation"
+"Escrevendo" = "Writing"
+"Preparando {nome}" = "Preparing {nome}"
+"o turno terminou com erro ({s})" = "the turn ended with an error ({s})"
+"o Claude recusou o pedido" = "Claude rejected the request"
+"O Escritório não conseguiu entregar as respostas. Pergunte de novo." = "Escritório couldn't deliver the answers. Please ask again."
+"Recusado pelo usuário no Escritório: {m}" = "Denied by the user in Escritório: {m}"
+"Recusado pelo usuário no Escritório." = "Denied by the user in Escritório."
+
+[sessoes/nativo/sessao.rs]
+"imagens inválidas" = "invalid images"
+"imagem inválida (PNG, JPEG, GIF ou WebP, até 7 MB)" = "invalid image (PNG, JPEG, GIF or WebP, up to 7 MB)"
+"mensagem inválida" = "invalid message"
+"mensagem vazia" = "empty message"
+"modo desconhecido" = "unknown mode"
+"modelo inválido" = "invalid model"
+"a sessão já foi encerrada" = "the session has already ended"
+"O Escritório não conseguiu mostrar esta pergunta. Pergunte de outro jeito, em texto." = "Escritório couldn't show this question. Please ask it another way, in text."
+"O Escritório não conseguiu mostrar este pedido." = "Escritório couldn't show this request."
+
+[sessoes/permissoes/mod.rs]
+"opção {n}" = "option {n}"
+"Pergunta: {first}" = "Question: {first}"
+"Pede permissão: {acao}" = "Asks permission: {acao}"
+"Respondido no Escritório" = "Answered in Escritório"
+"Aprovado no Escritório (sempre permitir)" = "Approved in Escritório (always allow)"
+"Aprovado no Escritório" = "Approved in Escritório"
+"Recusado no Escritório" = "Denied in Escritório"
+
+[sessoes/permissoes/vista.rs]
+"concluída" = "completed"
+"em andamento" = "in progress"
+"pendente" = "pending"
+"removida" = "deleted"
+"(sem título)" = "(untitled)"
+"TodoWrite({done}/{total} concluídas)" = "TodoWrite({done}/{total} done)"
+
+[sessoes/shells.rs]
+"Prompt de Comando" = "Command Prompt"
+
+[sessoes/permissoes/mod.rs (aviso)]
+" (subagente {s})" = " (subagent {s})"
+
+[app/terminal_ui.rs]
+"Terminal encerrado" = "Terminal closed"

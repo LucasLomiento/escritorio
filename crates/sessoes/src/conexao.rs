@@ -226,7 +226,7 @@ pub(crate) fn fechar_herdados_no_exec() {
 /// Abre a sessão por um guardião: `<comando> rodar`, numa sessão própria (Ctrl+C no terminal do app não chega nele),
 /// com o pedido pelo stdin. Espera ele subir: o PID do processo vem dele.
 pub fn abrir_guardiao(comando: &[OsString], spec: &Spec) -> io::Result<Arc<Conexao>> {
-    let (programa, resto) = comando.split_first().ok_or_else(|| io::Error::other("sem o comando do guardião"))?;
+    let (programa, resto) = comando.split_first().ok_or_else(|| io::Error::other(tr!("sem o comando do guardião")))?;
     comum::criar_pasta(&spec.dir)?;
     #[cfg(windows)]
     let programa = &copia_do_programa(Path::new(programa), &spec.dir).map(PathBuf::into_os_string).unwrap_or_else(|_| programa.clone());
@@ -238,7 +238,7 @@ pub fn abrir_guardiao(comando: &[OsString], spec: &Spec) -> io::Result<Arc<Conex
     if let Some(mut stdin) = filho.stdin.take() {
         let _ = stdin.write_all(&pedido);
     }
-    let stdout = filho.stdout.take().ok_or_else(|| io::Error::other("o guardião não abriu"))?;
+    let stdout = filho.stdout.take().ok_or_else(|| io::Error::other(tr!("o guardião não abriu")))?;
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let mut l = String::new();
@@ -256,7 +256,7 @@ pub fn abrir_guardiao(comando: &[OsString], spec: &Spec) -> io::Result<Arc<Conex
         Err(_) => {
             // não respondeu: encerra o guardião que este app acabou de abrir (pelo PID dele)
             crate::filho::matar_pid(pid_guardiao);
-            return Err(io::Error::other("o guardião não respondeu"));
+            return Err(io::Error::other(tr!("o guardião não respondeu")));
         }
     };
     let linha = linha.trim();
@@ -265,8 +265,8 @@ pub fn abrir_guardiao(comando: &[OsString], spec: &Spec) -> io::Result<Arc<Conex
     {
         return Conexao::conectar(&comum::socket_de(&spec.dir, pid), pid);
     }
-    let motivo = linha.strip_prefix("erro ").unwrap_or("o guardião não abriu o terminal");
-    Err(io::Error::other(if motivo.is_empty() { "o guardião não abriu o terminal" } else { motivo }.to_string()))
+    let motivo = linha.strip_prefix("erro ").unwrap_or(tr!("o guardião não abriu o terminal"));
+    Err(io::Error::other(if motivo.is_empty() { tr!("o guardião não abriu o terminal") } else { motivo }.to_string()))
 }
 
 /// No Windows, um executável em uso não pode ser trocado: se o guardião rodasse o próprio programa do app, atualizar

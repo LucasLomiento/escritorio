@@ -376,13 +376,13 @@ impl Sessoes {
     }
 
     fn achar(&self, id: &str) -> Result<Arc<Mutex<Pty>>, Erro> {
-        trava(&self.int.lista).ptys.iter().find(|(i, _)| i == id).map(|(_, p)| p.clone()).ok_or_else(|| Erro::novo(404, "terminal não encontrado"))
+        trava(&self.int.lista).ptys.iter().find(|(i, _)| i == id).map(|(_, p)| p.clone()).ok_or_else(|| Erro::novo(404, tr!("terminal não encontrado")))
     }
 
     fn rodando(&self, id: &str) -> Result<Arc<Mutex<Pty>>, Erro> {
         let p = self.achar(id)?;
         if trava(&p).info.exited_at.is_some() {
-            return Err(Erro::novo(409, "o terminal já foi encerrado"));
+            return Err(Erro::novo(409, tr!("o terminal já foi encerrado")));
         }
         Ok(p)
     }
@@ -419,12 +419,12 @@ impl Sessoes {
         if let Some(prompt) = &p.prompt
             && (len16(prompt) > 64 * 1024 || prompt.contains('\0'))
         {
-            return Err(Erro::novo(400, "pedido inválido"));
+            return Err(Erro::novo(400, tr!("pedido inválido")));
         }
         if let Some(nome) = &p.nome
             && (js::trim(nome).is_empty() || len16(nome) > 120 || nome.contains(['\0', '\n', '\r']))
         {
-            return Err(Erro::novo(400, "nome inválido"));
+            return Err(Erro::novo(400, tr!("nome inválido")));
         }
         let (plano, _vaga) = self.planejar(&p.cwd, p.conta.as_deref(), p.cols, p.rows)?;
         self.abrir(plano, Abertura { prompt: p.prompt, nome: p.nome, nativo: self.nativo_para(p.modo), remoto: p.controle_remoto, ..Default::default() })
@@ -453,7 +453,7 @@ impl Sessoes {
             None => (self.shell_bin(&env)?, Vec::new()),
         };
         let spec = Spec { file: file.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
-        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, format!("não consegui abrir o terminal: {e}")))?;
+        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o terminal: {e}", e)))?;
         let pid = proc.pid();
         let id = self.proximo_id(pid);
         let info = PtyInfo {
@@ -485,7 +485,7 @@ impl Sessoes {
     /// Retoma a conversa mais recente da pasta (`claude --resume <sessão>`), na conta pedida.
     pub fn continuar_ultima(&self, cwd: &str, conta: Option<&str>, a: Abrir) -> Result<PtyInfo, Erro> {
         let (plano, _vaga) = self.planejar(cwd, conta, a.cols, a.rows)?;
-        let (sessao, _) = ultima_conversa(&plano.conta.dir, &plano.cwd, &self.vivas()).ok_or_else(|| Erro::novo(404, "nenhuma conversa anterior nesta pasta"))?;
+        let (sessao, _) = ultima_conversa(&plano.conta.dir, &plano.cwd, &self.vivas()).ok_or_else(|| Erro::novo(404, tr!("nenhuma conversa anterior nesta pasta")))?;
         self.abrir(plano, Abertura { resume: Some(sessao), nativo: self.nativo_para(a.modo), ..Default::default() })
     }
 
@@ -493,10 +493,10 @@ impl Sessoes {
     /// conta dele. Se a sessão acabou antes da primeira mensagem, não há conversa gravada para retomar: abre uma
     /// sessão nova ali mesmo (sem `resumed`).
     pub fn retomar(&self, agente: &str, a: Abrir) -> Result<PtyInfo, Erro> {
-        let ag = self.agente(agente).filter(|x| x.principal).ok_or_else(|| Erro::novo(404, "agente não encontrado"))?;
-        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, "pasta do agente desconhecida"))?;
+        let ag = self.agente(agente).filter(|x| x.principal).ok_or_else(|| Erro::novo(404, tr!("agente não encontrado")))?;
+        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, tr!("pasta do agente desconhecida")))?;
         if !e_id_de_sessao(&ag.session_id) {
-            return Err(Erro::novo(409, "sessão sem id válido para retomar"));
+            return Err(Erro::novo(409, tr!("sessão sem id válido para retomar")));
         }
         {
             let l = trava(&self.int.lista);
@@ -519,10 +519,10 @@ impl Sessoes {
         if let Some(sub) = ag.as_ref().filter(|x| !x.principal) {
             ag = sub.pai.as_deref().and_then(|p| self.agente(p));
         }
-        let ag = ag.filter(|x| x.principal).ok_or_else(|| Erro::novo(404, "agente não encontrado"))?;
-        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, "pasta do agente desconhecida"))?;
+        let ag = ag.filter(|x| x.principal).ok_or_else(|| Erro::novo(404, tr!("agente não encontrado")))?;
+        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, tr!("pasta do agente desconhecida")))?;
         if !e_id_de_sessao(&ag.session_id) {
-            return Err(Erro::novo(409, "sessão sem id válido para copiar"));
+            return Err(Erro::novo(409, tr!("sessão sem id válido para copiar")));
         }
         let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
         self.abrir(plano, Abertura { resume: Some(ag.session_id), fork: true, nativo: self.nativo_para(a.modo), agente: Some(ag.id), ..Default::default() })
@@ -556,15 +556,15 @@ impl Sessoes {
         // sai na hora.
         let bin = &self.int.cfg.claude_bin;
         if !e_executavel(bin) {
-            return Err(Erro::novo(503, format!("o executável do Claude Code não roda: {} (confira o ESCRITORIO_CLAUDE_BIN)", bin.display())));
+            return Err(Erro::novo(503, trf!("o executável do Claude Code não roda: {bin} (confira o ESCRITORIO_CLAUDE_BIN)", bin = bin.display())));
         }
         let p = Path::new(cwd);
         if cwd.is_empty() || !p.is_absolute() {
-            return Err(Erro::novo(400, "informe a pasta do projeto (caminho absoluto)"));
+            return Err(Erro::novo(400, tr!("informe a pasta do projeto (caminho absoluto)")));
         }
         let cwd = normalizar(p);
         if !cwd.is_dir() {
-            return Err(Erro::novo(400, format!("pasta não encontrada: {}", cwd.display())));
+            return Err(Erro::novo(400, trf!("pasta não encontrada: {pasta}", pasta = cwd.display())));
         }
         let contas = (self.int.cfg.contas)();
         let conta = match conta {
@@ -572,11 +572,11 @@ impl Sessoes {
             None => contas.iter().find(|c| c.padrao).or(contas.first()),
         }
         .cloned()
-        .ok_or_else(|| Erro::novo(400, "conta desconhecida"))?;
+        .ok_or_else(|| Erro::novo(400, tr!("conta desconhecida")))?;
         let mut l = trava(&self.int.lista);
         let rodando = l.ptys.iter().filter(|(_, p)| trava(p).info.exited_at.is_none()).count();
         if rodando + l.reservadas >= MAX_PTYS {
-            return Err(Erro::novo(429, format!("limite de {MAX_PTYS} terminais abertos")));
+            return Err(Erro::novo(429, trf!("limite de {max} terminais abertos", max = MAX_PTYS)));
         }
         l.reservadas += 1;
         let vaga = Vaga { int: Arc::downgrade(&self.int) };
@@ -615,7 +615,7 @@ impl Sessoes {
                 return Ok(c);
             }
         }
-        Err(Erro::novo(503, "não achei um shell para abrir (defina SHELL)"))
+        Err(Erro::novo(503, tr!("não achei um shell para abrir (defina SHELL)")))
     }
 
     /// No Windows: o shell da configuração; senão o PowerShell 7 (`pwsh`), o Windows PowerShell e, por fim, o `cmd.exe`
@@ -638,7 +638,7 @@ impl Sessoes {
                 return Ok(c);
             }
         }
-        Err(Erro::novo(503, "não achei um shell para abrir (defina SHELL)"))
+        Err(Erro::novo(503, tr!("não achei um shell para abrir (defina SHELL)")))
     }
 
     fn abrir(&self, plano: Plano, p: Abertura) -> Result<PtyInfo, Erro> {
@@ -672,7 +672,7 @@ impl Sessoes {
             }
         });
         let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
-        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, format!("não consegui abrir o Claude Code: {e}")))?;
+        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;
         let info = self.info_nova(&plano, proc.pid(), &p, false);
         self.inserir_terminal(info.clone(), proc, plano.cols, plano.rows);
         self.int.eventos.emitir(Evento::Lista);
@@ -686,7 +686,7 @@ impl Sessoes {
         env.insert(VAR_NATIVO.into(), "1".into());
         let args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref());
         let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: Some(MODO_TUBO.into()) };
-        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, format!("não consegui abrir o Claude Code: {e}")))?;
+        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;
         let info = self.info_nova(&plano, proc.pid(), &p, true);
         let pty = self.inserir_nativa(info.clone(), proc);
         {
@@ -820,12 +820,12 @@ impl Sessoes {
     /// Teclas para o terminal.
     pub fn entrada(&self, id: &str, dados: &str) -> Result<(), Erro> {
         if len16(dados) > ENTRADA_MAX {
-            return Err(Erro::novo(400, "entrada inválida"));
+            return Err(Erro::novo(400, tr!("entrada inválida")));
         }
         let p = self.rodando(id)?;
         let p = trava(&p);
         if p.nativa.is_some() {
-            return Err(Erro::novo(409, "sessão nativa: mande pela caixa de mensagem"));
+            return Err(Erro::novo(409, tr!("sessão nativa: mande pela caixa de mensagem")));
         }
         p.proc.escrever(dados);
         Ok(())
@@ -851,7 +851,7 @@ impl Sessoes {
         let p = self.achar(id)?;
         let mut p = trava(&p);
         if p.nativa.is_some() {
-            return Err(Erro::novo(409, "sessão nativa: sem tela de terminal"));
+            return Err(Erro::novo(409, tr!("sessão nativa: sem tela de terminal")));
         }
         let (tx, rx) = mpsc::channel();
         let t = p.tela.as_mut().map(|t| (t.serializar(), t.colunas() as u16, t.linhas() as u16)).unwrap_or_default();
@@ -898,7 +898,7 @@ impl Sessoes {
     fn com_nativa<T>(&self, id: &str, f: impl FnOnce(&mut SessaoNativa) -> Result<T, Erro>) -> Result<T, Erro> {
         let p = self.achar(id)?;
         let mut p = trava(&p);
-        let n = p.nativa.as_mut().ok_or_else(|| Erro::novo(409, "não é uma sessão nativa"))?;
+        let n = p.nativa.as_mut().ok_or_else(|| Erro::novo(409, tr!("não é uma sessão nativa")))?;
         f(n)
     }
 
@@ -935,7 +935,7 @@ impl Sessoes {
             (nativo, sessao, p.info.clone())
         };
         let sessao = sessao.or_else(|| self.agente(&info.agent_id).map(|a| a.session_id)).or(info.resumed.clone());
-        let sessao = sessao.filter(|s| e_id_de_sessao(s)).ok_or_else(|| Erro::novo(409, "a sessão ainda não tem id para continuar no outro modo"))?;
+        let sessao = sessao.filter(|s| e_id_de_sessao(s)).ok_or_else(|| Erro::novo(409, tr!("a sessão ainda não tem id para continuar no outro modo")))?;
         trava(&pty).proc.matar();
         let saiu = || trava(&pty).info.exited_at.is_some();
         if !esperar(TAKEOVER_WAIT, saiu) {
@@ -943,10 +943,10 @@ impl Sessoes {
                 crate::filho::matar_pid(info.pid);
             }
             if !esperar(FORCE_WAIT, saiu) {
-                return Err(Erro::novo(500, "a sessão não encerrou para trocar de modo"));
+                return Err(Erro::novo(500, tr!("a sessão não encerrou para trocar de modo")));
             }
         }
-        let falhou = |e: Erro| Erro::novo(500, format!("a sessão foi encerrada, mas não abriu no outro modo ({e}); para continuar: claude --resume {sessao}"));
+        let falhou = |e: Erro| Erro::novo(500, trf!("a sessão foi encerrada, mas não abriu no outro modo ({e}); para continuar: claude --resume {sessao}", e, sessao));
         let (plano, _vaga) = self.planejar(&info.cwd, Some(&info.account), a.cols, a.rows).map_err(falhou)?;
         self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(info.agent_id.clone()), nativo, agente: Some(info.agent_id.clone()), ..Default::default() }).map_err(falhou)
     }
@@ -1004,7 +1004,7 @@ impl Sessoes {
             return Ok(());
         }
         let ext = self.externo(agente)?;
-        self.encerrar_externo(&ext).map_err(|e| Erro::novo(500, format!("não consegui encerrar a sessão: {e}")))
+        self.encerrar_externo(&ext).map_err(|e| Erro::novo(500, trf!("não consegui encerrar a sessão: {e}", e)))
     }
 
     /// Assume uma sessão aberta noutro terminal: encerra o processo de lá, espera ele sair e continua a mesma conversa aqui
@@ -1027,7 +1027,7 @@ impl Sessoes {
             while r.is_none() {
                 r = tomada.pronto.wait(r).unwrap_or_else(|e| e.into_inner());
             }
-            return r.clone().unwrap_or_else(|| Err(Erro::novo(500, "tomada perdida")));
+            return r.clone().unwrap_or_else(|| Err(Erro::novo(500, tr!("tomada perdida"))));
         }
         let r = self.tomar(agente, a);
         *trava(&tomada.resultado) = Some(r.clone());
@@ -1041,17 +1041,17 @@ impl Sessoes {
             return Ok(trava(&p).info.clone());
         }
         if self.saiu_daqui(agente) {
-            return Err(Erro::novo(409, "esta sessão já acabou; para seguir com ela, use Continuar conversa"));
+            return Err(Erro::novo(409, tr!("esta sessão já acabou; para seguir com ela, use Continuar conversa")));
         }
         let ag = self.agente_principal(agente)?;
         if !e_id_de_sessao(&ag.session_id) {
-            return Err(Erro::novo(409, "sessão sem id válido para retomar"));
+            return Err(Erro::novo(409, tr!("sessão sem id válido para retomar")));
         }
-        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, "não sei a pasta desta sessão"))?;
+        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, tr!("não sei a pasta desta sessão")))?;
         // a vaga fica reservada enquanto a sessão de lá encerra
         let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
         let ext = self.externo(agente)?;
-        self.encerrar_externo(&ext).map_err(|e| Erro::novo(500, format!("não consegui encerrar a sessão no outro terminal: {e}")))?;
+        self.encerrar_externo(&ext).map_err(|e| Erro::novo(500, trf!("não consegui encerrar a sessão no outro terminal: {e}", e)))?;
         let saiu = || !procinfo::pid_alive(ext.pid);
         if !esperar(TAKEOVER_WAIT, saiu) {
             // Não saiu a tempo: encerra à força (se ainda for o mesmo processo) e espera mais um pouco.
@@ -1059,18 +1059,18 @@ impl Sessoes {
                 crate::filho::matar_pid(ext.pid);
             }
             if !esperar(FORCE_WAIT, saiu) {
-                return Err(Erro::novo(500, "a sessão no outro terminal não encerrou nem à força; ela continua aberta lá"));
+                return Err(Erro::novo(500, tr!("a sessão no outro terminal não encerrou nem à força; ela continua aberta lá")));
             }
         }
         let sessao = ag.session_id.clone();
         self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(agente.to_string()), nativo: self.nativo_para(a.modo), agente: Some(agente.to_string()), ..Default::default() })
-            .map_err(|e| Erro::novo(500, format!("a sessão foi encerrada no outro terminal, mas não abriu aqui ({e}); para continuar: claude --resume {sessao}")))
+            .map_err(|e| Erro::novo(500, trf!("a sessão foi encerrada no outro terminal, mas não abriu aqui ({e}); para continuar: claude --resume {sessao}", e, sessao)))
     }
 
     fn agente_principal(&self, id: &str) -> Result<AgenteRef, Erro> {
-        let ag = self.agente(id).ok_or_else(|| Erro::novo(404, "agente não encontrado"))?;
+        let ag = self.agente(id).ok_or_else(|| Erro::novo(404, tr!("agente não encontrado")))?;
         if !ag.principal {
-            return Err(Erro::novo(400, "só dá para encerrar ou assumir o agente principal de uma sessão"));
+            return Err(Erro::novo(400, tr!("só dá para encerrar ou assumir o agente principal de uma sessão")));
         }
         Ok(ag)
     }
@@ -1079,26 +1079,26 @@ impl Sessoes {
     /// sistema (o processo com esse PID começou quando o registro diz e é o Claude Code).
     fn externo(&self, agente: &str) -> Result<Externo, Erro> {
         let ag = self.agente_principal(agente)?;
-        let sem = || Erro::novo(400, "agente sem processo conhecido");
+        let sem = || Erro::novo(400, tr!("agente sem processo conhecido"));
         let (conta_id, pid) = ag.id.rsplit_once(':').ok_or_else(sem)?;
         let pid: u32 = pid.parse().ok().filter(|p| *p > 0 && pid.bytes().all(|b| b.is_ascii_digit())).ok_or_else(sem)?;
         if conta_id != ag.conta || conta_id.is_empty() {
             return Err(sem());
         }
-        let conta = (self.int.cfg.contas)().into_iter().find(|c| c.id == ag.conta).ok_or_else(|| Erro::novo(400, "conta desconhecida"))?;
-        let fechada = || Erro::novo(409, "a sessão não está mais aberta");
+        let conta = (self.int.cfg.contas)().into_iter().find(|c| c.id == ag.conta).ok_or_else(|| Erro::novo(400, tr!("conta desconhecida")))?;
+        let fechada = || Erro::novo(409, tr!("a sessão não está mais aberta"));
         let texto = std::fs::read_to_string(conta.dir.join("sessions").join(format!("{pid}.json"))).map_err(|_| fechada())?;
         let r: Value = serde_json::from_str(&texto).map_err(|_| fechada())?;
         if r.get("sessionId").and_then(Value::as_str) != Some(ag.session_id.as_str()) {
-            return Err(Erro::novo(409, "o processo não é mais desta sessão"));
+            return Err(Erro::novo(409, tr!("o processo não é mais desta sessão")));
         }
         if !procinfo::pid_alive(pid) {
             return Err(fechada());
         }
         let reg = RegisteredProc { started_at: r.get("startedAt").and_then(Value::as_f64), proc_start: r.get("procStart").and_then(Value::as_str).map(str::to_string) };
-        let proc = procinfo::read_proc_info(pid).ok_or_else(|| Erro::novo(409, "não consegui conferir o processo desta sessão (talvez já tenha encerrado)"))?;
+        let proc = procinfo::read_proc_info(pid).ok_or_else(|| Erro::novo(409, tr!("não consegui conferir o processo desta sessão (talvez já tenha encerrado)")))?;
         if !procinfo::same_process(&reg, &proc) {
-            return Err(Erro::novo(409, format!("o processo {pid} não é mais esta sessão do Claude Code (registro antigo?)")));
+            return Err(Erro::novo(409, trf!("o processo {pid} não é mais esta sessão do Claude Code (registro antigo?)", pid)));
         }
         let job = (r.get("kind").and_then(Value::as_str) == Some("bg"))
             .then(|| r.get("jobId").and_then(Value::as_str))
@@ -1133,13 +1133,13 @@ impl Sessoes {
         loop {
             match filho.try_wait() {
                 Ok(Some(s)) if s.success() => return Ok(()),
-                Ok(Some(s)) => return Err(format!("claude stop saiu com {s}")),
+                Ok(Some(s)) => return Err(trf!("claude stop saiu com {s}", s)),
                 Ok(None) if Instant::now() < limite => thread::sleep(Duration::from_millis(50)),
                 _ => {
                     // o processo que este app abriu agora, pelo PID dele
                     let _ = filho.kill();
                     let _ = filho.wait();
-                    return Err("claude stop não respondeu".into());
+                    return Err(tr!("claude stop não respondeu").into());
                 }
             }
         }

@@ -267,7 +267,7 @@ pub fn answer_summary(questions: &[AskQuestion], answers: &[Resposta]) -> String
         .iter()
         .filter_map(|a| {
             let q = questions.iter().find(|x| x.index == a.pergunta)?;
-            let mut labels: Vec<String> = a.opcoes.iter().map(|i| q.options.iter().find(|o| o.index == *i).map(|o| o.label.clone()).unwrap_or_else(|| format!("opção {}", i + 1))).collect();
+            let mut labels: Vec<String> = a.opcoes.iter().map(|i| q.options.iter().find(|o| o.index == *i).map(|o| o.label.clone()).unwrap_or_else(|| trf!("opção {n}", n = i + 1))).collect();
             if let Some(o) = a.outro.as_deref().filter(|o| !o.is_empty()) {
                 labels.push(format!("“{}”", truncate(&mask_secrets(corta16(o, ANSWER_OTHER_MAX)), 80)));
             }
@@ -295,7 +295,7 @@ pub fn aplicar_permissao(a: &mut AgentInfo, p: Option<&PermissionRequestInfo>) {
         a.status_since = p.created_at;
     }
     if a.waiting_for.is_none() {
-        a.waiting_for = Some(if is_question(p) { "responder uma pergunta".into() } else { "aprovar uma permissão".into() });
+        a.waiting_for = Some(if is_question(p) { tr!("responder uma pergunta").into() } else { tr!("aprovar uma permissão").into() });
     }
 }
 
@@ -379,7 +379,7 @@ impl Registro {
         let ask_format = ask.then(|| ask_format(req.input.get("questions")));
         self.pendentes.push(Pendente { info: info.clone(), ask_format, agente: alvo.clone(), dono });
 
-        let by = subagente.map(|s| format!(" (subagente {s})")).unwrap_or_default();
+        let by = subagente.map(|s| trf!(" (subagente {s})", s)).unwrap_or_default();
         let atividade = |id_ativ: String, icon: &str, text: String, detail: String| Activity {
             id: id_ativ,
             kind: ActivityKind::Wait,
@@ -394,11 +394,11 @@ impl Registro {
         };
         if let Some(first) = info.questions.first().map(|q| q.question.clone()) {
             let all = info.questions.iter().map(|q| q.question.as_str()).collect::<Vec<_>>().join(" · ");
-            let a = atividade(format!("{alvo}#perm:{id}"), "❓", truncate(&format!("Pergunta: {first}"), 46), truncate(&all, 300));
+            let a = atividade(format!("{alvo}#perm:{id}"), "❓", truncate(&trf!("Pergunta: {first}", first), 46), truncate(&all, 300));
             self.eventos.emitir(Evento::Atividade { agente: alvo.clone(), atividade: a });
             self.eventos.emitir(Evento::Aviso { agente: alvo.clone(), texto: format!("{}{by}", truncate(&first, 120)), pergunta: true });
         } else {
-            let a = atividade(format!("{alvo}#perm:{id}"), "🔐", truncate(&format!("Pede permissão: {}", desc.text), 46), view.title);
+            let a = atividade(format!("{alvo}#perm:{id}"), "🔐", truncate(&trf!("Pede permissão: {acao}", acao = desc.text), 46), view.title);
             self.eventos.emitir(Evento::Atividade { agente: alvo.clone(), atividade: a });
             self.eventos.emitir(Evento::Aviso { agente: alvo, texto: format!("{}{by}", desc.text), pergunta: false });
         }
@@ -484,7 +484,7 @@ impl Registro {
                     id: format!("{}#perm-answer:{}", p.agente, p.info.id),
                     kind: ActivityKind::Other,
                     icon: "💬".into(),
-                    text: "Respondido no Escritório".into(),
+                    text: tr!("Respondido no Escritório").into(),
                     detail: Some(answer_summary(&p.info.questions, &answers)),
                     tool: Some(FERRAMENTA_DO_PEDIDO.into()),
                     at: agora,
@@ -495,7 +495,7 @@ impl Registro {
                 (T::Responder(answers), a)
             }
             Decisao::Aprovar { sugestao } => {
-                let text = if sugestao.is_some() { "Aprovado no Escritório (sempre permitir)" } else { "Aprovado no Escritório" };
+                let text = if sugestao.is_some() { tr!("Aprovado no Escritório (sempre permitir)") } else { tr!("Aprovado no Escritório") };
                 let a = Activity {
                     id: format!("{}#perm-ok:{}", p.agente, p.info.id),
                     kind: ActivityKind::Other,
@@ -520,7 +520,7 @@ impl Registro {
                     id: format!("{}#perm-no:{}", p.agente, p.info.id),
                     kind: ActivityKind::Wait,
                     icon: "🚫".into(),
-                    text: "Recusado no Escritório".into(),
+                    text: tr!("Recusado no Escritório").into(),
                     detail: Some(detail),
                     tool: Some(FERRAMENTA_DO_PEDIDO.into()),
                     at: agora,
