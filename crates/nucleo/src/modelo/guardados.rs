@@ -147,6 +147,19 @@ impl AgentesGuardados {
         true
     }
 
+    /// Fica só com os que passam em `manter` (ao carregar: some quem não tem conversa gravada). Quantos saíram.
+    pub fn reter(&mut self, mut manter: impl FnMut(&Guardado) -> bool) -> usize {
+        let fora: Vec<String> = self.itens.iter().filter(|(_, g)| !manter(g)).map(|(k, _)| k.clone()).collect();
+        for k in &fora {
+            self.itens.shift_remove(k);
+            self.assinaturas.shift_remove(k);
+        }
+        if !fora.is_empty() {
+            self.sujo = true;
+        }
+        fora.len()
+    }
+
     pub fn pendente(&self) -> bool {
         self.sujo
     }

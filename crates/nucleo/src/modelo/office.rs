@@ -267,6 +267,9 @@ pub struct Office {
     /// Demitidos: o processo não volta para a lista enquanto sai; a sessão não é guardada nem parada.
     demitidos_ids: HashSet<String>,
     demitidas_sessoes: HashSet<String>,
+    /// Sessões com a conversa gravada pelo Claude Code (o transcript existe; ver [`Office::conversa_gravada`]). Só
+    /// estas ficam guardadas: a que acaba antes da primeira mensagem não deixa conversa para continuar.
+    com_conversa: HashSet<String>,
     rooms: IndexMap<String, Sala>,
     /// Salas fixas por id (cwd normalizado): nunca são desmontadas.
     pinned: IndexMap<String, PinnedRoom>,
@@ -297,6 +300,7 @@ impl Office {
             agents: IndexMap::new(),
             demitidos_ids: HashSet::new(),
             demitidas_sessoes: HashSet::new(),
+            com_conversa: HashSet::new(),
             rooms: IndexMap::new(),
             pinned: IndexMap::new(),
             slots: SlotAllocator::new(SLOT_COOLDOWN_MS),
@@ -1135,7 +1139,16 @@ impl Office {
 
     // ---------------------------------------------------------------- agentes guardados
 
-    /// Guarda os principais do Claude Code presentes (a loja só marca para gravar o que mudou).
+    /// O Claude Code gravou a conversa da sessão atual do agente (quem lê o `~/.claude` achou o transcript). Sem isto, o
+    /// agente não é guardado: encerrado antes da primeira mensagem, ele sai da sala em vez de ficar parado.
+    pub fn conversa_gravada(&mut self, id: &str) {
+        if let Some(r) = self.agents.get(id) {
+            self.com_conversa.insert(chave_sessao(&r.info.account, &r.info.session_id));
+        }
+    }
+
+    /// Guarda os principais do Claude Code presentes que já têm conversa gravada (a loja só marca para gravar o que
+    /// mudou; quem já estava guardado continua sendo atualizado).
     fn guardar_vivos(&mut self) {
         if self.deps.guardados.is_none() {
             return;
@@ -1147,7 +1160,12 @@ impl Office {
                 continue;
             }
             // sessão de fora não importada não fica parada na sala depois que acaba
-            if self.oculto(info) || self.demitidas_sessoes.contains(&chave_sessao(&info.account, &info.session_id)) {
+            let chave = chave_sessao(&info.account, &info.session_id);
+            if self.oculto(info) || self.demitidas_sessoes.contains(&chave) {
+                continue;
+            }
+            let ja_guardado = self.deps.guardados.as_ref().is_some_and(|g| g.get(&info.account, &info.session_id).is_some());
+            if !ja_guardado && !self.com_conversa.contains(&chave) {
                 continue;
             }
             let cwd = self.rooms.get(&info.room_id).map_or(info.room_id.clone(), |s| s.path.clone());

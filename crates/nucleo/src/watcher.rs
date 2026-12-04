@@ -352,6 +352,11 @@ impl ClaudeWatcher {
             if !boot && now - desde < CLOSE_AFTER_MISSING_MS {
                 continue;
             }
+            // a primeira mensagem pode ter chegado ao transcript depois da última procura (que espera 3 s entre uma e
+            // outra): procura de novo, para o agente ficar parado na sala com a conversa
+            if t.n.transcript_path.is_none() && achar_transcript(&t.n).is_some() {
+                office.conversa_gravada(&key);
+            }
             self.sessions.shift_remove(&key);
             office.close_main(&key);
         }
@@ -505,6 +510,11 @@ fn resolve_transcript(c: &Ciclo, n: &mut Nucleo) -> Option<PathBuf> {
         return None;
     }
     n.next_resolve_at = c.now + 3_000;
+    achar_transcript(n)
+}
+
+/// `<conta>/projects/<pasta>/<sessão>.jsonl` (ou noutra pasta de `projects/`), se o Claude Code já gravou a conversa.
+fn achar_transcript(n: &Nucleo) -> Option<PathBuf> {
     let name = format!("{}.jsonl", n.session_id);
     let projects = n.dir.join("projects");
     let expected = projects.join(encode_cwd(&n.entry.cwd)).join(&name);
@@ -525,6 +535,7 @@ fn pump_main(c: &mut Ciclo, t: &mut SessionTracker, office: &mut Office) {
     if t.n.tail.is_none() {
         let Some(path) = resolve_transcript(c, &mut t.n) else { return };
         t.n.transcript_path = Some(path.clone());
+        office.conversa_gravada(&t.n.key);
         load_main(c, t, office, &path);
         return;
     }

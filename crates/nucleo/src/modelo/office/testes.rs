@@ -403,6 +403,51 @@ fn com_guardados(arquivo: &std::path::Path) -> Office {
 
 fn vivo(o: &mut Office, id: &str, session: &str, cwd: &str) {
     o.add_main(main_in(id, "acc", session, cwd, AgentStatus::Working, T));
+    // o transcript dela existe (quem lê o ~/.claude avisa)
+    o.conversa_gravada(id);
+}
+
+#[test]
+fn sessao_que_acaba_antes_da_primeira_mensagem_nao_fica_parada_nem_guardada() {
+    let tmp = PastaTemp::nova();
+    let arquivo = tmp.dir.join("g.json");
+    let mut o = com_guardados(&arquivo);
+    o.add_main(main_in("acc:100", "acc", SID, "/p/loja", AgentStatus::Idle, T));
+    o.tick();
+    assert!(o.deps.guardados.as_ref().unwrap().get("acc", SID).is_none());
+    o.close_main("acc:100");
+    advance(&mut o, OFFLINE_GRACE_MS + 1);
+    o.tick();
+    assert!(!o.has("acc:100"));
+    assert!(!o.has(&id_guardado("acc", SID)));
+    o.commit();
+    assert!(o.snapshot().agents.is_empty());
+    assert!(!o.snapshot().rooms.iter().any(|r| r.id == "/p/loja"));
+    // com a primeira mensagem (o transcript apareceu), passa a ser guardada; depois do /clear, a sessão nova não
+    o.add_main(main_in("acc:200", "acc", SID2, "/p/loja", AgentStatus::Working, T));
+    o.tick();
+    assert!(o.deps.guardados.as_ref().unwrap().get("acc", SID2).is_none());
+    o.conversa_gravada("acc:200");
+    o.tick();
+    assert!(o.deps.guardados.as_ref().unwrap().get("acc", SID2).is_some());
+    o.switch_session("acc:200", SID);
+    o.tick();
+    assert!(o.deps.guardados.as_ref().unwrap().get("acc", SID).is_none());
+}
+
+#[test]
+fn a_conversa_ja_guardada_retomada_continua_sendo_atualizada() {
+    let tmp = PastaTemp::nova();
+    let mut o = com_guardados(&tmp.dir.join("g.json"));
+    vivo(&mut o, "acc:100", SID, "/p/loja");
+    o.tick();
+    o.close_main("acc:100");
+    advance(&mut o, OFFLINE_GRACE_MS + 1);
+    o.tick();
+    // retomada noutro processo, antes de o transcript ser achado de novo: o guardado segue o vivo
+    o.add_main(main_in("acc:300", "acc", SID, "/p/loja", AgentStatus::Working, T + 5_000));
+    o.tick();
+    assert_eq!(o.deps.guardados.as_ref().unwrap().get("acc", SID).map(|g| g.started_at), Some(T + 5_000));
 }
 
 fn flush_guardados(o: &mut Office) {
