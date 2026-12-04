@@ -197,17 +197,34 @@ cargo run -p escritorio
 `ferramentas/empacotar.sh` gera o pacote de lançamento num Ubuntu 22.04 (via Docker), para a glibc mínima ficar baixa.
 Como o código está organizado em [`docs/PLANO.md`](docs/PLANO.md).
 
-### Windows (em teste, só compilando)
+### Windows (em teste)
 
-O Escritório também roda no Windows 10 (1809 ou mais novo) e no Windows 11, ainda sem instalador. Precisa do Rust
-(estável, com as ferramentas de build do Visual Studio) e do Claude Code (o `claude.exe` do instalador nativo, em
-`~\.local\bin`, ou o do npm; outro lugar: `ESCRITORIO_CLAUDE_BIN`).
+O Escritório também roda no Windows 10 (1809 ou mais novo) e no Windows 11 (x64). Precisa do Claude Code (o
+`claude.exe` do instalador nativo, em `~\.local\bin`, ou o do npm; outro lugar: `ESCRITORIO_CLAUDE_BIN`) e, para
+compilar, do Rust (estável, com as ferramentas de build do Visual Studio).
 
 ```powershell
 git clone https://github.com/LucasLomiento/escritorio
 cd escritorio
 cargo run -p escritorio
 ```
+
+**Instalador.** Com o [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`winget install --id JRSoftware.InnoSetup -e`), gere o `target\pacote\Escritorio-<versão>-setup.exe` (e o `.sha256`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1               # compila (release) e gera
+powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1 -SemCompilar  # só gera, com o .exe já compilado
+```
+
+O instalador não pede administrador: põe o Escritório só para o seu usuário em `%LOCALAPPDATA%\Programs\Escritorio`
+(um executável só, com o runtime do C embutido, e as licenças), com atalho no menu Iniciar e, se você marcar, na área
+de trabalho e "Abrir o Escritório com o Windows". Desinstala por Configurações > Aplicativos (ou "Adicionar ou remover
+programas"), que pergunta antes de apagar os seus dados. Os plugins do Claude Code são uma opção desmarcada: o
+instalador só os copia para `plugins\` e mostra os comandos `claude plugin …` para instalá-los, sem tocar no
+`~\.claude`. Sem janelas: `Escritorio-<versão>-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER` (e
+`/TASKS="areadetrabalho,abrircomwindows,plugins"` para marcar as opções); desinstalar:
+`& "$env:LOCALAPPDATA\Programs\Escritorio\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES` (assim, os dados ficam).
 
 No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object, e o terminal comum abre o PowerShell
 (o `pwsh`, se tiver; senão o Windows PowerShell). Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os
@@ -256,8 +273,8 @@ Install (x86_64, glibc 2.35+, a recent Vulkan driver such as Mesa 24+, Claude Co
 curl -fsSL https://raw.githubusercontent.com/LucasLomiento/escritorio/main/instalar.sh | sh
 ```
 
-Windows 10 (1809+) and 11 are supported from source for now (`cargo run -p escritorio`); see
-[Windows](#windows-em-teste-só-compilando).
+Windows 10 (1809+) and 11 are supported from source for now (`cargo run -p escritorio`, or build a per-user installer
+with Inno Setup 6: `pacote\windows\gerar.ps1`); see [Windows](#windows-em-teste).
 
 The UI is in Brazilian Portuguese for now. A from-scratch Rust rewrite of [Habblaud](https://github.com/marmottajr/habblaud)
 by Márcio Junior. MIT licensed.
