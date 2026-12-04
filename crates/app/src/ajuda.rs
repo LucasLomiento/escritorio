@@ -34,12 +34,13 @@ const ICONES: [(&str, &str); 16] = [
 
 const INTRO: &str = "À esquerda, cada projeto é uma sala e cada sessão do Claude Code é um personagem, com o que está fazendo agora e os subagentes logo abaixo. No centro, os arquivos do projeto escolhido; à direita, os detalhes da sala ou do agente. Tudo roda neste computador.";
 
-const IDE: [&str; 13] = [
+const IDE: [&str; 14] = [
     "Clique numa sala ou num agente para abrir o projeto dele no centro. Clicar num agente abre também o terminal dele; o botão direito mostra os detalhes à direita.",
     "Arquivos: a árvore do projeto. Amarelo mudou, verde é novo, riscado em vermelho foi apagado; pastas com alteração ganham um ponto.",
     "Alterações: o que mudou desde o último commit, com as linhas a mais e a menos. Clique para ver o diff, lado a lado ou numa coluna só (botão no canto das abas).",
     "Histórico: os branches e os commits recentes. Clique num commit para ver os arquivos dele e o diff de cada um.",
     "Ctrl+P busca um arquivo pelo nome; dentro de um arquivo, Ctrl+F procura no texto.",
+    "Buscar (ou Ctrl+Shift+F, que já traz o texto selecionado no editor) procura em todos os arquivos do projeto, como no VS Code: Aa diferencia maiúsculas, ab só a palavra inteira, .* usa expressão regular; em “…”, os arquivos a incluir e a excluir (ex.: *.rs, src/**). O .gitignore vale, e binários e arquivos grandes ficam de fora. Clique num resultado para abrir o arquivo com o termo selecionado. A seta à esquerda mostra o Substituir ($1, $2… no modo regex): os arquivos abertos mudam no editor (Ctrl+Z desfaz) e os outros no disco, sempre depois de confirmar.",
     "Para mandar um arquivo para outro programa (Slack, gerenciador de arquivos), arraste da árvore para lá, ou selecione e use Ctrl+C e cole no outro programa. Ctrl+clique e Shift+clique selecionam vários; o botão direito tem Copiar caminho e Mostrar na pasta.",
     "O arquivo aberto é editável: Ctrl+S salva (a aba com ● tem mudança sem salvar). Se um agente mexer no arquivo enquanto você edita, a aba avisa e você escolhe com qual ficar. Sem mudança sua, ela acompanha o disco sozinha.",
     "Como no VS Code, um clique na árvore (ou o Ctrl+P, as Alterações e os links do terminal) abre o arquivo numa aba provisória, de nome em itálico, que o próximo clique reaproveita. Ela fica quando você edita ou salva, ou com clique duplo no arquivo ou na própria aba. O botão do meio do mouse numa aba a fecha, como o “×”.",
@@ -80,11 +81,12 @@ const PRIVACIDADE: [&str; 3] = [
     "Sem conta, login, telemetria ou consulta de versão. A IDE não sai da pasta da sala e nunca apaga de vez: o que sai vai para a lixeira.",
 ];
 
-const ATALHOS: [(&str, &str); 13] = [
+const ATALHOS: [(&str, &str); 14] = [
     ("/", "Buscar agente, projeto ou conta"),
     ("T", "Abrir ou fechar o terminal do agente selecionado"),
     ("Ctrl+` ou Ctrl+J", "Abrir ou fechar o terminal (sem nenhum, abre um na pasta do projeto)"),
     ("Ctrl+P", "Buscar um arquivo do projeto aberto no centro"),
+    ("Ctrl+Shift+F", "Buscar e substituir nos arquivos do projeto (com o texto selecionado)"),
     ("Ctrl+F", "Buscar no arquivo aberto ou, com o terminal em foco, na conversa"),
     ("Alt+Z", "Ligar ou desligar a quebra de linha do editor"),
     ("Ctrl+>", "Mandar o trecho selecionado no editor para o terminal da sessão"),

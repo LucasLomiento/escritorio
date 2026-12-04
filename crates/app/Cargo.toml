@@ -24,6 +24,9 @@ base64 = "0.22"
 serde_json = "1"
 log = "0.4"
 regex = "1"
+# Buscar nos arquivos (Ctrl+Shift+F): percorrer respeitando o .gitignore e os globs de incluir/excluir (as do ripgrep, já no Cargo.lock)
+ignore = "0.4"
+globset = "0.4"
 unicode-normalization = "0.1"
 image = { version = "0.25", default-features = false }
 smallvec = "1"

@@ -477,6 +477,15 @@ fn depois_de_aplicar(ide: &WeakEntity<Ide>, r: &Resumo, cx: &mut App) {
     }
 }
 
+/// Arquivos que a IDE mudou no disco (o substituir do Buscar): os servidores ficam sabendo (`didChangeWatchedFiles`).
+pub(super) fn avisar_mudados(caminhos: &[PathBuf], cx: &App) {
+    let Some(g) = cx.try_global::<Linguagens>().map(|l| l.gerente.clone()) else { return };
+    let v: Vec<(PathBuf, MudancaArquivo)> = caminhos.iter().filter_map(|p| std::fs::canonicalize(p).ok()).map(|p| (linguagens::uri::normalizar(&p), MudancaArquivo::Mudado)).collect();
+    if !v.is_empty() {
+        g.avisar_arquivos(&v);
+    }
+}
+
 /// Os editores abertos de um arquivo (o caminho normalizado, como o gerente compara).
 fn editores_de(caminho: &Path, cx: &App) -> Vec<Entity<EditorState>> {
     cx.try_global::<Linguagens>().and_then(|l| l.editores.get(caminho)).map(|v| v.iter().filter_map(|w| w.upgrade()).collect()).unwrap_or_default()
