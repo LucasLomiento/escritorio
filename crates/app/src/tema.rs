@@ -1,6 +1,11 @@
-//! O visual do Zed desta máquina (port de `server/zed.ts` e `client/src/ide/zed.ts` do app original): o tema escolhido em
-//! `~/.config/zed/settings.json` (com os `theme_overrides`), procurado em `~/.config/zed/themes`, mais as fontes e a
-//! altura de linha. Sem Zed ou com tema embutido, ficam as cores padrão do app original.
+//! As cores do app. De onde vêm (a escolha "Tema de cores" das Configurações, [`Origem`]):
+//! - o VS Code desta máquina (`tema_vscode`): o tema de `workbench.colorTheme`, ou um dos temas instalados;
+//! - o Zed (port de `server/zed.ts` e `client/src/ide/zed.ts` do app original): o tema escolhido em
+//!   `~/.config/zed/settings.json` (com os `theme_overrides`), procurado em `~/.config/zed/themes`, mais as fontes;
+//! - as cores padrão do app original.
+//!
+//! No automático, o Zed quando ele está configurado; senão o VS Code, se instalado. O `settings.json` do editor seguido
+//! é vigiado ([`vigiar`]): trocar o tema lá troca aqui.
 
 use gpui::{App, Global, Hsla, Rgba};
 use serde_json::{Map, Value};
@@ -22,6 +27,25 @@ pub struct Fontes {
     pub editor_tamanho: f32,
     pub ui: String,
     pub ui_tamanho: f32,
+    /// A altura da linha do editor em pixels (a do VS Code); `None` = a do gpui-kit.
+    pub editor_altura_linha: Option<f32>,
+    /// `Some(false)` desliga as ligaduras no editor (o padrão do VS Code); `None` = as da fonte.
+    pub editor_ligaduras: Option<bool>,
+}
+
+impl Default for Fontes {
+    fn default() -> Self {
+        Fontes { editor: "Lilex".into(), editor_tamanho: 15.0, ui: "IBM Plex Sans".into(), ui_tamanho: 16.0, editor_altura_linha: None, editor_ligaduras: None }
+    }
+}
+
+/// As cores do editor de código (o do gpui-kit): o texto sem realce, os números das linhas, a seleção e o cursor.
+#[derive(Clone, Debug)]
+pub struct CoresEditor {
+    pub texto: Hsla,
+    pub numero: Hsla,
+    pub selecao: Hsla,
+    pub cursor: Hsla,
 }
 
 /// As cores da interface. Os nomes seguem as variáveis do app original (`--z-*`, `--v-*`, `--st-*`).
@@ -68,6 +92,9 @@ pub struct Tema {
     pub abas: Hsla,
     pub aba_ativa: Hsla,
     pub foco: Hsla,
+    pub editor: CoresEditor,
+    /// As cores do terminal quando o tema traz as dele (o VS Code); `None` = as do foot com o texto do tema.
+    pub terminal: Option<terminal::Cores>,
 }
 
 impl Global for Tema {}
@@ -169,6 +196,7 @@ pub fn ler_visual_zed(pasta: &Path) -> (Option<Map<String, Value>>, bool, Fontes
         editor_tamanho: num(cfg.get("buffer_font_size"), 15.0),
         ui: fonte(cfg.get("ui_font_family"), "IBM Plex Sans"),
         ui_tamanho: num(cfg.get("ui_font_size"), 16.0),
+        ..Fontes::default()
     };
     let mut escuro = modo_do_omarchy().unwrap_or(true);
     let nome = match cfg.get("theme") {
@@ -233,15 +261,17 @@ pub fn montar(tema: Option<&Map<String, Value>>, escuro: bool, fontes: Fontes) -
     };
     let destaque = pega(&["text.accent", "icon.accent"], "#6aa8ff");
     let apagado = pega(&["text.muted"], "#9aa4b8");
+    let texto = pega(&["text"], "#e6e9ef");
+    let fraco = pega(&["text.placeholder", "text.muted"], "#6b7280");
     Tema {
         escuro,
         fontes,
         janela: pega(&["background"], "#0f1117"),
         titulo: pega(&["title_bar.background", "elevated_surface.background"], "#151821"),
         elevado: pega(&["elevated_surface.background"], "#171a22"),
-        texto: pega(&["text"], "#e6e9ef"),
+        texto,
         apagado,
-        fraco: pega(&["text.placeholder", "text.muted"], "#6b7280"),
+        fraco,
         destaque,
         icone: pega(&["icon"], "#e6e9ef"),
         linha: pega(&["border.variant"], "#a0b0d229"),
@@ -270,6 +300,8 @@ pub fn montar(tema: Option<&Map<String, Value>>, escuro: bool, fontes: Fontes) -
         abas: pega(&["tab_bar.background"], "#21252b"),
         aba_ativa: pega(&["tab.active_background"], "#282c34"),
         foco: pega(&["border.focused"], "#61afef"),
+        editor: CoresEditor { texto, numero: fraco, selecao: Hsla { a: 0.2, ..destaque }, cursor: destaque },
+        terminal: None,
     }
 }
 
@@ -282,33 +314,178 @@ fn pasta_do_zed() -> PathBuf {
     Path::new(&nucleo::caminhos::casa()).join(".config").join("zed")
 }
 
-/// Lê o Zed e põe o tema como global (e nos componentes do gpui-kit, para a busca e os menus combinarem).
-pub fn carregar(cx: &mut App) {
-    let (tema, escuro, fontes) = ler_visual_zed(&pasta_do_zed());
-    let t = montar(tema.as_ref(), escuro, fontes);
-    aplicar_nos_componentes(&t, cx);
-    match &tema {
-        Some(estilo) => aplicar_sintaxe(estilo, escuro, cx),
-        // sem Zed (o caso comum no Windows): o realce padrão do gpui-kit é o claro, que deixava a margem dos números e a
-        // linha atual brancas no app escuro
-        None => {
-            use gpui_kit::component::highlighter::HighlightTheme;
-            gpui_kit::component::Theme::global_mut(cx).highlight_theme = if escuro { HighlightTheme::default_dark() } else { HighlightTheme::default_light() };
+/// De onde vêm as cores: `Preferencias::tema` ("" = automático, "vscode", "vscode:<tema>", "zed", "app").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origem {
+    /// O VS Code; com um nome, aquele tema instalado em vez do de `workbench.colorTheme`.
+    VsCode(Option<String>),
+    Zed,
+    App,
+}
+
+impl Origem {
+    pub fn da_preferencia(p: &str) -> Option<Origem> {
+        match p {
+            "vscode" => Some(Origem::VsCode(None)),
+            "zed" => Some(Origem::Zed),
+            "app" => Some(Origem::App),
+            _ => p.strip_prefix("vscode:").filter(|k| !k.is_empty()).map(|k| Origem::VsCode(Some(k.to_string()))),
         }
     }
+
+    pub fn preferencia(&self) -> String {
+        match self {
+            Origem::VsCode(None) => "vscode".into(),
+            Origem::VsCode(Some(k)) => format!("vscode:{k}"),
+            Origem::Zed => "zed".into(),
+            Origem::App => "app".into(),
+        }
+    }
+}
+
+/// O que as Configurações mostram (a origem em uso e os temas do VS Code achados) e o que o vigia confere.
+#[derive(Clone, Debug, Default)]
+pub struct EstadoDoTema {
+    /// A origem em uso (a escolhida ou a do automático).
+    pub origem: Option<Origem>,
+    /// A do automático.
+    pub automatica: Option<Origem>,
+    pub vscode: Option<crate::tema_vscode::Instalacao>,
+    pub temas_vscode: Vec<crate::tema_vscode::TemaInstalado>,
+    /// O tema que o VS Code mostra (o de `workbench.colorTheme`).
+    pub tema_do_vscode: Option<String>,
+    pub tem_zed: bool,
+    /// Os arquivos lidos e a data de cada um: mudou algum, o tema é lido de novo.
+    vigiados: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+}
+
+impl Global for EstadoDoTema {}
+
+fn data(p: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+impl EstadoDoTema {
+    fn mudou(&self) -> bool {
+        self.vigiados.iter().any(|(p, d)| data(p) != *d)
+    }
+}
+
+/// As fontes do editor do VS Code que existem aqui (a primeira da lista de `editor.fontFamily` que estiver instalada).
+fn fontes_do_vscode(settings: &Map<String, Value>, cx: &App) -> Fontes {
+    let f = crate::tema_vscode::fonte_do_editor(settings);
+    let instaladas = cx.text_system().all_font_names();
+    let genericas = ["monospace", "serif", "sans-serif", "ui-monospace", "system-ui", "cursive", "fantasy"];
+    let existe = |n: &str| ["Lilex", "IBM Plex Sans"].contains(&n) || instaladas.iter().any(|x| x.eq_ignore_ascii_case(n));
+    let editor = f.familias.iter().filter(|n| !genericas.contains(&n.to_ascii_lowercase().as_str())).find(|n| existe(n)).cloned().unwrap_or_else(|| "Lilex".into());
+    Fontes { editor, editor_tamanho: f.tamanho, editor_altura_linha: Some(f.altura_linha), editor_ligaduras: Some(f.ligaduras), ..Fontes::default() }
+}
+
+/// Lê as cores da origem escolhida nas Configurações e põe o tema como global (e nos componentes do gpui-kit, para o
+/// editor, a busca e os menus combinarem). Chamada de novo quando a escolha muda ou o arquivo seguido muda.
+pub fn carregar(cx: &mut App) {
+    use gpui_kit::component::highlighter::HighlightTheme;
+    separar_controle();
+    let pref = cx.try_global::<crate::preferencias::Preferencias>().map(|p| p.tema.clone()).unwrap_or_default();
+    let instalacao = crate::tema_vscode::instalacoes().into_iter().next();
+    let pasta_zed = pasta_do_zed();
+    let tem_zed = pasta_zed.join("settings.json").is_file();
+    let automatica = if tem_zed {
+        Origem::Zed
+    } else if instalacao.is_some() {
+        Origem::VsCode(None)
+    } else {
+        Origem::App
+    };
+    let mut origem = Origem::da_preferencia(&pref).unwrap_or_else(|| automatica.clone());
+    if matches!(origem, Origem::VsCode(_)) && instalacao.is_none() {
+        origem = Origem::App;
+    }
+    let temas_vscode = instalacao.as_ref().map(|i| i.temas()).unwrap_or_default();
+    let settings_vscode = instalacao.as_ref().map(|i| i.ler_settings()).unwrap_or_default();
+    let tema_do_vscode = crate::tema_vscode::carregar(&temas_vscode, &settings_vscode, None).map(|(_, t)| t.rotulo);
+    let mut vigiados: Vec<PathBuf> = Vec::new();
+    // o tema, o realce e se o realce de controle (if, return…) tem cor própria
+    let mut montado: Option<(Tema, HighlightTheme)> = None;
+    if let (Origem::VsCode(forcado), Some(inst)) = (&origem, &instalacao) {
+        vigiados.push(inst.settings.clone());
+        match crate::tema_vscode::carregar(&temas_vscode, &settings_vscode, forcado.as_deref()) {
+            Some((lido, escolhido)) => {
+                vigiados.push(escolhido.caminho.clone());
+                let t = crate::tema_vscode::montar(&lido, fontes_do_vscode(&settings_vscode, cx));
+                match serde_json::from_value::<HighlightTheme>(crate::tema_vscode::realce_json(&lido)) {
+                    Ok(h) => montado = Some((t, h)),
+                    Err(e) => log::warn!("tema do VS Code: o realce não entrou: {e}"),
+                }
+            }
+            None => log::warn!("tema do VS Code: nenhum tema achado"),
+        }
+        if montado.is_none() {
+            origem = Origem::App;
+        }
+    }
+    let (t, realce) = match montado {
+        Some(m) => m,
+        None => {
+            let zed = origem == Origem::Zed;
+            if zed {
+                vigiados.push(pasta_zed.join("settings.json"));
+            }
+            let (tema, escuro, fontes) = if zed { ler_visual_zed(&pasta_zed) } else { (None, modo_do_omarchy().unwrap_or(true), Fontes::default()) };
+            let t = montar(tema.as_ref(), escuro, fontes);
+            // sem tema do Zed (o caso comum no Windows): o realce padrão do gpui-kit, no modo do app (o claro deixava a
+            // margem dos números e a linha atual brancas no app escuro)
+            let padrao = || (*if escuro { HighlightTheme::default_dark() } else { HighlightTheme::default_light() }).clone();
+            let mut h = tema.as_ref().and_then(|estilo| sintaxe_do_zed(estilo, escuro)).unwrap_or_else(padrao);
+            // as palavras de controle seguem as outras palavras-chave (o Zed e o padrão não as separam)
+            h.style.syntax.preproc = h.style.syntax.keyword;
+            (t, h)
+        }
+    };
+    aplicar_nos_componentes(&t, cx);
+    gpui_kit::component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(realce);
     cx.set_global(t);
+    cx.set_global(EstadoDoTema {
+        origem: Some(origem),
+        automatica: Some(automatica),
+        vscode: instalacao,
+        temas_vscode,
+        tema_do_vscode,
+        tem_zed,
+        vigiados: vigiados.into_iter().map(|p| (p.clone(), data(&p))).collect(),
+    });
+}
+
+/// Troca a escolha "Tema de cores" (grava nas preferências), lê de novo e redesenha.
+pub fn escolher(origem: Option<Origem>, cx: &mut App) {
+    let valor = origem.map(|o| o.preferencia()).unwrap_or_default();
+    crate::preferencias::Preferencias::mudar(cx, move |p| p.tema = valor);
+    carregar(cx);
+    cx.refresh_windows();
+}
+
+/// A cada 2 s, confere se o `settings.json` seguido (ou o arquivo do tema) mudou; mudou, lê de novo.
+pub fn vigiar(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            cx.update(|cx| {
+                if cx.try_global::<EstadoDoTema>().is_some_and(EstadoDoTema::mudou) {
+                    carregar(cx);
+                    cx.refresh_windows();
+                }
+            });
+        }
+    })
+    .detach();
 }
 
 /// As cores de sintaxe do Zed no editor (o realce do gpui-kit lê o mesmo formato de tema do Zed).
-fn aplicar_sintaxe(estilo: &Map<String, Value>, escuro: bool, cx: &mut App) {
-    use gpui_kit::component::highlighter::HighlightTheme;
+fn sintaxe_do_zed(estilo: &Map<String, Value>, escuro: bool) -> Option<gpui_kit::component::highlighter::HighlightTheme> {
     // valores nulos e chaves que o gpui-kit não conhece ficam de fora (ele recusaria o tema inteiro por um nulo)
     let limpo: Map<String, Value> = estilo.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect();
     let json = serde_json::json!({ "name": "Zed", "appearance": if escuro { "dark" } else { "light" }, "style": limpo });
-    match serde_json::from_value::<HighlightTheme>(json) {
-        Ok(h) => gpui_kit::component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(h),
-        Err(e) => eprintln!("escritorio: tema de sintaxe do Zed não entrou: {e}"),
-    }
+    serde_json::from_value(json).map_err(|e| eprintln!("escritorio: tema de sintaxe do Zed não entrou: {e}")).ok()
 }
 
 fn aplicar_nos_componentes(t: &Tema, cx: &mut App) {
@@ -322,8 +499,9 @@ fn aplicar_nos_componentes(t: &Tema, cx: &mut App) {
         k.font_size = gpui::px(13.);
         k.radius = gpui::px(6.);
         let c = &mut k.colors;
-        c.foreground = t.texto;
-        c.muted_foreground = t.fraco;
+        // o texto, os números das linhas, o cursor e a seleção do editor de código vêm daqui
+        c.foreground = t.editor.texto;
+        c.muted_foreground = t.editor.numero;
         c.background = gpui::transparent_black();
         c.border = t.linha;
         c.input = t.linha;
@@ -333,8 +511,86 @@ fn aplicar_nos_componentes(t: &Tema, cx: &mut App) {
         c.list_hover = t.hover;
         c.popover = t.elevado;
         c.primary = t.destaque;
-        c.caret = t.destaque;
-        c.selection = Hsla { a: 0.2, ..t.destaque };
+        c.caret = t.editor.cursor;
+        c.selection = t.editor.selecao;
+    });
+}
+
+// ---------------------------------------------------------------- as palavras de controle
+
+/// As palavras de controle (if, return, match…) de cada linguagem. O VS Code as pinta à parte (`keyword.control`: roxo
+/// no Dark+); as consultas do tree-sitter do gpui-kit as marcam como `@keyword`, junto com `fn`, `let`, `pub`… E o
+/// gpui-kit só conhece uma lista fixa de nomes de captura: elas vão para `@preproc`, que nenhuma das linguagens
+/// embutidas usa para outra coisa (e que no VS Code também é `keyword.control.directive`), e o tema dá a `preproc` a cor
+/// de `keyword.control` (ou a de `keyword`, no Zed e no padrão).
+const CONTROLE: &[(&str, &[&str])] = &[
+    ("rust", &["if", "else", "match", "for", "while", "loop", "return", "break", "continue", "in", "await", "yield"]),
+    ("typescript", &["if", "else", "switch", "case", "default", "for", "while", "do", "return", "break", "continue", "try", "catch", "finally", "throw", "await", "yield", "import", "export", "from", "as", "with"]),
+    ("tsx", &["if", "else", "switch", "case", "default", "for", "while", "do", "return", "break", "continue", "try", "catch", "finally", "throw", "await", "yield", "import", "export", "from", "as", "with"]),
+    ("javascript", &["if", "else", "switch", "case", "default", "for", "while", "do", "return", "break", "continue", "try", "catch", "finally", "throw", "await", "yield", "import", "export", "from", "as", "with"]),
+    ("python", &["if", "elif", "else", "for", "while", "return", "break", "continue", "pass", "try", "except", "finally", "raise", "with", "yield", "await", "import", "from", "as", "match", "case"]),
+    ("go", &["if", "else", "for", "range", "switch", "case", "default", "return", "break", "continue", "goto", "fallthrough", "select", "defer", "go"]),
+    ("c", &["if", "else", "switch", "case", "default", "for", "while", "do", "return", "break", "continue", "goto", "#include", "#define", "#if", "#ifdef", "#ifndef", "#else", "#elif", "#endif"]),
+    ("cpp", &["if", "else", "switch", "case", "default", "for", "while", "do", "return", "break", "continue", "goto", "try", "catch", "throw", "co_await", "co_return", "co_yield", "#include", "#define", "#if", "#ifdef", "#ifndef", "#else", "#elif", "#endif"]),
+    ("csharp", &["if", "else", "switch", "case", "default", "for", "foreach", "while", "do", "return", "break", "continue", "goto", "try", "catch", "finally", "throw", "yield", "await"]),
+    ("java", &["if", "else", "switch", "case", "default", "for", "while", "do", "return", "break", "continue", "try", "catch", "finally", "throw", "yield"]),
+    ("php", &["if", "else", "elseif", "switch", "case", "default", "for", "foreach", "while", "do", "return", "break", "continue", "try", "catch", "finally", "throw", "match"]),
+    ("ruby", &["if", "elsif", "else", "unless", "case", "when", "while", "until", "for", "return", "break", "next", "redo", "retry", "yield", "begin", "rescue", "ensure"]),
+    ("bash", &["if", "then", "elif", "else", "fi", "case", "esac", "for", "while", "until", "do", "done", "in"]),
+];
+
+/// As capturas que já separam o controle (`@keyword.conditional`, `@keyword.repeat`…; Zig, Lua, Kotlin, Swift…).
+const CAPTURAS_DE_CONTROLE: &[&str] = &["@keyword.conditional", "@keyword.repeat", "@keyword.return", "@keyword.exception", "@keyword.coroutine", "@keyword.control"];
+
+/// A consulta de realce com as palavras de controle como `@preproc` na frente (a primeira captura de um mesmo trecho
+/// é a que vale no gpui-kit). Só entram as palavras que a gramática tem (uma que não existe derrubaria a consulta).
+pub fn consulta_com_controle(linguagem: &tree_sitter::Language, consulta: &str, palavras: &[&str]) -> String {
+    let validas: Vec<String> = palavras
+        .iter()
+        .map(|p| format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\"")))
+        .filter(|p| tree_sitter::Query::new(linguagem, &format!("{p} @preproc")).is_ok())
+        .collect();
+    let mut resto = consulta.to_string();
+    for c in CAPTURAS_DE_CONTROLE {
+        // só o nome inteiro (`@keyword.return` e não `@keyword.returned`)
+        let re = regex::Regex::new(&format!(r"{}\b(\.[\w.]+)?", regex::escape(c))).expect("regex");
+        resto = re.replace_all(&resto, "@preproc").into_owned();
+    }
+    // `self`, `this` e `super` como `@variable.special` (o `variable.language` do VS Code; o Zed também os marca
+    // assim), em vez de `@variable.builtin`, que o gpui-kit pinta como qualquer variável
+    let re = regex::Regex::new(r"\((self|this|super)\)(\s*)@variable\.builtin\b").expect("regex");
+    resto = re.replace_all(&resto, "($1)$2@variable.special").into_owned();
+    if validas.is_empty() {
+        return resto;
+    }
+    format!("; palavras de controle (Escritório)\n[{}] @preproc\n\n{resto}", validas.join(" "))
+}
+
+/// Registra de novo as linguagens do gpui-kit com as palavras de controle separadas ([`CONTROLE`]). Uma vez só; uma
+/// consulta que não compilar fica a original.
+fn separar_controle() {
+    use gpui_kit::component::highlighter::LanguageRegistry;
+    static FEITO: std::sync::Once = std::sync::Once::new();
+    FEITO.call_once(|| {
+        let registro = LanguageRegistry::singleton();
+        let mut nomes: Vec<String> = registro.languages().iter().map(|n| n.to_string()).collect();
+        nomes.sort();
+        for nome in nomes {
+            let Some(mut config) = registro.language(&nome) else { continue };
+            let Some(linguagem) = config.language.clone() else { continue };
+            let palavras = CONTROLE.iter().find(|(n, _)| *n == nome).map(|(_, p)| *p).unwrap_or(&[]);
+            let nova = consulta_com_controle(&linguagem, &config.highlights, palavras);
+            if nova == config.highlights.as_ref() {
+                continue;
+            }
+            match tree_sitter::Query::new(&linguagem, &nova) {
+                Ok(_) => {
+                    config.highlights = nova.into();
+                    registro.register(&nome, &config);
+                }
+                Err(e) => log::warn!("realce: as palavras de controle de {nome} ficaram de fora: {e}"),
+            }
+        }
     });
 }
 
@@ -347,6 +603,61 @@ mod testes {
         let v = ler_jsonc("{ // nome\n \"a\": \"x//y\", /* bloco */ \"b\": [1, 2,], }").unwrap();
         assert_eq!(v["a"], "x//y");
         assert_eq!(v["b"].as_array().unwrap().len(), 2);
+    }
+
+    /// As palavras de controle saem com a cor de `preproc` (a de `keyword.control` no tema do VS Code) e as outras
+    /// palavras-chave com a de `keyword`, no realce de verdade do gpui-kit.
+    #[test]
+    fn palavras_de_controle_com_cor_propria() {
+        use gpui_kit::component::Rope;
+        use gpui_kit::component::highlighter::{HighlightTheme, LanguageRegistry, SyntaxHighlighter};
+        separar_controle();
+        // todas as consultas novas compilam (as que não compilam ficam as originais) e as de controle entraram
+        for (nome, _) in CONTROLE {
+            if let Some(c) = LanguageRegistry::singleton().language(nome)
+                && c.language.is_some()
+            {
+                assert!(c.highlights.contains("@preproc"), "{nome}");
+            }
+        }
+        let tema: HighlightTheme = serde_json::from_value(serde_json::json!({
+            "name": "t", "appearance": "dark",
+            "style": { "syntax": { "keyword": { "color": "#0000ffff" }, "preproc": { "color": "#ff00ffff" }, "variable": { "color": "#777777ff" }, "variable.special": { "color": "#00ff00ff" } } }
+        }))
+        .unwrap();
+        let cor_em = |lang: &str, codigo: &str, trecho: &str| -> String {
+            let mut h = SyntaxHighlighter::new(lang);
+            h.update(None, &Rope::from(codigo), None);
+            let pos = codigo.find(trecho).unwrap();
+            h.styles(&(0..codigo.len()), &tema)
+                .into_iter()
+                .filter(|(r, _)| r.contains(&pos))
+                .filter_map(|(_, s)| s.color)
+                .next_back()
+                .map(crate::tema_vscode::hex)
+                .unwrap_or_default()
+        };
+        let rust = "fn f(x: bool) -> i32 { if x { return 1; } let y = 2; y }";
+        assert_eq!(cor_em("rust", rust, "fn"), "#0000ffff");
+        assert_eq!(cor_em("rust", rust, "let"), "#0000ffff");
+        assert_eq!(cor_em("rust", rust, "if"), "#ff00ffff");
+        assert_eq!(cor_em("rust", rust, "return"), "#ff00ffff");
+        assert!(LanguageRegistry::singleton().language("rust").unwrap().highlights.contains("(self) @variable.special"));
+        let metodo = "impl A { fn f(&self) -> i32 { self.x } }";
+        assert_eq!(cor_em("rust", metodo, "self."), "#00ff00ff");
+        let py = "import os
+def f(x):
+    if x:
+        return 1
+";
+        assert_eq!(cor_em("python", py, "def"), "#0000ffff");
+        assert_eq!(cor_em("python", py, "if"), "#ff00ffff");
+        assert_eq!(cor_em("python", py, "import"), "#ff00ffff");
+        let ts = "import { a } from 'b';
+const c = () => { if (a) { return 1; } };";
+        assert_eq!(cor_em("typescript", ts, "const"), "#0000ffff");
+        assert_eq!(cor_em("typescript", ts, "if"), "#ff00ffff");
+        assert_eq!(cor_em("typescript", ts, "from"), "#ff00ffff");
     }
 
     #[test]

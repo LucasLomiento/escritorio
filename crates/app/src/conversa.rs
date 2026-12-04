@@ -325,6 +325,36 @@ pub struct CoresTerm {
 impl CoresTerm {
     pub fn do_tema(t: &Tema) -> Self {
         let c = |h: &str| cor(h).unwrap_or_default();
+        if !t.escuro {
+            // tema claro: os tons de texto saem do texto do tema (os fixos do app original são para fundo escuro)
+            let m = |n: f32| crate::tema::misturar(t.texto, t.elevado, n);
+            return CoresTerm {
+                fundo: t.elevado,
+                borda: t.linha_forte,
+                linha: t.linha,
+                texto: m(0.9),
+                usuario: t.texto,
+                forte: t.texto,
+                args: m(0.85),
+                entrada: m(0.85),
+                resultado: m(0.75),
+                dim: t.apagado,
+                pensando: crate::tema::misturar(c("#c08a6e"), t.texto, 0.7),
+                ok: t.sucesso,
+                erro: t.erro,
+                md: CoresMd {
+                    forte: t.texto,
+                    codigo: crate::tema::misturar(t.destaque, t.texto, 0.7),
+                    link: t.destaque,
+                    linha: t.linha,
+                    linha_forte: t.linha_forte,
+                    apagado: t.apagado,
+                    marca: t.apagado,
+                    bloco_texto: m(0.9),
+                    titulo2: t.texto,
+                },
+            };
+        }
         CoresTerm {
             fundo: t.elevado,
             borda: t.linha_forte,

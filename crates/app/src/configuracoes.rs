@@ -1,5 +1,5 @@
 //! As Configurações (port de `client/src/ui/settings.ts` e `settings-sound.ts`): um painel ancorado no canto de cima,
-//! à direita, com as seções Barra de cima, Barra lateral, Editor, Terminal, Avisos, Sons, Idioma, Servidores de
+//! à direita, com as seções Barra de cima, Barra lateral, Aparência, Editor, Terminal, Avisos, Sons, Idioma, Servidores de
 //! linguagem, Atualizações (só no Windows) e Sobre.
 
 use crate::preferencias::Preferencias;
@@ -105,6 +105,66 @@ fn dica_do_shell(chave: &str) -> String {
         None if cfg!(windows) => "Automático: o PowerShell 7, se houver; senão o Windows PowerShell ou o Prompt de Comando. Vale para os terminais abertos depois.".into(),
         None => "Automático: o shell da variável SHELL (senão o bash). Vale para os terminais abertos depois.".into(),
     }
+}
+
+/// Aparência: de onde vêm as cores (o VS Code, o Zed, as do app ou um tema do VS Code escolhido aqui).
+fn secao_aparencia(t: &Tema, p: &Preferencias, cx: &App) -> gpui::Div {
+    use crate::tema::{EstadoDoTema, Origem};
+    let e = cx.try_global::<EstadoDoTema>().cloned().unwrap_or_default();
+    let pequeno = |texto: String| div().text_size(px(11.5)).text_color(t.apagado).child(texto);
+    // a escolha gravada; vazia = a do automático
+    let atual = Origem::da_preferencia(&p.tema).or(e.automatica.clone());
+    let opcao = |id: String, nome: String, detalhe: String, origem: Origem| {
+        let ativo = atual.as_ref() == Some(&origem);
+        div()
+            .id(SharedString::from(format!("tema:{id}")))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(5.))
+            .when(ativo, |d| d.bg(t.selecionado))
+            .hover(|d| d.bg(t.hover))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| crate::tema::escolher(Some(origem.clone()), cx))
+            .child(div().flex_none().size(px(7.)).rounded(px(4.)).when(ativo, |d| d.bg(t.destaque)).when(!ativo, |d| d.border_1().border_color(t.linha_forte)))
+            .child(div().flex_1().min_w_0().truncate().text_color(if ativo { t.texto } else { t.apagado }).when(ativo, |d| d.font_weight(FontWeight::SEMIBOLD)).child(nome))
+            .child(div().flex_none().text_size(px(11.)).text_color(t.fraco).child(detalhe))
+    };
+    let padrao = |o: Origem| if e.automatica.as_ref() == Some(&o) { "padrão".to_string() } else { String::new() };
+    let mut s = secao(t, "Aparência", false).child(div().font_weight(FontWeight::SEMIBOLD).child("Tema de cores"));
+    let mut lista = div().flex().flex_col().gap(px(1.));
+    if let Some(inst) = &e.vscode {
+        let nome = match &e.tema_do_vscode {
+            Some(n) => format!("Seguir o {} ({n})", inst.nome),
+            None => format!("Seguir o {}", inst.nome),
+        };
+        lista = lista.child(opcao("vscode".into(), nome, padrao(Origem::VsCode(None)), Origem::VsCode(None)));
+    }
+    if e.tem_zed {
+        lista = lista.child(opcao("zed".into(), "Seguir o Zed".into(), padrao(Origem::Zed), Origem::Zed));
+    }
+    lista = lista.child(opcao("app".into(), "Padrão do app".into(), padrao(Origem::App), Origem::App));
+    s = s.child(lista);
+    if !e.temas_vscode.is_empty() {
+        let nome_do_editor = e.vscode.as_ref().map(|i| i.nome).unwrap_or("VS Code");
+        s = s.child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(format!("Temas instalados no {nome_do_editor}")));
+        let mut temas = e.temas_vscode.clone();
+        // os claros e os escuros juntos, e por nome
+        temas.sort_by(|a, b| a.tipo.escuro().cmp(&b.tipo.escuro()).reverse().then_with(|| a.rotulo.to_lowercase().cmp(&b.rotulo.to_lowercase())));
+        let mut vistos = std::collections::HashSet::new();
+        s = s.child(div().flex().flex_col().gap(px(1.)).children(temas.into_iter().filter(|x| vistos.insert(x.chave().to_string())).map(|x| {
+            let detalhe = if x.embutido { x.tipo.nome().to_string() } else { format!("{} · extensão", x.tipo.nome()) };
+            opcao(format!("vscode:{}", x.chave()), x.rotulo.clone(), detalhe, Origem::VsCode(Some(x.chave().to_string())))
+        })));
+    }
+    let dica = match e.origem {
+        Some(Origem::VsCode(_)) => "As cores da interface, do editor e do terminal, a fonte e a altura da linha do editor vêm do VS Code (com as personalizações do settings.json dele). Mudou lá, muda aqui.",
+        Some(Origem::Zed) => "As cores e as fontes vêm do settings.json do Zed. Mudou lá, muda aqui.",
+        _ => "As cores do Escritório.",
+    };
+    s.child(pequeno(dica.into()))
 }
 
 /// Os servidores de linguagem (a procura roda numa thread; a tela mostra o último resultado) e o `linguagens.json`.
@@ -279,6 +339,7 @@ pub fn render(
                 ao_mostrar_todas,
             )))
         })
+        .child(secao_aparencia(t, p, cx))
         .child(
             secao(t, "Editor", false)
                 .child(linha(

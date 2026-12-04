@@ -36,6 +36,7 @@ mod principal;
 mod selecao;
 mod tarefas;
 mod tema;
+mod tema_vscode;
 mod terminal_ui;
 
 use gpui::{px, size, AppContext, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions};
@@ -91,6 +92,8 @@ fn main() {
         fontes::carregar(cx);
         cx.set_global(preferencias::Preferencias::carregar());
         tema::carregar(cx);
+        // trocar o tema no VS Code (ou no Zed) troca aqui
+        tema::vigiar(cx);
         // no Windows, o AppUserModelID (o toast das notificações precisa dele); antes de abrir a janela
         notificacoes::iniciar(cx);
         // os servidores de linguagem da IDE (abrem quando um arquivo da linguagem abre)

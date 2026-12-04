@@ -721,7 +721,15 @@ impl Ide {
                 .font_family(SharedString::from(t.fontes.editor.clone()))
                 .text_size(px(t.fontes.editor_tamanho))
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| this.menu_editor(f32::from(ev.position.x), f32::from(ev.position.y), cx)))
-                .child(Editor::new(ed).appearance(false).bordered(false).h_full())
+                .child(
+                    Editor::new(ed)
+                        .appearance(false)
+                        .bordered(false)
+                        .h_full()
+                        // a altura da linha e as ligaduras do editor seguido (o VS Code); sem elas, as do gpui-kit
+                        .when_some(t.fontes.editor_altura_linha, |e, a| e.line_height(px(a)))
+                        .when(t.fontes.editor_ligaduras == Some(false), |e| e.font_features(gpui::FontFeatures::disable_ligatures())),
+                )
                 .into_any_element(),
             Vista::Diff(st, ra, rd) => div()
                 .size_full()

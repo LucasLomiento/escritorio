@@ -7,8 +7,13 @@ use gpui::{App, AppContext, Entity};
 use std::sync::{Arc, Mutex};
 use terminal::{Cores, EventoTerminal, TerminalView};
 
-/// As cores do terminal: as do foot, com o texto, o cursor e a seleção do tema do Zed (como o app original).
+/// As cores do terminal: as do tema quando ele traz as dele (o VS Code: as 16 cores ANSI, o texto, o cursor e a
+/// seleção do terminal integrado); senão as do foot, com o texto, o cursor e a seleção do tema do Zed (como o app
+/// original).
 pub fn cores(t: &Tema) -> Cores {
+    if let Some(c) = &t.terminal {
+        return c.clone();
+    }
     let selecao = gpui::Hsla { a: 0.2, ..t.destaque };
     Cores::do_foot().com_tema(t.texto, t.destaque, selecao).com_barra(gpui::Hsla { a: 0.18, ..t.texto }, gpui::Hsla { a: 0.25, ..t.texto })
 }
@@ -20,6 +25,12 @@ pub fn abrir(sessoes: sessoes::Sessoes, id: String, cwd: Option<String>, cx: &mu
     let p2 = pasta.clone();
     let vista = cx.new(|cx| {
         let mut v = TerminalView::new(cx, cores(&t));
+        // o tema trocou (nas Configurações ou no editor seguido): as cores novas
+        cx.observe_global::<Tema>(|v: &mut TerminalView, cx| {
+            let c = cores(Tema::global(cx));
+            v.definir_cores(c, cx);
+        })
+        .detach();
         // caminhos que o programa escreveu viram link se existirem (relativos à pasta da sessão)
         if let Some(p) = p2 {
             v.validar_caminho = Some(std::rc::Rc::new(move |texto: &str| crate::links_ui::caminho_valido(texto, &p).is_some()));
