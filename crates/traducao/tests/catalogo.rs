@@ -225,7 +225,8 @@ fn usos(arquivo: &Path, src: &str, erros: &mut Vec<String>) -> Vec<Uso> {
                 _ => erros.push(format!("{onde}: trn! sem os dois textos literais")),
             },
         }
-        i = j;
+        // segue dentro dos argumentos: um tr! pode estar dentro de outro macro
+        i += 3;
     }
     v
 }
@@ -334,12 +335,13 @@ fn le_os_macros() {
         let b = traducao::trf!("{n} de {total}", n = x.len(), total);
         let c = trn!(v.len(), "{n} sessão", r#"{n} sessões {x}"#, x = 'a');
         const T: &[(&str, &str)] = &[("k", tm!("Automático"))];
+        let d = trf!("{a}!", a = tr!("Dentro"));
     "##;
     let mut erros = Vec::new();
     let u = usos(Path::new("x.rs"), src, &mut erros);
     assert!(erros.is_empty(), "{erros:?}");
     let textos: Vec<&str> = u.iter().map(|u| u.texto.as_str()).collect();
-    assert_eq!(textos, ["Olá, \"mundo\"\n", "{n} de {total}", "{n} sessão", "{n} sessões {x}", "Automático"]);
+    assert_eq!(textos, ["Olá, \"mundo\"\n", "{n} de {total}", "{n} sessão", "{n} sessões {x}", "Automático", "{a}!", "Dentro"]);
     assert_eq!(u[1].nomes.as_ref().unwrap().iter().collect::<Vec<_>>(), ["n", "total"]);
     assert_eq!(u[3].nomes.as_ref().unwrap().iter().collect::<Vec<_>>(), ["n", "x"]);
     assert_eq!(marcadores("{a} {{b}} {c:?} {}"), BTreeSet::from(["a".to_string()]));
