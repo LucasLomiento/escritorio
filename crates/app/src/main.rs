@@ -4,6 +4,10 @@
 // rodam sem console; o terminal deles é o pseudoconsole).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+// os textos da interface: tr!, trf!, trn! e tm! (crates/traducao)
+#[macro_use]
+extern crate traducao;
+
 mod ajuda;
 #[cfg(windows)]
 mod ativacao;
@@ -83,6 +87,8 @@ fn ligar_registro() {
 fn main() {
     // o modo guardião (o processo que segura um terminal vivo) vem antes de tudo: antes de qualquer thread ou da GPUI
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    // o idioma das Configurações já vale para o guardião (que o guarda até a sessão acabar) e para o que vem antes da janela
+    traducao::definir(traducao::da_preferencia(&preferencias::Preferencias::carregar().idioma));
     if args.get(1).is_some_and(|a| a == "guardiao") {
         sessoes::guardiao::rodar(&args[2..]);
     }
@@ -107,11 +113,11 @@ fn main() {
     }
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
-        // os textos dos componentes (busca no editor, linhas recolhidas do diff) em português
-        gpui_kit::component::set_locale("pt-BR");
         terminal::registrar_teclas(cx);
         fontes::carregar(cx);
         cx.set_global(preferencias::Preferencias::carregar());
+        // o idioma da interface (o do app e o dos componentes do gpui-kit), antes de abrir qualquer janela
+        preferencias::aplicar_idioma(cx);
         tema::carregar(cx);
         // trocar o tema no VS Code (ou no Zed) troca aqui
         tema::vigiar(cx);

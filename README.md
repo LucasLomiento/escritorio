@@ -327,5 +327,5 @@ curl -fsSL https://raw.githubusercontent.com/LucasLomiento/escritorio/main/insta
 Windows 10 (1809+) and 11 are supported from source for now (`cargo run -p escritorio`, or build a per-user installer
 with Inno Setup 6: `pacote\windows\gerar.ps1`); see [Windows](#windows-em-teste).
 
-The UI is in Brazilian Portuguese for now. A from-scratch Rust rewrite of [Habblaud](https://github.com/marmottajr/habblaud)
+The UI is in English or Brazilian Portuguese (Settings > Language; "Automatic" follows the system). A from-scratch Rust rewrite of [Habblaud](https://github.com/marmottajr/habblaud)
 by Márcio Junior. MIT licensed.

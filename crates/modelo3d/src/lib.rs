@@ -2,6 +2,10 @@
 //! rasterizador por software (a GPUI não desenha 3D). Sem interface gráfica: dá para testar tudo com
 //! `cargo test -p modelo3d`.
 
+// os textos da interface: tr!, trf!, trn! e tm! (crates/traducao)
+#[macro_use]
+extern crate traducao;
+
 pub mod camera;
 mod obj;
 pub mod raster;

@@ -14,6 +14,10 @@
 //! O realce semântico ([`semantico`]) chega como faixas em bytes do texto mandado por último, com os nomes dos tipos e
 //! dos modificadores da legenda do servidor; o app resolve as cores pelo tema.
 
+// os textos da interface: tr!, trf!, trn! e tm! (crates/traducao)
+#[macro_use]
+extern crate traducao;
+
 pub mod configuracao;
 pub mod edicao;
 pub mod job;

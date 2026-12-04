@@ -1,0 +1,4 @@
+# Catálogo inglês: "português" = "English" (ver crates/traducao/src/lib.rs).
+# Os textos comuns a várias partes do app (botões, ações) ficam aqui; os de uma parte só, no arquivo dela.
+
+"Cancelar" = "Cancel"

@@ -35,7 +35,7 @@ impl Principal {
             window.remove_window();
         } else if r == 0 {
             ide.update(cx, |i, cx| {
-                i.avisar("Nem tudo foi salvo (veja o aviso na aba): a janela continua aberta.".into());
+                i.avisar(tr!("Nem tudo foi salvo (veja o aviso na aba): a janela continua aberta.").into());
                 cx.notify();
             });
         }
@@ -43,10 +43,10 @@ impl Principal {
 
     pub(super) fn render_pergunta_fechar(&self, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
         let nomes = self.pergunta_fechar.as_ref()?;
-        let titulo = if nomes.len() == 1 { format!("Salvar as alterações em {}?", nomes[0]) } else { format!("Salvar as alterações em {} arquivos?", nomes.len()) };
+        let titulo = if nomes.len() == 1 { trf!("Salvar as alterações em {nome}?", nome = nomes[0]) } else { trf!("Salvar as alterações em {n} arquivos?", n = nomes.len()) };
         let mut lista: Vec<String> = nomes.iter().take(8).cloned().collect();
         if nomes.len() > 8 {
-            lista.push(format!("… e mais {}", nomes.len() - 8));
+            lista.push(trf!("… e mais {n}", n = nomes.len() - 8));
         }
         let botao = |id: &'static str, rotulo: &'static str, r: usize, destaque: bool| {
             div()
@@ -86,16 +86,16 @@ impl Principal {
                         .text_color(t.texto)
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(titulo))
                         .child(div().flex().flex_col().text_size(px(13.)).text_color(t.apagado).children(lista.into_iter().map(|n| div().truncate().child(n))))
-                        .child(div().text_size(px(13.)).text_color(t.apagado).child("Sem salvar, o que foi digitado se perde."))
+                        .child(div().text_size(px(13.)).text_color(t.apagado).child(tr!("Sem salvar, o que foi digitado se perde.")))
                         .child(
                             div()
                                 .flex()
                                 .justify_end()
                                 .gap(px(6.))
                                 .mt(px(4.))
-                                .child(botao("fechar-cancelar", "Cancelar", 2, false))
-                                .child(botao("fechar-nao-salvar", "Não salvar", 1, false))
-                                .child(botao("fechar-salvar", "Salvar tudo", 0, true)),
+                                .child(botao("fechar-cancelar", tr!("Cancelar"), 2, false))
+                                .child(botao("fechar-nao-salvar", tr!("Não salvar"), 1, false))
+                                .child(botao("fechar-salvar", tr!("Salvar tudo"), 0, true)),
                         ),
                 )
                 .into_any_element(),

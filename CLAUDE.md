@@ -12,5 +12,7 @@ Regras:
 - Dados do app em `~/.local/share/escritorio-rs` e `$XDG_RUNTIME_DIR/escritorio-rs`; nos testes, uma pasta de dados
   separada (`XDG_DATA_HOME=target/teste/...`).
 - Processo se encerra só pelo PID, nunca por nome ou padrão de texto.
-- Texto visível em português (as traduções vêm depois).
+- Texto visível em português dentro de `tr!`/`trf!`/`trn!` (ou `tm!` numa tabela, traduzido com `traducao::traduzir` ao
+  mostrar), com a tradução inglesa no catálogo `crates/traducao/en/*.toml` (o teste `cargo test -p traducao` confere).
+  Logs, comandos, chaves e textos que o app compara ficam fora.
 - Antes de terminar: `cargo build`, `cargo test` e `cargo clippy` sem erro.

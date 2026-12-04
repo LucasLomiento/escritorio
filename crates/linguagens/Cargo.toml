@@ -7,6 +7,7 @@ publish.workspace = true
 # O cliente do Language Server Protocol da IDE: o processo de cada servidor, o JSON-RPC, a tabela dos servidores
 # conhecidos e a sincronização dos documentos. Sem GPUI: o app liga isto aos ganchos do editor.
 [dependencies]
+traducao = { path = "../traducao" }
 sessoes = { path = "../sessoes" }
 # a mesma versão do gpui-kit, para os tipos baterem com os do editor
 lsp-types = { version = "0.97", features = ["proposed"] }

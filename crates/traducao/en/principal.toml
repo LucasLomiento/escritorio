@@ -1,0 +1,10 @@
+# Catálogo inglês: "português" = "English" (ver crates/traducao/src/lib.rs).
+
+[fechar_ui]
+"Nem tudo foi salvo (veja o aviso na aba): a janela continua aberta." = "Not everything was saved (see the notice on the tab): the window stays open."
+"Salvar as alterações em {nome}?" = "Save changes to {nome}?"
+"Salvar as alterações em {n} arquivos?" = "Save changes to {n} files?"
+"… e mais {n}" = "… and {n} more"
+"Sem salvar, o que foi digitado se perde." = "If you don't save, your changes will be lost."
+"Não salvar" = "Don't Save"
+"Salvar tudo" = "Save All"

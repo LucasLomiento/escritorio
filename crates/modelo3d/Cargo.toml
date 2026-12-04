@@ -6,6 +6,7 @@ publish.workspace = true
 
 # Arquivos 3D para a IDE: lê STL, 3MF e OBJ, a câmera e um rasterizador por software. Sem interface gráfica.
 [dependencies]
+traducao = { path = "../traducao" }
 # o deflate do zip do 3MF (o leitor do zip é nosso: só o que o 3MF usa)
 flate2 = "1"
 quick-xml = "0.41"

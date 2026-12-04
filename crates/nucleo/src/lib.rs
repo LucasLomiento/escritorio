@@ -1,6 +1,10 @@
 //! Núcleo do Escritório: lê as sessões do Claude Code (`~/.claude*`, só leitura) e monta o modelo que a interface
 //! desenha. Sem interface gráfica: dá para testar tudo com `cargo test -p nucleo`.
 
+// os textos da interface: tr!, trf!, trn! e tm! (crates/traducao)
+#[macro_use]
+extern crate traducao;
+
 pub mod tipos;
 pub mod atividade;
 pub mod cauda;

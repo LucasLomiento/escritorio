@@ -12,6 +12,10 @@
 //! }
 //! ```
 
+// os textos da interface: tr!, trf!, trn! e tm! (crates/traducao)
+#[macro_use]
+extern crate traducao;
+
 pub mod comum;
 pub mod conexao;
 pub mod eventos;
