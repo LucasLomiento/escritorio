@@ -228,10 +228,15 @@ cargo run -p escritorio
 (`winget install --id JRSoftware.InnoSetup -e`), gere o `target\pacote\Escritorio-<versão>-setup.exe` (e o `.sha256`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1               # compila (release) e gera
+powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1               # compila e gera
 powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1 -SemCompilar  # só gera, com o .exe já compilado
 powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1 -SubirVersao patch  # sobe a versão e gera
+powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1 -Rapido       # com o perfil release (abaixo)
 ```
+
+O `gerar.ps1` compila com o perfil `distribuicao` do `Cargo.toml` (o `release` com LTO completo e uma unidade de
+código só): o executável sai uns 4% menor, mas a compilação leva o dobro e cada mudança refaz o LTO inteiro (uns 6
+min). Para testar a atualização na própria máquina, `-Rapido` usa o `release` (recompila em menos de 1 min).
 
 O instalador não pede administrador: põe o Escritório só para o seu usuário em `%LOCALAPPDATA%\Programs\Escritorio`
 (um executável só, com o runtime do C embutido, e as licenças), com atalho no menu Iniciar e, se você marcar, na área

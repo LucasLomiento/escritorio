@@ -16,7 +16,7 @@
   #define VersaoNumerica Versao + ".0"
 #endif
 #ifndef Exe
-  #define Exe Raiz + "\target\x86_64-pc-windows-msvc\release\escritorio-rs.exe"
+  #define Exe Raiz + "\target\x86_64-pc-windows-msvc\distribuicao\escritorio-rs.exe"
 #endif
 ; o mesmo AppUserModelID que o programa usa nas notificações: sem ele no atalho do menu Iniciar, o Windows não as mostra
 #define Aumid "Escritorio.EscritorioRs"
