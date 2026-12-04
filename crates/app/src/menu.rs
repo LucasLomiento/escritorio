@@ -8,6 +8,9 @@ use std::rc::Rc;
 
 pub type Acao = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Uma ação de botão com um dono só (os painéis guardam e chamam no clique).
+pub type AoClicar = Box<dyn Fn(&mut Window, &mut App)>;
+
 #[derive(Clone)]
 pub enum ItemMenu {
     Item { rotulo: String, atalho: Option<String>, desativado: bool, dica: Option<String>, acao: Acao },

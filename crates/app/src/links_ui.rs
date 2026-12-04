@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+/// Abre um caminho absoluto na IDE, com a linha e a coluna; `false` se não é de nenhuma sala.
+pub type AbreCaminho = Rc<dyn Fn(PathBuf, Option<(u32, u32)>, &mut App) -> bool>;
+
 /// Quem abre um caminho (absoluto) na IDE, com a linha e a coluna: a janela principal. `false` se não é de nenhuma
 /// sala.
-pub struct AbrirNaIde(pub Rc<dyn Fn(PathBuf, Option<(u32, u32)>, &mut App) -> bool>);
+pub struct AbrirNaIde(pub AbreCaminho);
 
 impl Global for AbrirNaIde {}
 

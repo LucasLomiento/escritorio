@@ -2,6 +2,7 @@
 //! sala, o estado, "Abrir terminal", o que ele faz agora, os subagentes e a linha do tempo.
 
 use crate::avatar::Avatares;
+use crate::menu::AoClicar;
 use crate::modelo::{self, TipoEstado};
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
@@ -47,17 +48,20 @@ impl Default for EstadoGaveta {
 /// O tempo para confirmar o Demitir (o segundo clique).
 pub const CONFIRMAR_DEMITIR: std::time::Duration = std::time::Duration::from_millis(3_500);
 
+/// Clique duplo no nome, com o ponto do clique (x, y).
+pub type AoRenomear = Box<dyn Fn(f32, f32, &mut gpui::Window, &mut gpui::App)>;
+
 /// As ações do painel que mexem fora dele.
 pub struct AcoesGaveta {
-    pub fechar: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
-    pub detalhes: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
-    pub mais: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
-    pub terminal: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
-    pub demitir: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
+    pub fechar: AoClicar,
+    pub detalhes: AoClicar,
+    pub mais: AoClicar,
+    pub terminal: AoClicar,
+    pub demitir: AoClicar,
     /// Clique duplo no nome: renomear a conversa (o ponto embaixo do nome).
-    pub renomear: Box<dyn Fn(f32, f32, &mut gpui::Window, &mut gpui::App)>,
+    pub renomear: AoRenomear,
     /// O lápis: o editor de personagem.
-    pub personagem: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
+    pub personagem: AoClicar,
 }
 
 fn secao(t: &Tema, titulo: &str, extra: Option<String>) -> gpui::Div {

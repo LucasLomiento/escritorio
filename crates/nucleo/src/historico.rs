@@ -91,7 +91,7 @@ impl Historico {
                 }
             }
         }
-        todas.sort_by(|a, b| b.4.cmp(&a.4));
+        todas.sort_by_key(|c| std::cmp::Reverse(c.4));
         todas.truncate(HISTORY_LIMIT);
         let manter: std::collections::HashSet<PathBuf> = todas.iter().map(|c| c.3.clone()).collect();
         self.cache.retain(|p, _| manter.contains(p));
@@ -111,7 +111,7 @@ impl Historico {
             }
             out.push(SessaoRecente { account: conta, session_id: sessao, project_dir, project: meta.project, title: meta.title, first_at: meta.first_at, last_at: meta.last_at.unwrap_or(mt), size: tam, agent_id: agente, caminho });
         }
-        out.sort_by(|a, b| b.last_at.cmp(&a.last_at));
+        out.sort_by_key(|s| std::cmp::Reverse(s.last_at));
         out
     }
 }

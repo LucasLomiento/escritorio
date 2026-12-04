@@ -102,6 +102,9 @@ struct Layout {
     celula: Celula,
 }
 
+/// Diz se um texto da tela é um caminho que existe.
+pub type ValidarCaminho = std::rc::Rc<dyn Fn(&str) -> bool>;
+
 pub struct TerminalView {
     motor: Motor,
     cores: Cores,
@@ -127,7 +130,7 @@ pub struct TerminalView {
     /// O link sob o mouse: linha da tela, colunas (início e fim, inclusive), o texto e se é da web.
     link: Option<(usize, usize, usize, String, bool)>,
     /// Confere se um caminho escrito no terminal existe (o dono sabe a pasta da sessão); sem isso, só endereços.
-    pub validar_caminho: Option<std::rc::Rc<dyn Fn(&str) -> bool>>,
+    pub validar_caminho: Option<ValidarCaminho>,
     /// Só a parte viva da tela do Claude Code (ver `claude.rs`), encostada embaixo; o resto da vista fica vazio (a
     /// conversa filtrada aparece ali). As linhas dela (refeitas a cada quadro) e a altura avisada ao dono.
     so_viva: bool,

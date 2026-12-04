@@ -9,6 +9,9 @@ use nucleo::estatisticas::DayStats;
 const ATUALIZA_MS: u64 = 30_000;
 const NOTA: &str = "Tempo de agentes é a soma de todos eles: dois agentes trabalhando por 1 hora contam 2 horas. “Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). O Escritório só conta o que acontece enquanto ele está rodando.";
 
+/// Uma linha da dica: o status (nenhum no total), o tempo e o rótulo.
+type LinhaDaDica = (Option<usize>, String, String);
+
 /// O estado da janela.
 pub(super) struct MeuDia {
     pub dia: Option<String>,
@@ -22,7 +25,7 @@ pub(super) struct MeuDia {
     pub tabela_salas: bool,
     pub menu_dias: bool,
     /// A coluna ou a barra sob o mouse: (título, linhas (status, valor), x em px dentro do cartão).
-    pub dica: Option<(String, Vec<(Option<usize>, String, String)>)>,
+    pub dica: Option<(String, Vec<LinhaDaDica>)>,
     geracao: u64,
 }
 
@@ -419,7 +422,7 @@ impl Principal {
             let ja = agora >= h.t && agora < fim;
             let futuro = h.t > agora;
             let titulo = format!("{}h–{}h{}", h.hour, (h.hour + 1) % 24, if ja { " · agora" } else if futuro { " · ainda não chegou" } else { "" });
-            let linhas: Vec<(Option<usize>, String, String)> = if futuro {
+            let linhas: Vec<LinhaDaDica> = if futuro {
                 Vec::new()
             } else {
                 (0..4)
