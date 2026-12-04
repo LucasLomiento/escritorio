@@ -45,7 +45,7 @@ pub(crate) enum Pedido {
     Definicao { pos: Position, resp: Resposta<Vec<LocationLink>> },
     Acoes { faixa: Range, resp: Resposta<Vec<CodeAction>> },
     Executar { comando: lsp_types::Command, resp: Resposta<()> },
-    Resolver { item: CompletionItem, resp: Resposta<CompletionItem> },
+    Resolver { item: Box<CompletionItem>, resp: Resposta<CompletionItem> },
     PrepararRenomear { pos: Position, resp: Resposta<Renomeavel> },
     Renomear { pos: Position, nome: String, resp: Resposta<Option<WorkspaceEdit>> },
 }

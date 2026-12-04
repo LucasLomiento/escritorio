@@ -549,3 +549,28 @@ mod testes {
         assert_eq!(carregar(&d.join("nao-existe.json")), (conhecidos(), None));
     }
 }
+
+// ---------------------------------------------------------------- para a tela de configuração
+
+/// Um servidor como a tela de configuração mostra: as extensões, os programas que ele procura e onde achou o primeiro
+/// que existe (None: não está instalado).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Situacao {
+    pub nome: String,
+    pub extensoes: Vec<String>,
+    pub programas: Vec<String>,
+    pub achado: Option<PathBuf>,
+}
+
+/// A situação de cada servidor (procura o programa no PATH e nos lugares padrão: rode fora da thread da interface).
+pub fn situacao(defs: &[Definicao]) -> Vec<Situacao> {
+    let pastas = pastas_de_busca();
+    defs.iter()
+        .map(|d| Situacao {
+            nome: d.nome.clone(),
+            extensoes: d.extensoes.keys().cloned().collect(),
+            programas: d.comandos.iter().filter_map(|c| c.first().cloned()).collect(),
+            achado: d.comandos.iter().find_map(|c| achar_programa(c.first()?, &pastas)),
+        })
+        .collect()
+}

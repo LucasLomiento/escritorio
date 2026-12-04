@@ -236,6 +236,7 @@ mod testes {
     }
 
     #[test]
+    #[allow(clippy::mutable_key_type)] // o `Uri` do lsp-types é a chave do `changes`
     fn operacoes_na_ordem_com_uris_do_windows() {
         let u = |s: &str| s.parse::<Uri>().unwrap();
         let (a, b) = if cfg!(windows) { ("file:///c%3A/proj/a.ts", "file:///C:/proj/b.ts") } else { ("file:///proj/a.ts", "file:///proj/b.ts") };

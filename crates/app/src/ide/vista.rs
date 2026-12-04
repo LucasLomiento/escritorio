@@ -659,7 +659,7 @@ impl Ide {
                     }
                 }));
                 // o servidor de linguagem do arquivo, se houver (diagnósticos, autocompletar, definição…)
-                lsp::ligar(&self.raiz, &rel, &ed, &t, cx.entity().downgrade(), cx);
+                lsp::ligar(&self.raiz, &rel, &ed, &t, cx.entity().downgrade(), window, cx);
                 aba.versao = Some(escrita::versao_de(t.as_bytes()));
                 aba.texto_salvo = t;
                 aba.previa = eh_markdown(&rel) && aba.previa;

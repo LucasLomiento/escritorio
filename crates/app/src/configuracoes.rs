@@ -1,10 +1,11 @@
 //! As Configurações (port de `client/src/ui/settings.ts` e `settings-sound.ts`): um painel ancorado no canto de cima,
-//! à direita, com as seções Barra de cima, Barra lateral, Editor, Avisos, Sons, Idioma e Sobre.
+//! à direita, com as seções Barra de cima, Barra lateral, Editor, Terminal, Avisos, Sons, Idioma, Servidores de
+//! linguagem e Sobre.
 
 use crate::preferencias::Preferencias;
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
-use gpui::{div, px, svg, AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
+use gpui::{div, px, svg, AnyElement, App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::slider::SliderState;
@@ -86,6 +87,57 @@ fn dica_do_editor(editor: crate::editor_externo::Editor, livre: &str) -> String 
         Some(_) if editor == ee::Editor::Outro => "Não achei esse programa: confira o comando.".into(),
         Some(_) => format!("Não achei o {} neste computador: instale ou escolha outro.", editor.nome()),
     }
+}
+
+/// Os servidores de linguagem (a procura roda numa thread; a tela mostra o último resultado) e o `linguagens.json`.
+static SERVIDORES: std::sync::Mutex<Option<(std::path::PathBuf, Vec<linguagens::servidores::Situacao>)>> = std::sync::Mutex::new(None);
+
+/// Procura de novo os servidores de linguagem instalados (no começo do app e no botão da seção).
+pub fn procurar_servidores(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let r = cx
+            .background_spawn(async move {
+                let arquivo = nucleo::Config::padrao().dados.join("linguagens.json");
+                let (defs, _) = linguagens::servidores::carregar(&arquivo);
+                (arquivo, linguagens::servidores::situacao(&defs))
+            })
+            .await;
+        if let Ok(mut s) = SERVIDORES.lock() {
+            *s = Some(r);
+        }
+        cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+}
+
+fn secao_linguagens(t: &Tema) -> gpui::Div {
+    let achados = SERVIDORES.lock().ok().and_then(|s| s.clone());
+    let pequeno = |texto: String| div().text_size(px(11.5)).text_color(t.apagado).child(texto);
+    let s = secao(t, "Servidores de linguagem", false).child(pequeno(
+        "Os erros sublinhados, o autocompletar, o ir para a definição e o renomear (F2) da IDE vêm destes programas, quando estão instalados no computador (o app não baixa nenhum).".into(),
+    ));
+    let Some((arquivo, lista)) = achados else { return s.child(pequeno("Procurando…".into())) };
+    s.children(lista.into_iter().map(|x| {
+        let exts = x.extensoes.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" ");
+        let (cor, onde) = match &x.achado {
+            Some(p) => (t.apagado, p.display().to_string()),
+            None => (t.aviso, format!("não encontrado ({})", x.programas.join(", "))),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(x.nome))
+                    .child(div().min_w_0().truncate().text_color(t.apagado).child(exts)),
+            )
+            .child(div().text_size(px(11.)).text_color(cor).child(onde))
+    }))
+    .child(pequeno(format!("Para trocar, desligar ou juntar outros servidores: {}", arquivo.display())))
+    .child(div().id("config-procurar-lsp").text_color(t.texto).hover(|d| d.underline()).cursor_pointer().on_click(|_, _, cx| procurar_servidores(cx)).child("Procurar de novo"))
 }
 
 /// O painel. `mostrar_todas` = as sessões de fora entram sozinhas (fica no núcleo; `ao_mostrar_todas` muda lá).
@@ -215,6 +267,7 @@ pub fn render(
                 }))
                 .child(div().text_size(px(11.5)).text_color(t.apagado).child("Vale para os menus e botões.")),
         )
+        .child(secao_linguagens(t))
         .child(
             secao(t, "Sobre", false)
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Escritório v{}", env!("CARGO_PKG_VERSION"))))

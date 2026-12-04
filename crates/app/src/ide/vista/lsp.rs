@@ -3,22 +3,38 @@
 //! diagnósticos sublinhados (com a mensagem ao passar o mouse). A barra de baixo mostra o estado do servidor e os
 //! erros e avisos do arquivo aberto. Sem servidor instalado, o editor fica como sempre foi.
 //!
+//! As edições em vários arquivos (ações de código, renomear com F2, `workspace/applyEdit` depois de um comando) vão
+//! para o editor aberto do arquivo, com desfazer (um Ctrl+Z desfaz a edição inteira daquele arquivo), ou, com o arquivo
+//! fechado, direto para o disco (só dentro da sala; o servidor fica sabendo pelo `didChangeWatchedFiles`).
+//!
+//! O autocompletar: o editor do gpui-kit insere o texto do item e não diz qual foi; o item aceito é reconhecido pela
+//! edição que chega (o lugar e o texto inseridos; itens com a mesma troca ganham uma faixa um pouco diferente para não
+//! se confundirem). Aí entram as edições extras (o import automático, resolvido no servidor quando ele pede) e o
+//! comando do item. Snippets entram sem as marcas, com o cursor no primeiro campo (o editor não tem Tab entre campos).
+//!
 //! Tudo o que fala com o servidor roda fora da thread da interface: os provedores devolvem tarefas que só esperam a
-//! resposta, e os eventos (diagnósticos, estado) chegam por um canal lido numa tarefa da GPUI.
+//! resposta, e os eventos (diagnósticos, estado, edições pedidas) chegam por um canal lido numa tarefa da GPUI.
 
 use super::Ide;
 use crate::tema::Tema;
-use gpui::{div, prelude::FluentBuilder, AnyElement, App, AppContext, Entity, EntityId, Global, IntoElement, KeyBinding, ParentElement, SharedString, Styled, Task, WeakEntity, Window};
+use gpui::{
+    div, prelude::FluentBuilder, px, AnyElement, AnyWindowHandle, App, AppContext, Context, Entity, EntityId, Focusable, Global, InteractiveElement, IntoElement,
+    KeyBinding, KeyDownEvent, ParentElement, SharedString, Styled, Subscription, Task, WeakEntity, Window,
+};
 use gpui_kit::component::input::{
-    CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, GoToDefinition, HoverProvider, InputEvent, Rope, RopeExt, ShowCompletions, ShowHover,
+    CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, GoToDefinition, HoverProvider, Input, InputEditsEvent, InputEvent, InputState,
+    Rope, RopeExt, ShowCompletions, ShowHover,
 };
+use linguagens::edicao::{self, Operacao};
 use linguagens::lsp_types::{
-    self, CodeAction, CompletionContext, CompletionItem, CompletionResponse, CompletionTextEdit, Diagnostic, DiagnosticSeverity, DocumentChanges, Hover,
-    InsertTextFormat, LocationLink, Position, TextEdit,
+    self, CodeAction, CompletionContext, CompletionItem, CompletionResponse, CompletionTextEdit, Diagnostic, DiagnosticSeverity, Hover, InsertTextFormat,
+    LocationLink, Position, TextEdit, WorkspaceEdit,
 };
-use linguagens::{Chave, Documento, Estado, Evento, Gerente};
+use linguagens::posicao::{Codificacao, Texto};
+use linguagens::{Chave, Documento, Estado, Evento, Gerente, MudancaArquivo, Renomeavel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -31,10 +47,26 @@ const OCIOSO: Duration = Duration::from_secs(5 * 60);
 /// Itens no menu do autocompletar.
 const MAX_ITENS: usize = 100;
 
+gpui::actions!(escritorio_lsp, [RenomearSimbolo]);
+
 struct DoEditor {
     caminho: PathBuf,
     chave: Chave,
     provedor: Weak<Provedor>,
+    editor: WeakEntity<EditorState>,
+    /// A pasta da sala (as edições do servidor não saem dela), a IDE e a janela do editor.
+    sala: PathBuf,
+    ide: WeakEntity<Ide>,
+    janela: AnyWindowHandle,
+}
+
+/// O campo do nome novo do renomear (F2), por cima da IDE dona do editor.
+struct Renomeacao {
+    ide: EntityId,
+    campo: Entity<InputState>,
+    editor: WeakEntity<EditorState>,
+    pos: Position,
+    _sub: Subscription,
 }
 
 pub struct Linguagens {
@@ -45,12 +77,14 @@ pub struct Linguagens {
     diags: HashMap<PathBuf, Vec<Diagnostic>>,
     editores: HashMap<PathBuf, Vec<WeakEntity<EditorState>>>,
     por_editor: HashMap<EntityId, DoEditor>,
+    renomeacao: Option<Renomeacao>,
 }
 
 impl Global for Linguagens {}
 
 /// Liga os servidores de linguagem (no começo do app): a tabela dos servidores, o canal dos eventos, o fechamento na
-/// saída e as teclas (F12 vai para a definição; Ctrl+Espaço abre o autocompletar; Ctrl+K Ctrl+I mostra o hover).
+/// saída e as teclas (F12 vai para a definição; Ctrl+Espaço abre o autocompletar; Ctrl+K Ctrl+I mostra o hover; F2
+/// renomeia o símbolo).
 pub fn iniciar(cx: &mut App) {
     let arquivo = nucleo::Config::padrao().dados.join("linguagens.json");
     let (defs, erro) = linguagens::servidores::carregar(&arquivo);
@@ -59,7 +93,14 @@ pub fn iniciar(cx: &mut App) {
     }
     let (tx, mut rx) = futures::channel::mpsc::unbounded();
     let gerente = Arc::new(Gerente::novo(defs, tx));
-    cx.set_global(Linguagens { gerente: gerente.clone(), estados: HashMap::new(), diags: HashMap::new(), editores: HashMap::new(), por_editor: HashMap::new() });
+    cx.set_global(Linguagens {
+        gerente: gerente.clone(),
+        estados: HashMap::new(),
+        diags: HashMap::new(),
+        editores: HashMap::new(),
+        por_editor: HashMap::new(),
+        renomeacao: None,
+    });
     cx.spawn(async move |cx| {
         use futures::StreamExt;
         while let Some(ev) = rx.next().await {
@@ -86,7 +127,11 @@ pub fn iniciar(cx: &mut App) {
         KeyBinding::new("f12", GoToDefinition, ctx),
         KeyBinding::new("ctrl-space", ShowCompletions, ctx),
         KeyBinding::new("ctrl-k ctrl-i", ShowHover, ctx),
+        KeyBinding::new("f2", RenomearSimbolo, ctx),
     ]);
+    cx.on_action(|_: &RenomearSimbolo, cx| pedir_renomear(cx));
+    // a lista dos servidores achados, para as Configurações
+    crate::configuracoes::procurar_servidores(cx);
 }
 
 fn tratar(ev: Evento, cx: &mut App) {
@@ -112,6 +157,26 @@ fn tratar(ev: Evento, cx: &mut App) {
             }
             cx.refresh_windows();
         }
+        Evento::AplicarEdicao { chave, rotulo, edicao, resposta } => {
+            // a sala e a janela de um editor aberto do mesmo servidor
+            let alvo = l.por_editor.values().find(|d| d.chave == chave).map(|d| (d.sala.clone(), d.ide.clone(), d.janela));
+            let Some((sala, ide, janela)) = alvo else {
+                resposta.responder(false, Some("nenhum arquivo do projeto aberto no editor".into()));
+                return;
+            };
+            let r = janela.update(cx, |_, window, cx| aplicar_edicao(&edicao, &sala, window, cx)).unwrap_or_else(|_| Err("a janela fechou".into()));
+            match r {
+                Ok(res) => {
+                    resposta.responder(true, None);
+                    depois_de_aplicar(&ide, &res, cx);
+                }
+                Err(e) => {
+                    let o_que = rotulo.map(|r| format!(" ({r})")).unwrap_or_default();
+                    avisar(&ide, format!("Não deu para aplicar a edição do servidor{o_que}: {e}"), true, cx);
+                    resposta.responder(false, Some(e));
+                }
+            }
+        }
     }
 }
 
@@ -131,9 +196,21 @@ fn aplicar_diagnosticos(ed: &Entity<EditorState>, diags: &[Diagnostic], cx: &mut
     });
 }
 
+/// Um aviso no canto da IDE (`erro`: com a borda vermelha).
+fn avisar(ide: &WeakEntity<Ide>, texto: String, erro: bool, cx: &mut App) {
+    let _ = ide.update(cx, |ide, cx| {
+        if erro {
+            ide.aviso(texto);
+        } else {
+            ide.nota(texto);
+        }
+        cx.notify();
+    });
+}
+
 /// Liga o editor de um arquivo da sala ao servidor da linguagem dele (se houver um para a extensão). Os avulsos, de
 /// fora da sala, ficam sem.
-pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &str, ide: WeakEntity<Ide>, cx: &mut App) {
+pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &str, ide: WeakEntity<Ide>, window: &mut Window, cx: &mut App) {
     let Some(gerente) = cx.try_global::<Linguagens>().map(|l| l.gerente.clone()) else { return };
     if nucleo::caminhos::e_absoluto(rel) {
         return;
@@ -146,11 +223,21 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
     let Some(doc) = gerente.abrir(&abs, &sala, texto.to_string()) else { return };
     let caminho = doc.caminho().to_path_buf();
     let chave = doc.chave.clone();
-    let prov = Rc::new(Provedor { doc, caminho: caminho.clone(), sujo: Cell::new(false), envio: RefCell::new(None) });
+    let prov = Rc::new_cyclic(|eu| Provedor {
+        eu: eu.clone(),
+        doc,
+        caminho: caminho.clone(),
+        sala: sala.clone(),
+        ide: ide.clone(),
+        sujo: Cell::new(false),
+        envio: RefCell::new(None),
+        lista: RefCell::new(None),
+    });
 
     // ir para a definição em outro arquivo: abre na IDE (fora da sala, só avisa)
     let sala2 = linguagens::uri::normalizar(&sala);
     let atual = caminho.clone();
+    let ide2 = ide.clone();
     let mostrar: gpui_kit::component::input::ShowDocumentHandler = Rc::new(move |p: &lsp_types::ShowDocumentParams, _: &mut Window, cx: &mut App| {
         let Some(destino) = linguagens::uri::uri_para_caminho(&p.uri).map(|c| linguagens::uri::normalizar(&c)) else { return false };
         if destino == atual {
@@ -158,7 +245,7 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
         }
         let pos = p.selection.map(|r| (r.start.line + 1, r.start.character + 1));
         let rel = destino.strip_prefix(&sala2).ok().map(|r| r.to_string_lossy().replace('\\', "/"));
-        let _ = ide.update(cx, |ide, cx| {
+        let _ = ide2.update(cx, |ide, cx| {
             match rel {
                 Some(rel) => ide.abrir_caminho(&rel, pos, cx),
                 None => {
@@ -181,6 +268,7 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
 
     // o que se digita vai ao servidor depois de uma pausa (e antes de qualquer pedido, se ainda não foi)
     let fraco = Rc::downgrade(&prov);
+    let id = ed.entity_id();
     App::subscribe(cx, ed, move |ed, ev: &InputEvent, cx| {
         if !matches!(ev, InputEvent::Change) {
             return;
@@ -200,8 +288,26 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
     })
     .detach();
 
+    // o item do autocompletar aceito: o editor só insere o texto; o resto (import, cursor do snippet, comando) é aqui
+    let fraco = Rc::downgrade(&prov);
+    window
+        .subscribe(ed, cx, move |ed, ev: &InputEditsEvent, window, cx| {
+            let Some(p) = fraco.upgrade() else { return };
+            // qualquer edição invalida a lista (a próxima resposta traz outra)
+            let Some(lista) = p.lista.borrow_mut().take() else { return };
+            let [(e, depois)] = ev.edits() else { return };
+            if e.new_end_byte > depois.len() || e.start_byte > e.new_end_byte {
+                return;
+            }
+            let inserido = depois.slice(e.start_byte..e.new_end_byte).to_string();
+            let Lista { antes, itens } = lista;
+            if let Some(g) = itens.into_iter().find(|g| g.inicio == e.start_byte && g.fim == e.old_end_byte && g.texto == inserido) {
+                p.aceito(&ed, &antes, g, window, cx);
+            }
+        })
+        .detach();
+
     // editor fechado: sai dos registros (o documento fecha no servidor quando o provedor cai junto com o editor)
-    let id = ed.entity_id();
     let c2 = caminho.clone();
     App::observe_release(cx, ed, move |_, cx| {
         if let Some(l) = cx.try_global::<Linguagens>().is_some().then(|| cx.global_mut::<Linguagens>()) {
@@ -218,7 +324,8 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
 
     let l = cx.global_mut::<Linguagens>();
     l.editores.entry(caminho.clone()).or_default().push(ed.downgrade());
-    l.por_editor.insert(id, DoEditor { caminho: caminho.clone(), chave, provedor: Rc::downgrade(&prov) });
+    let janela = window.window_handle();
+    l.por_editor.insert(id, DoEditor { caminho: caminho.clone(), chave, provedor: Rc::downgrade(&prov), editor: ed.downgrade(), sala, ide, janela });
     if let Some(d) = l.diags.get(&caminho).cloned() {
         aplicar_diagnosticos(ed, &d, cx);
     }
@@ -229,6 +336,323 @@ pub(super) fn salvo(ed: &Entity<EditorState>, cx: &App) {
     let Some(p) = cx.try_global::<Linguagens>().and_then(|l| l.por_editor.get(&ed.entity_id())).and_then(|d| d.provedor.upgrade()) else { return };
     p.enviar(ed.read(cx).text());
     p.doc.salvo();
+}
+
+// ---------------------------------------------------------------- edições em vários arquivos
+
+/// O que uma edição aplicada mexeu.
+#[derive(Default)]
+struct Resumo {
+    arquivos: usize,
+    trocas: usize,
+    /// Algo mudou no disco (a árvore da IDE se relê).
+    disco: bool,
+}
+
+fn depois_de_aplicar(ide: &WeakEntity<Ide>, r: &Resumo, cx: &mut App) {
+    if r.disco {
+        let _ = ide.update(cx, |ide, cx| {
+            ide.recarregar(cx);
+            cx.notify();
+        });
+    }
+}
+
+/// Os editores abertos de um arquivo (o caminho normalizado, como o gerente compara).
+fn editores_de(caminho: &Path, cx: &App) -> Vec<Entity<EditorState>> {
+    cx.try_global::<Linguagens>().and_then(|l| l.editores.get(caminho)).map(|v| v.iter().filter_map(|w| w.upgrade()).collect()).unwrap_or_default()
+}
+
+/// Aplica uma `WorkspaceEdit` (colunas em caracteres): cada arquivo aberto num editor muda lá (com desfazer); os
+/// fechados mudam no disco. Tudo dentro de `sala`. Para no primeiro erro (o que já foi aplicado fica).
+fn aplicar_edicao(e: &WorkspaceEdit, sala: &Path, window: &mut Window, cx: &mut App) -> Result<Resumo, String> {
+    let ops = edicao::operacoes(e)?;
+    let sala_real = std::fs::canonicalize(sala).map_err(|e| e.to_string())?;
+    let base = linguagens::uri::normalizar(&sala_real);
+    let mut mudados: Vec<(PathBuf, MudancaArquivo)> = Vec::new();
+    let mut resumo = Resumo { arquivos: edicao::arquivos_tocados(&ops), ..Default::default() };
+    let mut erro = None;
+    for op in &ops {
+        match aplicar_operacao(op, &sala_real, &base, &mut mudados, window, cx) {
+            Ok(n) => resumo.trocas += n,
+            Err(e) => {
+                erro = Some(e);
+                break;
+            }
+        }
+    }
+    resumo.disco = !mudados.is_empty();
+    if let Some(g) = cx.try_global::<Linguagens>().map(|l| l.gerente.clone()).filter(|_| !mudados.is_empty()) {
+        g.avisar_arquivos(&mudados);
+    }
+    match erro {
+        Some(e) => Err(e),
+        None => Ok(resumo),
+    }
+}
+
+/// Uma operação de uma `WorkspaceEdit`; devolve quantas trocas de texto fez.
+fn aplicar_operacao(op: &Operacao, sala: &Path, base: &Path, mudados: &mut Vec<(PathBuf, MudancaArquivo)>, window: &mut Window, cx: &mut App) -> Result<usize, String> {
+    use crate::ide::escrita;
+    let rel = |c: &Path| -> Result<String, String> {
+        c.strip_prefix(base).ok().map(|r| r.to_string_lossy().replace('\\', "/")).filter(|r| !r.is_empty()).ok_or_else(|| format!("fora do projeto: {}", c.display()))
+    };
+    match op {
+        Operacao::Editar { caminho, edicoes } => {
+            let eds = editores_de(caminho, cx);
+            if !eds.is_empty() {
+                for ed in &eds {
+                    aplicar_no_editor(ed, edicoes, window, cx)?;
+                }
+                return Ok(edicoes.len());
+            }
+            let r = rel(caminho)?;
+            let full = crate::ide::resolver_dentro(sala, &r).ok_or_else(|| format!("{r} não encontrado"))?;
+            let bytes = std::fs::read(&full).map_err(|e| format!("{r}: {e}"))?;
+            let texto = String::from_utf8(bytes).map_err(|_| format!("{r} não está em UTF-8"))?;
+            let novo = edicao::aplicar_em_texto(&texto, edicoes, &mut []).map_err(|e| format!("{r}: {e}"))?;
+            if novo != texto {
+                escrita::salvar(sala, &r, &novo, None, true).map_err(|e| format!("{r}: {e}"))?;
+                mudados.push((caminho.clone(), MudancaArquivo::Mudado));
+            }
+            Ok(edicoes.len())
+        }
+        Operacao::Criar { caminho, sobrescrever, ignorar_se_existe } => {
+            let r = rel(caminho)?;
+            if caminho.exists() {
+                if *sobrescrever {
+                    escrita::salvar(sala, &r, "", None, true).map_err(|e| format!("{r}: {e}"))?;
+                    mudados.push((caminho.clone(), MudancaArquivo::Mudado));
+                } else if !ignorar_se_existe {
+                    return Err(format!("{r} já existe"));
+                }
+                return Ok(0);
+            }
+            escrita::criar(sala, &r, false).map_err(|e| format!("{r}: {e}"))?;
+            mudados.push((caminho.clone(), MudancaArquivo::Criado));
+            Ok(0)
+        }
+        Operacao::Renomear { de, para, sobrescrever, ignorar_se_existe } => {
+            let (rd, rp) = (rel(de)?, rel(para)?);
+            if para.exists() {
+                if *sobrescrever {
+                    escrita::para_lixeira(sala, std::slice::from_ref(&rp)).map_err(|e| format!("{rp}: {e}"))?;
+                } else if *ignorar_se_existe {
+                    return Ok(0);
+                } else {
+                    return Err(format!("{rp} já existe"));
+                }
+            }
+            escrita::renomear(sala, &rd, &rp).map_err(|e| format!("{rd}: {e}"))?;
+            mudados.push((de.clone(), MudancaArquivo::Apagado));
+            mudados.push((para.clone(), MudancaArquivo::Criado));
+            Ok(0)
+        }
+        Operacao::Apagar { caminho, recursivo, ignorar_se_nao_existe } => {
+            let r = rel(caminho)?;
+            if !caminho.exists() {
+                return if *ignorar_se_nao_existe { Ok(0) } else { Err(format!("{r} não existe")) };
+            }
+            if caminho.is_dir() && !recursivo && std::fs::read_dir(caminho).is_ok_and(|mut d| d.next().is_some()) {
+                return Err(format!("a pasta {r} não está vazia"));
+            }
+            // apagar manda para a lixeira, como na árvore
+            escrita::para_lixeira(sala, std::slice::from_ref(&r)).map_err(|e| format!("{r}: {e}"))?;
+            mudados.push((caminho.clone(), MudancaArquivo::Apagado));
+            Ok(0)
+        }
+    }
+}
+
+/// Aplica edições (colunas em caracteres, contadas no texto atual) no editor numa troca só: um Ctrl+Z desfaz todas. O
+/// cursor e a seleção andam junto.
+fn aplicar_no_editor(ed: &Entity<EditorState>, edicoes: &[TextEdit], window: &mut Window, cx: &mut App) -> Result<(), String> {
+    let (texto, sel) = {
+        let e = ed.read(cx);
+        (e.text().to_string(), e.selected_range())
+    };
+    let mut marcas = [sel.start, sel.end];
+    let novo = edicao::aplicar_em_texto(&texto, edicoes, &mut marcas)?;
+    let antes = Texto::novo(texto);
+    let Some((faixa, trecho)) = linguagens::posicao::diferenca(&antes, &novo, Codificacao::Utf32) else { return Ok(()) };
+    let (a, b) = (antes.byte_de(faixa.start, Codificacao::Utf32), antes.byte_de(faixa.end, Codificacao::Utf32));
+    ed.update(cx, |e, cx| {
+        e.set_selected_range(a..b, cx);
+        e.replace(trecho, window, cx);
+        e.set_selected_range(marcas[0].min(novo.len())..marcas[1].min(novo.len()), cx);
+    });
+    Ok(())
+}
+
+// ---------------------------------------------------------------- renomear (F2)
+
+/// F2 num editor com servidor: pergunta ao servidor se dá para renomear ali e abre o campo do nome novo.
+fn pedir_renomear(cx: &mut App) {
+    let Some(janela) = cx.active_window() else { return };
+    // a janela está ocupada despachando a tecla: depois dela, o editor com servidor que tem o foco
+    cx.defer(move |cx| {
+        let _ = janela.update(cx, |_, window, cx| {
+            let Some(l) = cx.try_global::<Linguagens>() else { return };
+            let ed = l.por_editor.values().filter_map(|d| d.editor.upgrade()).find(|e| e.read(cx).focus_handle(cx).is_focused(window));
+            if let Some(ed) = ed {
+                abrir_renomear(ed.downgrade(), window, cx);
+            }
+        });
+    });
+}
+
+/// A palavra (letras, números, `_`) em volta de `offset`.
+fn palavra_em(texto: &Rope, offset: usize) -> String {
+    let e = |c: &char| c.is_alphanumeric() || *c == '_';
+    let antes: String = texto.chars_at(offset).reversed().take_while(e).collect::<Vec<_>>().into_iter().rev().collect();
+    let depois: String = texto.chars_at(offset).take_while(e).collect();
+    format!("{antes}{depois}")
+}
+
+fn abrir_renomear(ed: WeakEntity<EditorState>, window: &mut Window, cx: &mut App) {
+    let Some(entidade) = ed.upgrade() else { return };
+    let Some((p, ide)) = cx.try_global::<Linguagens>().and_then(|l| l.por_editor.get(&entidade.entity_id())).and_then(|d| Some((d.provedor.upgrade()?, d.ide.clone()))) else {
+        return;
+    };
+    let caps = p.doc.capacidades();
+    if !caps.renomear {
+        avisar(&ide, "O servidor de linguagem deste arquivo não renomeia.".into(), true, cx);
+        return;
+    }
+    let texto = entidade.read(cx).text().clone();
+    p.enviar(&texto);
+    let offset = entidade.read(cx).cursor();
+    let pos = texto.offset_to_position(offset);
+    let palavra = palavra_em(&texto, offset);
+    if !caps.preparar_renomear {
+        if palavra.is_empty() {
+            avisar(&ide, "Não há nada para renomear aqui.".into(), true, cx);
+        } else {
+            mostrar_campo(ed, ide, pos, palavra, window, cx);
+        }
+        return;
+    }
+    let rx = p.doc.preparar_renomear(pos);
+    let janela = window.window_handle();
+    cx.spawn(async move |cx| {
+        let r = rx.await;
+        cx.update(|cx| {
+            let _ = janela.update(cx, |_, window, cx| match r {
+                Ok(Ok(Renomeavel::Sim { faixa, nome })) => {
+                    let da_faixa = faixa.map(|f| texto.slice(texto.position_to_offset(&f.start)..texto.position_to_offset(&f.end)).to_string());
+                    let nome = nome.or(da_faixa).filter(|n| !n.is_empty()).unwrap_or(palavra);
+                    mostrar_campo(ed, ide, pos, nome, window, cx);
+                }
+                Ok(Ok(Renomeavel::Nao)) => avisar(&ide, "Não há nada para renomear aqui.".into(), true, cx),
+                Ok(Err(e)) => avisar(&ide, format!("Não dá para renomear: {e}"), true, cx),
+                Err(_) => {}
+            });
+        });
+    })
+    .detach();
+}
+
+fn mostrar_campo(ed: WeakEntity<EditorState>, ide: WeakEntity<Ide>, pos: Position, nome: String, window: &mut Window, cx: &mut App) {
+    let n = nome.len();
+    let campo = cx.new(|cx| InputState::new(window, cx).default_value(nome));
+    campo.update(cx, |c, cx| {
+        c.focus(window, cx);
+        c.set_selected_range(0..n, cx);
+    });
+    let sub = window.subscribe(&campo, cx, |_, ev: &InputEvent, window, cx| match ev {
+        InputEvent::PressEnter { .. } => confirmar_renomear(window, cx),
+        // clicou fora: desiste
+        InputEvent::Blur => drop(fechar_renomear(false, window, cx)),
+        _ => {}
+    });
+    let Some(l) = cx.try_global::<Linguagens>().is_some().then(|| cx.global_mut::<Linguagens>()) else { return };
+    l.renomeacao = Some(Renomeacao { ide: ide.entity_id(), campo, editor: ed, pos, _sub: sub });
+    cx.refresh_windows();
+}
+
+/// Fecha o campo; `voltar`: o foco volta ao editor.
+fn fechar_renomear(voltar: bool, window: &mut Window, cx: &mut App) -> Option<Renomeacao> {
+    let r = cx.try_global::<Linguagens>()?.renomeacao.is_some().then(|| cx.global_mut::<Linguagens>().renomeacao.take()).flatten()?;
+    if voltar && let Some(ed) = r.editor.upgrade() {
+        ed.update(cx, |e, cx| e.focus(window, cx));
+    }
+    cx.refresh_windows();
+    Some(r)
+}
+
+fn confirmar_renomear(window: &mut Window, cx: &mut App) {
+    let Some(r) = fechar_renomear(true, window, cx) else { return };
+    let novo = r.campo.read(cx).value().trim().to_string();
+    let Some(ed) = r.editor.upgrade() else { return };
+    let Some((p, ide)) = cx.try_global::<Linguagens>().and_then(|l| l.por_editor.get(&ed.entity_id())).and_then(|d| Some((d.provedor.upgrade()?, d.ide.clone()))) else {
+        return;
+    };
+    if novo.is_empty() {
+        return;
+    }
+    p.enviar(&ed.read(cx).text().clone());
+    let rx = p.doc.renomear(r.pos, novo.clone());
+    let (janela, sala, ide2) = (window.window_handle(), p.sala.clone(), ide.clone());
+    cx.spawn(async move |cx| {
+        let resposta = rx.await;
+        cx.update(|cx| {
+            let r = janela.update(cx, |_, window, cx| match resposta {
+                Ok(Ok(Some(e))) => aplicar_edicao(&e, &sala, window, cx).map(Some),
+                Ok(Ok(None)) => Ok(None),
+                Ok(Err(e)) => Err(e),
+                Err(_) => Err("o servidor não respondeu".into()),
+            });
+            match r {
+                Ok(Ok(Some(res))) => {
+                    depois_de_aplicar(&ide2, &res, cx);
+                    let arquivos = if res.arquivos == 1 { "1 arquivo".to_string() } else { format!("{} arquivos", res.arquivos) };
+                    let trocas = if res.trocas == 1 { "1 troca".to_string() } else { format!("{} trocas", res.trocas) };
+                    avisar(&ide2, format!("Renomeado para “{novo}”: {trocas} em {arquivos}."), false, cx);
+                }
+                Ok(Ok(None)) => avisar(&ide2, "O servidor não mandou nada para renomear.".into(), true, cx),
+                Ok(Err(e)) => avisar(&ide2, format!("Não deu para renomear: {e}"), true, cx),
+                Err(_) => {}
+            }
+        });
+    })
+    .detach();
+}
+
+/// O campo do renomear por cima da IDE (só na IDE dona do editor).
+pub(super) fn renomear_el(t: &Tema, cx: &mut Context<Ide>) -> Option<AnyElement> {
+    let campo = cx.try_global::<Linguagens>()?.renomeacao.as_ref().filter(|r| r.ide == cx.entity_id())?.campo.clone();
+    Some(
+        div()
+            .absolute()
+            .top(px(56.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id("lsp-renomear")
+                    .w(px(440.))
+                    .p(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(t.linha_forte)
+                    .bg(t.elevado)
+                    .shadow_lg()
+                    .capture_key_down(|e: &KeyDownEvent, window, cx| {
+                        if e.keystroke.key == "escape" {
+                            fechar_renomear(true, window, cx);
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(div().text_size(px(12.)).text_color(t.apagado).child("Renomear símbolo (Enter confirma, Esc cancela)"))
+                    .child(Input::new(&campo)),
+            )
+            .into_any_element(),
+    )
 }
 
 // ---------------------------------------------------------------- a barra de baixo
@@ -285,11 +709,33 @@ impl StatusLsp {
 // ---------------------------------------------------------------- os provedores do editor
 
 struct Provedor {
+    eu: Weak<Provedor>,
     doc: Documento,
     caminho: PathBuf,
+    sala: PathBuf,
+    ide: WeakEntity<Ide>,
     /// Mudou desde o último envio ao servidor.
     sujo: Cell<bool>,
     envio: RefCell<Option<Task<()>>>,
+    /// A última lista do autocompletar entregue ao editor (para saber qual item ele inseriu).
+    lista: RefCell<Option<Lista>>,
+}
+
+struct Lista {
+    /// O texto quando a lista foi pedida (o de antes da inserção).
+    antes: Rope,
+    itens: Vec<Guardado>,
+}
+
+/// Um item do autocompletar como o editor vai inseri-lo: a troca (bytes no texto de antes) e o texto.
+struct Guardado {
+    inicio: usize,
+    fim: usize,
+    texto: String,
+    /// O item como veio do servidor (para o `completionItem/resolve` e as edições extras).
+    original: CompletionItem,
+    /// Snippet: onde o cursor fica, em bytes dentro de `texto`.
+    cursor: Option<Range<usize>>,
 }
 
 impl Provedor {
@@ -299,6 +745,65 @@ impl Provedor {
             self.envio.borrow_mut().take();
             self.doc.mudar(texto.to_string());
         }
+    }
+
+    /// O editor inseriu o item `g` da lista: o cursor no campo do snippet, as edições extras (o import), resolvidas
+    /// no servidor se for o caso, e o comando do item.
+    fn aceito(&self, ed: &Entity<EditorState>, antes: &Rope, g: Guardado, window: &mut Window, cx: &mut App) {
+        if let Some(c) = &g.cursor {
+            ed.update(cx, |e, cx| e.set_selected_range(g.inicio + c.start..g.inicio + c.end, cx));
+        }
+        let extras = g.original.additional_text_edits.clone().unwrap_or_default();
+        if !extras.is_empty() {
+            // contadas no texto de antes da inserção: passam para o de depois
+            let depois = ed.read(cx).text().to_string();
+            let (t_antes, t_depois) = (Texto::novo(antes.to_string()), Texto::novo(depois));
+            let delta = g.texto.len() as isize - (g.fim - g.inicio) as isize;
+            let mover = |p: Position| {
+                let b = t_antes.byte_de(p, Codificacao::Utf32);
+                let b = if b >= g.fim { (b as isize + delta) as usize } else { b.min(g.inicio) };
+                t_depois.posicao_de_byte(b, Codificacao::Utf32)
+            };
+            let movidas: Vec<TextEdit> =
+                extras.iter().map(|e| TextEdit { range: lsp_types::Range::new(mover(e.range.start), mover(e.range.end)), new_text: e.new_text.clone() }).collect();
+            if let Err(e) = aplicar_no_editor(ed, &movidas, window, cx) {
+                log::warn!("lsp: edições extras do autocompletar: {e}");
+            }
+        }
+        if extras.is_empty() && g.original.data.is_some() && self.doc.capacidades().resolver {
+            // o servidor completa o item agora (o TypeScript e o rust-analyzer mandam o import assim), já com o texto
+            // inserido
+            self.enviar(&ed.read(cx).text().clone());
+            let rx = self.doc.resolver(g.original.clone());
+            let (ed2, eu, janela) = (ed.downgrade(), self.eu.clone(), window.window_handle());
+            let comando = g.original.command.clone();
+            cx.spawn(async move |cx| {
+                let Ok(Ok(it)) = rx.await else { return };
+                cx.update(|cx| {
+                    let _ = janela.update(cx, |_, window, cx| {
+                        let (Some(ed), Some(p)) = (ed2.upgrade(), eu.upgrade()) else { return };
+                        if let Some(extras) = it.additional_text_edits.filter(|v| !v.is_empty())
+                            && let Err(e) = aplicar_no_editor(&ed, &extras, window, cx)
+                        {
+                            log::warn!("lsp: edições do item resolvido: {e}");
+                        }
+                        p.executar_comando(it.command.or(comando), &ed, cx);
+                    });
+                });
+            })
+            .detach();
+        } else {
+            self.executar_comando(g.original.command.clone(), ed, cx);
+        }
+    }
+
+    /// O comando de um item do autocompletar, se é um que o servidor executa (os do VS Code, como abrir a dica de
+    /// parâmetros, ficam de fora). O que ele mudar volta pelo `workspace/applyEdit`.
+    fn executar_comando(&self, c: Option<lsp_types::Command>, ed: &Entity<EditorState>, cx: &App) {
+        let Some(c) = c.filter(|c| self.doc.capacidades().comandos.contains(&c.command)) else { return };
+        self.enviar(&ed.read(cx).text().clone());
+        // a resposta não importa (soltar o recibo não cancela o pedido)
+        drop(self.doc.executar(c));
     }
 }
 
@@ -321,9 +826,15 @@ impl CompletionProvider for Provedor {
         };
         let (ini, fim) = (text.offset_to_position(inicio), text.offset_to_position(offset));
         let rx = self.doc.completar(fim, gatilho);
-        cx.background_spawn(async move {
+        let (texto, eu) = (text.clone(), self.eu.clone());
+        cx.spawn(async move |cx| {
             let lista = rx.await.map_err(|_| anyhow::anyhow!("pedido largado"))?.map_err(anyhow::Error::msg)?;
-            Ok(CompletionResponse::Array(filtrar(lista, &prefixo, ini, fim)))
+            let t2 = texto.clone();
+            let (itens, guardados) = cx.background_spawn(async move { preparar(filtrar(lista, &prefixo, ini, fim), &t2) }).await;
+            if let Some(p) = eu.upgrade() {
+                *p.lista.borrow_mut() = Some(Lista { antes: texto, itens: guardados });
+            }
+            Ok(CompletionResponse::Array(itens))
         })
     }
 
@@ -334,9 +845,12 @@ impl CompletionProvider for Provedor {
     }
 }
 
+/// Um item filtrado: como vai ao editor, como veio do servidor e, se for snippet, onde o cursor fica.
+type Filtrado = (CompletionItem, CompletionItem, Option<Range<usize>>);
+
 /// Os itens que casam com o que foi digitado (as letras na ordem), os melhores primeiro. O editor insere o texto da
 /// edição do item: quem não tem uma ganha, trocando a palavra digitada.
-fn filtrar(lista: CompletionResponse, prefixo: &str, ini: Position, fim: Position) -> Vec<CompletionItem> {
+fn filtrar(lista: CompletionResponse, prefixo: &str, ini: Position, fim: Position) -> Vec<Filtrado> {
     let itens = match lista {
         CompletionResponse::Array(v) => v,
         CompletionResponse::List(l) => l.items,
@@ -344,15 +858,51 @@ fn filtrar(lista: CompletionResponse, prefixo: &str, ini: Position, fim: Positio
     let q = prefixo.to_lowercase();
     let mut v: Vec<(i64, CompletionItem)> = itens
         .into_iter()
-        .filter_map(|mut it| {
+        .filter_map(|it| {
             let alvo = it.filter_text.clone().unwrap_or_else(|| it.label.clone());
             let nota = nota_do_item(&alvo, prefixo, &q)?;
-            ajeitar_item(&mut it, ini, fim);
             Some((nota, it))
         })
         .collect();
     v.sort_by(|(na, a), (nb, b)| nb.cmp(na).then_with(|| a.sort_text.as_ref().unwrap_or(&a.label).cmp(b.sort_text.as_ref().unwrap_or(&b.label))));
-    v.into_iter().take(MAX_ITENS).map(|(_, it)| it).collect()
+    v.into_iter()
+        .take(MAX_ITENS)
+        .map(|(_, original)| {
+            let mut it = original.clone();
+            let cursor = ajeitar_item(&mut it, ini, fim);
+            (it, original, cursor)
+        })
+        .collect()
+}
+
+/// Os itens para o editor e o que é preciso para reconhecer qual ele inseriu: a troca em bytes no texto e o texto.
+/// Dois itens com a mesma troca (o mesmo nome importado de módulos diferentes) não dariam para distinguir: o segundo
+/// começa um caractere antes (reinserindo esse caractere), o terceiro dois, e assim por diante; o resultado é igual.
+fn preparar(v: Vec<Filtrado>, texto: &Rope) -> (Vec<CompletionItem>, Vec<Guardado>) {
+    let mut vistos: HashMap<(usize, usize, String), usize> = HashMap::new();
+    let mut itens = Vec::with_capacity(v.len());
+    let mut guardados = Vec::with_capacity(v.len());
+    for (mut it, original, cursor) in v {
+        let Some(CompletionTextEdit::Edit(e)) = &mut it.text_edit else { continue };
+        let (mut a, b) = (texto.position_to_offset(&e.range.start), texto.position_to_offset(&e.range.end));
+        let n = vistos.entry((a, b, e.new_text.clone())).or_insert(0);
+        let k = *n;
+        *n += 1;
+        let mut extra = 0;
+        if k > 0 {
+            let antes: Vec<char> = texto.chars_at(a).reversed().take(k).collect();
+            if antes.len() == k {
+                extra = antes.iter().map(|c| c.len_utf8()).sum::<usize>();
+                a -= extra;
+                e.new_text = format!("{}{}", texto.slice(a..a + extra), e.new_text);
+                e.range.start = texto.offset_to_position(a);
+            }
+        }
+        let cursor = cursor.map(|c| c.start + extra..c.end + extra);
+        guardados.push(Guardado { inicio: a, fim: b, texto: e.new_text.clone(), original, cursor });
+        itens.push(it);
+    }
+    (itens, guardados)
 }
 
 /// None: não casa. Começo igual vale mais que letras soltas; o servidor desempata pela ordem dele.
@@ -376,69 +926,27 @@ fn nota_do_item(alvo: &str, prefixo: &str, q: &str) -> Option<i64> {
     })
 }
 
-fn ajeitar_item(it: &mut CompletionItem, ini: Position, fim: Position) {
-    if it.insert_text_format == Some(InsertTextFormat::SNIPPET) {
-        it.insert_text = it.insert_text.take().map(|t| sem_snippet(&t));
-        match &mut it.text_edit {
-            Some(CompletionTextEdit::Edit(e)) => e.new_text = sem_snippet(&e.new_text),
-            Some(CompletionTextEdit::InsertAndReplace(e)) => e.new_text = sem_snippet(&e.new_text),
-            None => {}
-        }
-        it.insert_text_format = Some(InsertTextFormat::PLAIN_TEXT);
+/// O item como o editor insere: sempre uma edição simples (trocando a palavra digitada, se o servidor não mandou uma) e,
+/// se for snippet, o texto sem as marcas. Devolve onde o cursor fica (bytes no texto inserido), para snippets.
+fn ajeitar_item(it: &mut CompletionItem, ini: Position, fim: Position) -> Option<Range<usize>> {
+    // o insertReplaceSupport não é anunciado, mas se vier: fica a troca
+    if let Some(CompletionTextEdit::InsertAndReplace(e)) = &it.text_edit {
+        it.text_edit = Some(CompletionTextEdit::Edit(TextEdit { range: e.replace, new_text: e.new_text.clone() }));
     }
     if it.text_edit.is_none() {
         let novo = it.insert_text.clone().unwrap_or_else(|| it.label.clone());
         it.text_edit = Some(CompletionTextEdit::Edit(TextEdit { range: lsp_types::Range::new(ini, fim), new_text: novo }));
     }
-}
-
-/// O texto de um snippet sem as marcas (`${1:x}` vira `x`; `$0` e `$1` somem; `${1|a,b|}` vira `a`).
-fn sem_snippet(s: &str) -> String {
-    let c: Vec<char> = s.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < c.len() {
-        match c[i] {
-            '\\' if i + 1 < c.len() && "$}\\".contains(c[i + 1]) => {
-                out.push(c[i + 1]);
-                i += 2;
-            }
-            '$' if i + 1 < c.len() && c[i + 1].is_ascii_digit() => {
-                i += 1;
-                while i < c.len() && c[i].is_ascii_digit() {
-                    i += 1;
-                }
-            }
-            '$' if i + 1 < c.len() && c[i + 1] == '{' => {
-                // ${N:padrão} / ${N|a,b|} / ${N}: fica o padrão (que pode ter outros dentro)
-                let mut j = i + 2;
-                while j < c.len() && c[j].is_ascii_digit() {
-                    j += 1;
-                }
-                let (mut nivel, mut k) = (1, j);
-                while k < c.len() && nivel > 0 {
-                    match c[k] {
-                        '{' => nivel += 1,
-                        '}' => nivel -= 1,
-                        _ => {}
-                    }
-                    k += 1;
-                }
-                let dentro: String = c[j..k.saturating_sub(1).max(j)].iter().collect();
-                if let Some(p) = dentro.strip_prefix(':') {
-                    out.push_str(&sem_snippet(p));
-                } else if let Some(o) = dentro.strip_prefix('|') {
-                    out.push_str(o.trim_end_matches('|').split(',').next().unwrap_or(""));
-                }
-                i = k;
-            }
-            ch => {
-                out.push(ch);
-                i += 1;
-            }
-        }
+    if it.insert_text_format != Some(InsertTextFormat::SNIPPET) {
+        return None;
     }
-    out
+    it.insert_text_format = Some(InsertTextFormat::PLAIN_TEXT);
+    it.insert_text = it.insert_text.take().map(|t| linguagens::snippet::texto(&t));
+    let Some(CompletionTextEdit::Edit(e)) = &mut it.text_edit else { return None };
+    let s = linguagens::snippet::expandir(&e.new_text);
+    e.new_text = s.texto.clone();
+    // sem campos, o cursor fica no fim, como num item comum
+    (!s.paradas.is_empty()).then(|| s.cursor())
 }
 
 impl HoverProvider for Provedor {
@@ -485,15 +993,15 @@ impl CodeActionProvider for Provedor {
 
     fn perform_code_action(&self, state: Entity<EditorState>, action: CodeAction, _: bool, window: &mut Window, cx: &mut App) -> Task<anyhow::Result<()>> {
         if let Some(e) = &action.edit {
-            // só as edições deste arquivo (as de outros ficam de fora por enquanto), de trás para a frente
-            let mut edits = edicoes_do_arquivo(e, &self.caminho);
-            edits.sort_by_key(|e| std::cmp::Reverse((e.range.start.line, e.range.start.character)));
-            if !edits.is_empty() {
-                state.update(cx, |s, cx| s.apply_lsp_edits(&edits, window, cx));
+            // em todos os arquivos que ela toca (os abertos no editor, os outros no disco)
+            match aplicar_edicao(e, &self.sala, window, cx) {
+                Ok(r) => depois_de_aplicar(&self.ide, &r, cx),
+                Err(e) => avisar(&self.ide, format!("Não deu para aplicar “{}”: {e}", action.title), true, cx),
             }
         }
         match action.command {
             Some(c) => {
+                self.enviar(&state.read(cx).text().clone());
                 let rx = self.doc.executar(c);
                 cx.background_spawn(async move {
                     let _ = rx.await;
@@ -505,40 +1013,9 @@ impl CodeActionProvider for Provedor {
     }
 }
 
-fn edicoes_do_arquivo(e: &lsp_types::WorkspaceEdit, caminho: &Path) -> Vec<TextEdit> {
-    let deste = |u: &lsp_types::Uri| linguagens::uri::uri_para_caminho(u).is_some_and(|c| linguagens::uri::normalizar(&c) == caminho);
-    let mut out = Vec::new();
-    if let Some(ch) = &e.changes {
-        for (u, v) in ch {
-            if deste(u) {
-                out.extend(v.iter().cloned());
-            }
-        }
-    }
-    if let Some(DocumentChanges::Edits(v)) = &e.document_changes {
-        for de in v.iter().filter(|d| deste(&d.text_document.uri)) {
-            out.extend(de.edits.iter().map(|x| match x {
-                lsp_types::OneOf::Left(e) => e.clone(),
-                lsp_types::OneOf::Right(e) => e.text_edit.clone(),
-            }));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod testes {
     use super::*;
-
-    #[test]
-    fn snippets_viram_texto() {
-        assert_eq!(sem_snippet("println!(\"$1\")$0"), "println!(\"\")");
-        assert_eq!(sem_snippet("fn ${1:nome}(${2:args}) {\n\t$0\n}"), "fn nome(args) {\n\t\n}");
-        assert_eq!(sem_snippet("${1|um,dois|}"), "um");
-        assert_eq!(sem_snippet("${1:a${2:b}c}"), "abc");
-        assert_eq!(sem_snippet("custa \\$5"), "custa $5");
-        assert_eq!(sem_snippet("texto sem marcas"), "texto sem marcas");
-    }
 
     #[test]
     fn filtra_e_ordena_o_autocompletar() {
@@ -546,13 +1023,40 @@ mod testes {
         let lista = CompletionResponse::Array(vec![item("to_string"), item("push_str"), item("Stringify"), item("len"), item("as_str")]);
         let (ini, fim) = (Position::new(3, 4), Position::new(3, 6));
         let v = filtrar(lista, "st", ini, fim);
-        let nomes: Vec<&str> = v.iter().map(|i| i.label.as_str()).collect();
+        let nomes: Vec<&str> = v.iter().map(|(i, _, _)| i.label.as_str()).collect();
         // começo igual primeiro; "len" não tem as letras
         assert_eq!(nomes[0], "Stringify");
         assert!(!nomes.contains(&"len"));
         assert!(nomes.contains(&"to_string") && nomes.contains(&"as_str"));
         // todo item ganha a edição que troca a palavra digitada
-        assert!(v.iter().all(|i| matches!(&i.text_edit, Some(CompletionTextEdit::Edit(e)) if e.range == lsp_types::Range::new(ini, fim) && e.new_text == i.label)));
+        assert!(v.iter().all(|(i, _, _)| matches!(&i.text_edit, Some(CompletionTextEdit::Edit(e)) if e.range == lsp_types::Range::new(ini, fim) && e.new_text == i.label)));
+    }
+
+    #[test]
+    fn snippet_entra_sem_marcas_e_com_o_cursor_no_primeiro_campo() {
+        let it = CompletionItem { label: "soma".into(), insert_text: Some("soma(${1:a}, ${2:b})$0".into()), insert_text_format: Some(InsertTextFormat::SNIPPET), ..Default::default() };
+        let v = filtrar(CompletionResponse::Array(vec![it]), "so", Position::new(0, 0), Position::new(0, 2));
+        let (it, original, cursor) = &v[0];
+        let Some(CompletionTextEdit::Edit(e)) = &it.text_edit else { panic!() };
+        assert_eq!(e.new_text, "soma(a, b)");
+        assert_eq!(&e.new_text[cursor.clone().unwrap()], "a");
+        assert_eq!(it.insert_text_format, Some(InsertTextFormat::PLAIN_TEXT));
+        // o original fica como veio (vai assim ao completionItem/resolve)
+        assert_eq!(original.insert_text_format, Some(InsertTextFormat::SNIPPET));
+    }
+
+    #[test]
+    fn itens_com_a_mesma_troca_ficam_distinguiveis() {
+        // dois "useState" de módulos diferentes: o segundo começa um caractere antes, com o mesmo resultado
+        let texto = Rope::from("x = useS");
+        let (ini, fim) = (Position::new(0, 4), Position::new(0, 8));
+        let item = |m: &str| CompletionItem { label: "useState".into(), detail: Some(m.into()), ..Default::default() };
+        let (itens, g) = preparar(filtrar(CompletionResponse::Array(vec![item("react"), item("preact")]), "useS", ini, fim), &texto);
+        assert_eq!((g[0].inicio, g[0].fim, g[0].texto.as_str()), (4, 8, "useState"));
+        assert_eq!((g[1].inicio, g[1].fim, g[1].texto.as_str()), (3, 8, " useState"));
+        let Some(CompletionTextEdit::Edit(e)) = &itens[1].text_edit else { panic!() };
+        assert_eq!(e.range.start, Position::new(0, 3));
+        assert_eq!(g[1].original.detail.as_deref(), Some("preact"));
     }
 
     #[test]
@@ -561,5 +1065,8 @@ mod testes {
         assert_eq!(palavra_antes(&r, r.len()), (r.len() - 3, "pri".into()));
         let r = Rope::from("x.");
         assert_eq!(palavra_antes(&r, 2), (2, String::new()));
+        let r = Rope::from("a + valor_x;");
+        assert_eq!(palavra_em(&r, 6), "valor_x");
+        assert_eq!(palavra_em(&r, 11), "valor_x");
     }
 }

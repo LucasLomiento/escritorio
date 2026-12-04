@@ -118,14 +118,14 @@ impl Leitor {
                 self.i += 2;
                 continue;
             }
-            if ch == '$' {
-                if let Some(no) = self.marca() {
-                    if !texto.is_empty() {
-                        nos.push(No::Texto(std::mem::take(&mut texto)));
-                    }
-                    nos.push(no);
-                    continue;
+            if ch == '$'
+                && let Some(no) = self.marca()
+            {
+                if !texto.is_empty() {
+                    nos.push(No::Texto(std::mem::take(&mut texto)));
                 }
+                nos.push(no);
+                continue;
             }
             texto.push(ch);
             self.i += 1;

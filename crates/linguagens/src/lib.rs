@@ -314,7 +314,7 @@ impl Documento {
 
     /// Completa um item do autocompletar (`completionItem/resolve`): as edições extras (o import) e o comando.
     pub fn resolver(&self, item: CompletionItem) -> Recebe<CompletionItem> {
-        self.pedir(|resp| Pedido::Resolver { item, resp })
+        self.pedir(|resp| Pedido::Resolver { item: Box::new(item), resp })
     }
 
     pub fn preparar_renomear(&self, pos: Position) -> Recebe<Renomeavel> {

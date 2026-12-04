@@ -842,6 +842,7 @@ impl Render for Ide {
                     .child(div().flex_1().min_w_0().h_full().flex().flex_col().when(tem_abas, |d| d.child(self.abas_el(&t, cx))).child(div().flex_1().min_h_0().child(self.corpo(&t, cx)))),
             ))
             .children(self.busca_el(&t, cx))
+            .children(lsp::renomear_el(&t, cx))
             .children(self.confirmacao_el(&t, cx))
             .children(nota)
             .children(menu)
