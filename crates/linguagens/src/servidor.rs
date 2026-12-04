@@ -12,12 +12,12 @@ use crate::posicao::{diferenca, Codificacao, Texto};
 use crate::quadro::{enquadrar, Leitor};
 use crate::servidores::{localizar, Definicao};
 use crate::uri::{normalizar, uri_para_caminho};
-use crate::{Capacidades, Chave, Estado, Evento};
+use crate::{Capacidades, Chave, Estado, Evento, MudancaArquivo, Renomeavel, RespostaEdicao};
 use futures_channel::mpsc::UnboundedSender;
 use futures_channel::oneshot;
 use lsp_types::{
-    CodeAction, CodeActionOrCommand, CompletionResponse, CompletionTextEdit, Diagnostic, DocumentChanges, GotoDefinitionResponse, Hover, LocationLink,
-    Position, Range, TextEdit, Uri, WorkspaceEdit,
+    CodeAction, CodeActionOrCommand, CompletionItem, CompletionResponse, CompletionTextEdit, Diagnostic, DocumentChangeOperation, DocumentChanges,
+    GotoDefinitionResponse, Hover, LocationLink, OneOf, Position, Range, TextEdit, Uri, WorkspaceEdit,
 };
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -45,6 +45,9 @@ pub(crate) enum Pedido {
     Definicao { pos: Position, resp: Resposta<Vec<LocationLink>> },
     Acoes { faixa: Range, resp: Resposta<Vec<CodeAction>> },
     Executar { comando: lsp_types::Command, resp: Resposta<()> },
+    Resolver { item: Box<CompletionItem>, resp: Resposta<CompletionItem> },
+    PrepararRenomear { pos: Position, resp: Resposta<Renomeavel> },
+    Renomear { pos: Position, nome: String, resp: Resposta<Option<WorkspaceEdit>> },
 }
 
 pub(crate) enum Cmd {
@@ -53,6 +56,10 @@ pub(crate) enum Cmd {
     Salvo { caminho: PathBuf },
     Fechar { caminho: PathBuf },
     Pedido { caminho: PathBuf, pedido: Pedido },
+    /// A resposta do app a um `workspace/applyEdit` (do processo da geração dada).
+    RespostaEdicao { id: Value, geracao: u64, aplicada: bool, motivo: Option<String> },
+    /// Arquivos que o app mudou no disco.
+    Arquivos(Vec<(Uri, MudancaArquivo)>),
     Encerrar,
 }
 
@@ -306,6 +313,15 @@ impl Ator {
             hover: tem("hoverProvider"),
             definicao: tem("definitionProvider"),
             acoes: tem("codeActionProvider"),
+            resolver: caps.get("completionProvider").and_then(|c| c.get("resolveProvider")).and_then(Value::as_bool).unwrap_or(false),
+            renomear: tem("renameProvider"),
+            preparar_renomear: caps.get("renameProvider").and_then(|r| r.get("prepareProvider")).and_then(Value::as_bool).unwrap_or(false),
+            comandos: caps
+                .get("executeCommandProvider")
+                .and_then(|c| c.get("commands"))
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
+                .unwrap_or_default(),
         };
         if let Ok(mut c) = self.caps.lock() {
             *c = novas;
@@ -496,6 +512,21 @@ impl Ator {
                 }
             }
             Cmd::Pedido { caminho, pedido } => self.pedido(caminho, pedido),
+            Cmd::RespostaEdicao { id, geracao, aplicada, motivo } => {
+                if geracao == self.geracao && self.proc.is_some() {
+                    let mut r = json!({ "applied": aplicada });
+                    if let Some(m) = motivo.filter(|_| !aplicada) {
+                        r["failureReason"] = json!(m);
+                    }
+                    self.escrever(Mensagem::Resposta { id, resultado: Ok(r) });
+                }
+            }
+            Cmd::Arquivos(v) => {
+                if self.pronto {
+                    let changes: Vec<Value> = v.iter().map(|(u, t)| json!({ "uri": u, "type": *t as u8 })).collect();
+                    self.notificar("workspace/didChangeWatchedFiles", json!({ "changes": changes }));
+                }
+            }
             Cmd::Encerrar => {}
         }
     }
@@ -506,9 +537,13 @@ impl Ator {
         let doc = json!({ "uri": d.uri });
         // as posições do pedido, já na codificação do servidor (antes de pegar o ator emprestado para escrever)
         let (pos_srv, faixa_srv) = match &p {
-            Pedido::Completar { pos, .. } | Pedido::Hover { pos, .. } | Pedido::Definicao { pos, .. } => (d.texto.converter(*pos, Codificacao::Utf32, cod), None),
+            Pedido::Completar { pos, .. }
+            | Pedido::Hover { pos, .. }
+            | Pedido::Definicao { pos, .. }
+            | Pedido::PrepararRenomear { pos, .. }
+            | Pedido::Renomear { pos, .. } => (d.texto.converter(*pos, Codificacao::Utf32, cod), None),
             Pedido::Acoes { faixa, .. } => (Position::default(), Some(d.texto.converter_faixa(*faixa, Codificacao::Utf32, cod))),
-            Pedido::Executar { .. } => (Position::default(), None),
+            Pedido::Executar { .. } | Pedido::Resolver { .. } => (Position::default(), None),
         };
         let diags_da_faixa: Vec<Diagnostic> = match faixa_srv {
             Some(f) => d.diags.iter().filter(|x| !(pos_menor(x.range.end, f.start) || pos_menor(f.end, x.range.start))).cloned().collect(),
@@ -538,17 +573,7 @@ impl Ator {
                                     CompletionResponse::List(l) => &mut l.items,
                                 };
                                 for it in itens.iter_mut() {
-                                    match &mut it.text_edit {
-                                        Some(CompletionTextEdit::Edit(e)) => e.range = d.texto.converter_faixa(e.range, ator.cod, Codificacao::Utf32),
-                                        Some(CompletionTextEdit::InsertAndReplace(e)) => {
-                                            e.insert = d.texto.converter_faixa(e.insert, ator.cod, Codificacao::Utf32);
-                                            e.replace = d.texto.converter_faixa(e.replace, ator.cod, Codificacao::Utf32);
-                                        }
-                                        None => {}
-                                    }
-                                    for e in it.additional_text_edits.iter_mut().flatten() {
-                                        e.range = d.texto.converter_faixa(e.range, ator.cod, Codificacao::Utf32);
-                                    }
+                                    converter_item(&d.texto, it, ator.cod, Codificacao::Utf32);
                                 }
                             }
                             lista
@@ -624,6 +649,64 @@ impl Ator {
                 let params = json!({ "command": comando.command, "arguments": comando.arguments });
                 self.requisitar("workspace/executeCommand", params, Box::new(move |_, r| drop(resp.send(r.map(|_| ()).map_err(|e| e.mensagem)))));
             }
+            Pedido::Resolver { mut item, resp } => {
+                converter_item(&d.texto, &mut item, Codificacao::Utf32, cod);
+                let params = serde_json::to_value(&item).unwrap_or(Value::Null);
+                self.requisitar(
+                    "completionItem/resolve",
+                    params,
+                    Box::new(move |ator, r| {
+                        let r = r.map_err(|e| e.mensagem).and_then(|v| {
+                            let mut it: CompletionItem = serde_json::from_value(v).map_err(|e| e.to_string())?;
+                            if let Some(d) = ator.docs.get(&caminho) {
+                                converter_item(&d.texto, &mut it, ator.cod, Codificacao::Utf32);
+                            }
+                            Ok(it)
+                        });
+                        let _ = resp.send(r);
+                    }),
+                );
+            }
+            Pedido::PrepararRenomear { resp, .. } => {
+                let params = json!({ "textDocument": doc, "position": pos_srv });
+                self.requisitar(
+                    "textDocument/prepareRename",
+                    params,
+                    Box::new(move |ator, r| {
+                        let r = r.map_err(|e| e.mensagem).map(|v| {
+                            let conv = |f: Range| ator.docs.get(&caminho).map(|d| d.texto.converter_faixa(f, ator.cod, Codificacao::Utf32)).unwrap_or(f);
+                            if v.is_null() {
+                                return Renomeavel::Nao;
+                            }
+                            // Range | { range, placeholder } | { defaultBehavior }
+                            if let Ok(f) = serde_json::from_value::<Range>(v.clone()) {
+                                return Renomeavel::Sim { faixa: Some(conv(f)), nome: None };
+                            }
+                            let faixa = v.get("range").and_then(|f| serde_json::from_value::<Range>(f.clone()).ok()).map(conv);
+                            let nome = v.get("placeholder").and_then(Value::as_str).map(str::to_string);
+                            Renomeavel::Sim { faixa, nome }
+                        });
+                        let _ = resp.send(r);
+                    }),
+                );
+            }
+            Pedido::Renomear { nome, resp, .. } => {
+                let params = json!({ "textDocument": doc, "position": pos_srv, "newName": nome });
+                self.requisitar(
+                    "textDocument/rename",
+                    params,
+                    Box::new(move |ator, r| {
+                        let r = r.map_err(|e| e.mensagem).map(|v| {
+                            let mut e: Option<WorkspaceEdit> = serde_json::from_value(v).ok().flatten();
+                            if let Some(e) = e.as_mut() {
+                                ator.converter_edicao(e);
+                            }
+                            e
+                        });
+                        let _ = resp.send(r);
+                    }),
+                );
+            }
         }
     }
 
@@ -671,19 +754,28 @@ impl Ator {
                 conv(uri, edits);
             }
         }
-        if let Some(DocumentChanges::Edits(v)) = e.document_changes.as_mut() {
-            for de in v {
-                let uri = de.text_document.uri.clone();
-                if let Some(t) = self.texto_de(&uri) {
-                    for e in de.edits.iter_mut() {
-                        let r = match e {
-                            lsp_types::OneOf::Left(e) => &mut e.range,
-                            lsp_types::OneOf::Right(e) => &mut e.text_edit.range,
-                        };
-                        *r = t.converter_faixa(*r, self.cod, Codificacao::Utf32);
-                    }
+        let conv_doc = |de: &mut lsp_types::TextDocumentEdit| {
+            if let Some(t) = self.texto_de(&de.text_document.uri) {
+                for e in de.edits.iter_mut() {
+                    let r = match e {
+                        OneOf::Left(e) => &mut e.range,
+                        OneOf::Right(e) => &mut e.text_edit.range,
+                    };
+                    *r = t.converter_faixa(*r, self.cod, Codificacao::Utf32);
                 }
             }
+        };
+        match e.document_changes.as_mut() {
+            Some(DocumentChanges::Edits(v)) => v.iter_mut().for_each(conv_doc),
+            // um arquivo criado no meio da lista ainda não existe: fica sem conversão (vazio, coluna 0 é coluna 0)
+            Some(DocumentChanges::Operations(v)) => v
+                .iter_mut()
+                .filter_map(|op| match op {
+                    DocumentChangeOperation::Edit(de) => Some(de),
+                    DocumentChangeOperation::Op(_) => None,
+                })
+                .for_each(conv_doc),
+            None => {}
         }
     }
 
@@ -712,8 +804,20 @@ impl Ator {
                         Ok(json!([{ "uri": crate::uri::caminho_para_uri(&self.chave.raiz), "name": nome }]))
                     }
                     "client/registerCapability" | "client/unregisterCapability" | "window/workDoneProgress/create" | "window/showMessageRequest" => Ok(Value::Null),
-                    // edições pedidas pelo servidor (renomear, por exemplo) ficam de fora por enquanto
-                    "workspace/applyEdit" => Ok(json!({ "applied": false })),
+                    // edições pedidas pelo servidor (depois de um comando): o app aplica e responde depois
+                    "workspace/applyEdit" => {
+                        let rotulo = params.get("label").and_then(Value::as_str).map(str::to_string);
+                        match params.get("edit").and_then(|e| serde_json::from_value::<WorkspaceEdit>(e.clone()).ok()) {
+                            Some(mut edicao) => {
+                                self.converter_edicao(&mut edicao);
+                                let resposta = RespostaEdicao::nova(self.tx.clone(), id.clone(), self.geracao);
+                                // canal fechado: o evento cai e a resposta (soltada) diz que não aplicou
+                                let _ = self.eventos.unbounded_send(Evento::AplicarEdicao { chave: self.chave.clone(), rotulo, edicao, resposta });
+                                return;
+                            }
+                            None => Ok(json!({ "applied": false, "failureReason": "edição ilegível" })),
+                        }
+                    }
                     _ => Err(ErroResposta { codigo: METODO_NAO_ENCONTRADO, mensagem: format!("não suportado: {metodo}") }),
                 };
                 self.escrever(Mensagem::Resposta { id, resultado });
@@ -787,6 +891,24 @@ impl Ator {
     }
 }
 
+/// Converte as faixas de um item do autocompletar (a edição principal e as extras) entre codificações.
+fn converter_item(t: &Texto, it: &mut CompletionItem, de: Codificacao, para: Codificacao) {
+    if de == para {
+        return;
+    }
+    match &mut it.text_edit {
+        Some(CompletionTextEdit::Edit(e)) => e.range = t.converter_faixa(e.range, de, para),
+        Some(CompletionTextEdit::InsertAndReplace(e)) => {
+            e.insert = t.converter_faixa(e.insert, de, para);
+            e.replace = t.converter_faixa(e.replace, de, para);
+        }
+        None => {}
+    }
+    for e in it.additional_text_edits.iter_mut().flatten() {
+        e.range = t.converter_faixa(e.range, de, para);
+    }
+}
+
 fn pos_menor(a: Position, b: Position) -> bool {
     (a.line, a.character) < (b.line, b.character)
 }
@@ -795,19 +917,33 @@ fn para_link(l: lsp_types::Location) -> LocationLink {
     LocationLink { origin_selection_range: None, target_uri: l.uri, target_range: l.range, target_selection_range: l.range }
 }
 
-/// O que o cliente sabe fazer: posições em UTF-32 (a coluna do editor) se o servidor aceitar, senão UTF-16; texto
-/// simples no autocompletar (o editor não expande snippets); markdown no hover.
+/// O que o cliente sabe fazer: posições em UTF-32 (a coluna do editor) se o servidor aceitar, senão UTF-16; snippets
+/// no autocompletar (expandidos sem os campos: o cursor vai para o primeiro) e as edições extras resolvidas depois
+/// (imports automáticos); markdown no hover; edições em vários arquivos (com criar, renomear e apagar arquivo),
+/// aplicadas em ordem e paradas no primeiro erro; renomear com `prepareRename`.
 fn capacidades_do_cliente() -> Value {
     json!({
         "general": { "positionEncodings": ["utf-32", "utf-16"] },
         "window": { "workDoneProgress": true, "showMessage": {} },
-        "workspace": { "workspaceFolders": true, "configuration": true, "applyEdit": false },
+        "workspace": {
+            "workspaceFolders": true,
+            "configuration": true,
+            "applyEdit": true,
+            "workspaceEdit": {
+                "documentChanges": true,
+                "resourceOperations": ["create", "rename", "delete"],
+                "failureHandling": "abort",
+                "normalizesLineEndings": true
+            },
+            "executeCommand": { "dynamicRegistration": false }
+        },
         "textDocument": {
             "synchronization": { "dynamicRegistration": false, "didSave": true, "willSave": false, "willSaveWaitUntil": false },
             "completion": {
                 "contextSupport": true,
                 "completionItem": {
-                    "snippetSupport": false,
+                    "snippetSupport": true,
+                    "resolveSupport": { "properties": ["additionalTextEdits", "command"] },
                     "documentationFormat": ["markdown", "plaintext"],
                     "deprecatedSupport": true,
                     "insertReplaceSupport": false,
@@ -816,6 +952,7 @@ fn capacidades_do_cliente() -> Value {
             },
             "hover": { "contentFormat": ["markdown", "plaintext"] },
             "definition": { "linkSupport": true },
+            "rename": { "prepareSupport": true },
             "publishDiagnostics": { "relatedInformation": false, "versionSupport": false },
             "codeAction": {
                 "codeActionLiteralSupport": {

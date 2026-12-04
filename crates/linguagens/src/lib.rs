@@ -6,13 +6,19 @@
 //! Cada servidor tem uma thread própria (ver [`servidor`]); o app conversa com ela por canais e recebe os
 //! diagnósticos e o estado (iniciando, pronto, indisponível…) pelo canal de [`Evento`]s. As posições que entram e
 //! saem daqui contam a coluna em caracteres, como o editor.
+//!
+//! As edições em vários arquivos (ações de código, renomear, `workspace/applyEdit`) chegam ao app como
+//! `WorkspaceEdit` já com as colunas em caracteres; [`edicao`] as transforma em operações e aplica num texto, e o app
+//! decide se cada arquivo é o do editor aberto ou o do disco. [`snippet`] expande os snippets do autocompletar.
 
+pub mod edicao;
 pub mod job;
 pub mod mensagem;
 pub mod posicao;
 pub mod quadro;
 mod servidor;
 pub mod servidores;
+pub mod snippet;
 pub mod uri;
 
 pub use lsp_types;
@@ -20,7 +26,7 @@ pub use servidores::Definicao;
 
 use futures_channel::mpsc::UnboundedSender;
 use futures_channel::oneshot;
-use lsp_types::{CodeAction, CompletionResponse, Diagnostic, Hover, LocationLink, Position, Range, Uri};
+use lsp_types::{CodeAction, CompletionItem, CompletionResponse, Diagnostic, Hover, LocationLink, Position, Range, Uri, WorkspaceEdit};
 use servidor::{Ator, Cmd, Entrada, Pedido};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -54,6 +60,71 @@ pub enum Evento {
     /// Os diagnósticos de um arquivo aberto (o caminho como [`uri::normalizar`] dá), colunas em caracteres. Lista
     /// vazia: limpar.
     Diagnosticos { arquivo: PathBuf, diagnosticos: Vec<Diagnostic> },
+    /// O servidor pediu para aplicar edições (`workspace/applyEdit`, depois de um comando): colunas em caracteres. O
+    /// app aplica e responde por `resposta` (soltar sem responder conta como não aplicada).
+    AplicarEdicao { chave: Chave, rotulo: Option<String>, edicao: WorkspaceEdit, resposta: RespostaEdicao },
+}
+
+/// A resposta que o servidor espera de um `workspace/applyEdit`.
+#[derive(Clone)]
+pub struct RespostaEdicao(Arc<Mutex<EdicaoPendente>>);
+
+struct EdicaoPendente {
+    tx: Sender<Entrada>,
+    id: serde_json::Value,
+    geracao: u64,
+    respondida: bool,
+}
+
+impl RespostaEdicao {
+    pub(crate) fn nova(tx: Sender<Entrada>, id: serde_json::Value, geracao: u64) -> Self {
+        RespostaEdicao(Arc::new(Mutex::new(EdicaoPendente { tx, id, geracao, respondida: false })))
+    }
+
+    /// `motivo`: por que não aplicou (vai ao servidor como `failureReason`).
+    pub fn responder(&self, aplicada: bool, motivo: Option<String>) {
+        if let Ok(mut p) = self.0.lock() {
+            p.responder(aplicada, motivo);
+        }
+    }
+}
+
+impl EdicaoPendente {
+    fn responder(&mut self, aplicada: bool, motivo: Option<String>) {
+        if std::mem::replace(&mut self.respondida, true) {
+            return;
+        }
+        let _ = self.tx.send(Entrada::Cmd(Cmd::RespostaEdicao { id: self.id.clone(), geracao: self.geracao, aplicada, motivo }));
+    }
+}
+
+impl Drop for EdicaoPendente {
+    fn drop(&mut self) {
+        self.responder(false, Some("o editor não aplicou".into()));
+    }
+}
+
+impl std::fmt::Debug for RespostaEdicao {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RespostaEdicao")
+    }
+}
+
+/// Como um arquivo mudou no disco (`workspace/didChangeWatchedFiles`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MudancaArquivo {
+    Criado = 1,
+    Mudado = 2,
+    Apagado = 3,
+}
+
+/// O que o `prepareRename` disse.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Renomeavel {
+    /// Não há o que renomear aí.
+    Nao,
+    /// A faixa do nome (se o servidor disse) e o nome atual (se mandou).
+    Sim { faixa: Option<Range>, nome: Option<String> },
 }
 
 /// O que o servidor disse que sabe fazer (no `initialize`).
@@ -65,6 +136,12 @@ pub struct Capacidades {
     pub hover: bool,
     pub definicao: bool,
     pub acoes: bool,
+    /// Completa os itens do autocompletar sob pedido (`completionItem/resolve`): os imports automáticos vêm assim.
+    pub resolver: bool,
+    pub renomear: bool,
+    pub preparar_renomear: bool,
+    /// Os comandos que o servidor executa (`workspace/executeCommand`).
+    pub comandos: Vec<String>,
 }
 
 /// A ponta do app de um servidor (a thread dele do outro lado do canal).
@@ -147,6 +224,19 @@ impl Gerente {
         });
     }
 
+    /// Arquivos que o app mudou no disco (edições em arquivos fechados, criados, renomeados, apagados): cada servidor
+    /// do projeto deles fica sabendo (`workspace/didChangeWatchedFiles`).
+    pub fn avisar_arquivos(&self, mudancas: &[(PathBuf, MudancaArquivo)]) {
+        let Ok(m) = self.servidores.lock() else { return };
+        for (chave, srv) in m.iter() {
+            let deste: Vec<(Uri, MudancaArquivo)> =
+                mudancas.iter().filter(|(c, _)| c.starts_with(&chave.raiz)).filter_map(|(c, t)| Some((uri::caminho_para_uri(c)?, *t))).collect();
+            if !deste.is_empty() {
+                srv.mandar(Cmd::Arquivos(deste));
+            }
+        }
+    }
+
     /// Fecha todos (o app saindo): `shutdown` e `exit` em cada um, ao mesmo tempo; espera até `prazo` no total.
     pub fn encerrar_todos(&self, prazo: Duration) {
         let fim = Instant::now() + prazo;
@@ -220,6 +310,20 @@ impl Documento {
 
     pub fn executar(&self, comando: lsp_types::Command) -> Recebe<()> {
         self.pedir(|resp| Pedido::Executar { comando, resp })
+    }
+
+    /// Completa um item do autocompletar (`completionItem/resolve`): as edições extras (o import) e o comando.
+    pub fn resolver(&self, item: CompletionItem) -> Recebe<CompletionItem> {
+        self.pedir(|resp| Pedido::Resolver { item: Box::new(item), resp })
+    }
+
+    pub fn preparar_renomear(&self, pos: Position) -> Recebe<Renomeavel> {
+        self.pedir(|resp| Pedido::PrepararRenomear { pos, resp })
+    }
+
+    /// As edições de renomear o símbolo em `pos` (None: o servidor não mandou nenhuma).
+    pub fn renomear(&self, pos: Position, nome: String) -> Recebe<Option<WorkspaceEdit>> {
+        self.pedir(|resp| Pedido::Renomear { pos, nome, resp })
     }
 }
 

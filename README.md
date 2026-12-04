@@ -244,10 +244,11 @@ registra como "Escritório" em `HKCU\Software\Classes\AppUserModelId\Escritorio.
 nas Configurações do app ou em Configurações > Sistema > Notificações do Windows (o "Não incomodar" do Windows também
 as segura). Ainda faltam as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o `whisper-cli` para o ditado.
 
-Os erros sublinhados, o autocompletar e o "ir para a definição" da IDE vêm dos servidores de linguagem instalados no
-computador (o app não baixa nenhum): `rustup component add rust-analyzer` para Rust e, para JavaScript/TypeScript e
-Python, `npm i -g typescript-language-server typescript@5 pyright` (o TypeScript 7, nativo, ainda não traz o
-`tsserver` que o typescript-language-server usa). Outros servidores entram em `linguagens.json`, na pasta de dados.
+Os erros sublinhados, o autocompletar (com import automático), o "ir para a definição" e o renomear (F2) da IDE vêm
+dos servidores de linguagem instalados no computador (o app não baixa nenhum): `rustup component add rust-analyzer`
+para Rust e, para JavaScript/TypeScript e Python, `npm i -g typescript-language-server typescript@5 pyright` (o
+TypeScript 7, nativo, ainda não traz o `tsserver` que o typescript-language-server usa). Outros servidores entram em
+`linguagens.json`, na pasta de dados; as Configurações mostram quais foram achados e onde.
 
 ## Créditos
 

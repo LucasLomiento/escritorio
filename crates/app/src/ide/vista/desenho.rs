@@ -990,6 +990,7 @@ impl Render for Ide {
                     }),
             ))
             .children(self.busca_el(&t, cx))
+            .children(lsp::renomear_el(&t, cx))
             .children(self.confirmacao_el(&t, cx))
             .children(nota)
             .children(menu)
