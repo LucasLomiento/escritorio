@@ -1331,6 +1331,10 @@ impl Principal {
         if self.ide.as_ref().is_some_and(|(id, _)| *id == sala.id) {
             return;
         }
+        // as abas da sala que sai ficam guardadas (voltam quando ela voltar)
+        if let Some((_, velha)) = &self.ide {
+            velha.update(cx, |i, cx| i.guardar_abas(cx));
+        }
         let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
         let curto = modelo::caminho_curto(&sala.path, casa.as_deref());
         let (raiz, nome) = (std::path::PathBuf::from(&sala.path), sala.name.clone());
