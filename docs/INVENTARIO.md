@@ -114,7 +114,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Programa de janela (`windows_subsystem = "windows"`): abrir o app não abre um console junto, e os programas de console que ele chama (git, ffmpeg, o editor, `claude` para parar o trabalho em segundo plano) rodam com `CREATE_NO_WINDOW` (`sessoes::sem_janela`); com `ESCRITORIO_RS_LOG`, as mensagens vão para o terminal de onde o app foi aberto
 - [x] Copiar arquivos como arquivos: Copiar arquivo e Ctrl+C na árvore põem um `CF_HDROP` com "Preferred DropEffect" de cópia (`terminal/src/area_de_transferencia.rs`), para colar no Explorador, na área de trabalho, no Slack ou num e-mail
 - [ ] Notificações do sistema (ficam o som e o aviso na janela)
-- [ ] Instalador e pacote de lançamento
+- [x] Instalador e pacote de lançamento: Inno Setup 6 (`pacote/windows/escritorio.iss`), gerado por `pacote/windows/gerar.ps1` (`cargo build --release` com `crt-static`, sem depender do `vcruntime140.dll`, e o ISCC) em `target\pacote\Escritorio-<versão>-setup.exe` + `.sha256`; só para o usuário, sem administrador, em `%LOCALAPPDATA%\Programs\Escritorio`; atalho no menu Iniciar com o AppUserModelID `Escritorio.EscritorioRs` (o das notificações), opcionais desmarcados: área de trabalho, "Abrir o Escritório com o Windows" (`HKCU\...\Run`) e os plugins (só copiados para `plugins\`, com os comandos `claude plugin …` na última página: o instalador não escreve no `~\.claude`); desinstala por "Adicionar ou remover programas", pede para fechar o app aberto e pergunta antes de apagar a pasta de dados (calado, não apaga); textos em português
 
 ## Outros
 - [x] Entregas: não se aplica (no app original só aparece na página do celular, com o acesso remoto)
