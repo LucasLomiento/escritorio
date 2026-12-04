@@ -223,6 +223,7 @@ cargo run -p escritorio
 ```powershell
 powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1               # compila (release) e gera
 powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1 -SemCompilar  # só gera, com o .exe já compilado
+powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1 -SubirVersao patch  # sobe a versão e gera
 ```
 
 O instalador não pede administrador: põe o Escritório só para o seu usuário em `%LOCALAPPDATA%\Programs\Escritorio`
@@ -233,6 +234,22 @@ instalador só os copia para `plugins\` e mostra os comandos `claude plugin …`
 `~\.claude`. Sem janelas: `Escritorio-<versão>-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER` (e
 `/TASKS="areadetrabalho,abrircomwindows,plugins"` para marcar as opções); desinstalar:
 `& "$env:LOCALAPPDATA\Programs\Escritorio\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES` (assim, os dados ficam).
+
+**Atualizar a partir de uma pasta.** O app não procura versões na internet: em Configurações > Atualizações você
+escolhe uma pasta (por exemplo o `target\pacote` do seu clone) e ele olha ali, ao abrir e a cada 30 minutos (ou em
+"Procurar agora"), o `Escritorio-<versão>-setup.exe` mais novo que a versão instalada. Só oferece um instalador com o
+`.sha256` ao lado e que confira com ele. O ciclo:
+
+1. mude o código;
+2. `gerar.ps1 -SubirVersao patch` (ou `minor`, `major`): sobe a `version` de `[workspace.package]` no `Cargo.toml`
+   da raiz (o `Cargo.lock` acompanha na compilação) e gera o instalador. Sem `-SubirVersao`, a versão fica a mesma e o
+   app instalado não vê o instalador novo como atualização (o `gerar.ps1` avisa quando já existe um da mesma versão);
+3. o app avisa no canto de baixo: "Versão X disponível", com Instalar e Depois (Depois: não avisa de novo dessa versão
+   até o app fechar);
+4. Instalar: com sessões abertas, pede confirmação; depois abre o instalador calado
+   (`/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART /REABRIR=1`, fora do Job Object do app) e fecha o app. As
+   sessões seguem rodando (o guardião roda de uma cópia do programa) e voltam quando o instalador, no fim, abre o app de
+   novo (o `/REABRIR=1`).
 
 No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object, e o terminal comum abre o PowerShell
 (o `pwsh`, se tiver; senão o Windows PowerShell), ou o shell escolhido nas Configurações. Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os

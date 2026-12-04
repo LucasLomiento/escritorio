@@ -95,11 +95,20 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Escritorio"; Flags: deletevalue; Tasks: not abrircomwindows
 
 [Run]
-Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Description: "{cm:LaunchProgram,Escritório}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Description: "{cm:LaunchProgram,Escritório}"; Flags: nowait postinstall skipifsilent; Check: not Reabrir
+; a atualização pelo próprio app (Configurações > Atualizações) roda calada com /REABRIR=1: o app fechou para
+; instalar e abre de novo no fim, mesmo sem janelas
+Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Flags: nowait; Check: Reabrir
 
 [Code]
 var
   PaginaPlugins: TOutputMsgMemoWizardPage;
+
+{ /REABRIR=1: aberto pelo app para atualizar; abre o app de novo no fim }
+function Reabrir(): Boolean;
+begin
+  Result := ExpandConstant('{param:REABRIR|0}') = '1';
+end;
 
 function ComoInstalarPlugins(): String;
 var
