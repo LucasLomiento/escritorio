@@ -88,7 +88,7 @@ fn rodar(bin: &Path, args: &[&std::ffi::OsStr]) -> Result<(), String> {
         return Ok(());
     }
     let err = String::from_utf8_lossy(&out.stderr);
-    Err(err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("falhou").trim().chars().take(300).collect())
+    Err(err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or(tr!("falhou")).trim().chars().take(300).collect())
 }
 
 /// Transcreve a gravação (`audio`, em qualquer formato que o ffmpeg leia) numa pasta de trabalho, que fica para quem
@@ -96,13 +96,13 @@ fn rodar(bin: &Path, args: &[&std::ffi::OsStr]) -> Result<(), String> {
 pub fn transcrever(w: &Whisper, audio: &Path, pasta: &Path) -> Result<(String, String), String> {
     let wav = pasta.join("audio.wav");
     rodar(&w.ffmpeg, &["-nostdin", "-loglevel", "error", "-y", "-i"].map(std::ffi::OsStr::new).into_iter().chain([audio.as_os_str()]).chain(["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"].map(std::ffi::OsStr::new)).chain([wav.as_os_str()]).collect::<Vec<_>>())
-        .map_err(|e| format!("não deu para ler o áudio ({e})"))?;
+        .map_err(|e| trf!("não deu para ler o áudio ({e})", e))?;
     let passada = |idioma: &str| -> Result<(String, String), String> {
         let saida = pasta.join(format!("out-{idioma}"));
         let args: Vec<&std::ffi::OsStr> = vec!["-m".as_ref(), w.modelo.as_os_str(), "-l".as_ref(), idioma.as_ref(), "-f".as_ref(), wav.as_os_str(), "-nt".as_ref(), "-np".as_ref(), "-oj".as_ref(), "-of".as_ref(), saida.as_os_str()];
-        rodar(&w.bin, &args).map_err(|e| format!("o Whisper falhou ({e})"))?;
+        rodar(&w.bin, &args).map_err(|e| trf!("o Whisper falhou ({e})", e))?;
         let raw = std::fs::read_to_string(saida.with_extension("json")).or_else(|_| std::fs::read_to_string(format!("{}.json", saida.display()))).map_err(|e| e.to_string())?;
-        ler_json(&raw).ok_or_else(|| "resposta do Whisper ilegível".to_string())
+        ler_json(&raw).ok_or_else(|| tr!("resposta do Whisper ilegível").to_string())
     };
     let primeira = passada("auto")?;
     if primeira.1.is_empty() || w.idiomas.contains(&primeira.1) || primeira.0.is_empty() {
@@ -116,10 +116,10 @@ pub fn transcrever(w: &Whisper, audio: &Path, pasta: &Path) -> Result<(String, S
 /// Aviso de ditado pronto, com o idioma reconhecido.
 pub fn aviso_pronto(idioma: &str) -> &'static str {
     match idioma {
-        "pt" => "Ditado em português: confira o texto.",
-        "en" => "Ditado em inglês: confira o texto.",
-        "es" => "Ditado em espanhol: confira o texto.",
-        _ => "Ditado pronto: confira o texto.",
+        "pt" => tr!("Ditado em português: confira o texto."),
+        "en" => tr!("Ditado em inglês: confira o texto."),
+        "es" => tr!("Ditado em espanhol: confira o texto."),
+        _ => tr!("Ditado pronto: confira o texto."),
     }
 }
 
@@ -177,8 +177,8 @@ impl Gravacao {
                     let _ = std::fs::remove_dir_all(&pasta);
                     motivo.to_string()
                 };
-                let ffmpeg = whisper().map(|w| w.ffmpeg).ok_or_else(|| falhou("o ditado precisa do ffmpeg"))?;
-                let microfone = microfone_do_windows(&ffmpeg).ok_or_else(|| falhou("não achei um microfone"))?;
+                let ffmpeg = whisper().map(|w| w.ffmpeg).ok_or_else(|| falhou(tr!("o ditado precisa do ffmpeg")))?;
+                let microfone = microfone_do_windows(&ffmpeg).ok_or_else(|| falhou(tr!("não achei um microfone")))?;
                 // sem `-nostdin`: o ffmpeg para com "q" na entrada e fecha o WAV direito
                 let mut c = Command::new(ffmpeg);
                 c.args(["-hide_banner", "-loglevel", "error", "-f", "dshow", "-i"]).arg(format!("audio={microfone}")).args(["-ar", "16000", "-ac", "1", "-y"]).arg(&arquivo);
@@ -190,7 +190,7 @@ impl Gravacao {
         let entrada = if cfg!(windows) { Stdio::piped() } else { Stdio::null() };
         let filho = cmd.stdin(entrada).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| {
             let _ = std::fs::remove_dir_all(&pasta);
-            format!("não deu para abrir o microfone ({e})")
+            trf!("não deu para abrir o microfone ({e})", e)
         })?;
         Ok(Gravacao { filho: Some(filho), arquivo, pasta, inicio: Instant::now() })
     }
@@ -228,7 +228,7 @@ impl Gravacao {
         let (arquivo, pasta) = (self.arquivo.clone(), std::mem::take(&mut self.pasta));
         if !arquivo.is_file() || std::fs::metadata(&arquivo).map(|m| m.len()).unwrap_or(0) == 0 {
             let _ = std::fs::remove_dir_all(&pasta);
-            return Err("a gravação não saiu (o microfone está ligado?)".into());
+            return Err(tr!("a gravação não saiu (o microfone está ligado?)").into());
         }
         Ok((arquivo, pasta))
     }

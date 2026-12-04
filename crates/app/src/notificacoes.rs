@@ -144,12 +144,14 @@ pub fn resolver(c: &Clique, agentes: &[AgentInfo]) -> Option<String> {
 /// loja").
 pub fn pedido(n: &Notice, agente: Option<&AgentInfo>) -> Option<Pedido> {
     let id = n.agent_id.as_ref()?;
-    let (tipo, marca) = match n.level {
-        NoticeLevel::Alert => (Tipo::Precisa, " precisa de você"),
-        NoticeLevel::Success => (Tipo::Concluiu, " concluiu em "),
+    // o aviso vem do núcleo no idioma de quando aconteceu: a marca (o que fica entre o nome e a sala no modelo do
+    // aviso) em português ou em inglês
+    let (tipo, modelo) = match n.level {
+        NoticeLevel::Alert => (Tipo::Precisa, tm!("✋ {nome} precisa de você em {room}: {r}")),
+        NoticeLevel::Success => (Tipo::Concluiu, tm!("✅ {nome} concluiu em {room}")),
         _ => return None,
     };
-    let i = n.text.find(marca)?;
+    let i = [modelo, traducao::em_ingles(modelo)].into_iter().filter_map(marca).find_map(|m| n.text.find(m))?;
     // antes da marca, o emoji e o nome ("✋ Ana precisa de você em loja: …")
     let nome_do_texto = n.text[..i].split_once(' ').map_or(&n.text[..i], |(_, r)| r).trim();
     let titulo = agente.map(|a| a.name.trim()).filter(|s| !s.is_empty()).unwrap_or(nome_do_texto);
@@ -158,11 +160,19 @@ pub fn pedido(n: &Notice, agente: Option<&AgentInfo>) -> Option<Pedido> {
     if let Some(p) = agente.and_then(|a| a.permission.as_ref()).filter(|_| tipo == Tipo::Precisa) {
         let o_que = if p.title.trim().is_empty() { p.tool.trim() } else { p.title.trim() };
         if !o_que.is_empty() {
-            corpo = format!("Pedido de permissão: {o_que}");
+            corpo = trf!("Pedido de permissão: {o_que}", o_que);
         }
     }
     let (conta, sessao) = agente.map(|a| (a.account.clone(), a.session_id.clone())).unwrap_or_default();
     Some(Pedido { etiqueta: id.clone(), titulo: titulo.to_string(), corpo, tipo, conta, sessao })
+}
+
+/// O texto entre o nome e a sala no modelo de um aviso ("✋ {nome} precisa de você em {room}: {r}" -> " precisa de
+/// você em ").
+fn marca(modelo: &str) -> Option<&str> {
+    let ini = modelo.find('}')? + 1;
+    let fim = ini + modelo[ini..].find('{')?;
+    Some(&modelo[ini..fim]).filter(|m| !m.trim().is_empty())
 }
 
 fn maiuscula(s: &str) -> String {
@@ -222,17 +232,15 @@ fn resumo(ps: &[Pedido]) -> Pedido {
     let precisam: Vec<&Pedido> = ps.iter().filter(|p| p.tipo == Tipo::Precisa).collect();
     let concluiram = ps.len() - precisam.len();
     let titulo = match (precisam.len(), concluiram) {
-        (0, 1) => "1 agente concluiu".to_string(),
-        (0, n) => format!("{n} agentes concluíram"),
-        (1, 0) => "1 agente precisa de você".to_string(),
-        (n, 0) => format!("{n} agentes precisam de você"),
-        (p, c) => format!("{p} precisa{} de você, {c} {}", if p > 1 { "m" } else { "" }, if c > 1 { "concluíram" } else { "concluiu" }),
+        (0, n) => trn!(n, "{n} agente concluiu", "{n} agentes concluíram"),
+        (n, 0) => trn!(n, "{n} agente precisa de você", "{n} agentes precisam de você"),
+        (p, c) => format!("{}, {}", trn!(p, "{n} precisa de você", "{n} precisam de você"), trn!(c, "{n} concluiu", "{n} concluíram")),
     };
     let mut nomes: Vec<&str> = ps.iter().map(|p| p.titulo.as_str()).collect();
     nomes.dedup();
     let mut corpo = nomes.iter().take(4).copied().collect::<Vec<_>>().join(", ");
     if nomes.len() > 4 {
-        corpo.push_str(&format!(" e mais {}", nomes.len() - 4));
+        corpo.push_str(&trf!(" e mais {n}", n = nomes.len() - 4));
     }
     let tipo = if precisam.is_empty() { Tipo::Concluiu } else { Tipo::Precisa };
     Pedido { etiqueta: RESUMO.to_string(), titulo, corpo, tipo, conta: String::new(), sessao: String::new() }
@@ -470,6 +478,15 @@ mod testes {
         assert!(pedido(&aviso(NoticeLevel::Success, "a", "✅ Ana: shell terminou em loja — Build"), None).is_none());
         assert!(pedido(&aviso(NoticeLevel::Success, "a", "📦 Ana entregou o trabalho para Bia"), None).is_none());
         assert!(pedido(&aviso(NoticeLevel::Info, "a", "🚪 Ana encerrou a sessão"), None).is_none());
+        // um aviso que chegou em inglês (o modelo do catálogo, qualquer que seja o idioma agora)
+        let en = traducao::formatar(traducao::em_ingles("✋ {nome} precisa de você em {room}: {r}"), &[("nome", &"Ana Souza"), ("room", &"loja"), ("r", &"Bash")]);
+        let q = pedido(&aviso(NoticeLevel::Alert, "a", &en), None).unwrap();
+        assert_eq!((q.titulo.as_str(), q.tipo), ("Ana Souza", Tipo::Precisa));
+        assert!(q.corpo.ends_with("loja: Bash"), "{}", q.corpo);
+        let en = traducao::formatar(traducao::em_ingles("✅ {nome} concluiu em {room}"), &[("nome", &"Ana"), ("room", &"loja")]);
+        let q = pedido(&aviso(NoticeLevel::Success, "a", &en), None).unwrap();
+        assert_eq!((q.titulo.as_str(), q.tipo), ("Ana", Tipo::Concluiu));
+        assert!(q.corpo.ends_with("loja"), "{}", q.corpo);
     }
 
     #[test]

@@ -15,12 +15,12 @@ pub const CICLO_MODOS: [&str; 3] = ["default", "acceptEdits", "plan"];
 
 pub fn rotulo_modo(m: &str) -> String {
     match m {
-        "default" => "Pedir permissão",
-        "acceptEdits" => "Aceitar edições",
-        "plan" => "Planejar",
-        "auto" => "Automático",
-        "dontAsk" => "Não perguntar",
-        "bypassPermissions" => "Sem permissões",
+        "default" => tr!("Pedir permissão"),
+        "acceptEdits" => tr!("Aceitar edições"),
+        "plan" => tr!("Planejar"),
+        "auto" => tr!("Automático"),
+        "dontAsk" => tr!("Não perguntar"),
+        "bypassPermissions" => tr!("Sem permissões"),
         outro => return outro.to_string(),
     }
     .to_string()
@@ -28,12 +28,12 @@ pub fn rotulo_modo(m: &str) -> String {
 
 pub fn dica_modo(m: &str) -> &'static str {
     match m {
-        "default" => "Pergunta antes de editar arquivos e rodar comandos",
-        "acceptEdits" => "Edita arquivos sem perguntar; comandos ainda pedem permissão",
-        "plan" => "Só lê e planeja; mostra o plano para você aprovar antes de mexer em algo",
-        "auto" => "Decide sozinho o que precisa de permissão",
-        "dontAsk" => "Recusa sozinho o que pediria permissão",
-        "bypassPermissions" => "Faz tudo sem perguntar",
+        "default" => tr!("Pergunta antes de editar arquivos e rodar comandos"),
+        "acceptEdits" => tr!("Edita arquivos sem perguntar; comandos ainda pedem permissão"),
+        "plan" => tr!("Só lê e planeja; mostra o plano para você aprovar antes de mexer em algo"),
+        "auto" => tr!("Decide sozinho o que precisa de permissão"),
+        "dontAsk" => tr!("Recusa sozinho o que pediria permissão"),
+        "bypassPermissions" => tr!("Faz tudo sem perguntar"),
         _ => "",
     }
 }
@@ -55,7 +55,7 @@ pub fn modos_do_menu(atual: &str) -> Vec<String> {
 
 /// "claude-opus-5-5" → "Opus 5.5"; com a lista da sessão, o nome que ela dá ao valor escolhido.
 pub fn nome_do_modelo(modelo: Option<&str>, modelos: &[NativoModelo]) -> String {
-    let Some(m) = modelo else { return "Modelo".into() };
+    let Some(m) = modelo else { return tr!("Modelo").into() };
     if let Some(igual) = modelos.iter().find(|x| x.value == m && x.value != "default") {
         return regex::Regex::new(r"\s*\(.*\)$").expect("regex fixa").replace(&igual.display_name, "").into_owned();
     }
@@ -159,10 +159,10 @@ fn botao(id: String, rotulo: String, primario: bool, t: &Tema, ao: impl Fn(&mut 
 
 fn destino(d: &str) -> &'static str {
     match d {
-        "session" => "só nesta sessão",
-        "localSettings" => "neste projeto, só para você",
-        "projectSettings" => "neste projeto, para todos (versionado)",
-        "userSettings" => "em todos os projetos",
+        "session" => tr!("só nesta sessão"),
+        "localSettings" => tr!("neste projeto, só para você"),
+        "projectSettings" => tr!("neste projeto, para todos (versionado)"),
+        "userSettings" => tr!("em todos os projetos"),
         _ => "",
     }
 }
@@ -173,7 +173,7 @@ pub fn cartao(p: &PermissionRequestInfo, marcadas: &std::collections::HashMap<us
     let mut corpo = div().flex().flex_col().gap(px(8.)).px(px(16.)).pt(px(10.)).pb(px(4.));
     // perguntas do AskUserQuestion: cada opção responde (uma pergunta só: o clique já manda)
     if !p.questions.is_empty() {
-        corpo = corpo.child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.st_esperando).child("Perguntas do agente"));
+        corpo = corpo.child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.st_esperando).child(tr!("Perguntas do agente")));
         for q in &p.questions {
             let qi = q.index;
             corpo = corpo.child(
@@ -226,14 +226,14 @@ pub fn cartao(p: &PermissionRequestInfo, marcadas: &std::collections::HashMap<us
             botoes = botoes.child(
                 div()
                     .opacity(if todas { 1.0 } else { 0.5 })
-                    .child(botao(format!("resp:{id}"), "✓ Responder".into(), true, t, move |w, cx| {
+                    .child(botao(format!("resp:{id}"), tr!("✓ Responder").into(), true, t, move |w, cx| {
                         if todas {
                             ao3(Escolha::Responder(respostas.clone()), w, cx)
                         }
                     })),
             );
         }
-        botoes = botoes.child(botao(format!("rec:{id}"), "Recusar".into(), false, t, move |w, cx| ao2(Escolha::Recusar, w, cx)));
+        botoes = botoes.child(botao(format!("rec:{id}"), tr!("Recusar").into(), false, t, move |w, cx| ao2(Escolha::Recusar, w, cx)));
         corpo = corpo.child(botoes);
         return div().border_t_1().border_color(c.linha).child(corpo).into_any_element();
     }
@@ -242,16 +242,16 @@ pub fn cartao(p: &PermissionRequestInfo, marcadas: &std::collections::HashMap<us
         let plano = p.input.clone().unwrap_or_default();
         let (a1, a2, a3) = (ao.clone(), ao.clone(), ao.clone());
         corpo = corpo
-            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.st_esperando).child("Terminou de planejar e quer começar"))
+            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.st_esperando).child(tr!("Terminou de planejar e quer começar")))
             .child(div().id(SharedString::from(format!("plano:{id}"))).max_h(px(220.)).overflow_y_scroll().child(markdown::render(&plano, &c.md)))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(6.))
-                    .child(botao(format!("p1:{id}"), "✓ Aprovar e aceitar edições".into(), true, t, move |w, cx| a1(Escolha::AprovarPlano("acceptEdits".into()), w, cx)))
-                    .child(botao(format!("p2:{id}"), "Aprovar, pedindo permissão".into(), false, t, move |w, cx| a2(Escolha::AprovarPlano("default".into()), w, cx)))
-                    .child(botao(format!("p3:{id}"), "Continuar planejando…".into(), false, t, move |w, cx| a3(Escolha::Recusar, w, cx))),
+                    .child(botao(format!("p1:{id}"), tr!("✓ Aprovar e aceitar edições").into(), true, t, move |w, cx| a1(Escolha::AprovarPlano("acceptEdits".into()), w, cx)))
+                    .child(botao(format!("p2:{id}"), tr!("Aprovar, pedindo permissão").into(), false, t, move |w, cx| a2(Escolha::AprovarPlano("default".into()), w, cx)))
+                    .child(botao(format!("p3:{id}"), tr!("Continuar planejando…").into(), false, t, move |w, cx| a3(Escolha::Recusar, w, cx))),
             );
         return div().border_t_1().border_color(c.linha).child(corpo).into_any_element();
     }
@@ -286,18 +286,18 @@ pub fn cartao(p: &PermissionRequestInfo, marcadas: &std::collections::HashMap<us
         });
     let mut botoes = div().flex().flex_wrap().gap(px(6.));
     let a1 = ao.clone();
-    botoes = botoes.child(botao(format!("ok:{id}"), "✓ Aprovar".into(), true, t, move |w, cx| a1(Escolha::Aprovar(None), w, cx)));
+    botoes = botoes.child(botao(format!("ok:{id}"), tr!("✓ Aprovar").into(), true, t, move |w, cx| a1(Escolha::Aprovar(None), w, cx)));
     for s in &p.suggestions {
         let a = ao.clone();
         let idx = s.index;
         let rotulo = match &s.mode {
-            Some(m) => format!("✓ Aprovar e mudar para \"{}\"", rotulo_modo(m)),
-            None => format!("Aprovar e não perguntar de novo: {} ({})", s.rules.join(", "), destino(&s.destination)),
+            Some(m) => trf!("✓ Aprovar e mudar para \"{modo}\"", modo = rotulo_modo(m)),
+            None => trf!("Aprovar e não perguntar de novo: {regras} ({destino})", regras = s.rules.join(", "), destino = destino(&s.destination)),
         };
         botoes = botoes.child(botao(format!("sug:{id}:{idx}"), rotulo, false, t, move |w, cx| a(Escolha::Aprovar(Some(idx)), w, cx)));
     }
     let a2 = ao;
-    botoes = botoes.child(botao(format!("rec:{id}"), "✕ Recusar".into(), false, t, move |w, cx| a2(Escolha::Recusar, w, cx)));
+    botoes = botoes.child(botao(format!("rec:{id}"), tr!("✕ Recusar").into(), false, t, move |w, cx| a2(Escolha::Recusar, w, cx)));
     div().border_t_1().border_color(c.linha).child(corpo.child(botoes)).into_any_element()
 }
 
