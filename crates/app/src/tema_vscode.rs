@@ -1042,6 +1042,19 @@ pub fn montar(l: &TemaLido, fontes: Fontes) -> Tema {
     let sucesso = k(&["charts.green", "gitDecoration.addedResourceForeground"]).unwrap_or(destaque);
     let vc_modificado = k(&["gitDecoration.modifiedResourceForeground"]).unwrap_or(aviso);
     let editor_selecao = k(&["editor.selectionBackground"]).unwrap_or(Hsla { a: 0.3, ..destaque });
+    // as caixas por cima do editor, como o hover do VS Code (opacas: o fundo resolvido sobre o do editor)
+    let caixa_fundo = sobre(k(&["editorHoverWidget.background"]).unwrap_or(editor_fundo), editor_fundo);
+    let caixa_texto = sobre(k(&["editorHoverWidget.foreground"]).unwrap_or(editor_texto), caixa_fundo);
+    let caixa = crate::tema::CoresCaixa {
+        fundo: caixa_fundo,
+        borda: sobre(k(&["editorHoverWidget.border"]).unwrap_or(texto_fraco(0.25)), caixa_fundo),
+        texto: caixa_texto,
+        fraco: crate::tema::misturar(caixa_texto, caixa_fundo, 0.65),
+        erro: k(&["editorError.foreground"]).unwrap_or(erro),
+        aviso: k(&["editorWarning.foreground"]).unwrap_or(aviso),
+        info: k(&["editorInfo.foreground"]).unwrap_or(info),
+        dica: k(&["editorHint.foreground", "editorInfo.foreground"]).unwrap_or(info),
+    };
     Tema {
         escuro,
         fontes,
@@ -1088,6 +1101,7 @@ pub fn montar(l: &TemaLido, fontes: Fontes) -> Tema {
             selecao: editor_selecao,
             cursor: k(&["editorCursor.foreground"]).unwrap_or(editor_texto),
         },
+        caixa,
         terminal: Some(cores_do_terminal(l)),
     }
 }
@@ -1125,6 +1139,10 @@ pub const PADROES: &[(&str, &str, &str, &str, &str)] = &[
     ("editorGhostText.foreground", "#FFFFFF56", "#0007", "#FFFFFF80", "#00000080"),
     ("editorWidget.background", "#252526", "#F3F3F3", "#0C141F", "#FFFFFF"),
     ("editorWidget.border", "#454545", "#C8C8C8", "=contrastBorder", "=contrastBorder"),
+    ("editorWidget.foreground", "=foreground", "=foreground", "=foreground", "=foreground"),
+    ("editorHoverWidget.background", "=editorWidget.background", "=editorWidget.background", "=editorWidget.background", "=editorWidget.background"),
+    ("editorHoverWidget.foreground", "=editorWidget.foreground", "=editorWidget.foreground", "=editorWidget.foreground", "=editorWidget.foreground"),
+    ("editorHoverWidget.border", "#454545", "#C8C8C8", "=contrastBorder", "=contrastBorder"),
     ("editorGroup.border", "#444444", "#E7E7E7", "=contrastBorder", "=contrastBorder"),
     ("editorGroupHeader.tabsBackground", "#252526", "#F3F3F3", "", ""),
     ("editorGutter.modifiedBackground", "#1B81A8", "#2090D3", "#1B81A8", "#2090D3"),

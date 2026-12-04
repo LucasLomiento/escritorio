@@ -14,6 +14,7 @@
 //! O realce semântico ([`semantico`]) chega como faixas em bytes do texto mandado por último, com os nomes dos tipos e
 //! dos modificadores da legenda do servidor; o app resolve as cores pelo tema.
 
+pub mod configuracao;
 pub mod edicao;
 pub mod job;
 pub mod mensagem;
@@ -180,11 +181,28 @@ pub struct Gerente {
     defs: Vec<Definicao>,
     servidores: Mutex<HashMap<Chave, Arc<Servidor>>>,
     eventos: UnboundedSender<Evento>,
+    /// De onde vêm as respostas ao `workspace/configuration` (sem: só os padrões de [`configuracao`]).
+    camadas: Option<configuracao::Camadas>,
 }
 
 impl Gerente {
     pub fn novo(defs: Vec<Definicao>, eventos: UnboundedSender<Evento>) -> Self {
-        Gerente { defs, servidores: Mutex::new(HashMap::new()), eventos }
+        Gerente { defs, servidores: Mutex::new(HashMap::new()), eventos, camadas: None }
+    }
+
+    /// As camadas de configuração que os servidores recebem quando pedem (`workspace/configuration`).
+    pub fn com_configuracao(mut self, camadas: configuracao::Camadas) -> Self {
+        self.camadas = Some(camadas);
+        self
+    }
+
+    /// A configuração mudou (o `settings.json` do VS Code, uma escolha do app): cada servidor aberto fica sabendo
+    /// (`workspace/didChangeConfiguration`) e pede de novo.
+    pub fn configuracao_mudou(&self) {
+        let Ok(m) = self.servidores.lock() else { return };
+        for srv in m.values() {
+            srv.mandar(Cmd::Configuracao);
+        }
     }
 
     /// O servidor (e o `languageId`) deste arquivo, se a extensão tem um.
@@ -212,7 +230,7 @@ impl Gerente {
     fn lancar(&self, def: Definicao, chave: Chave) -> Arc<Servidor> {
         let (tx, rx) = std::sync::mpsc::channel();
         let caps = Arc::new(Mutex::new(Capacidades::default()));
-        let ator = Ator::novo(def, chave.clone(), tx.clone(), self.eventos.clone(), caps.clone());
+        let ator = Ator::novo(def, chave.clone(), tx.clone(), self.eventos.clone(), caps.clone(), self.camadas.clone());
         let nome = format!("lsp-{}", chave.servidor);
         let thread = std::thread::Builder::new().name(nome).spawn(move || ator.rodar(rx)).ok();
         Arc::new(Servidor { tx: Mutex::new(tx), caps, abertos: AtomicUsize::new(0), ocioso_desde: Mutex::new(None), thread: Mutex::new(thread) })

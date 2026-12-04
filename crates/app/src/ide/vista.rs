@@ -5,12 +5,13 @@
 //! agente mexe nos arquivos, a árvore, as alterações e a aba aberta se atualizam sozinhas (com mudança sem salvar aqui,
 //! a aba avisa em vez de trocar o texto).
 
+mod cartao;
 mod desenho;
 mod grupos;
 mod lsp;
 mod provisoria;
 
-pub use lsp::{iniciar as iniciar_linguagens, StatusLsp};
+pub use lsp::{iniciar as iniciar_linguagens, mudar_rigor_python, rigor_python_do_vscode, StatusLsp};
 use grupos::{Alvo, NoGrupo, MAX_GRUPOS};
 use provisoria::Destino;
 

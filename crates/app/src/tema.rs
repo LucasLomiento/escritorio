@@ -50,6 +50,21 @@ pub struct CoresEditor {
     pub cursor: Hsla,
 }
 
+/// As caixas por cima do editor (o erro e o hover ao passar o mouse, o autocompletar, as ações de código, o renomear):
+/// sempre opacas. No VS Code, `editorHoverWidget.*` (que cai em `editorWidget.*`) e `editorError.foreground`…
+#[derive(Clone, Debug)]
+pub struct CoresCaixa {
+    pub fundo: Hsla,
+    pub borda: Hsla,
+    pub texto: Hsla,
+    /// A fonte e o código do diagnóstico (`pyright(reportCallIssue)`).
+    pub fraco: Hsla,
+    pub erro: Hsla,
+    pub aviso: Hsla,
+    pub info: Hsla,
+    pub dica: Hsla,
+}
+
 /// As cores da interface. Os nomes seguem as variáveis do app original (`--z-*`, `--v-*`, `--st-*`).
 #[derive(Clone, Debug)]
 pub struct Tema {
@@ -95,6 +110,7 @@ pub struct Tema {
     pub aba_ativa: Hsla,
     pub foco: Hsla,
     pub editor: CoresEditor,
+    pub caixa: CoresCaixa,
     /// As cores do terminal quando o tema traz as dele (o VS Code); `None` = as do foot com o texto do tema.
     pub terminal: Option<terminal::Cores>,
 }
@@ -265,6 +281,20 @@ pub fn montar(tema: Option<&Map<String, Value>>, escuro: bool, fontes: Fontes) -
     let apagado = pega(&["text.muted"], "#9aa4b8");
     let texto = pega(&["text"], "#e6e9ef");
     let fraco = pega(&["text.placeholder", "text.muted"], "#6b7280");
+    // as caixas por cima do editor: a superfície elevada sobre o fundo da janela, opaca (o fundo do Zed pode ter
+    // transparência)
+    let opaco = crate::tema_vscode::sobre(pega(&["background"], "#0f1117"), if escuro { c("#000000") } else { c("#ffffff") });
+    let caixa_fundo = crate::tema_vscode::sobre(pega(&["elevated_surface.background"], "#171a22"), opaco);
+    let caixa = CoresCaixa {
+        fundo: caixa_fundo,
+        borda: crate::tema_vscode::sobre(pega(&["border"], "#a0b0d240"), caixa_fundo),
+        texto,
+        fraco: crate::tema_vscode::sobre(apagado, caixa_fundo),
+        erro: pega(&["error"], "#ff6b6b"),
+        aviso: pega(&["warning", "modified"], "#ffb547"),
+        info: pega(&["info", "text.accent"], "#3cd8d2"),
+        dica: pega(&["hint", "text.muted"], "#9aa4b8"),
+    };
     Tema {
         escuro,
         fontes,
@@ -309,6 +339,7 @@ pub fn montar(tema: Option<&Map<String, Value>>, escuro: bool, fontes: Fontes) -
             selecao: Hsla { a: 0.2, ..destaque },
             cursor: destaque,
         },
+        caixa,
         terminal: None,
     }
 }
@@ -473,6 +504,9 @@ pub fn carregar(cx: &mut App) {
     };
     aplicar_nos_componentes(&t, cx);
     gpui_kit::component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(realce);
+    // o realce dos blocos de código do markdown (o hover, a documentação do autocompletar) é instalado com o tema:
+    // sem isto, ficava o realce claro padrão do gpui-kit (texto quase invisível no fundo escuro)
+    gpui_kit::component::Theme::sync_base(cx);
     cx.set_global(t);
     cx.set_global(SemanticoDoTema(semantico));
     cx.set_global(EstadoDoTema {
@@ -540,7 +574,9 @@ fn aplicar_nos_componentes(t: &Tema, cx: &mut App) {
         c.accent = t.hover;
         c.accent_foreground = t.texto;
         c.list_hover = t.hover;
-        c.popover = t.elevado;
+        // as caixas do editor (autocompletar, ações de código): o fundo opaco e o texto do tema
+        c.popover = t.caixa.fundo;
+        c.popover_foreground = t.caixa.texto;
         c.primary = t.destaque;
         c.caret = t.editor.cursor;
         c.selection = t.editor.selecao;

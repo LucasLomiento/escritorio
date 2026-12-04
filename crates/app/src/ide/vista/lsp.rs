@@ -102,7 +102,13 @@ pub fn iniciar(cx: &mut App) {
         log::warn!("linguagens.json com erro (ficam só os servidores conhecidos): {e}");
     }
     let (tx, mut rx) = futures::channel::mpsc::unbounded();
-    let gerente = Arc::new(Gerente::novo(defs, tx));
+    // as respostas ao `workspace/configuration` seguem o settings.json do VS Code (e as escolhas do app)
+    let settings_vscode = crate::tema_vscode::instalacoes().into_iter().next().map(|i| i.settings);
+    if let Ok(mut r) = RIGOR_DO_APP.lock() {
+        r.clone_from(&crate::preferencias::Preferencias::global(cx).rigor_python);
+    }
+    atualizar_rigor_do_vscode(settings_vscode.as_deref());
+    let gerente = Arc::new(Gerente::novo(defs, tx).com_configuracao(camadas_de_configuracao(settings_vscode.clone())));
     cx.set_global(Linguagens {
         gerente: gerente.clone(),
         estados: HashMap::new(),
@@ -126,6 +132,23 @@ pub fn iniciar(cx: &mut App) {
         }
     })
     .detach();
+    // o settings.json do VS Code mudou: os servidores pedem a configuração de novo
+    let g2 = gerente.clone();
+    cx.spawn(async move |cx| {
+        let data = |p: &Option<PathBuf>| p.as_ref().and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+        let mut antes = data(&settings_vscode);
+        loop {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let agora = data(&settings_vscode);
+            if agora != antes {
+                antes = agora;
+                atualizar_rigor_do_vscode(settings_vscode.as_deref());
+                g2.configuracao_mudou();
+                cx.update(|cx| cx.refresh_windows());
+            }
+        }
+    })
+    .detach();
     // na saída: shutdown/exit em todos (o que não sair a tempo é encerrado pelo processo; no Windows, pelo job)
     cx.on_app_quit(move |_| {
         gerente.encerrar_todos(Duration::from_millis(1500));
@@ -144,6 +167,60 @@ pub fn iniciar(cx: &mut App) {
     cx.observe_global::<crate::tema::SemanticoDoTema>(|cx| semantico_em_todos(None, false, cx)).detach();
     // a lista dos servidores achados, para as Configurações
     crate::configuracoes::procurar_servidores(cx);
+}
+
+// ---------------------------------------------------------------- a configuração dos servidores
+
+/// O rigor da checagem de tipos do Python escolhido nas Configurações (vazio = segue o VS Code); lido na thread de cada
+/// servidor quando ele pede a configuração.
+static RIGOR_DO_APP: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// O rigor que o settings.json do VS Code dá (para as Configurações mostrarem), relido quando o arquivo muda.
+static RIGOR_DO_VSCODE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Um `settings.json` (JSON com comentários) como mapa; ausente ou ilegível, vazio. Só lê.
+fn ler_settings(p: &Path) -> serde_json::Map<String, serde_json::Value> {
+    std::fs::read_to_string(p).ok().and_then(|t| crate::tema::ler_jsonc(t.trim_start_matches('\u{feff}'))).and_then(|v| v.as_object().cloned()).unwrap_or_default()
+}
+
+/// As camadas da configuração de um projeto: o settings.json do usuário do VS Code, o `.vscode/settings.json` do
+/// projeto e a escolha do app.
+fn camadas_de_configuracao(settings_vscode: Option<PathBuf>) -> linguagens::configuracao::Camadas {
+    Arc::new(move |raiz: &Path| {
+        let mut v = Vec::new();
+        if let Some(a) = &settings_vscode {
+            v.push(ler_settings(a));
+        }
+        v.push(ler_settings(&raiz.join(".vscode").join("settings.json")));
+        let r = RIGOR_DO_APP.lock().map(|r| r.clone()).unwrap_or_default();
+        v.push(linguagens::configuracao::camada_do_app(&r));
+        v
+    })
+}
+
+fn atualizar_rigor_do_vscode(settings: Option<&Path>) {
+    let camadas: Vec<_> = settings.map(ler_settings).into_iter().collect();
+    if let Ok(mut r) = RIGOR_DO_VSCODE.lock() {
+        *r = linguagens::configuracao::rigor(&camadas);
+    }
+}
+
+/// O rigor da checagem de tipos do Python no VS Code ("off" sem a chave, como o Pylance).
+pub fn rigor_python_do_vscode() -> String {
+    RIGOR_DO_VSCODE.lock().map(|r| r.clone()).unwrap_or_default()
+}
+
+/// Troca o rigor da checagem de tipos do Python (vazio = segue o VS Code): grava, e os servidores abertos pedem a
+/// configuração de novo.
+pub fn mudar_rigor_python(valor: &str, cx: &mut App) {
+    let valor = valor.to_string();
+    if let Ok(mut r) = RIGOR_DO_APP.lock() {
+        r.clone_from(&valor);
+    }
+    crate::preferencias::Preferencias::mudar(cx, move |p| p.rigor_python = valor);
+    if let Some(l) = cx.try_global::<Linguagens>() {
+        l.gerente.configuracao_mudou();
+    }
+    cx.refresh_windows();
 }
 
 fn tratar(ev: Evento, cx: &mut App) {
@@ -304,6 +381,7 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
         if !matches!(ev, InputEvent::Change) {
             return;
         }
+        super::cartao::fechar(Some(ed.entity_id()), cx);
         let Some(p) = fraco.upgrade() else { return };
         p.sujo.set(true);
         p.pedir_semantico(PAUSA_SEMANTICO, true, cx);
@@ -317,6 +395,15 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
                 }
             });
         }));
+    })
+    .detach();
+
+    // a caixa do erro do gpui-kit (a mensagem com o fundo do diagnóstico, translúcido) dá lugar à do app (`cartao`),
+    // que junta o erro e o hover: aberta pelo editor ao passar o mouse, é fechada antes de ser desenhada
+    App::observe(cx, ed, |ed, cx| {
+        if ed.read(cx).diagnostic_popover().is_some() {
+            ed.update(cx, |e, cx| e.clear_diagnostic_popover(cx));
+        }
     })
     .detach();
 
@@ -669,10 +756,11 @@ pub(super) fn renomear_el(t: &Tema, cx: &mut Context<Ide>) -> Option<AnyElement>
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .rounded(px(10.))
+                    .rounded(px(6.))
                     .border_1()
-                    .border_color(t.linha_forte)
-                    .bg(t.elevado)
+                    .border_color(t.caixa.borda)
+                    .bg(t.caixa.fundo)
+                    .text_color(t.caixa.texto)
                     .shadow_lg()
                     .capture_key_down(|e: &KeyDownEvent, window, cx| {
                         if e.keystroke.key == "escape" {
@@ -1130,24 +1218,27 @@ fn ajeitar_item(it: &mut CompletionItem, ini: Position, fim: Position) -> Option
     (!s.paradas.is_empty()).then(|| s.cursor())
 }
 
+/// O editor pede o hover ao repousar o mouse (e com Ctrl+K Ctrl+I); quem mostra é a caixa do app (`cartao`): os
+/// diagnósticos daquele ponto e, embaixo, o hover do servidor. Ao editor volta nada (a caixa dele não aparece).
 impl HoverProvider for Provedor {
     fn hover(&self, text: &Rope, offset: usize, _: &mut Window, cx: &mut App) -> Task<anyhow::Result<Option<Hover>>> {
-        if !self.doc.capacidades().hover {
+        let Some(ed) = self.editor.upgrade() else { return Task::ready(Ok(None)) };
+        if super::cartao::cobre(ed.entity_id(), offset, cx) {
             return Task::ready(Ok(None));
         }
-        // sobre um erro, a mensagem dele (que o editor já mostra) basta: as duas caixas se sobreporiam
         let pos = text.offset_to_position(offset);
         let antes = |a: Position, b: Position| (a.line, a.character) <= (b.line, b.character);
-        let sobre_erro = cx
+        let diags: Vec<Diagnostic> = cx
             .try_global::<Linguagens>()
             .and_then(|l| l.diags.get(&self.caminho))
-            .is_some_and(|v| v.iter().any(|d| antes(d.range.start, pos) && antes(pos, d.range.end) && d.range.start != d.range.end));
-        if sobre_erro {
-            return Task::ready(Ok(None));
-        }
-        self.enviar(text);
-        let rx = self.doc.hover(text.offset_to_position(offset));
-        cx.background_spawn(async move { Ok(rx.await.ok().and_then(Result::ok).flatten()) })
+            .map(|v| v.iter().filter(|d| antes(d.range.start, pos) && antes(pos, d.range.end) && d.range.start != d.range.end).cloned().collect())
+            .unwrap_or_default();
+        let pedido = self.doc.capacidades().hover.then(|| {
+            self.enviar(text);
+            self.doc.hover(pos)
+        });
+        super::cartao::abrir(self.ide.entity_id(), &ed, text, offset, &diags, pedido, cx);
+        Task::ready(Ok(None))
     }
 }
 
