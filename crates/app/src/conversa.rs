@@ -449,6 +449,9 @@ pub struct Conversa {
     pub encaixada: bool,
     /// As abas do painel, na ordem em que abriram (as sessões do Claude e os shells; guardadas no `interface.json`).
     pub painel: Vec<crate::painel::Aba>,
+    /// Arrastando uma aba do painel: qual e onde ela cai se soltar agora.
+    arrasto_painel: Option<crate::painel::Aba>,
+    alvo_painel: Option<crate::painel::Alvo>,
     /// A pasta (e a conta) do terminal novo do "+" e do Ctrl+`: o projeto aberto na IDE.
     pub pasta_nova: Option<PastaNova>,
     /// O próximo quadro põe o foco no terminal à vista (o shell novo, a aba escolhida, o painel reaberto).
@@ -688,6 +691,8 @@ impl Conversa {
             abas: Vec::new(),
             encaixada: false,
             painel: Vec::new(),
+            arrasto_painel: None,
+            alvo_painel: None,
             pasta_nova: None,
             focar_pendente: false,
             nasceu: std::time::Instant::now(),
@@ -1067,6 +1072,25 @@ impl Conversa {
             crate::painel::abrir(&mut self.painel, aba);
             self.avisar_mudanca(cx);
         }
+    }
+
+    /// Onde a aba do painel arrastada cairia (o desenho mostra o marcador).
+    fn definir_alvo_painel(&mut self, alvo: Option<crate::painel::Alvo>, cx: &mut Context<Self>) {
+        if self.alvo_painel != alvo {
+            self.alvo_painel = alvo;
+            cx.notify();
+        }
+    }
+
+    /// Soltou a aba do painel arrastada: muda a ordem (guardada no `interface.json`, como as abas).
+    fn soltar_aba_painel(&mut self, a: &crate::painel::ArrastoAba, cx: &mut Context<Self>) {
+        self.arrasto_painel = None;
+        if let Some(alvo) = self.alvo_painel.take()
+            && crate::painel::mover(&mut self.painel, &a.0, &alvo)
+        {
+            self.avisar_mudanca(cx);
+        }
+        cx.notify();
     }
 
     fn avisar_mudanca(&self, cx: &mut Context<Self>) {
@@ -1835,13 +1859,20 @@ impl Conversa {
                     })
                     .collect();
                 let numeros = crate::painel::numerar(nomes.iter().map(|n| n.as_str()));
+                // arrastando uma aba: ela fica apagada e uma risca marca onde cai
+                let arrastando = cx.has_active_drag() && self.arrasto_painel.is_some();
+                let alvo = self.alvo_painel.clone().filter(|_| arrastando);
+                let marcador = || div().absolute().left_0().top(px(3.)).bottom(px(3.)).w(px(2.)).bg(t.foco);
+                let ultima = visiveis.last().cloned();
                 let itens: Vec<AnyElement> = visiveis
                     .iter()
+                    .enumerate()
                     .zip(nomes)
                     .zip(numeros)
-                    .map(|((a, nome), numero)| {
+                    .map(|(((k, a), nome), numero)| {
                         let ativa = ativa_agora.as_ref() == Some(a);
                         let qual = a.clone();
+                        let nome_arrasto = nome.clone();
                         let el = match a {
                             Aba::Claude(id) => {
                                 let ag = agentes.iter().find(|x| x.id == *id).or(self.agente.as_ref().filter(|x| x.id == *id));
@@ -1870,10 +1901,42 @@ impl Conversa {
                                 .child(fechar(SharedString::from(format!("fechar-shell:{id}")), qual.clone(), "Fechar o terminal (encerra o shell)", cx)),
                         };
                         let q2 = qual.clone();
-                        el.on_click(cx.listener(move |this, _, _, cx| this.ativar(qual.clone(), cx))).on_aux_click(Self::fechar_no_meio(q2, cx)).into_any_element()
+                        let fraca = cx.entity().downgrade();
+                        let arrastada = arrastando && self.arrasto_painel.as_ref() == Some(a);
+                        let antes_dela = alvo.as_ref().is_some_and(|x| x.antes.as_ref() == Some(a));
+                        let depois_dela = alvo.as_ref().is_some_and(|x| x.antes.is_none()) && ultima.as_ref() == Some(a);
+                        el.relative()
+                            .when(arrastada, |d| d.opacity(0.5))
+                            .when(antes_dela, |d| d.child(marcador()))
+                            .when(depois_dela, |d| d.child(div().absolute().right_0().top(px(3.)).bottom(px(3.)).w(px(2.)).bg(t.foco)))
+                            // arrastar a aba muda a ordem
+                            .on_drag(crate::painel::ArrastoAba(qual.clone()), move |a, _, _, cx| {
+                                let aba = a.0.clone();
+                                let _ = fraca.update(cx, |c: &mut Conversa, cx| {
+                                    c.arrasto_painel = Some(aba);
+                                    c.alvo_painel = None;
+                                    cx.notify();
+                                });
+                                let nome = nome_arrasto.clone();
+                                cx.new(|_| crate::ide::FantasmaArquivo { nome })
+                            })
+                            .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<crate::painel::ArrastoAba>, _, cx| {
+                                if ev.bounds.contains(&ev.event.position) {
+                                    let visiveis = this.abas_visiveis(cx);
+                                    let direita = ev.event.position.x > ev.bounds.center().x;
+                                    this.definir_alvo_painel(Some(crate::painel::alvo_sobre(&visiveis, k, direita)), cx);
+                                }
+                            }))
+                            .on_drop(cx.listener(|this, a: &crate::painel::ArrastoAba, _, cx| this.soltar_aba_painel(a, cx)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.ativar(qual.clone(), cx)))
+                            .on_aux_click(Self::fechar_no_meio(q2, cx))
+                            .into_any_element()
                     })
                     .collect();
-                faixa.children(itens).child(
+                faixa
+                    // fora das abas, a aba arrastada não cai em lugar nenhum
+                    .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<crate::painel::ArrastoAba>, _, cx| this.definir_alvo_painel(None, cx)))
+                    .children(itens).child(
                     div()
                         .id("novo-shell")
                         .flex_none()
