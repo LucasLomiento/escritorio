@@ -341,15 +341,20 @@ impl ClaudeWatcher {
             }
         }
         let keys: Vec<String> = self.sessions.keys().cloned().collect();
+        let vivo = self.opts.is_alive.clone();
+        let in_docker = self.opts.in_docker;
         for key in keys {
             let t = self.sessions.get_mut(&key).expect("existe");
             if seen.contains(&key) {
                 t.n.missing_since = None;
                 continue;
             }
-            // Some do registro por um instante (arquivo sendo regravado)? Só fecha se continuar sumida.
+            // Some do registro por um instante (arquivo sendo regravado)? Só fecha se continuar sumida. Com o processo já
+            // encerrado não há o que esperar: fecha agora (senão, por uns segundos, a sessão que saiu parece viva).
             let desde = *t.n.missing_since.get_or_insert(now);
-            if !boot && now - desde < CLOSE_AFTER_MISSING_MS {
+            let pid = t.n.entry.pid;
+            let saiu = !in_docker && !vivo.as_ref().map_or_else(|| crate::registro::pid_alive(pid), |f| f(pid));
+            if !boot && !saiu && now - desde < CLOSE_AFTER_MISSING_MS {
                 continue;
             }
             // a primeira mensagem pode ter chegado ao transcript depois da última procura (que espera 3 s entre uma e

@@ -596,6 +596,28 @@ fn assumir_e_encerrar_recusam_o_que_nao_da_para_conferir() {
 }
 
 #[test]
+fn sessao_daqui_que_ja_acabou_nao_vira_sessao_de_fora() {
+    // Ctrl+C duas vezes no Claude do terminal: o processo sai. Até o escritório ver, o agente ainda parece vivo; encerrar
+    // não tem o que encerrar (nem vai atrás do registro da conta) e assumir não abre nada.
+    let b = banco(|_| {});
+    let info = b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Terminal), ..nova(&b) }).unwrap();
+    let p = b.proc(0);
+    b.agente(&p);
+    b.proc(0).sair(0);
+    assert!(b.sessoes.listar()[0].exited_at.is_some());
+    b.sessoes.encerrar_agente(&info.agent_id).unwrap();
+    assert!(!p.morto.load(Ordering::SeqCst));
+    let e = b.sessoes.assumir(&info.agent_id, Abrir::default()).unwrap_err();
+    assert_eq!(e.status, 409);
+    assert!(e.mensagem.contains("Continuar conversa"), "{}", e.mensagem);
+    assert_eq!(b.specs.lock().unwrap().len(), 1);
+    // continuar segue valendo: abre o Claude de novo aqui
+    let r = b.sessoes.retomar(&info.agent_id, Abrir::default()).unwrap();
+    assert_ne!(r.id, info.id);
+    assert_eq!(b.specs.lock().unwrap().len(), 2);
+}
+
+#[test]
 fn remote_control_so_no_terminal_com_o_nome_da_sala_ou_do_agente_e_o_pedido_da_sessao_nova_ganha() {
     let padrao = Arc::new(AtomicBool::new(false));
     let p2 = padrao.clone();
