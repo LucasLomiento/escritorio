@@ -54,7 +54,7 @@
 "Não há servidor: a interface e a leitura das sessões rodam dentro do app, neste computador, e nada abre conexão para fora." = "There's no server: the interface and session reading run inside the app, on this computer, and nothing connects to the outside."
 "As sessões do Claude são só lidas (~/.claude); os dados do Escritório ficam em ~/.local/share/escritorio-rs." = "Claude sessions are only read (~/.claude); Escritório's data lives in ~/.local/share/escritorio-rs."
 "Sem conta, login, telemetria ou consulta de versão. A IDE não sai da pasta da sala e nunca apaga de vez: o que sai vai para a lixeira." = "No account, login, telemetry or update checks. The IDE never leaves the room's folder and never deletes for good: whatever goes, goes to the trash."
-"Buscar agente, projeto ou conta" = "Search for an agent, project or account"
+"Buscar agente, projeto ou conta" = "Search agent, project or account"
 "Abrir ou fechar o terminal do agente selecionado" = "Open or close the selected agent's terminal"
 "Ctrl+` ou Ctrl+J" = "Ctrl+` or Ctrl+J"
 "Abrir ou fechar o terminal (sem nenhum, abre um na pasta do projeto)" = "Open or close the terminal (with none, opens one in the project folder)"
