@@ -1,5 +1,6 @@
 //! Mede a leitura e o desenho de um arquivo 3D e grava a imagem (BMP) para conferir.
 //! `cargo run -p modelo3d --release --example medir -- modelo.3mf [saida.bmp] [largura] [altura] [arestas]`
+//! Com `PLACA=n` no ambiente, desenha só a placa n (projetos do Bambu/Orca com várias).
 
 use modelo3d::{carregar, desenhar, Camera, Opcoes, Progresso, VistaPadrao};
 use std::time::Instant;
@@ -15,6 +16,13 @@ fn main() {
     let m = match carregar(std::path::Path::new(arq), &Progresso::default()) {
         Ok(m) => m,
         Err(e) => return eprintln!("erro: {e}"),
+    };
+    for p in &m.placas {
+        println!("placa {} {:?}: {} triângulos, origem {:?}", p.numero, p.nome, p.triangulos.len(), p.origem);
+    }
+    let m = match std::env::var("PLACA").ok().and_then(|n| n.parse::<usize>().ok()) {
+        Some(n) => m.so_placa(n.saturating_sub(1)).expect("não há essa placa"),
+        None => m,
     };
     let caixa = m.caixa().unwrap();
     println!("leitura: {:.0} ms, {} triângulos, {} vértices, {} cores, caixa {:?}, aviso {:?}", t.elapsed().as_secs_f64() * 1e3, m.triangulos.len(), m.vertices.len(), m.cores.len(), caixa.tamanho(), m.aviso);

@@ -5,9 +5,10 @@
 //! por triângulo (`paint_color`).
 
 use crate::zip::{self, Entrada, Fonte};
-use crate::{Contador, Malha, Progresso, MAX_TRIANGULOS, SEM_COR};
+use crate::{Contador, Malha, Placa, Progresso, MAX_TRIANGULOS, SEM_COR};
 use quick_xml::events::{BytesStart, Event};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -382,15 +383,14 @@ struct Bambu {
 }
 
 impl Bambu {
-    fn ler(f: &Fonte, es: &[Entrada]) -> Option<Bambu> {
-        let proj = zip::ler_tudo(f, es, "Metadata/project_settings.config", 64 << 20)?;
-        let filamentos = lista_de_cores(&String::from_utf8_lossy(&proj), "filament_colour");
+    fn ler(proj: Option<&str>, cfg: Option<&[u8]>) -> Option<Bambu> {
+        let filamentos = lista_de_cores(proj?, "filament_colour");
         if filamentos.is_empty() {
             return None;
         }
         let mut b = Bambu { filamentos, ..Default::default() };
-        if let Some(cfg) = zip::ler_tudo(f, es, "Metadata/model_settings.config", 64 << 20) {
-            let mut xml = quick_xml::Reader::from_reader(cfg.as_slice());
+        if let Some(cfg) = cfg {
+            let mut xml = quick_xml::Reader::from_reader(cfg);
             let mut buf = Vec::new();
             let (mut obj, mut parte) = (None::<u32>, None::<u32>);
             while let Ok(ev) = xml.read_event_into(&mut buf) {
@@ -431,6 +431,147 @@ impl Bambu {
     fn cor(&self, filamento: u32) -> Option<[u8; 3]> {
         self.filamentos.get((filamento as usize).checked_sub(1)?).copied()
     }
+}
+
+/// As placas do Bambu Studio / Orca: o que vai em cada uma (`<plate>` do `Metadata/model_settings.config`: o objeto
+/// e a instância de cada `model_instance`) e o tamanho da cama (`printable_area` do `project_settings.config`). Na
+/// cena, as placas ficam numa grade de `colunas` (⌈√n⌉) com 1/5 da cama de vão, a 1ª no canto e as linhas descendo
+/// em Y; o objeto que não aparece em nenhuma placa vai para a mais perto da posição dele.
+/// Uma placa do `model_settings.config`: número, nome e os pares (objeto do `<build>`, instância).
+type PlacaLida = (u32, String, Vec<(u32, u32)>);
+
+#[derive(Debug)]
+struct Placas {
+    lista: Vec<PlacaLida>,
+    cama_min: [f32; 2],
+    cama_max: [f32; 2],
+}
+
+impl Placas {
+    fn ler(proj: Option<&str>, cfg: Option<&[u8]>, es: &[Entrada]) -> Option<Placas> {
+        let mut lista = Vec::new();
+        if let Some(cfg) = cfg {
+            let mut xml = quick_xml::Reader::from_reader(cfg);
+            let mut buf = Vec::new();
+            // a placa sendo lida e o model_instance dentro dela (objeto, instância)
+            let mut placa: Option<PlacaLida> = None;
+            let mut inst: Option<(Option<u32>, u32)> = None;
+            while let Ok(ev) = xml.read_event_into(&mut buf) {
+                match &ev {
+                    Event::Start(e) | Event::Empty(e) => {
+                        let at = |k: &[u8]| atributos(e).find(|a| a.key.as_ref() == k).map(|a| a.value.into_owned());
+                        match e.local_name().as_ref() {
+                            b"plate" if matches!(ev, Event::Start(_)) => placa = Some((0, String::new(), Vec::new())),
+                            b"model_instance" if placa.is_some() && matches!(ev, Event::Start(_)) => inst = Some((None, 0)),
+                            b"metadata" => {
+                                let (Some(k), v) = (at(b"key"), at(b"value").unwrap_or_default()) else {
+                                    buf.clear();
+                                    continue;
+                                };
+                                match (k.as_slice(), placa.as_mut(), inst.as_mut()) {
+                                    (b"object_id", _, Some(i)) => i.0 = num(&v),
+                                    (b"instance_id", _, Some(i)) => i.1 = num(&v).unwrap_or(0),
+                                    (b"plater_id", Some(p), None) => p.0 = num(&v).unwrap_or(0),
+                                    (b"plater_name", Some(p), None) => {
+                                        let t = String::from_utf8_lossy(&v);
+                                        p.1 = quick_xml::escape::unescape(&t).map(|c| c.into_owned()).unwrap_or_else(|_| t.to_string()).trim().to_string();
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    Event::End(e) => match e.local_name().as_ref() {
+                        b"model_instance" => {
+                            if let (Some((Some(o), i)), Some(p)) = (inst.take(), placa.as_mut()) {
+                                p.2.push((o, i));
+                            }
+                        }
+                        b"plate" => {
+                            if let Some(mut p) = placa.take() {
+                                if p.0 == 0 {
+                                    p.0 = lista.len() as u32 + 1;
+                                }
+                                lista.push(p);
+                            }
+                        }
+                        _ => {}
+                    },
+                    Event::Eof => break,
+                    _ => {}
+                }
+                buf.clear();
+            }
+        }
+        if lista.is_empty() {
+            // sem a lista no model_settings: as placas que têm `Metadata/plate_N.json`, e cada objeto pela posição
+            let n = es
+                .iter()
+                .filter_map(|e| e.nome.to_lowercase().strip_prefix("metadata/plate_")?.strip_suffix(".json")?.parse::<u32>().ok())
+                .max()
+                .unwrap_or(0);
+            lista = (1..=n).map(|i| (i, String::new(), Vec::new())).collect();
+        }
+        lista.sort_by_key(|p| p.0);
+        if lista.len() < 2 {
+            return None;
+        }
+        let (mut cama_min, mut cama_max) = ([0f32, 0.], [256f32, 256.]);
+        if let Some(pontos) = proj.and_then(|j| lista_de_textos(j, "printable_area")) {
+            let pts: Vec<[f32; 2]> = pontos.iter().filter_map(|p| {
+                let (x, y) = p.split_once('x')?;
+                Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
+            }).collect();
+            if pts.len() >= 3 {
+                cama_min = pts.iter().fold([f32::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+                cama_max = pts.iter().fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
+                if !(cama_max[0] > cama_min[0] && cama_max[1] > cama_min[1]) {
+                    (cama_min, cama_max) = ([0., 0.], [256., 256.]);
+                }
+            }
+        }
+        Some(Placas { lista, cama_min, cama_max })
+    }
+
+    /// Quantas colunas a grade tem (como o Bambu Studio: ⌈√n⌉).
+    fn colunas(&self) -> usize {
+        (self.lista.len() as f32).sqrt().ceil().max(1.) as usize
+    }
+
+    /// A distância entre as placas na cena (x, y): a cama mais 1/5 de vão.
+    fn passo(&self) -> [f32; 2] {
+        [(self.cama_max[0] - self.cama_min[0]) * 6. / 5., (self.cama_max[1] - self.cama_min[1]) * 6. / 5.]
+    }
+
+    /// O deslocamento da placa `i` (0…) na cena.
+    fn origem(&self, i: usize) -> [f32; 2] {
+        let (c, l) = (i % self.colunas(), i / self.colunas());
+        let p = self.passo();
+        [c as f32 * p[0], -(l as f32) * p[1]]
+    }
+
+    /// A placa (0…) cujo centro está mais perto do ponto (x, y) da cena; None se cai fora de todas.
+    fn pela_posicao(&self, x: f32, y: f32) -> Option<usize> {
+        let p = self.passo();
+        let cx = (self.cama_min[0] + self.cama_max[0]) * 0.5;
+        let cy = (self.cama_min[1] + self.cama_max[1]) * 0.5;
+        let c = ((x - cx) / p[0]).round();
+        let l = (-(y - cy) / p[1]).round();
+        if c < 0. || l < 0. || c >= self.colunas() as f32 {
+            return None;
+        }
+        let i = l as usize * self.colunas() + c as usize;
+        (i < self.lista.len()).then_some(i)
+    }
+}
+
+/// Os textos `"…"` da lista `chave` num JSON (sem montar o JSON todo).
+fn lista_de_textos(json: &str, chave: &str) -> Option<Vec<String>> {
+    let i = json.find(&format!("\"{chave}\""))?;
+    let resto = &json[i..];
+    let (a, b) = (resto.find('[')?, resto.find(']')?);
+    (a < b).then(|| resto[a + 1..b].split(',').map(|s| s.trim().trim_matches('"').to_string()).collect())
 }
 
 /// As cores `"#…"` da lista `chave` num JSON (sem montar o JSON todo: só esta chave importa).
@@ -546,9 +687,15 @@ pub fn ler(f: &Fonte, p: &Progresso) -> Result<Malha, String> {
     let itens = raiz.itens.clone();
     let cortado = raiz.cortado || modelos.values().any(|m| m.cortado);
     modelos.insert(raiz_nome.clone(), raiz);
-    let bambu = Bambu::ler(f, &es);
+    let proj = zip::ler_tudo(f, &es, "Metadata/project_settings.config", 64 << 20).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let cfg = zip::ler_tudo(f, &es, "Metadata/model_settings.config", 64 << 20);
+    let bambu = Bambu::ler(proj.as_deref(), cfg.as_deref());
+    let placas = Placas::ler(proj.as_deref(), cfg.as_deref(), &es);
     let mut mt = Montagem { modelos: &modelos, mapas: HashMap::new(), bambu, saida: Malha::default(), cor_tri: Vec::new(), faltou: false };
+    // o pedaço da saída (vértices, triângulos) de cada item do <build>
+    let mut pedacos = Vec::with_capacity(itens.len());
     for it in &itens {
+        let ini = (mt.saida.vertices.len(), mt.saida.triangulos.len());
         let cor = match mt.bambu.as_ref() {
             // no Bambu, objeto sem filamento marcado usa o primeiro
             Some(b) => b.cor(b.objeto.get(&it.id).copied().unwrap_or(1)).map(|c| mt.saida.indice_cor(c)).unwrap_or(SEM_COR),
@@ -556,16 +703,23 @@ pub fn ler(f: &Fonte, p: &Progresso) -> Result<Malha, String> {
         };
         let arq = it.caminho.clone().unwrap_or_else(|| raiz_nome.clone());
         mt.instanciar(&arq, it.id, &it.t, cor, it.id, 0);
+        pedacos.push((ini.0..mt.saida.vertices.len(), ini.1..mt.saida.triangulos.len()));
     }
     let mut saida = mt.saida;
     if mt.cor_tri.iter().any(|&c| c != SEM_COR) {
         saida.cor_tri = mt.cor_tri;
+    }
+    if let Some(pl) = &placas {
+        saida = separar_placas(saida, pl, &itens, &pedacos);
     }
     if escala != 1. {
         for v in &mut saida.vertices {
             for x in v.iter_mut() {
                 *x *= escala;
             }
+        }
+        for p in &mut saida.placas {
+            p.origem = [p.origem[0] * escala, p.origem[1] * escala];
         }
     }
     let erros = erros.into_inner().unwrap();
@@ -580,4 +734,62 @@ pub fn ler(f: &Fonte, p: &Progresso) -> Result<Malha, String> {
         saida.aviso = Some("Parte do modelo não pôde ser lida.".into());
     }
     Ok(saida)
+}
+
+/// Reordena a malha placa por placa (os itens de cada uma ficam juntos) e marca onde cada placa começa e acaba. O que
+/// não cabe em placa nenhuma vai para o fim (só aparece em "Todas").
+fn separar_placas(m: Malha, pl: &Placas, itens: &[Item], pedacos: &[(Range<usize>, Range<usize>)]) -> Malha {
+    let mut por_instancia: HashMap<(u32, u32), usize> = HashMap::new();
+    for (i, (_, _, insts)) in pl.lista.iter().enumerate() {
+        for &oi in insts {
+            por_instancia.entry(oi).or_insert(i);
+        }
+    }
+    // a placa de cada item: pela lista (a instância k é a k-ésima vez que o objeto aparece no <build>) ou pela posição
+    let mut vezes: HashMap<u32, u32> = HashMap::new();
+    let placa_de: Vec<Option<usize>> = itens
+        .iter()
+        .zip(pedacos)
+        .map(|(it, (vs, ts))| {
+            let k = vezes.entry(it.id).or_insert(0);
+            let inst = *k;
+            *k += 1;
+            if let Some(&p) = por_instancia.get(&(it.id, inst)) {
+                return Some(p);
+            }
+            if ts.is_empty() {
+                return None;
+            }
+            let (mut mn, mut mx) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+            for v in &m.vertices[vs.clone()] {
+                mn = [mn[0].min(v[0]), mn[1].min(v[1])];
+                mx = [mx[0].max(v[0]), mx[1].max(v[1])];
+            }
+            pl.pela_posicao((mn[0] + mx[0]) * 0.5, (mn[1] + mx[1]) * 0.5)
+        })
+        .collect();
+    let mut s = Malha { cores: m.cores.clone(), aviso: m.aviso.clone(), ..Default::default() };
+    s.vertices.reserve(m.vertices.len());
+    s.triangulos.reserve(m.triangulos.len());
+    let com_cor = !m.cor_tri.is_empty();
+    let copiar = |s: &mut Malha, k: usize| {
+        let (vs, ts) = &pedacos[k];
+        let desloc = s.vertices.len() as i64 - vs.start as i64;
+        s.vertices.extend_from_slice(&m.vertices[vs.clone()]);
+        s.triangulos.extend(m.triangulos[ts.clone()].iter().map(|t| t.map(|i| (i as i64 + desloc) as u32)));
+        if com_cor {
+            s.cor_tri.extend_from_slice(&m.cor_tri[ts.clone()]);
+        }
+    };
+    for (i, (numero, nome, _)) in pl.lista.iter().enumerate() {
+        let ini = (s.vertices.len(), s.triangulos.len());
+        for k in (0..itens.len()).filter(|&k| placa_de[k] == Some(i)) {
+            copiar(&mut s, k);
+        }
+        s.placas.push(Placa { numero: *numero, nome: nome.clone(), vertices: ini.0..s.vertices.len(), triangulos: ini.1..s.triangulos.len(), origem: pl.origem(i) });
+    }
+    for k in (0..itens.len()).filter(|&k| placa_de[k].is_none()) {
+        copiar(&mut s, k);
+    }
+    s
 }

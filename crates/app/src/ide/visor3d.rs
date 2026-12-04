@@ -3,7 +3,8 @@
 //! (pedidos que chegam no meio viram um só, com a câmera mais nova) e só quando a câmera ou o tamanho mudam.
 //!
 //! Arrastar gira em volta do centro do modelo; a roda aproxima; botão direito, do meio ou Shift+arrastar move;
-//! duplo clique (ou "Enquadrar") volta à vista inicial.
+//! duplo clique (ou "Enquadrar") volta à vista inicial. Projeto do Bambu/Orca com várias placas: um seletor
+//! ("Todas", "Placa 1", …) mostra uma placa por vez, de volta à cama, com as medidas dela.
 
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
@@ -19,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 enum Estado {
     Carregando(Progresso),
     Erro(String),
+    /// A malha mostrada (a inteira ou só a placa escolhida) e a caixa dela.
     Pronto(Arc<Malha>, Caixa),
 }
 
@@ -32,6 +34,9 @@ pub struct Visor3d {
     caminho: PathBuf,
     estado: Estado,
     camera: Option<Camera>,
+    /// O modelo inteiro quando tem placas (`Malha::placas`); a placa mostrada (None: todas).
+    inteira: Option<Arc<Malha>>,
+    placa: Option<usize>,
     arestas: bool,
     /// O último desenho (cada imagem é uma textura no atlas da janela: a trocada sai de lá na hora).
     imagem: Option<Arc<RenderImage>>,
@@ -83,6 +88,8 @@ impl Visor3d {
             caminho,
             estado: Estado::Erro(String::new()),
             camera: None,
+            inteira: None,
+            placa: None,
             arestas: false,
             imagem: None,
             area: None,
@@ -124,12 +131,24 @@ impl Visor3d {
                 }
                 match r {
                     Ok((m, caixa)) => {
+                        let mut m = Arc::new(m);
+                        let mut caixa = caixa;
+                        if m.placas.len() >= 2 {
+                            v.inteira = Some(m.clone());
+                            // recarregar mantém a placa escolhida (se ela ainda existe e tem algo)
+                            match v.placa.and_then(|i| m.so_placa(i)).and_then(|p| p.caixa().map(|c| (p, c))) {
+                                Some((p, c)) => (m, caixa) = (Arc::new(p), c),
+                                None => v.placa = None,
+                            }
+                        } else {
+                            (v.inteira, v.placa) = (None, None);
+                        }
                         // recarregar (o arquivo mudou) mantém a câmera se o modelo é do mesmo tamanho
                         let manter = matches!(v.camera, Some(c) if (c.raio - caixa.raio()).abs() < caixa.raio() * 0.05);
                         if !manter {
                             v.camera = Some(Camera::enquadrar_malha(&m, &caixa, VistaPadrao::Iso));
                         }
-                        v.estado = Estado::Pronto(Arc::new(m), caixa);
+                        v.estado = Estado::Pronto(m, caixa);
                         v.pedir_desenho(cx);
                     }
                     Err(e) => v.estado = Estado::Erro(e),
@@ -243,6 +262,27 @@ impl Visor3d {
         }
     }
 
+    /// Mostra só a placa `i` (de `Malha::placas`) ou, com None, todas; enquadra de novo.
+    fn escolher_placa(&mut self, i: Option<usize>, cx: &mut Context<Self>) {
+        let Some(inteira) = &self.inteira else { return };
+        if i == self.placa || !matches!(self.estado, Estado::Pronto(..)) {
+            return;
+        }
+        let malha = match i {
+            Some(i) => match inteira.so_placa(i) {
+                Some(p) => Arc::new(p),
+                None => return,
+            },
+            None => inteira.clone(),
+        };
+        let Some(caixa) = malha.caixa() else { return };
+        self.placa = i;
+        self.camera = Some(Camera::enquadrar_malha(&malha, &caixa, VistaPadrao::Iso));
+        self.estado = Estado::Pronto(malha, caixa);
+        self.pedir_desenho(cx);
+        cx.notify();
+    }
+
     fn alternar_arestas(&mut self, cx: &mut Context<Self>) {
         self.arestas = !self.arestas;
         self.pedir_desenho(cx);
@@ -318,7 +358,7 @@ impl Drop for Visor3d {
     }
 }
 
-fn botao(id: &'static str, rotulo: &'static str, ligado: bool, t: &Tema) -> gpui::Stateful<gpui::Div> {
+fn botao(id: impl Into<gpui::ElementId>, rotulo: impl Into<SharedString>, ligado: bool, t: &Tema) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .px(px(8.))
@@ -327,7 +367,7 @@ fn botao(id: &'static str, rotulo: &'static str, ligado: bool, t: &Tema) -> gpui
         .text_color(if ligado { t.texto } else { t.apagado })
         .when(ligado, |d| d.bg(t.selecionado))
         .hover(|d| d.bg(t.hover).text_color(t.texto))
-        .child(rotulo)
+        .child(rotulo.into())
 }
 
 impl Render for Visor3d {
@@ -376,7 +416,25 @@ impl Render for Visor3d {
             .inset_0()
         };
         let tam = caixa.tamanho();
-        let info = format!("{} × {} × {} mm · {} triângulos", medida(tam[0]), medida(tam[1]), medida(tam[2]), milhar(malha.triangulos.len()));
+        let mut info = format!("{} × {} × {} mm · {} triângulos", medida(tam[0]), medida(tam[1]), medida(tam[2]), milhar(malha.triangulos.len()));
+        // a placa escolhida, com o nome que o fatiador deu
+        if let Some(p) = self.placa.and_then(|i| self.inteira.as_ref()?.placas.get(i)) {
+            let nome = if p.nome.is_empty() { format!("Placa {}", p.numero) } else { format!("Placa {}: {}", p.numero, p.nome) };
+            info = format!("{nome} · {info}");
+        }
+        // o seletor de placas: as vazias ficam apagadas e sem clique
+        let placas = self.inteira.as_ref().map(|m| {
+            let mut bts = vec![botao("v3d-placas-todas", "Todas", self.placa.is_none(), &t).on_click(cx.listener(|v, _, _, cx| v.escolher_placa(None, cx))).into_any_element()];
+            for (i, p) in m.placas.iter().enumerate() {
+                let b = botao(("v3d-placa", i), format!("Placa {}", p.numero), self.placa == Some(i), &t);
+                bts.push(if p.triangulos.is_empty() {
+                    b.text_color(t.fraco).hover(|d| d).cursor_default().into_any_element()
+                } else {
+                    b.on_click(cx.listener(move |v, _, _, cx| v.escolher_placa(Some(i), cx))).into_any_element()
+                });
+            }
+            div().flex().flex_wrap().items_center().gap(px(2.)).p(px(2.)).rounded(px(8.)).bg(t.elevado).children(bts)
+        });
         let barra = div()
             .absolute()
             .top(px(8.))
@@ -399,7 +457,8 @@ impl Render for Visor3d {
                 div().w(px(1.)).h(px(14.)).mx(px(2.)).bg(t.linha).into_any_element(),
                 botao("v3d-enquadrar", "Enquadrar", false, &t).on_click(cx.listener(|v, _, _, cx| v.vista(VistaPadrao::Iso, cx))).into_any_element(),
                 botao("v3d-arestas", "Arestas", self.arestas, &t).on_click(cx.listener(|v, _, _, cx| v.alternar_arestas(cx))).into_any_element(),
-            ]));
+            ]))
+            .children(placas);
         let rodape = div()
             .absolute()
             .bottom(px(8.))

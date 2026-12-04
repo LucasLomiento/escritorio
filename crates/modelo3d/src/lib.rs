@@ -10,6 +10,7 @@ mod tresmf;
 mod zip;
 
 use std::io::{self, Read};
+use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -33,6 +34,22 @@ pub struct Malha {
     pub cores: Vec<[u8; 3]>,
     /// Algo que a leitura deixou de fora (passou do limite, objeto que não deu para ler).
     pub aviso: Option<String>,
+    /// As placas de um projeto do Bambu Studio/Orca com mais de uma (vazio nos outros casos), em ordem.
+    pub placas: Vec<Placa>,
+}
+
+/// Uma placa do Bambu/Orca: os triângulos dela ficam juntos na malha.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placa {
+    /// O número que o fatiador mostra (1, 2, …).
+    pub numero: u32,
+    /// O nome dado no fatiador (quase sempre vazio).
+    pub nome: String,
+    pub triangulos: Range<usize>,
+    /// Os vértices usados por esses triângulos.
+    pub vertices: Range<usize>,
+    /// O canto da placa na cena, em mm: sozinha, a placa volta para a origem da cama.
+    pub origem: [f32; 2],
 }
 
 /// Caixa alinhada aos eixos.
@@ -80,6 +97,21 @@ impl Malha {
             }
         }
         c.min[0].is_finite().then_some(c)
+    }
+
+    /// Só a placa `i` (de `placas`), de volta à origem da cama. None se não há essa placa.
+    pub fn so_placa(&self, i: usize) -> Option<Malha> {
+        let p = self.placas.get(i)?;
+        let base = p.vertices.start as u32;
+        let [ox, oy] = p.origem;
+        Some(Malha {
+            vertices: self.vertices.get(p.vertices.clone())?.iter().map(|v| [v[0] - ox, v[1] - oy, v[2]]).collect(),
+            triangulos: self.triangulos.get(p.triangulos.clone())?.iter().map(|t| [t[0] - base, t[1] - base, t[2] - base]).collect(),
+            cor_tri: self.cor_tri.get(p.triangulos.clone()).map(<[u16]>::to_vec).unwrap_or_default(),
+            cores: self.cores.clone(),
+            aviso: self.aviso.clone(),
+            placas: Vec::new(),
+        })
     }
 
     /// O índice da cor na paleta (põe se ainda não tem).
@@ -189,7 +221,15 @@ pub fn carregar(caminho: &Path, p: &Progresso) -> Result<Malha, String> {
         Formato::Obj => {
             let f = std::fs::File::open(caminho).map_err(|e| e.to_string())?;
             p.somar_total(f.metadata().map(|m| m.len()).unwrap_or(0));
-            obj::ler(io::BufReader::with_capacity(1 << 16, Contador::novo(f, p)))
+            // o `.mtl` é relativo ao `.obj`
+            let pasta = caminho.parent().map(Path::to_path_buf).unwrap_or_default();
+            let abrir_mtl = move |nome: &str| -> Option<Vec<u8>> {
+                let f = std::fs::File::open(pasta.join(nome.replace('\\', "/"))).ok()?;
+                let mut v = Vec::new();
+                f.take(16 << 20).read_to_end(&mut v).ok()?;
+                Some(v)
+            };
+            obj::ler(io::BufReader::with_capacity(1 << 16, Contador::novo(f, p)), &abrir_mtl)
         }
         Formato::TresMf => tresmf::ler(&zip::Fonte::Arquivo(caminho.to_path_buf()), p),
     };
@@ -205,7 +245,7 @@ pub fn carregar_bytes(nome: &str, dados: Vec<u8>) -> Result<Malha, String> {
     let p = Progresso::default();
     match formato(nome).ok_or("formato 3D desconhecido")? {
         Formato::Stl => stl::ler(io::Cursor::new(dados), &p),
-        Formato::Obj => obj::ler(io::Cursor::new(dados)),
+        Formato::Obj => obj::ler(io::Cursor::new(dados), &|_| None),
         Formato::TresMf => tresmf::ler(&zip::Fonte::Memoria(Arc::new(dados)), &p),
     }
 }
