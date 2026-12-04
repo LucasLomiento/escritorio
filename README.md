@@ -36,7 +36,8 @@ contas sem trocar de janela, e sabe na hora quem está parado esperando uma resp
   palavras ("trabalhando · Rodando testes", "precisa de você · aprovar uma permissão", "esperando o shell 0:47").
 - **Subagentes em árvore**, embaixo de quem os chamou, com o que cada um está fazendo.
 - **Quem precisa de você** fica destacado, sobe na contagem da barra de cima, toca um sino e vira notificação do
-  sistema; quando um agente responde, um estalo (os dois se desligam nas Configurações). `P` leva direto ao próximo
+  sistema; quando um agente responde, um estalo (e, com a janela em segundo plano, também uma notificação; tudo se
+  desliga nas Configurações). `P` leva direto ao próximo
   pedido.
 - **Várias contas** do Claude Code (`~/.claude`, `~/.claude-trabalho`…), cada uma com a sua cor e os cartões de uso do
   plano (limite de 5 horas e da semana) na barra de cima.
@@ -237,9 +238,11 @@ No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object
 (o `pwsh`, se tiver; senão o Windows PowerShell), ou o shell escolhido nas Configurações. Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os
 guardiões das sessões em `%TEMP%\escritorio-rs`. O app abre sem console; para ver as mensagens de diagnóstico, rode-o
 de um terminal depois de `$env:ESCRITORIO_RS_LOG = "warn"`. Copiar um arquivo na árvore da IDE (Ctrl+C ou Copiar
-arquivo) e colar no Explorador, no Slack ou num e-mail cola o próprio arquivo. Ainda faltam as notificações do sistema
-(ficam o som e o aviso na janela) e as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o `whisper-cli` para o
-ditado.
+arquivo) e colar no Explorador, no Slack ou num e-mail cola o próprio arquivo. Com a janela sem foco ou minimizada,
+"precisa de você" e "concluiu" viram notificações do Windows (clicar traz a janela e mostra o agente); o app se
+registra como "Escritório" em `HKCU\Software\Classes\AppUserModelId\Escritorio.EscritorioRs`, e elas se desligam
+nas Configurações do app ou em Configurações > Sistema > Notificações do Windows (o "Não incomodar" do Windows também
+as segura). Ainda faltam as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o `whisper-cli` para o ditado.
 
 Os erros sublinhados, o autocompletar e o "ir para a definição" da IDE vêm dos servidores de linguagem instalados no
 computador (o app não baixa nenhum): `rustup component add rust-analyzer` para Rust e, para JavaScript/TypeScript e

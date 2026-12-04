@@ -1,5 +1,5 @@
 //! Os avisos na janela principal: os toasts no canto de baixo, à direita (acima do feed, à esquerda da gaveta), o
-//! sino e o estalo, a notificação do sistema com a janela em segundo plano e o título "(N) Escritório".
+//! sino e o estalo, a notificação do sistema com a janela em segundo plano (e o clique nela) e o título "(N) Escritório".
 
 use super::*;
 use crate::avisos::Som;
@@ -23,24 +23,88 @@ impl Principal {
                     crate::avisos::tocar(som, g);
                 }
             }
-            if n.level == NoticeLevel::Alert && prefs.notificacoes && escondida {
-                let (texto, agente) = (n.text.clone(), n.agent_id.clone());
-                let janela = window.window_handle();
-                cx.spawn(async move |this, cx| {
-                    let clicou = cx.background_executor().spawn(async move { crate::avisos::notificar(&texto, Some("utilities-terminal")) }).await;
-                    if !clicou {
-                        return;
-                    }
-                    let _ = janela.update(cx, |_, w, _| w.activate_window());
-                    if let Some(id) = agente {
-                        let _ = this.update(cx, |p: &mut Principal, cx| p.selecionar_e_mostrar(&id, cx));
-                    }
-                })
-                .detach();
-            }
             self.toasts.empurrar(n.clone(), agora);
         }
+        // a notificação do sistema: "precisa de você" e "concluiu", com a janela sem foco (ou minimizada)
+        if prefs.notificacoes && escondida {
+            let pedidos: Vec<_> = {
+                let agentes = &self.escritorio.read(cx).snapshot.agents;
+                avisos.iter().filter_map(|n| crate::notificacoes::pedido(n, n.agent_id.as_ref().and_then(|id| agentes.iter().find(|a| &a.id == id)))).collect()
+            };
+            for p in self.limite_notificacoes.filtrar(pedidos, agora) {
+                self.notificadas.insert(p.etiqueta.clone(), p.tipo);
+                crate::notificacoes::mostrar(&p);
+            }
+        }
         cx.notify();
+    }
+
+    /// O clique numa notificação do sistema: a janela vem para a frente (restaurada, se minimizada) e o agente dela
+    /// aparece selecionado, com o painel dele (no resumo, o primeiro que precisa de você).
+    pub(super) fn abrir_pela_notificacao(janela: gpui::AnyWindowHandle, eu: gpui::WeakEntity<Principal>, etiqueta: &str, cx: &mut gpui::App) {
+        let _ = janela.update(cx, |_, w, _| w.activate_window());
+        let _ = eu.update(cx, |p: &mut Principal, cx| {
+            let snap = &p.escritorio.read(cx).snapshot;
+            let id = if etiqueta == crate::notificacoes::RESUMO {
+                snap.agents.iter().find(|a| a.status == nucleo::tipos::AgentStatus::Waiting).map(|a| a.id.clone())
+            } else {
+                snap.agents.iter().any(|a| a.id == etiqueta).then(|| etiqueta.to_string())
+            };
+            if let Some(id) = id {
+                p.selecionar_e_mostrar(&id, cx);
+            }
+        });
+    }
+
+    /// Tira as notificações do sistema que já não valem: todas, com a janela em foco; a de "precisa de você" de quem
+    /// já não espera.
+    pub(super) fn limpar_notificacoes(&mut self, ativa: bool, cx: &mut Context<Self>) {
+        if self.notificadas.is_empty() {
+            return;
+        }
+        let sair: Vec<String> = {
+            let agentes = &self.escritorio.read(cx).snapshot.agents;
+            let esperando = |id: &str| agentes.iter().any(|a| a.status == nucleo::tipos::AgentStatus::Waiting && (id == crate::notificacoes::RESUMO || a.id == id));
+            self.notificadas.iter().filter(|(etiqueta, tipo)| ativa || (**tipo == crate::notificacoes::Tipo::Precisa && !esperando(etiqueta))).map(|(e, _)| e.clone()).collect()
+        };
+        for e in sair {
+            self.notificadas.remove(&e);
+            crate::notificacoes::retirar(&e);
+        }
+    }
+
+    /// O clique nas notificações do sistema (do toast do Windows ou do `notify-send`, pelo canal de `notificacoes`) e a
+    /// limpeza ao voltar à janela. Com `ESCRITORIO_RS_NOTIFICAR_TESTE=<segundos>`, uma notificação de teste depois desse
+    /// tempo (do primeiro agente), com ou sem foco (e fora da limpeza: não some com a janela em foco).
+    pub(super) fn ligar_notificacoes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let janela = window.window_handle();
+        if let Some(mut cliques) = crate::notificacoes::cliques() {
+            cx.spawn(async move |eu, cx| {
+                use futures::StreamExt;
+                while let Some(etiqueta) = cliques.next().await {
+                    log::info!("clique na notificação: {etiqueta}");
+                    cx.update(|cx| Principal::abrir_pela_notificacao(janela, eu.clone(), &etiqueta, cx));
+                }
+            })
+            .detach();
+        }
+        let sub = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.limpar_notificacoes(true, cx);
+            }
+        });
+        self._subs.push(sub);
+        let Some(espera) = std::env::var("ESCRITORIO_RS_NOTIFICAR_TESTE").ok().and_then(|s| s.trim().parse::<u64>().ok()) else { return };
+        cx.spawn(async move |eu, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(espera)).await;
+            let _ = eu.update(cx, |p: &mut Principal, cx| {
+                let agente = p.escritorio.read(cx).snapshot.agents.first().map(|a| (a.id.clone(), a.name.clone()));
+                let (etiqueta, titulo) = agente.unwrap_or_else(|| ("teste".into(), "Escritório".into()));
+                let corpo = "Notificação de teste: clique para abrir".to_string();
+                crate::notificacoes::mostrar(&crate::notificacoes::Pedido { etiqueta, titulo, corpo, tipo: crate::notificacoes::Tipo::Concluiu });
+            });
+        })
+        .detach();
     }
 
     /// Um aviso daqui mesmo (o "Não deu: …" de uma ação).

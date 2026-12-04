@@ -168,6 +168,9 @@ pub struct Principal {
     /// Os avisos no canto, o agendador dos sons e o título da janela.
     toasts: crate::avisos::Toasts,
     agendador: crate::avisos::Agendador,
+    /// O limite das notificações do sistema e as que estão na tela (etiqueta → tipo), para tirar as que já não valem.
+    limite_notificacoes: crate::notificacoes::Limite,
+    notificadas: std::collections::HashMap<String, crate::notificacoes::Tipo>,
     titulo: String,
     _subs: Vec<Subscription>,
 }
@@ -324,10 +327,13 @@ impl Principal {
             form: None,
             toasts: Default::default(),
             agendador: Default::default(),
+            limite_notificacoes: Default::default(),
+            notificadas: Default::default(),
             titulo: String::new(),
             _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs.push(sub_teclas); subs },
         };
         p.vigiar_tarefas(cx);
+        p.ligar_notificacoes(window, cx);
         if let Ok(sala) = std::env::var("ESCRITORIO_RS_NOVA") {
             let fraca = cx.entity().downgrade();
             cx.spawn(async move |_, cx| {
@@ -2195,6 +2201,7 @@ impl Render for Principal {
             (e.snapshot.clone(), e.agora)
         };
         self.atualizar_titulo(&snap, window);
+        self.limpar_notificacoes(window.is_window_active(), cx);
         let toasts = self.render_toasts(&snap, cx);
         let form = self.render_form(window, cx);
         let menu = self.render_menu(window, cx);
