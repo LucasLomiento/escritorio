@@ -126,7 +126,7 @@ impl Escritorio {
             ultima = ler_ultima_tela(&dados);
             let snap = Arc::new(Mutex::new(ultima.clone().unwrap_or_default()));
             portinha = crate::plugins::abrir(snap.clone());
-            let sessoes = criar_sessoes(&casa, snap.clone(), portinha.as_ref().map(|p| p.porta));
+            let sessoes = criar_sessoes(&casa, &dados, snap.clone(), portinha.as_ref().map(|p| p.porta));
             let nucleo = NucleoAoVivo::novo();
             let n2 = nucleo.clone();
             std::thread::Builder::new()
@@ -296,7 +296,7 @@ pub fn claude_bin() -> PathBuf {
 }
 
 /// As sessões vivas (guardiões em `$XDG_RUNTIME_DIR/escritorio-rs`), ligadas ao snapshot do núcleo para achar agentes.
-fn criar_sessoes(casa: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: Option<u16>) -> sessoes::Sessoes {
+fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: Option<u16>) -> sessoes::Sessoes {
     let padrao = casa.join(".claude");
     let contas_de = {
         let snap = snap.clone();
@@ -307,6 +307,8 @@ fn criar_sessoes(casa: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: O
     };
     let mut cfg = sessoes::Config::novo(claude_bin(), contas_de());
     cfg.contas = Arc::new(contas_de);
+    // um Escritório de teste (outra pasta de dados) tem guardiões só dele: não adota as sessões do de verdade
+    cfg.pasta = sessoes::pasta_dos_guardioes_do_app(dados, &casa.join(".local").join("share").join("escritorio-rs"));
     // decisão de 30/11/2026: as sessões abrem só no terminal (o Claude Code de verdade, a tela dele inteira); a conversa
     // nativa não abre mais (as que já estavam rodando seguem até acabar, com "Abrir no terminal")
     cfg.nativo = false;

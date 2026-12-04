@@ -159,10 +159,18 @@ fn clicou(etiqueta: String) {
 
 /// A identidade do app para o toast: o AppUserModelID do processo e o registro dele em
 /// `HKCU\Software\Classes\AppUserModelId\Escritorio.EscritorioRs` (nome "Escritório" e o ícone, gravado na pasta de
-/// dados), para funcionar também sem o atalho do instalador. Chamar antes de abrir a janela.
+/// dados), para funcionar também sem o atalho do instalador. Chamar antes de abrir a janela. Um Escritório de teste
+/// (outra pasta de dados) não regrava o registro que já existe: ele apontaria o ícone para a pasta de dados do teste.
 #[cfg(windows)]
 pub fn iniciar(cx: &mut gpui::App) {
-    let icone = nucleo::Config::padrao().dados.join("notificacao.png");
+    let config = nucleo::Config::padrao();
+    let caminho = format!(r"Software\Classes\AppUserModelId\{AUMID}");
+    let de_teste = config.dados != config.casa.join(".local").join("share").join("escritorio-rs");
+    if de_teste && windows_registry::CURRENT_USER.open(&caminho).is_ok() {
+        cx.set_app_identity(AUMID, "Escritório");
+        return;
+    }
+    let icone = config.dados.join("notificacao.png");
     let png: &[u8] = include_bytes!("../assets/brand/logo-mark@4x.png");
     if std::fs::read(&icone).ok().as_deref() != Some(png) {
         if let Some(d) = icone.parent() {
@@ -170,7 +178,7 @@ pub fn iniciar(cx: &mut gpui::App) {
         }
         let _ = std::fs::write(&icone, png);
     }
-    let chave = windows_registry::CURRENT_USER.create(format!(r"Software\Classes\AppUserModelId\{AUMID}"));
+    let chave = windows_registry::CURRENT_USER.create(&caminho);
     let gravou = chave.and_then(|k| {
         k.set_string("DisplayName", "Escritório")?;
         if icone.is_file() {

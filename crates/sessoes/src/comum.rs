@@ -139,6 +139,14 @@ pub fn pasta_dos_guardioes(dados: &Path) -> PathBuf {
     pasta_de_execucao().join(&hash[..10])
 }
 
+/// A pasta dos guardiões do app que usa a pasta de dados `dados`: com a pasta de dados padrão (`padrao`), a de sempre,
+/// `$XDG_RUNTIME_DIR/escritorio-rs` (depois de atualizar, o app continua achando as sessões que já estavam abertas);
+/// com outra (um Escritório de teste, `XDG_DATA_HOME=...`), uma só dela ([`pasta_dos_guardioes`]): ele não enxerga nem
+/// adota as sessões do de verdade.
+pub fn pasta_dos_guardioes_do_app(dados: &Path, padrao: &Path) -> PathBuf {
+    if dados == padrao { pasta_de_execucao() } else { pasta_dos_guardioes(dados) }
+}
+
 /// Cria a pasta (e as que faltarem) só para o usuário (700). No Windows, a pasta herda as permissões da pasta do
 /// usuário onde fica.
 pub(crate) fn criar_pasta(dir: &Path) -> io::Result<()> {
@@ -226,6 +234,15 @@ mod testes {
         assert_eq!(m, DoGuardiao::Ola { pid: 7, info: None, cols: 80, rows: 24, modo: Some("tubo".into()) });
         let d: DoGuardiao = serde_json::from_str("{\"t\":\"d\",\"d\":\"oi\"}").unwrap();
         assert_eq!(d, DoGuardiao::Dados { d: "oi".into() });
+    }
+
+    #[test]
+    fn app_de_teste_tem_guardioes_proprios_e_o_padrao_os_de_sempre() {
+        let padrao = Path::new("/home/eu/.local/share/escritorio-rs");
+        assert_eq!(pasta_dos_guardioes_do_app(padrao, padrao), pasta_de_execucao());
+        let teste = Path::new("/home/eu/projeto/target/teste/escritorio-rs");
+        assert_eq!(pasta_dos_guardioes_do_app(teste, padrao), pasta_dos_guardioes(teste));
+        assert_ne!(pasta_dos_guardioes_do_app(teste, padrao), pasta_de_execucao());
     }
 
     #[test]

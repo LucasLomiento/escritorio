@@ -31,7 +31,7 @@ mod js;
 #[cfg(test)]
 mod testes;
 
-pub use comum::{pasta_de_execucao, pasta_dos_guardioes};
+pub use comum::{pasta_de_execucao, pasta_dos_guardioes, pasta_dos_guardioes_do_app};
 pub use eventos::Evento;
 pub use gerente::{Abrir, AgenteRef, Assinatura, BuscaAgente, Config, Conta, ModoSessao, NovaSessao, Saida, Sessoes};
 pub use js::agora_ms;
