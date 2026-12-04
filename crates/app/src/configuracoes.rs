@@ -222,14 +222,16 @@ fn secao_linguagens(t: &Tema, p: &Preferencias) -> gpui::Div {
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(format!("Python: rigor da checagem de tipos — {estado}")))
             .child(escolhas(t, "rigor-python", &opcoes, &p.rigor_python, crate::ide::mudar_rigor_python))
             .child(pequeno(
-                "Os erros de tipo do pyright (sobrecarga que não casa, valor que pode ser None…). O VS Code (Pylance) vem desligado; o básico, o padrão e o rigoroso mostram cada vez mais. Um pyrightconfig.json ou o [tool.pyright] do pyproject.toml do projeto vale por cima.".into(),
+                "Os erros de tipo do basedpyright ou do pyright (sobrecarga que não casa, valor que pode ser None…). O VS Code (Pylance) vem desligado; o básico, o padrão e o rigoroso mostram cada vez mais. Um pyrightconfig.json ou o [tool.pyright] (ou [tool.basedpyright]) do pyproject.toml do projeto vale por cima.".into(),
             )),
     );
     let Some((arquivo, lista)) = achados else { return s.child(pequeno("Procurando…".into())) };
     s.children(lista.into_iter().map(|x| {
         let exts = x.extensoes.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" ");
         let (cor, onde) = match &x.achado {
-            Some(p) => (t.apagado, p.display().to_string()),
+            // o programa que vai rodar (o primeiro da lista que existe: no Python, o basedpyright ou o pyright)
+            Some((prog, p)) if x.programas.len() > 1 => (t.apagado, format!("usa o {prog}: {}", p.display())),
+            Some((_, p)) => (t.apagado, p.display().to_string()),
             None => (t.aviso, format!("não encontrado ({})", x.programas.join(", "))),
         };
         div()

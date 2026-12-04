@@ -275,9 +275,14 @@ as segura). Ainda faltam as funções do Hyprland. Opcionais: `git`, e `ffmpeg` 
 
 Os erros sublinhados, o autocompletar (com import automático), o "ir para a definição" e o renomear (F2) da IDE vêm
 dos servidores de linguagem instalados no computador (o app não baixa nenhum): `rustup component add rust-analyzer`
-para Rust e, para JavaScript/TypeScript e Python, `npm i -g typescript-language-server typescript@5 pyright` (o
-TypeScript 7, nativo, ainda não traz o `tsserver` que o typescript-language-server usa). Outros servidores entram em
-`linguagens.json`, na pasta de dados; as Configurações mostram quais foram achados e onde.
+para Rust e, para JavaScript/TypeScript e Python, `npm i -g typescript-language-server typescript@5 basedpyright` (o
+TypeScript 7, nativo, ainda não traz o `tsserver` que o typescript-language-server usa). Para Python o app prefere o
+basedpyright (o pyright com o realce semântico, como o Pylance do VS Code) e, sem ele, usa o `pyright` (`npm i -g
+pyright`), que também serve; os dois seguem a checagem de tipos do VS Code (desligada, se o `settings.json` não diz
+outra coisa). O pacote do basedpyright também instala os comandos `pyright` e `pyright-langserver`: com o pyright já
+instalado, o npm recusa (desinstale o pyright antes, ou instale com `--force`, que troca os comandos do pyright pelos
+do basedpyright). Outros servidores entram em `linguagens.json`, na pasta de dados; as Configurações mostram quais
+foram achados, onde e qual o app usa.
 
 ## Créditos
 

@@ -10,7 +10,9 @@
 //! O autocompletar: o editor do gpui-kit insere o texto do item e não diz qual foi; o item aceito é reconhecido pela
 //! edição que chega (o lugar e o texto inseridos; itens com a mesma troca ganham uma faixa um pouco diferente para não
 //! se confundirem). Aí entram as edições extras (o import automático, resolvido no servidor quando ele pede) e o
-//! comando do item. Snippets entram sem as marcas, com o cursor no primeiro campo (o editor não tem Tab entre campos).
+//! comando do item. Snippets entram sem as marcas, com o primeiro campo selecionado; o Tab vai para o campo seguinte e
+//! o Shift+Tab volta (`snippet_ativo`: o editor não tem campos de snippet, então as teclas são pegas antes dele, só
+//! enquanto há um snippet ativo no editor com o foco).
 //!
 //! O realce semântico (o servidor diz o que cada identificador é: parâmetro, propriedade, membro de enum…) é pedido ao
 //! abrir e depois de uma pausa na digitação, e pintado com as cores do tema do VS Code (`tema_semantico`) numa coleção
@@ -20,6 +22,7 @@
 //! Tudo o que fala com o servidor roda fora da thread da interface: os provedores devolvem tarefas que só esperam a
 //! resposta, e os eventos (diagnósticos, estado, edições pedidas) chegam por um canal lido numa tarefa da GPUI.
 
+use super::snippet_ativo::SnippetAtivo;
 use super::Ide;
 use crate::tema::Tema;
 use gpui::{
@@ -37,6 +40,7 @@ use linguagens::lsp_types::{
 };
 use linguagens::posicao::{Codificacao, Texto};
 use linguagens::semantico::Semanticos;
+use linguagens::snippet::Snippet;
 use linguagens::{Chave, Documento, Estado, Evento, Gerente, MudancaArquivo, Renomeavel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -163,6 +167,8 @@ pub fn iniciar(cx: &mut App) {
         KeyBinding::new("f2", RenomearSimbolo, ctx),
     ]);
     cx.on_action(|_: &RenomearSimbolo, cx| pedir_renomear(cx));
+    // Tab e Shift+Tab entre os campos do snippet (antes do recuo do editor), Esc sai do modo snippet
+    cx.intercept_keystrokes(tecla_do_snippet).detach();
     // o tema mudou (ou o realce semântico foi ligado/desligado nele): pinta de novo com as cores novas
     cx.observe_global::<crate::tema::SemanticoDoTema>(|cx| semantico_em_todos(None, false, cx)).detach();
     // a lista dos servidores achados, para as Configurações
@@ -336,6 +342,7 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
         lista: RefCell::new(None),
         editor: ed.downgrade(),
         semantico: RefCell::new(EstadoSemantico::default()),
+        snippet: RefCell::new(None),
     });
 
     // ir para a definição em outro arquivo: abre na IDE (fora da sala, só avisa)
@@ -400,9 +407,14 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
 
     // a caixa do erro do gpui-kit (a mensagem com o fundo do diagnóstico, translúcido) dá lugar à do app (`cartao`),
     // que junta o erro e o hover: aberta pelo editor ao passar o mouse, é fechada antes de ser desenhada
-    App::observe(cx, ed, |ed, cx| {
+    // e o cursor saiu dos campos do snippet ativo: o modo snippet termina
+    let fraco = Rc::downgrade(&prov);
+    App::observe(cx, ed, move |ed, cx| {
         if ed.read(cx).diagnostic_popover().is_some() {
             ed.update(cx, |e, cx| e.clear_diagnostic_popover(cx));
+        }
+        if let Some(p) = fraco.upgrade() {
+            p.conferir_snippet(&ed, cx);
         }
     })
     .detach();
@@ -412,6 +424,8 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
     window
         .subscribe(ed, cx, move |ed, ev: &InputEditsEvent, window, cx| {
             let Some(p) = fraco.upgrade() else { return };
+            // os campos do snippet ativo acompanham a edição (antes de um snippet novo começar com ela)
+            p.snippet_editado(ev);
             // qualquer edição invalida a lista (a próxima resposta traz outra)
             let Some(lista) = p.lista.borrow_mut().take() else { return };
             let [(e, depois)] = ev.edits() else { return };
@@ -610,6 +624,48 @@ fn aplicar_no_editor(ed: &Entity<EditorState>, edicoes: &[TextEdit], window: &mu
         e.set_selected_range(marcas[0].min(novo.len())..marcas[1].min(novo.len()), cx);
     });
     Ok(())
+}
+
+// ---------------------------------------------------------------- Tab entre os campos do snippet
+
+/// Vê cada tecla antes dos atalhos (o Tab do editor é o recuo): no editor com o foco e um snippet ativo, o Tab vai ao
+/// campo seguinte e o Shift+Tab ao anterior; com o menu do autocompletar aberto, o Tab aceita o item (como no VS
+/// Code). O Esc sai do modo snippet (e segue para o editor: fecha o menu, tira os cursores extras). Sem snippet
+/// ativo, nada muda.
+fn tecla_do_snippet(ev: &gpui::KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    let (k, m) = (&ev.keystroke, &ev.keystroke.modifiers);
+    if m.control || m.alt || m.platform || m.function {
+        return;
+    }
+    let passo: isize = match k.key.as_str() {
+        "tab" if m.shift => -1,
+        "tab" => 1,
+        "escape" if !m.shift => 0,
+        _ => return,
+    };
+    let Some(l) = cx.try_global::<Linguagens>() else { return };
+    let alvo = l
+        .por_editor
+        .values()
+        .filter_map(|d| Some((d.editor.upgrade()?, d.provedor.upgrade()?)))
+        .find(|(e, p)| p.snippet.borrow().is_some() && e.read(cx).focus_handle(cx).is_focused(window));
+    let Some((ed, p)) = alvo else { return };
+    let menu = ed.read(cx).completion_menu_state().open;
+    if passo == 0 {
+        if !menu {
+            p.snippet.borrow_mut().take();
+        }
+        return;
+    }
+    cx.stop_propagation();
+    if menu && passo > 0 {
+        ed.update(cx, |e, cx| e.route_overlay_action(Box::new(gpui_kit::component::input::Enter { secondary: false, shift: false }), window, cx));
+        return;
+    }
+    if menu {
+        ed.update(cx, |e, cx| e.dismiss_completion_overlay(cx));
+    }
+    p.pular(passo, &ed, cx);
 }
 
 // ---------------------------------------------------------------- renomear (F2)
@@ -895,6 +951,8 @@ struct Provedor {
     lista: RefCell<Option<Lista>>,
     editor: WeakEntity<EditorState>,
     semantico: RefCell<EstadoSemantico>,
+    /// O snippet inserido pelo autocompletar enquanto o Tab anda pelos campos dele.
+    snippet: RefCell<Option<SnippetAtivo>>,
 }
 
 /// O realce semântico de um editor.
@@ -923,8 +981,8 @@ struct Guardado {
     texto: String,
     /// O item como veio do servidor (para o `completionItem/resolve` e as edições extras).
     original: CompletionItem,
-    /// Snippet: onde o cursor fica, em bytes dentro de `texto`.
-    cursor: Option<Range<usize>>,
+    /// Snippet: os campos, em bytes dentro de `texto`.
+    snippet: Option<Snippet>,
 }
 
 impl Provedor {
@@ -934,6 +992,14 @@ impl Provedor {
             self.envio.borrow_mut().take();
             self.doc.mudar(texto.to_string());
         }
+    }
+
+    /// Manda o texto ao servidor mesmo sem o aviso de mudança: o editor pede o autocompletar (e insere o item) antes
+    /// de avisar (`InputEvent::Change` vem depois), e o servidor responderia sobre o texto de antes (o rust-analyzer
+    /// devolve uma faixa errada e o item entra fora do lugar). Texto igual ao último não vai de novo.
+    fn enviar_ja(&self, texto: &Rope) {
+        self.sujo.set(true);
+        self.enviar(texto);
     }
 
     /// Pede o realce semântico depois de `atraso` (um pedido anterior, agendado ou em voo, é largado). `novo`: um
@@ -1028,8 +1094,22 @@ impl Provedor {
     /// O editor inseriu o item `g` da lista: o cursor no campo do snippet, as edições extras (o import), resolvidas
     /// no servidor se for o caso, e o comando do item.
     fn aceito(&self, ed: &Entity<EditorState>, antes: &Rope, g: Guardado, window: &mut Window, cx: &mut App) {
-        if let Some(c) = &g.cursor {
+        if let Some(s) = &g.snippet {
+            let c = s.cursor();
             ed.update(cx, |e, cx| e.set_selected_range(g.inicio + c.start..g.inicio + c.end, cx));
+            // com campos numerados, o modo snippet: o primeiro campo (com os espelhos e as opções de uma escolha) é
+            // mostrado depois das edições desta volta (as extras, logo abaixo, deslocam os campos)
+            let ativo = SnippetAtivo::novo(g.inicio, s, ed.read(cx).text().len());
+            let tem = ativo.is_some();
+            *self.snippet.borrow_mut() = ativo;
+            if tem {
+                let (eu, ed2) = (self.eu.clone(), ed.downgrade());
+                window.defer(cx, move |_, cx| {
+                    if let (Some(p), Some(ed)) = (eu.upgrade(), ed2.upgrade()) {
+                        p.mostrar_campo(&ed, cx);
+                    }
+                });
+            }
         }
         let extras = g.original.additional_text_edits.clone().unwrap_or_default();
         if !extras.is_empty() {
@@ -1051,7 +1131,7 @@ impl Provedor {
         if extras.is_empty() && g.original.data.is_some() && self.doc.capacidades().resolver {
             // o servidor completa o item agora (o TypeScript e o rust-analyzer mandam o import assim), já com o texto
             // inserido
-            self.enviar(&ed.read(cx).text().clone());
+            self.enviar_ja(&ed.read(cx).text().clone());
             let rx = self.doc.resolver(g.original.clone());
             let (ed2, eu, janela) = (ed.downgrade(), self.eu.clone(), window.window_handle());
             let comando = g.original.command.clone();
@@ -1060,10 +1140,17 @@ impl Provedor {
                 cx.update(|cx| {
                     let _ = janela.update(cx, |_, window, cx| {
                         let (Some(ed), Some(p)) = (ed2.upgrade(), eu.upgrade()) else { return };
-                        if let Some(extras) = it.additional_text_edits.filter(|v| !v.is_empty())
-                            && let Err(e) = aplicar_no_editor(&ed, &extras, window, cx)
-                        {
-                            log::warn!("lsp: edições do item resolvido: {e}");
+                        if let Some(extras) = it.additional_text_edits.filter(|v| !v.is_empty()) {
+                            if let Err(e) = aplicar_no_editor(&ed, &extras, window, cx) {
+                                log::warn!("lsp: edições do item resolvido: {e}");
+                            }
+                            // a edição deixa um cursor só: os dos espelhos do campo voltam
+                            let (eu, ed2) = (p.eu.clone(), ed.downgrade());
+                            window.defer(cx, move |_, cx| {
+                                if let (Some(p), Some(ed)) = (eu.upgrade(), ed2.upgrade()) {
+                                    p.refazer_espelhos(&ed, cx);
+                                }
+                            });
                         }
                         p.executar_comando(it.command.or(comando), &ed, cx);
                     });
@@ -1075,11 +1162,102 @@ impl Provedor {
         }
     }
 
+    // ------------------------------------------------------------ modo snippet
+
+    /// Os campos do snippet ativo acompanham as edições do editor (a que leva o snippet inteiro termina o modo).
+    fn snippet_editado(&self, ev: &InputEditsEvent) {
+        let mut s = self.snippet.borrow_mut();
+        let Some(a) = s.as_mut() else { return };
+        if !ev.edits().iter().all(|(e, _)| a.editar(e.start_byte, e.old_end_byte, e.new_end_byte)) {
+            *s = None;
+        }
+    }
+
+    /// O cursor saiu dos campos (clique, setas, Ctrl+Home…): o modo snippet termina, como no VS Code. Com edições
+    /// ainda não vistas (o tamanho do texto não bate), espera por elas.
+    fn conferir_snippet(&self, ed: &Entity<EditorState>, cx: &App) {
+        let mut s = self.snippet.borrow_mut();
+        let Some(a) = s.as_ref() else { return };
+        let e = ed.read(cx);
+        if e.text().len() == a.tamanho() && !a.contem(&e.selected_range()) {
+            *s = None;
+        }
+    }
+
+    /// Seleciona o campo atual: o texto dele, um cursor em cada espelho e, numa escolha, o menu com as opções. No
+    /// `$0` (o último), o modo termina.
+    fn mostrar_campo(&self, ed: &Entity<EditorState>, cx: &mut App) {
+        let Some(d) = self.snippet.borrow().as_ref().map(SnippetAtivo::destino) else { return };
+        if d.ultimo {
+            self.snippet.borrow_mut().take();
+        }
+        let Some((principal, espelhos)) = d.faixas.split_first() else { return };
+        let tamanho = ed.read(cx).text().len();
+        if principal.end > tamanho {
+            self.snippet.borrow_mut().take();
+            return;
+        }
+        ed.update(cx, |e, cx| {
+            // o principal por último: a seleção que vale (a que rola para a vista) é a última posta
+            let mut ordem: Vec<Range<usize>> = espelhos.iter().filter(|f| f.end <= tamanho).cloned().collect();
+            ordem.push(principal.clone());
+            e.set_selected_range(ordem[0].clone(), cx);
+            for f in &ordem[1..] {
+                e.add_selection(f.clone(), cx);
+            }
+        });
+        if let Some(opcoes) = d.escolhas.filter(|o| o.len() > 1) {
+            let texto = ed.read(cx).text().clone();
+            let faixa = lsp_types::Range::new(texto.offset_to_position(principal.start), texto.offset_to_position(principal.end));
+            let itens: Vec<CompletionItem> = opcoes
+                .into_iter()
+                .map(|o| CompletionItem {
+                    label: o.clone(),
+                    kind: Some(lsp_types::CompletionItemKind::ENUM_MEMBER),
+                    text_edit: Some(CompletionTextEdit::Edit(TextEdit { range: faixa, new_text: o })),
+                    ..Default::default()
+                })
+                .collect();
+            let ini = principal.start;
+            ed.update(cx, |e, cx| e.present_completion_items(ini, "", itens, cx));
+        }
+    }
+
+    /// Depois de uma edição de fora (o import resolvido), que deixa um cursor só: os cursores dos espelhos do campo
+    /// atual voltam, na mesma posição relativa do principal.
+    fn refazer_espelhos(&self, ed: &Entity<EditorState>, cx: &mut App) {
+        let Some(d) = self.snippet.borrow().as_ref().map(SnippetAtivo::destino) else { return };
+        let sel = ed.read(cx).selected_range();
+        let Some(principal) = d.faixas.iter().find(|f| f.start <= sel.start && sel.end <= f.end) else { return };
+        let (a, b) = (sel.start - principal.start, sel.end - principal.start);
+        let tamanho = ed.read(cx).text().len();
+        let outros: Vec<Range<usize>> = d.faixas.iter().filter(|f| *f != principal).map(|f| (f.start + a).min(f.end)..(f.start + b).min(f.end)).filter(|f| f.end <= tamanho).collect();
+        if outros.is_empty() {
+            return;
+        }
+        ed.update(cx, |e, cx| {
+            let mut ordem = outros;
+            ordem.push(sel.clone());
+            e.set_selected_range(ordem[0].clone(), cx);
+            for f in &ordem[1..] {
+                e.add_selection(f.clone(), cx);
+            }
+        });
+    }
+
+    /// O Tab (1) ou o Shift+Tab (-1) no modo snippet: o campo seguinte ou o anterior (antes do primeiro: fica).
+    fn pular(&self, passo: isize, ed: &Entity<EditorState>, cx: &mut App) {
+        let andou = self.snippet.borrow_mut().as_mut().is_some_and(|a| a.ir(passo).is_some());
+        if andou {
+            self.mostrar_campo(ed, cx);
+        }
+    }
+
     /// O comando de um item do autocompletar, se é um que o servidor executa (os do VS Code, como abrir a dica de
     /// parâmetros, ficam de fora). O que ele mudar volta pelo `workspace/applyEdit`.
     fn executar_comando(&self, c: Option<lsp_types::Command>, ed: &Entity<EditorState>, cx: &App) {
         let Some(c) = c.filter(|c| self.doc.capacidades().comandos.contains(&c.command)) else { return };
-        self.enviar(&ed.read(cx).text().clone());
+        self.enviar_ja(&ed.read(cx).text().clone());
         // a resposta não importa (soltar o recibo não cancela o pedido)
         drop(self.doc.executar(c));
     }
@@ -1093,7 +1271,7 @@ fn palavra_antes(texto: &Rope, offset: usize) -> (usize, String) {
 
 impl CompletionProvider for Provedor {
     fn completions(&self, text: &Rope, offset: usize, _: CompletionContext, _: &mut Window, cx: &mut App) -> Task<anyhow::Result<CompletionResponse>> {
-        self.enviar(text);
+        self.enviar_ja(text);
         let (inicio, prefixo) = palavra_antes(text, offset);
         // logo depois de um caractere de gatilho (`.`, `::`), o servidor fica sabendo qual foi
         let gatilho = if prefixo.is_empty() {
@@ -1123,8 +1301,8 @@ impl CompletionProvider for Provedor {
     }
 }
 
-/// Um item filtrado: como vai ao editor, como veio do servidor e, se for snippet, onde o cursor fica.
-type Filtrado = (CompletionItem, CompletionItem, Option<Range<usize>>);
+/// Um item filtrado: como vai ao editor, como veio do servidor e, se for snippet, os campos.
+type Filtrado = (CompletionItem, CompletionItem, Option<Snippet>);
 
 /// Os itens que casam com o que foi digitado (as letras na ordem), os melhores primeiro. O editor insere o texto da
 /// edição do item: quem não tem uma ganha, trocando a palavra digitada.
@@ -1147,8 +1325,8 @@ fn filtrar(lista: CompletionResponse, prefixo: &str, ini: Position, fim: Positio
         .take(MAX_ITENS)
         .map(|(_, original)| {
             let mut it = original.clone();
-            let cursor = ajeitar_item(&mut it, ini, fim);
-            (it, original, cursor)
+            let snippet = ajeitar_item(&mut it, ini, fim);
+            (it, original, snippet)
         })
         .collect()
 }
@@ -1160,7 +1338,7 @@ fn preparar(v: Vec<Filtrado>, texto: &Rope) -> (Vec<CompletionItem>, Vec<Guardad
     let mut vistos: HashMap<(usize, usize, String), usize> = HashMap::new();
     let mut itens = Vec::with_capacity(v.len());
     let mut guardados = Vec::with_capacity(v.len());
-    for (mut it, original, cursor) in v {
+    for (mut it, original, mut snippet) in v {
         let Some(CompletionTextEdit::Edit(e)) = &mut it.text_edit else { continue };
         let (mut a, b) = (texto.position_to_offset(&e.range.start), texto.position_to_offset(&e.range.end));
         let n = vistos.entry((a, b, e.new_text.clone())).or_insert(0);
@@ -1176,8 +1354,14 @@ fn preparar(v: Vec<Filtrado>, texto: &Rope) -> (Vec<CompletionItem>, Vec<Guardad
                 e.range.start = texto.offset_to_position(a);
             }
         }
-        let cursor = cursor.map(|c| c.start + extra..c.end + extra);
-        guardados.push(Guardado { inicio: a, fim: b, texto: e.new_text.clone(), original, cursor });
+        if let Some(s) = snippet.as_mut().filter(|_| extra > 0) {
+            // os campos contam no texto inserido, que ganhou os caracteres de antes
+            for p in &mut s.paradas {
+                p.faixa = p.faixa.start + extra..p.faixa.end + extra;
+            }
+            s.texto = e.new_text.clone();
+        }
+        guardados.push(Guardado { inicio: a, fim: b, texto: e.new_text.clone(), original, snippet });
         itens.push(it);
     }
     (itens, guardados)
@@ -1205,8 +1389,8 @@ fn nota_do_item(alvo: &str, prefixo: &str, q: &str) -> Option<i64> {
 }
 
 /// O item como o editor insere: sempre uma edição simples (trocando a palavra digitada, se o servidor não mandou uma) e,
-/// se for snippet, o texto sem as marcas. Devolve onde o cursor fica (bytes no texto inserido), para snippets.
-fn ajeitar_item(it: &mut CompletionItem, ini: Position, fim: Position) -> Option<Range<usize>> {
+/// se for snippet, o texto sem as marcas. Devolve os campos do snippet (bytes no texto inserido), se tiver.
+fn ajeitar_item(it: &mut CompletionItem, ini: Position, fim: Position) -> Option<Snippet> {
     // o insertReplaceSupport não é anunciado, mas se vier: fica a troca
     if let Some(CompletionTextEdit::InsertAndReplace(e)) = &it.text_edit {
         it.text_edit = Some(CompletionTextEdit::Edit(TextEdit { range: e.replace, new_text: e.new_text.clone() }));
@@ -1224,7 +1408,7 @@ fn ajeitar_item(it: &mut CompletionItem, ini: Position, fim: Position) -> Option
     let s = linguagens::snippet::expandir(&e.new_text);
     e.new_text = s.texto.clone();
     // sem campos, o cursor fica no fim, como num item comum
-    (!s.paradas.is_empty()).then(|| s.cursor())
+    (!s.paradas.is_empty()).then_some(s)
 }
 
 /// O editor pede o hover ao repousar o mouse (e com Ctrl+K Ctrl+I); quem mostra é a caixa do app (`cartao`): os
@@ -1317,13 +1501,28 @@ mod testes {
     fn snippet_entra_sem_marcas_e_com_o_cursor_no_primeiro_campo() {
         let it = CompletionItem { label: "soma".into(), insert_text: Some("soma(${1:a}, ${2:b})$0".into()), insert_text_format: Some(InsertTextFormat::SNIPPET), ..Default::default() };
         let v = filtrar(CompletionResponse::Array(vec![it]), "so", Position::new(0, 0), Position::new(0, 2));
-        let (it, original, cursor) = &v[0];
+        let (it, original, snippet) = &v[0];
         let Some(CompletionTextEdit::Edit(e)) = &it.text_edit else { panic!() };
         assert_eq!(e.new_text, "soma(a, b)");
-        assert_eq!(&e.new_text[cursor.clone().unwrap()], "a");
+        let s = snippet.as_ref().unwrap();
+        assert_eq!(&e.new_text[s.cursor()], "a");
+        assert_eq!(s.paradas.iter().map(|p| &e.new_text[p.faixa.clone()]).collect::<Vec<_>>(), ["a", "b", ""]);
         assert_eq!(it.insert_text_format, Some(InsertTextFormat::PLAIN_TEXT));
         // o original fica como veio (vai assim ao completionItem/resolve)
         assert_eq!(original.insert_text_format, Some(InsertTextFormat::SNIPPET));
+    }
+
+    #[test]
+    fn snippets_com_a_mesma_troca_mantem_os_campos() {
+        let texto = Rope::from("x = so");
+        let (ini, fim) = (Position::new(0, 4), Position::new(0, 6));
+        let item = |m: &str| CompletionItem { label: "soma".into(), detail: Some(m.into()), insert_text: Some("soma(${1:a})".into()), insert_text_format: Some(InsertTextFormat::SNIPPET), ..Default::default() };
+        let (_, g) = preparar(filtrar(CompletionResponse::Array(vec![item("a"), item("b")]), "so", ini, fim), &texto);
+        // o segundo começa um caractere antes: os campos andam junto
+        assert_eq!(g[1].texto, " soma(a)");
+        let s = g[1].snippet.as_ref().unwrap();
+        assert_eq!(&g[1].texto[s.cursor()], "a");
+        assert_eq!(&g[0].texto[g[0].snippet.as_ref().unwrap().cursor()], "a");
     }
 
     #[test]

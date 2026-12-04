@@ -1,9 +1,9 @@
 //! Os snippets do LSP (itens do autocompletar com `insertTextFormat = 2`): `$1`, `${1:texto}`, `${1|a,b|}`, `$0`,
-//! variáveis (`$TM_FILENAME`, `${VAR:padrão}`) e os escapes (`\$`, `\}`, `\\`). O editor do gpui-kit não tem campos
-//! de snippet (Tab pulando de um para o outro): o texto entra sem as marcas, com o padrão de cada campo, e o cursor vai
-//! para o primeiro campo (selecionando o padrão dele), ou para o `$0`, ou para o fim.
+//! variáveis (`$TM_FILENAME`, `${VAR:padrão}`) e os escapes (`\$`, `\}`, `\\`). O texto entra sem as marcas, com o
+//! padrão de cada campo; o app guarda onde ficou cada campo (e as opções das escolhas) para o Tab pular de um para o
+//! outro (o editor do gpui-kit não tem campos de snippet: ver `ide/vista/snippet_ativo.rs`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 /// Um campo do snippet já expandido: o número e onde ficou no texto (em bytes).
@@ -13,12 +13,14 @@ pub struct Parada {
     pub faixa: Range<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snippet {
     /// O texto sem as marcas.
     pub texto: String,
     /// Os campos na ordem em que aparecem no texto.
     pub paradas: Vec<Parada>,
+    /// As opções de cada campo de escolha (`${1|a,b|}`), pelo número do campo.
+    pub escolhas: BTreeMap<u32, Vec<String>>,
 }
 
 impl Snippet {
@@ -35,7 +37,7 @@ impl Snippet {
 enum No {
     Texto(String),
     /// `$1`, `${1}`, `${1:padrão}` e a escolha `${1|a,b|}` (com a primeira opção como padrão).
-    Campo { numero: u32, filhos: Vec<No> },
+    Campo { numero: u32, filhos: Vec<No>, escolhas: Option<Vec<String>> },
     /// `$NOME`, `${NOME:padrão}`: o app não resolve variáveis; fica o padrão (ou nada).
     Variavel { padrao: Vec<No> },
 }
@@ -47,7 +49,7 @@ pub fn expandir(s: &str) -> Snippet {
     // o padrão de cada campo é o da primeira vez que ele aparece com conteúdo (as outras são espelhos)
     let mut padroes = HashMap::new();
     coletar_padroes(&nos, &mut padroes);
-    let mut out = Snippet { texto: String::new(), paradas: Vec::new() };
+    let mut out = Snippet::default();
     juntar(&nos, &padroes, &mut out);
     out
 }
@@ -60,9 +62,9 @@ pub fn texto(s: &str) -> String {
 fn coletar_padroes(nos: &[No], padroes: &mut HashMap<u32, String>) {
     for n in nos {
         match n {
-            No::Campo { numero, filhos } => {
+            No::Campo { numero, filhos, .. } => {
                 if !filhos.is_empty() && !padroes.contains_key(numero) {
-                    let mut s = Snippet { texto: String::new(), paradas: Vec::new() };
+                    let mut s = Snippet::default();
                     juntar(filhos, &HashMap::new(), &mut s);
                     padroes.insert(*numero, s.texto);
                 }
@@ -78,7 +80,10 @@ fn juntar(nos: &[No], padroes: &HashMap<u32, String>, out: &mut Snippet) {
     for n in nos {
         match n {
             No::Texto(t) => out.texto.push_str(t),
-            No::Campo { numero, filhos } => {
+            No::Campo { numero, filhos, escolhas } => {
+                if let Some(e) = escolhas {
+                    out.escolhas.entry(*numero).or_insert_with(|| e.clone());
+                }
                 let ini = out.texto.len();
                 if filhos.is_empty() {
                     if let Some(p) = padroes.get(numero) {
@@ -167,7 +172,7 @@ impl Leitor {
     fn marca_dentro(&mut self) -> Option<No> {
         self.i += 1; // o $
         if let Some(n) = self.numero() {
-            return Some(No::Campo { numero: n, filhos: Vec::new() });
+            return Some(No::Campo { numero: n, filhos: Vec::new(), escolhas: None });
         }
         if self.nome() {
             return Some(No::Variavel { padrao: Vec::new() });
@@ -180,23 +185,23 @@ impl Leitor {
             return match self.olhar()? {
                 '}' => {
                     self.i += 1;
-                    Some(No::Campo { numero, filhos: Vec::new() })
+                    Some(No::Campo { numero, filhos: Vec::new(), escolhas: None })
                 }
                 ':' => {
                     self.i += 1;
                     let filhos = self.lista(true);
                     self.fechar()?;
-                    Some(No::Campo { numero, filhos })
+                    Some(No::Campo { numero, filhos, escolhas: None })
                 }
                 '|' => {
                     self.i += 1;
-                    let primeira = self.escolha()?;
-                    Some(No::Campo { numero, filhos: vec![No::Texto(primeira)] })
+                    let opcoes = self.escolha()?;
+                    Some(No::Campo { numero, filhos: vec![No::Texto(opcoes.first()?.clone())], escolhas: Some(opcoes) })
                 }
                 // transformação (${1/regex/formato/opções}): o campo fica, sem padrão
                 '/' => {
                     self.pular_transformacao()?;
-                    Some(No::Campo { numero, filhos: Vec::new() })
+                    Some(No::Campo { numero, filhos: Vec::new(), escolhas: None })
                 }
                 _ => None,
             };
@@ -227,8 +232,8 @@ impl Leitor {
         (self.olhar()? == '}').then(|| self.i += 1)
     }
 
-    /// As opções de `${1|a,b|}` (depois do primeiro `|`): devolve a primeira e consome até o `}`.
-    fn escolha(&mut self) -> Option<String> {
+    /// As opções de `${1|a,b|}` (depois do primeiro `|`), consumindo até o `}`.
+    fn escolha(&mut self) -> Option<Vec<String>> {
         let mut opcoes = vec![String::new()];
         loop {
             let ch = self.olhar()?;
@@ -244,7 +249,7 @@ impl Leitor {
                 '|' => {
                     self.i += 1;
                     self.fechar()?;
-                    return opcoes.into_iter().next();
+                    return Some(opcoes);
                 }
                 _ => {
                     opcoes.last_mut()?.push(ch);
@@ -321,5 +326,11 @@ mod testes {
         // acentos: as faixas são em bytes
         let s = expandir("ação(${1:ção})");
         assert_eq!(&s.texto[s.cursor()], "ção");
+        // escolhas: a primeira entra; as opções ficam guardadas pelo número do campo
+        let s = expandir("${1|pub,pub(crate)|} fn ${2:nome}() -> ${3|i32,u8\\,x|}");
+        assert_eq!(s.texto, "pub fn nome() -> i32");
+        assert_eq!(s.escolhas.get(&1), Some(&vec!["pub".to_string(), "pub(crate)".into()]));
+        assert_eq!(s.escolhas.get(&3), Some(&vec!["i32".to_string(), "u8,x".into()]));
+        assert!(!s.escolhas.contains_key(&2));
     }
 }

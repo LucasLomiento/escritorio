@@ -4,8 +4,9 @@
 //!
 //! As camadas vêm do app (a de depois vence): o `settings.json` do usuário do VS Code, o `.vscode/settings.json` do
 //! projeto e as escolhas do próprio app. Por cima, os padrões do Pylance que o VS Code mandaria mesmo sem a chave no
-//! arquivo: a checagem de tipos desligada (`typeCheckingMode` "off"; o pyright sozinho usaria "standard") e a busca
-//! automática das pastas de código (`autoSearchPaths`). Um `pyrightconfig.json` ou o `[tool.pyright]` do
+//! arquivo: a checagem de tipos desligada (`typeCheckingMode` "off"; o pyright sozinho usaria "standard", o
+//! basedpyright "recommended") e a busca automática das pastas de código (`autoSearchPaths`). O basedpyright recebe nas
+//! seções dele as do Python e do pyright (ver [`basedpyright`]). Um `pyrightconfig.json` ou o `[tool.pyright]` do
 //! `pyproject.toml` do projeto continuam valendo por cima disto (é o pyright quem dá a prioridade a eles).
 
 use serde_json::{Map, Value};
@@ -79,14 +80,50 @@ pub fn arvore(camadas: &[Map<String, Value>]) -> Map<String, Value> {
     {
         por(&mut a, "python.pythonPath", &p);
     }
-    // o basedpyright tem a seção dele; sem a chave lá, segue o rigor do Python
-    if pegar(&a, "basedpyright.analysis.typeCheckingMode").is_none()
-        && let Some(r) = pegar(&a, "python.analysis.typeCheckingMode").cloned()
-    {
-        por(&mut a, "basedpyright.analysis.typeCheckingMode", &r);
-    }
+    basedpyright(&mut a);
     a
 }
+
+/// O basedpyright lê só as seções dele quando elas existem: `basedpyright.analysis` no lugar de `python.analysis` e
+/// `basedpyright` no lugar de `pyright`. Para ele seguir o VS Code como o pyright (o rigor "off" do Pylance, e não o
+/// "recommended" dele, que é muito mais rigoroso; os `extraPaths`, os `diagnosticSeverityOverrides`…), as seções dele
+/// recebem as do Python e do pyright, com as chaves próprias dele por cima.
+fn basedpyright(a: &mut Map<String, Value>) {
+    // `null` vale como ausente (a camada do app limpa assim o rigor próprio do basedpyright)
+    let dele = |a: &Map<String, Value>, k: &str| pegar(a, k).filter(|v| !v.is_null()).cloned();
+    let mut analise = pegar(a, "python.analysis").and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Some(Value::Object(proprio)) = pegar(a, "basedpyright.analysis") {
+        for (k, v) in proprio.iter().filter(|(_, v)| !v.is_null()) {
+            por(&mut analise, k, v);
+        }
+    }
+    let rigor_proprio = dele(a, "basedpyright.analysis.typeCheckingMode").is_some() || dele(a, "basedpyright.typeCheckingMode").is_some();
+    let mut topo = pegar(a, "pyright").and_then(Value::as_object).cloned().unwrap_or_default();
+    // o rigor do pyright passa por cima do de `python.analysis` (como no pyright), mas não do que o basedpyright diz
+    if dele(a, "basedpyright.analysis.typeCheckingMode").is_some() {
+        topo.remove("typeCheckingMode");
+    }
+    if let Some(Value::Object(proprio)) = pegar(a, "basedpyright") {
+        for (k, v) in proprio.iter().filter(|(k, v)| *k != "analysis" && !v.is_null()) {
+            por(&mut topo, k, v);
+        }
+    }
+    // o "off" do basedpyright cala também o nome indefinido e o import que não existe, que o "off" do pyright (e do
+    // Pylance) mostra como aviso: vindo do Python (sem o rigor próprio do basedpyright), eles voltam a ser avisos
+    let rigor = topo.get("typeCheckingMode").or_else(|| analise.get("typeCheckingMode")).and_then(Value::as_str);
+    if !rigor_proprio && rigor == Some("off") {
+        let mut niveis = analise.get("diagnosticSeverityOverrides").and_then(Value::as_object).cloned().unwrap_or_default();
+        for regra in AVISOS_DO_OFF {
+            niveis.entry(regra.to_string()).or_insert_with(|| Value::from("warning"));
+        }
+        analise.insert("diagnosticSeverityOverrides".into(), Value::Object(niveis));
+    }
+    topo.insert("analysis".into(), Value::Object(analise));
+    a.insert("basedpyright".into(), Value::Object(topo));
+}
+
+/// As regras que o "off" do pyright deixa como aviso e o do basedpyright desliga.
+const AVISOS_DO_OFF: &[&str] = &["reportUndefinedVariable", "reportMissingImports", "reportMissingModuleSource", "reportInvalidTypeForm"];
 
 /// O valor de uma seção (`None` = tudo); `null` quando ela não existe (o servidor fica com o padrão dele).
 pub fn secao(arvore: &Map<String, Value>, secao: Option<&str>) -> Value {
@@ -113,9 +150,13 @@ pub fn rigor(camadas: &[Map<String, Value>]) -> String {
 pub fn camada_do_app(rigor: &str) -> Map<String, Value> {
     let mut m = Map::new();
     if RIGORES.contains(&rigor) {
-        for k in ["python.analysis.typeCheckingMode", "pyright.typeCheckingMode", "basedpyright.analysis.typeCheckingMode"] {
+        for k in ["python.analysis.typeCheckingMode", "pyright.typeCheckingMode"] {
             m.insert(k.into(), Value::from(rigor));
         }
+        // o basedpyright segue o Python (ver [`basedpyright`]); o "off" escolhido aqui é o do Pylance, não o dele
+        let b = if rigor == "off" { Value::Null } else { Value::from(rigor) };
+        m.insert("basedpyright.analysis.typeCheckingMode".into(), b);
+        m.insert("basedpyright.typeCheckingMode".into(), Value::Null);
     }
     m
 }
@@ -185,10 +226,50 @@ mod testes {
 
     #[test]
     fn basedpyright_segue_o_rigor_do_python() {
-        let r = resposta(&[], &pedido(&["basedpyright.analysis"]));
+        // sem chave nenhuma: "off" (o padrão dele seria o "recommended") e a busca das pastas, como o Pylance
+        let r = resposta(&[], &pedido(&["basedpyright.analysis", "basedpyright"]));
         assert_eq!(r[0]["typeCheckingMode"], "off");
+        assert_eq!(r[0]["autoSearchPaths"], true);
+        assert!(r[1].get("typeCheckingMode").is_none());
+        // o "off" dele cala o nome indefinido e o import que falta; o do pyright (e do Pylance) avisa
+        let niveis = &r[0]["diagnosticSeverityOverrides"];
+        for regra in AVISOS_DO_OFF {
+            assert_eq!(niveis[regra], "warning", "{regra}");
+        }
         let r = resposta(&[mapa(json!({ "basedpyright.analysis.typeCheckingMode": "recommended" }))], &pedido(&["basedpyright.analysis"]));
         assert_eq!(r[0]["typeCheckingMode"], "recommended");
+        assert!(r[0].get("diagnosticSeverityOverrides").is_none());
+        // o "off" pedido ao basedpyright é o dele mesmo
+        let r = resposta(&[mapa(json!({ "basedpyright.analysis.typeCheckingMode": "off" }))], &pedido(&["basedpyright.analysis"]));
+        assert!(r[0].get("diagnosticSeverityOverrides").is_none());
+        // com outro rigor do Python, nada é acrescentado
+        let r = resposta(&[camada_do_app("basic")], &pedido(&["basedpyright.analysis"]));
+        assert!(r[0].get("diagnosticSeverityOverrides").is_none());
+        // "Desligado" escolhido no app vale como o do Pylance, mesmo com o rigor do basedpyright no settings.json
+        let usuario = mapa(json!({ "basedpyright.analysis.typeCheckingMode": "strict" }));
+        let r = resposta(&[usuario, camada_do_app("off")], &pedido(&["basedpyright.analysis"]));
+        assert_eq!(r[0]["typeCheckingMode"], "off");
+        assert_eq!(r[0]["diagnosticSeverityOverrides"]["reportUndefinedVariable"], "warning");
+        // ele ignora o `python.analysis` quando a seção dele existe: as chaves do Python vão junto, as dele por cima
+        let usuario = mapa(json!({
+            "python.analysis.extraPaths": ["libs"],
+            "python.analysis.diagnosticSeverityOverrides": { "reportCallIssue": "none" },
+            "basedpyright.analysis.diagnosticSeverityOverrides": { "reportAny": "none" },
+            "pyright.disableOrganizeImports": true,
+        }));
+        let r = resposta(&[usuario], &pedido(&["basedpyright.analysis", "basedpyright"]));
+        assert_eq!(r[0]["extraPaths"], json!(["libs"]));
+        assert_eq!(r[0]["diagnosticSeverityOverrides"]["reportCallIssue"], "none");
+        assert_eq!(r[0]["diagnosticSeverityOverrides"]["reportAny"], "none");
+        assert_eq!(r[0]["diagnosticSeverityOverrides"]["reportUndefinedVariable"], "warning");
+        assert_eq!(r[0]["typeCheckingMode"], "off");
+        assert_eq!(r[1]["disableOrganizeImports"], true);
+        // o rigor do pyright vale para ele também (a não ser que ele tenha o dele)
+        let r = resposta(&[mapa(json!({ "pyright.typeCheckingMode": "basic" }))], &pedido(&["basedpyright"]));
+        assert_eq!(r[0]["typeCheckingMode"], "basic");
+        let r = resposta(&[mapa(json!({ "pyright.typeCheckingMode": "basic", "basedpyright.analysis.typeCheckingMode": "strict" }))], &pedido(&["basedpyright"]));
+        assert!(r[0].get("typeCheckingMode").is_none());
+        assert_eq!(r[0]["analysis"]["typeCheckingMode"], "strict");
     }
 
     #[test]

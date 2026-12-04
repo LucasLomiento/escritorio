@@ -117,6 +117,20 @@ pub const RUST_ANALYZER: &[(&str, &[&str])] = &[
     ("*.mutable", &["markup.underline"]),
 ];
 
+/// Os tipos próprios do basedpyright (e do Pylance) e os supertipos deles (os da extensão Pylance do VS Code).
+pub const PYTHON_SUPERTIPOS: &[(&str, &str)] = &[("selfParameter", "parameter"), ("clsParameter", "parameter"), ("module", "namespace"), ("magicFunction", "function"), ("builtinConstant", "constant")];
+
+/// Os escopos do Pylance para os tipos do Python (os de `semanticTokenScopes` da extensão), para quando ela não está
+/// instalada. Só para a linguagem `python`.
+pub const PYTHON: &[(&str, &[&str])] = &[
+    ("selfParameter", &["variable.parameter.function.language.special.self.python"]),
+    ("clsParameter", &["variable.parameter.function.language.special.cls.python"]),
+    ("magicFunction", &["support.function.magic.python"]),
+    ("builtinConstant", &["constant.language.python"]),
+    ("function.decorator", &["meta.function.decorator.python"]),
+    ("class.decorator", &["meta.function.decorator.python"]),
+];
+
 // ---------------------------------------------------------------- seletores
 
 /// Um seletor de token semântico: `tipo.mod1.mod2:linguagem` (`*` no tipo: qualquer um).
@@ -229,7 +243,22 @@ impl Contribuicoes {
         }
     }
 
-    /// As do VS Code, as das extensões embutidas e das instaladas pelo usuário, e as do rust-analyzer se faltarem.
+    /// Sem a extensão Pylance (nenhuma extensão que fale de Python), os tipos e escopos dela ([`PYTHON`]): o
+    /// basedpyright manda `selfParameter` e `clsParameter`, que sem o supertipo não casariam com nada.
+    pub fn completar_python(&mut self) {
+        if self.padroes.iter().any(|(s, _)| s.linguagem.as_deref() == Some("python")) {
+            return;
+        }
+        for (t, sup) in PYTHON_SUPERTIPOS {
+            self.supertipos.entry(t.to_string()).or_insert_with(|| sup.to_string());
+        }
+        for (sel, escopos) in PYTHON {
+            self.registrar(sel, Some("python"), sondas(escopos));
+        }
+    }
+
+    /// As do VS Code, as das extensões embutidas e das instaladas pelo usuário, e as do rust-analyzer e do Python se
+    /// faltarem.
     pub fn da_instalacao(inst: &Instalacao) -> Contribuicoes {
         let mut c = Contribuicoes::do_vscode();
         for (pasta, embutido) in [(&inst.embutidas, true), (&inst.extensoes, false)] {
@@ -241,6 +270,7 @@ impl Contribuicoes {
             }
         }
         c.completar_rust_analyzer();
+        c.completar_python();
         c
     }
 
@@ -559,6 +589,28 @@ mod testes {
         assert_eq!(c("keyword", &["controlFlow"], "rust"), "#C586C0");
         assert_eq!(c("builtinType", &[], "rust"), "#4EC9B0");
         assert_eq!(c("lifetime", &[], "rust"), "#569CD6");
+        // Python (os tipos do basedpyright): o self e o cls como parâmetro, os builtins pelos escopos support.*
+        let py = |t: &str, m: &[&str]| c(t, m, "python");
+        assert_eq!(py("parameter", &["declaration"]), "#9CDCFE");
+        assert_eq!(py("selfParameter", &[]), "#9CDCFE");
+        assert_eq!(py("clsParameter", &[]), "#9CDCFE");
+        assert_eq!(py("property", &["classMember"]), "#9CDCFE");
+        assert_eq!(py("class", &[]), "#4EC9B0");
+        assert_eq!(py("class", &["defaultLibrary", "builtin"]), "#4EC9B0");
+        assert_eq!(py("function", &["defaultLibrary", "builtin"]), "#DCDCAA");
+        assert_eq!(py("method", &[]), "#DCDCAA");
+        assert_eq!(py("variable", &[]), "#9CDCFE");
+        assert_eq!(py("variable", &["readonly"]), "#4FC1FF");
+        assert_eq!(py("namespace", &[]), "#4EC9B0");
+        assert_eq!(py("decorator", &[]), "#DCDCAA");
+        // sem a extensão Pylance, os tipos dela vêm do app
+        let so_vscode = RealceSemantico::novo(&l, Contribuicoes::do_vscode());
+        assert!(so_vscode.estilo("selfParameter", &[], "python").cor.is_none());
+        let mut sem = Contribuicoes::do_vscode();
+        sem.completar_python();
+        let r2 = RealceSemantico::novo(&l, sem);
+        assert_eq!(hex(r2.estilo("selfParameter", &[], "python").cor), "#9CDCFE");
+        assert_eq!(hex(r2.estilo("clsParameter", &[], "python").cor), "#9CDCFE");
     }
 
     #[test]
