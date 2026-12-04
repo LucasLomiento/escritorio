@@ -223,7 +223,7 @@ fn z_buffer_mostra_o_mais_perto_em_qualquer_ordem() {
         vs.extend(longe);
         let tris = vec![[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]];
         let (c0, c1) = if vermelho_primeiro { (0u16, 1u16) } else { (1, 0) };
-        let m = Malha { vertices: vs, triangulos: tris, cor_tri: vec![c0, c0, c1, c1], cores: vec![[255, 0, 0], [0, 0, 255]], aviso: None };
+        let m = Malha { vertices: vs, triangulos: tris, cor_tri: vec![c0, c0, c1, c1], cores: vec![[255, 0, 0], [0, 0, 255]], aviso: None, placas: Vec::new() };
         let cam = Camera { alvo: [0., 0., 0.], giro: 0., elevacao: 0., distancia: 30., fov: 30f32.to_radians(), raio: 5. };
         let q = desenhar(&m, &cam, 64, 64, &Opcoes { contorno: false, ..Opcoes::default() });
         let meio = q.pixel(32, 32);
@@ -264,4 +264,161 @@ fn zoom_no_mouse_deixa_o_ponto_parado() {
     cam.zoom_em(3., 50., -40., 200.);
     let (x, y, _) = cam.base(200, 200).projetar(p).unwrap();
     assert!((x - 150.).abs() < 0.01 && (y - 60.).abs() < 0.01, "{x} {y}");
+}
+
+/// O STL binário com um atributo por triângulo e o cabeçalho dado.
+fn stl_com_atributos(cab: &[u8], v: &[[f32; 3]], t: &[[u32; 3]], attr: impl Fn(usize) -> u16) -> Vec<u8> {
+    let mut b = stl_binario(v, t);
+    b[..80].fill(b' ');
+    b[..cab.len()].copy_from_slice(cab);
+    for i in 0..t.len() {
+        let o = 84 + i * 50 + 48;
+        b[o..o + 2].copy_from_slice(&attr(i).to_le_bytes());
+    }
+    b
+}
+
+#[test]
+fn stl_com_cor_do_viscam() {
+    let (v, t) = cubo([0.; 3], 1.);
+    // bit 15 = cor válida; vermelho puro nos bits 10–14; o triângulo 1 sem cor (bit 15 desligado)
+    let b = stl_com_atributos(b"exportado", &v, &t, |i| match i {
+        0 => 0x8000 | (31 << 10),
+        1 => 31,
+        _ => 0x8000 | (31 << 5) | 31,
+    });
+    let m = carregar_bytes("v.stl", b).unwrap();
+    assert_eq!(m.cor_tri.len(), 12);
+    assert_eq!(m.cores[m.cor_tri[0] as usize], [255, 0, 0]);
+    assert_eq!(m.cor_tri[1], SEM_COR);
+    assert_eq!(m.cores[m.cor_tri[2] as usize], [0, 255, 255]);
+    // sem bit 15 em nenhum: sem cor
+    let b = stl_com_atributos(b"x", &v, &t, |_| 1234);
+    assert!(carregar_bytes("v.stl", b).unwrap().cor_tri.is_empty());
+}
+
+#[test]
+fn stl_com_cor_do_magics() {
+    let (v, t) = cubo([0.; 3], 1.);
+    // a cor do objeto no cabeçalho (RGBA); no atributo, vermelho nos bits baixos e bit 15 = usar a do objeto
+    let mut cab = b"COLOR=".to_vec();
+    cab.extend([10, 20, 30, 255]);
+    cab.extend(b",MATERIAL=");
+    cab.extend([1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255]);
+    let b = stl_com_atributos(&cab, &v, &t, |i| match i {
+        0 => 31,
+        1 => 31 << 10,
+        _ => 0x8000,
+    });
+    let m = carregar_bytes("m.stl", b).unwrap();
+    assert_eq!(m.cores[m.cor_tri[0] as usize], [255, 0, 0]);
+    assert_eq!(m.cores[m.cor_tri[1] as usize], [0, 0, 255]);
+    assert_eq!(m.cores[m.cor_tri[5] as usize], [10, 20, 30]);
+    // atributos todos zerados: a cor do objeto em tudo (não preto)
+    let b = stl_com_atributos(&cab, &v, &t, |_| 0);
+    let m = carregar_bytes("m.stl", b).unwrap();
+    assert!(m.cor_tri.iter().all(|&c| m.cores[c as usize] == [10, 20, 30]));
+}
+
+#[test]
+fn obj_com_materiais_do_mtl() {
+    let obj = "mtllib cores.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nusemtl Vermelho\nf 1 2 3\nusemtl nao_existe\nf 1 3 4\nusemtl Azul claro\nf 1 2 4\n";
+    let mtl = "# do Blender\nnewmtl Vermelho\nKa 0 0 0\nKd 1.0 0.0 0.0\nnewmtl Azul claro\nKd 0.2 0.4 1\nmap_Kd textura.png\n";
+    let abrir = |nome: &str| (nome == "cores.mtl").then(|| mtl.as_bytes().to_vec());
+    let m = obj::ler(std::io::Cursor::new(obj.as_bytes()), &abrir).unwrap();
+    assert_eq!(m.triangulos.len(), 3);
+    assert_eq!(m.cores[m.cor_tri[0] as usize], [255, 0, 0]);
+    assert_eq!(m.cor_tri[1], SEM_COR);
+    assert_eq!(m.cores[m.cor_tri[2] as usize], [51, 102, 255]);
+    // sem o .mtl: sem cor
+    let m = obj::ler(std::io::Cursor::new(obj.as_bytes()), &|_| None).unwrap();
+    assert!(m.cor_tri.is_empty());
+}
+
+#[test]
+fn obj_com_mtl_no_disco_e_cor_por_vertice() {
+    let pasta = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/teste/modelo3d-obj-{}", std::process::id()));
+    std::fs::create_dir_all(pasta.join("mat")).unwrap();
+    std::fs::write(pasta.join("mat/a.mtl"), "newmtl verde\nKd 0 1 0\n").unwrap();
+    std::fs::write(pasta.join("p.obj"), "mtllib mat/a.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl verde\nf 1 2 3\n").unwrap();
+    let m = carregar(&pasta.join("p.obj"), &Progresso::default()).unwrap();
+    assert_eq!(m.cores[m.cor_tri[0] as usize], [0, 255, 0]);
+    // cor por vértice (MeshLab): a média dos três, por cima do material
+    std::fs::write(pasta.join("q.obj"), "mtllib mat/a.mtl\nusemtl verde\nv 0 0 0 1 0 0\nv 1 0 0 1 0 0\nv 0 1 0 1 0 0\nf 1 2 3\n").unwrap();
+    let m = carregar(&pasta.join("q.obj"), &Progresso::default()).unwrap();
+    assert_eq!(m.cores[m.cor_tri[0] as usize], [255, 0, 0]);
+    let _ = std::fs::remove_dir_all(&pasta);
+}
+
+/// Um 3MF do Bambu com 3 placas na grade (2 colunas, cama de 200×200: passo de 240 mm): o objeto 1 na placa 1, o 2
+/// (duas instâncias) na 2, o 3 sem placa na lista mas na posição da 3 e o 4 longe de todas.
+fn tresmf_com_placas(com_lista: bool) -> Vec<u8> {
+    let (v, t) = cubo([-5.; 3], 10.);
+    let objs: String = (1..=4).map(|i| format!(r#"<object id="{i}" type="model">{}</object>"#, malha_xml(&v, &t, ""))).collect();
+    let raiz = format!(
+        r#"<model unit="millimeter"><resources>{objs}</resources><build>
+  <item objectid="2" transform="1 0 0 0 1 0 0 0 1 320 100 5"/>
+  <item objectid="1" transform="1 0 0 0 1 0 0 0 1 100 100 5"/>
+  <item objectid="3" transform="1 0 0 0 1 0 0 0 1 90 -150 5"/>
+  <item objectid="2" transform="1 0 0 0 1 0 0 0 1 360 130 5"/>
+  <item objectid="4" transform="1 0 0 0 1 0 0 0 1 5000 5000 5"/>
+</build></model>"#
+    );
+    let placa = |n: u32, nome: &str, insts: &[(u32, u32)]| {
+        let mi: String = insts.iter().map(|(o, i)| format!(r#"<model_instance><metadata key="object_id" value="{o}"/><metadata key="instance_id" value="{i}"/></model_instance>"#)).collect();
+        format!(r#"<plate><metadata key="plater_id" value="{n}"/><metadata key="plater_name" value="{nome}"/>{mi}</plate>"#)
+    };
+    let cfg = format!(
+        r#"<config><object id="1"><metadata key="extruder" value="1"/></object>{}{}{}</config>"#,
+        placa(1, "", &[(1, 0)]),
+        placa(2, "Peças", &[(2, 0), (2, 1)]),
+        placa(3, "", &[])
+    );
+    let proj = r##"{ "filament_colour": ["#FF0000"], "printable_area": ["0x0", "200x0", "200x200", "0x200"] }"##;
+    let mut arqs: Vec<(&str, &[u8], bool)> = vec![("3D/3dmodel.model", raiz.as_bytes(), true), ("Metadata/project_settings.config", proj.as_bytes(), false)];
+    if com_lista {
+        arqs.push(("Metadata/model_settings.config", cfg.as_bytes(), true));
+    } else {
+        for n in ["Metadata/plate_1.json", "Metadata/plate_2.json", "Metadata/plate_3.json"] {
+            arqs.push((n, b"{}", false));
+        }
+    }
+    crate::zip::montar(&arqs)
+}
+
+#[test]
+fn tresmf_do_bambu_com_placas_separadas() {
+    let m = carregar_bytes("placas.3mf", tresmf_com_placas(true)).unwrap();
+    assert_eq!(m.triangulos.len(), 60);
+    assert_eq!(m.placas.len(), 3);
+    assert_eq!(m.placas.iter().map(|p| p.numero).collect::<Vec<_>>(), [1, 2, 3]);
+    assert_eq!(m.placas[1].nome, "Peças");
+    assert_eq!(m.placas.iter().map(|p| p.triangulos.len()).collect::<Vec<_>>(), [12, 24, 12]);
+    assert_eq!(m.placas[1].origem, [240., 0.]);
+    assert_eq!(m.placas[2].origem, [0., -240.]);
+    // a placa 2 sozinha: as duas instâncias, de volta à cama (320 − 240 = 80 e 360 − 240 = 120)
+    let p2 = m.so_placa(1).unwrap();
+    assert_eq!(p2.triangulos.len(), 24);
+    let c = p2.caixa().unwrap();
+    assert_eq!(c.min, [75., 95., 0.]);
+    assert_eq!(c.max, [125., 135., 10.]);
+    assert!(p2.triangulos.iter().flatten().all(|&i| (i as usize) < p2.vertices.len()));
+    // a 3, pela posição: o objeto 3 em (90, −150) → (90, 90)
+    let c = m.so_placa(2).unwrap().caixa().unwrap();
+    assert_eq!(c.min, [85., 85., 0.]);
+    // a cor (o filamento 1) acompanha
+    assert!(p2.cor_tri.iter().all(|&c| p2.cores[c as usize] == [255, 0, 0]));
+    assert!(m.so_placa(3).is_none());
+    // sem a lista no model_settings: tudo pela posição (as plate_N.json dizem quantas são)
+    let m = carregar_bytes("placas.3mf", tresmf_com_placas(false)).unwrap();
+    assert_eq!(m.placas.iter().map(|p| p.triangulos.len()).collect::<Vec<_>>(), [12, 24, 12]);
+}
+
+#[test]
+fn tresmf_de_uma_placa_nao_separa() {
+    let (v, t) = cubo([0.; 3], 1.);
+    let raiz = format!(r#"<model><resources><object id="1">{}</object></resources><build><item objectid="1"/></build></model>"#, malha_xml(&v, &t, ""));
+    let cfg = r#"<config><plate><metadata key="plater_id" value="1"/><model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance></plate></config>"#;
+    let zip = crate::zip::montar(&[("3D/3dmodel.model", raiz.as_bytes(), false), ("Metadata/model_settings.config", cfg.as_bytes(), false)]);
+    assert!(carregar_bytes("u.3mf", zip).unwrap().placas.is_empty());
 }

@@ -58,7 +58,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Aba provisória (a "de prévia" do VS Code; `ide/vista/provisoria.rs`): um clique na árvore, o Ctrl+P, as Alterações, o Histórico, os links do terminal e o F12 abrem o arquivo (ou o diff, a imagem, o modelo 3D) numa aba de nome em itálico que o próximo clique reaproveita (a antiga fecha como no "×", soltando o editor e o LSP); fica fixa com clique duplo no arquivo ou na aba, ao editar ou ao salvar; arquivo novo abre fixo
 - [x] Botão do meio do mouse fecha a aba (no soltar, sobre a mesma aba), como o "×" (com mudança sem salvar, pergunta)
 - [ ] LSP: edições em outros arquivos (`workspace/applyEdit`, auto-import), snippets, tela de configuração
-- [ ] Visor 3D: materiais do OBJ (`.mtl`), cor por atributo do STL, placas da Bambu separadas
+- [x] Visor 3D: cores do OBJ (a difusa `Kd` do `.mtl` de `mtllib`/`usemtl`, relativo ao `.obj`, e a cor por vértice do MeshLab; texturas `map_Kd` ficam de fora), cor por triângulo do STL binário (VisCAM/SolidView: bit 15 e RGB 5-5-5; Materialise Magics: `COLOR=`/`MATERIAL=` no cabeçalho, ordem invertida e bit 15 = cor do objeto) e placas do Bambu Studio/Orca separadas: seletor "Todas · Placa 1 · Placa 2 …" na barra do visor (as vazias apagadas), cada placa de volta à cama com as medidas e o nome dela; o que vai em cada placa vem do `<plate>` do `Metadata/model_settings.config` (objeto e instância) e, sem ele, da posição do objeto na grade de placas (cama do `printable_area`, ⌈√n⌉ colunas, 1/5 de vão)
 
 ## Painéis à direita
 - [x] Painel do agente (boneco, conta, sala, estado, Abrir terminal, Agora, subagentes, linha do tempo, números)
