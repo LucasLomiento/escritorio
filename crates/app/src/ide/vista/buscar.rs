@@ -120,7 +120,7 @@ fn milhar(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push('.');
         }
         out.push(c);
@@ -560,6 +560,7 @@ impl Ide {
         let campos = div()
             .flex()
             .flex_none()
+            .items_start()
             .gap(px(2.))
             .pl(px(2.))
             .pr(px(10.))
@@ -571,6 +572,7 @@ impl Ide {
                     .id("busca-troca-seta")
                     .flex_none()
                     .w(px(16.))
+                    .h(px(26.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -670,7 +672,7 @@ impl Ide {
         let Some(p) = self.procura.as_ref() else { return Vec::new() };
         let tam = px(t.fontes.ui_tamanho * 0.8125);
         let troca = p.mostrar_troca.then(|| p.troca.read(cx).value().to_string());
-        let expr = troca.as_ref().and_then(|_| p.feita.as_ref()).and_then(|o| Expressao::nova(o).ok());
+        let expr = troca.as_ref().and(p.feita.as_ref()).and_then(|o| Expressao::nova(o).ok());
         let mut out = Vec::new();
         for ix in faixa {
             let Some(l) = p.linhas.get(ix).copied() else { break };
