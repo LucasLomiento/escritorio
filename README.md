@@ -78,6 +78,10 @@ digitar do Claude.
 - **IDE**: árvore com as cores do git (o que mudou, o que é novo, o que foi apagado), editor com realce de sintaxe,
   **Alterações** lado a lado, **Histórico** de commits, `Ctrl+P` para buscar arquivo, `Ctrl+F`, salvar, lixeira,
   prévia de Markdown e "abrir no editor" (Zed, VS Code, Cursor, Windsurf ou outro, nas Configurações). Mande um trecho do código para o terminal com `Ctrl+>`.
+- **As cores do seu editor**: o app segue o tema de cores do VS Code (o do `settings.json`, com as suas
+  personalizações, e a fonte, o tamanho, a altura da linha e as ligaduras do editor) ou o do Zed, na interface, no
+  realce do código e nas 16 cores do terminal. Em Configurações > Aparência dá para escolher outro tema instalado no
+  VS Code (os embutidos e os das extensões) ou o padrão do app; trocar o tema no VS Code muda o app na hora.
 - **Painel do agente** (botão direito num agente): o que ele está fazendo agora, a linha do tempo, os subagentes, os
   tokens e as linhas mexidas, e a caixa **Mandar mensagem**, que entra na sessão como se você tivesse digitado.
 - **Tarefas** de cada projeto, numa aba da IDE: seções, checkpoints, prazos em palavras ("amanhã", "sexta") e
@@ -186,6 +190,7 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
   telemetria, sem checagem de versão, sem login.
 - **O `~/.claude` só é lido**, nunca escrito, e o app não instala hook nenhum no Claude Code. Os dados do próprio app
   ficam em `~/.local/share/escritorio-rs`.
+- **As pastas do VS Code e do Zed também só são lidas** (o tema, as fontes e as extensões de tema), nunca escritas.
 - A única porta aberta é a dos plugins, só em `127.0.0.1`, e recusa pedidos vindos de navegador.
 - O acesso pelo celular (Remote Control) vem desligado. Ligado, quem fala com a Anthropic é o próprio Claude Code.
 
@@ -293,7 +298,8 @@ tests, waiting on a shell, **waiting for you**). Click an agent and its project 
 side-by-side diffs, commit history, quick open, per-project task lists) next to the real Claude Code running in the app's own terminal, with
 optional filters that show the clean conversation from the transcript. It also tracks subagents, multiple accounts with
 plan usage (5-hour and weekly limits), a "My day" report of how long agents waited for you, desktop notifications and a
-character editor. Written in Rust with GPUI; no server, no telemetry, `~/.claude` is only ever read.
+character editor. The UI, the code highlighting and the terminal follow your VS Code color theme (or Zed's), read-only.
+Written in Rust with GPUI; no server, no telemetry, `~/.claude` is only ever read.
 
 Install (x86_64, glibc 2.35+, a recent Vulkan driver such as Mesa 24+, Claude Code):
 

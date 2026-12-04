@@ -33,12 +33,15 @@ pub struct Preferencias {
     /// Só no Windows: a pasta onde procurar instaladores novos (`Escritorio-<versão>-setup.exe`, ver `atualizacao`);
     /// vazia = desligado. O app não procura versões na internet.
     pub pasta_atualizacoes: String,
+    /// O tema de cores (`tema::Origem`): vazio = automático (o Zed, se configurado; senão o VS Code, se instalado),
+    /// "vscode" (o tema que o VS Code mostra), "vscode:<tema>" (um tema instalado no VS Code), "zed" ou "app".
+    pub tema: String,
 }
 
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, shell: String::new(), controle_remoto: false, pasta_atualizacoes: String::new() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, shell: String::new(), controle_remoto: false, pasta_atualizacoes: String::new(), tema: String::new() }
     }
 }
 
