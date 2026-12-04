@@ -34,7 +34,6 @@
 "Não deu para abrir o {nome}. Escolha outro editor nas Configurações." = "Couldn't open {nome}. Choose another editor in Settings."
 "Novo arquivo…" = "New File…"
 "Nova pasta…" = "New Folder…"
-"Renomear…" = "Rename…"
 "Recortar" = "Cut"
 "Colar" = "Paste"
 "Move para a pasta da sala" = "Moves to the room folder"
@@ -139,7 +138,6 @@
 "Arquivos" = "Files"
 "Alterações" = "Changes"
 "Histórico" = "History"
-"Tarefas" = "Tasks"
 "Buscar arquivo" = "Go to File"
 "Atualizar a árvore e o git" = "Refresh the tree and git"
 "Abrir a pasta no {nome}" = "Open the folder in {nome}"
@@ -244,7 +242,3 @@
 "o arquivo não tem nenhum triângulo" = "the file has no triangles"
 
 [compartilhados (iguais aos de conversa.toml)]
-"agora" = "now"
-"há {n} min" = "{n} min ago"
-"há {n} h" = "{n} h ago"
-"há {n} d" = "{n} d ago"

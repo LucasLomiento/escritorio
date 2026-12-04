@@ -6,7 +6,6 @@
 "pedido inválido" = "invalid prompt"
 "nome inválido" = "invalid name"
 "nenhuma conversa anterior nesta pasta" = "no previous conversation in this folder"
-"agente não encontrado" = "agent not found"
 "pasta do agente desconhecida" = "unknown agent folder"
 "sessão sem id válido para retomar" = "the session has no valid id to resume"
 "sessão sem id válido para copiar" = "the session has no valid id to copy"
@@ -52,7 +51,6 @@
 "pedido inválido: {e}" = "invalid request: {e}"
 
 [sessoes/nativo/protocolo.rs]
-"Pensando" = "Thinking"
 "Compactando a conversa" = "Compacting the conversation"
 "Escrevendo" = "Writing"
 "Preparando {nome}" = "Preparing {nome}"
@@ -83,11 +81,6 @@
 "Recusado no Escritório" = "Denied in Escritório"
 
 [sessoes/permissoes/vista.rs]
-"concluída" = "completed"
-"em andamento" = "in progress"
-"pendente" = "pending"
-"removida" = "deleted"
-"(sem título)" = "(untitled)"
 "TodoWrite({done}/{total} concluídas)" = "TodoWrite({done}/{total} done)"
 
 [sessoes/shells.rs]

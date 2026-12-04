@@ -279,9 +279,12 @@ fn o_catalogo_ingles_cobre_o_codigo() {
                     if marcadores(&pt) != marcadores(&en) {
                         erros.push(format!("en/{nome}: os {{nome}} não batem: \"{pt}\" = \"{en}\""));
                     }
+                    // cada texto num arquivo só (o que várias partes usam fica no geral.toml)
                     if let Some((outro, onde)) = catalogo.get(&pt) {
                         if *outro != en {
                             erros.push(format!("en/{nome}: \"{pt}\" já está em en/{onde} com outra tradução (\"{outro}\" e \"{en}\")"));
+                        } else {
+                            erros.push(format!("en/{nome}: \"{pt}\" repetido (já está em en/{onde}; o que várias partes usam fica no geral.toml)"));
                         }
                     } else {
                         catalogo.insert(pt, (en, nome));

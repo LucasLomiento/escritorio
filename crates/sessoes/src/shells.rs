@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 pub struct OpcaoShell {
     /// Como fica gravado nas preferências (no Linux, o caminho).
     pub chave: String,
+    /// O nome mostrado, em português (`traducao::traduzir` ao mostrar).
     pub nome: String,
     pub programa: PathBuf,
     pub args: Vec<String>,
@@ -105,7 +106,7 @@ fn no_windows(s: &Sistema) -> Vec<OpcaoShell> {
         v.push(opcao("powershell", "Windows PowerShell", p, &[]));
     }
     if let Some(p) = achar(vec![s.valor("COMSPEC").map(PathBuf::from), Some(PathBuf::from(format!(r"{raiz}\System32\cmd.exe")))]) {
-        v.push(opcao("cmd", tr!("Prompt de Comando"), p, &[]));
+        v.push(opcao("cmd", tm!("Prompt de Comando"), p, &[]));
     }
     // Git Bash: o bash.exe do Git for Windows (não o `System32\bash.exe`, que é o WSL); pelo git.exe do PATH
     // (`<Git>\cmd\git.exe`) quando instalado noutro lugar. `--login -i` lê o perfil, como o atalho do Git Bash.
