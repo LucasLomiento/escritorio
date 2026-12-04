@@ -31,6 +31,36 @@ pub fn depois_de_fechar(abas: &[Aba], fechada: &Aba, atual: Option<&Aba>) -> Opt
     restantes.get(i).or(restantes.last()).map(|a| (*a).clone())
 }
 
+/// Uma aba do painel sendo arrastada (para mudar a ordem).
+#[derive(Clone, Debug)]
+pub struct ArrastoAba(pub Aba);
+
+/// Onde a aba arrastada cai: antes desta aba ou, `None`, no fim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alvo {
+    pub antes: Option<Aba>,
+}
+
+/// O alvo de soltar sobre a aba `i` das que aparecem: na metade da esquerda, antes dela; na da direita, antes da
+/// seguinte (ou no fim).
+pub fn alvo_sobre(visiveis: &[Aba], i: usize, metade_direita: bool) -> Alvo {
+    let j = if metade_direita { i + 1 } else { i };
+    Alvo { antes: visiveis.get(j).cloned() }
+}
+
+/// Leva `qual` para o alvo, na lista toda (as abas que não aparecem ficam onde estão). `false`: nada mudou.
+pub fn mover(abas: &mut Vec<Aba>, qual: &Aba, alvo: &Alvo) -> bool {
+    let Some(de) = abas.iter().position(|a| a == qual) else { return false };
+    if alvo.antes.as_ref() == Some(qual) {
+        return false;
+    }
+    let antes = abas.clone();
+    let a = abas.remove(de);
+    let pos = alvo.antes.as_ref().and_then(|x| abas.iter().position(|b| b == x)).unwrap_or(abas.len());
+    abas.insert(pos, a);
+    *abas != antes
+}
+
 /// O valor do arrasto da borda de cima do painel (a altura no começo fica na principal).
 #[derive(Clone, Copy, Debug)]
 pub struct ArrastoPainel;
@@ -120,6 +150,39 @@ mod testes {
     #[test]
     fn nomes_repetidos_ganham_numero() {
         assert_eq!(numerar(["a", "b", "a", "a"]), vec![None, None, Some(2), Some(3)]);
+    }
+
+    #[test]
+    fn arrastar_muda_a_ordem() {
+        let mut v = vec![c("a"), s("1"), c("b")];
+        // "a" sobre a metade da direita do "1": depois dele
+        let alvo = alvo_sobre(&v, 1, true);
+        assert_eq!(alvo, Alvo { antes: Some(c("b")) });
+        assert!(mover(&mut v, &c("a"), &alvo));
+        assert_eq!(v, vec![s("1"), c("a"), c("b")]);
+        // "b" para o começo
+        let alvo = alvo_sobre(&v, 0, false);
+        assert!(mover(&mut v, &c("b"), &alvo));
+        assert_eq!(v, vec![c("b"), s("1"), c("a")]);
+        // "b" para o fim
+        let alvo = alvo_sobre(&v, 2, true);
+        assert!(mover(&mut v, &c("b"), &alvo));
+        assert_eq!(v, vec![s("1"), c("a"), c("b")]);
+        // no mesmo lugar: nada muda
+        let (alvo1, alvo2) = (alvo_sobre(&v, 1, false), alvo_sobre(&v, 0, true));
+        assert!(!mover(&mut v, &c("a"), &alvo1));
+        assert!(!mover(&mut v, &c("a"), &alvo2));
+        assert!(!mover(&mut v, &c("b"), &Alvo { antes: None }));
+        assert_eq!(v, vec![s("1"), c("a"), c("b")]);
+    }
+
+    #[test]
+    fn abas_escondidas_ficam_no_lugar() {
+        // "x" não aparece (a sessão sumiu): mover "b" para antes de "a" não mexe nela
+        let mut v = vec![c("a"), c("x"), c("b")];
+        let visiveis = vec![c("a"), c("b")];
+        assert!(mover(&mut v, &c("b"), &alvo_sobre(&visiveis, 0, false)));
+        assert_eq!(v, vec![c("b"), c("a"), c("x")]);
     }
 
     #[test]
