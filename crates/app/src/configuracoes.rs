@@ -1,18 +1,113 @@
-//! As Configurações (port de `client/src/ui/settings.ts` e `settings-sound.ts`): um painel ancorado no canto de cima,
-//! à direita, com as seções Barra de cima, Barra lateral, Aparência, Editor, Terminal, Avisos, Sons, Idioma, Servidores de
-//! linguagem, Atualizações (só no Windows) e Sobre.
+//! As Configurações (port de `client/src/ui/settings.ts` e `settings-sound.ts`), no jeito das do VS Code: uma janela
+//! grande no meio, com a busca em cima, as categorias à esquerda (Barra de cima, Barra lateral, Aparência, Editor,
+//! Terminal, Celular, Avisos, Sons, Idioma, Servidores de linguagem, Atualizações (só no Windows) e Sobre) e, à direita,
+//! os itens da categoria escolhida: "Categoria: **Título**", a descrição e o controle. Com a busca preenchida, os itens
+//! que batem (no título, na descrição ou no nome da categoria) de todas as categorias, agrupados.
 
 use crate::preferencias::Preferencias;
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
-use gpui::{div, px, svg, AnyElement, App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
+use gpui::{div, px, relative, svg, AnyElement, App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::slider::SliderState;
+use gpui_kit::component::{Sizable, Size};
+use std::rc::Rc;
 
-/// O interruptor (como os do app original: trilho 36×20, bolinha à direita quando ligado).
-pub fn interruptor(id: &str, ligado: bool, t: &Tema, ao: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
-    trilho(ligado, t).id(SharedString::from(format!("sw:{id}"))).on_click(move |_, w, cx| ao(w, cx))
+/// As categorias da barra lateral, na ordem em que aparecem.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Categoria {
+    #[default]
+    BarraDeCima,
+    BarraLateral,
+    Aparencia,
+    Editor,
+    Terminal,
+    Celular,
+    Avisos,
+    Sons,
+    Idioma,
+    Linguagens,
+    Atualizacoes,
+    Sobre,
+}
+
+impl Categoria {
+    pub const TODAS: [Categoria; 12] = [
+        Categoria::BarraDeCima,
+        Categoria::BarraLateral,
+        Categoria::Aparencia,
+        Categoria::Editor,
+        Categoria::Terminal,
+        Categoria::Celular,
+        Categoria::Avisos,
+        Categoria::Sons,
+        Categoria::Idioma,
+        Categoria::Linguagens,
+        Categoria::Atualizacoes,
+        Categoria::Sobre,
+    ];
+
+    pub fn nome(self) -> &'static str {
+        match self {
+            Categoria::BarraDeCima => "Barra de cima",
+            Categoria::BarraLateral => "Barra lateral",
+            Categoria::Aparencia => "Aparência",
+            Categoria::Editor => "Editor",
+            Categoria::Terminal => "Terminal",
+            Categoria::Celular => "Celular",
+            Categoria::Avisos => "Avisos",
+            Categoria::Sons => "Sons",
+            Categoria::Idioma => "Idioma",
+            Categoria::Linguagens => "Servidores de linguagem",
+            Categoria::Atualizacoes => "Atualizações",
+            Categoria::Sobre => "Sobre",
+        }
+    }
+}
+
+type Acao = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// O controle embaixo da descrição: um interruptor (a linha da descrição liga e desliga, como a caixa de seleção do
+/// VS Code), outro elemento qualquer ou nada.
+enum Controle {
+    Interruptor(bool, Acao),
+    Outro(AnyElement),
+    Nenhum,
+}
+
+/// Um item das Configurações: o que a busca filtra e o que a lista desenha.
+struct Item {
+    categoria: Categoria,
+    titulo: String,
+    descricao: String,
+    controle: Controle,
+}
+
+impl Item {
+    fn novo(categoria: Categoria, titulo: impl Into<String>, descricao: impl Into<String>, controle: impl IntoElement) -> Item {
+        Item { categoria, titulo: titulo.into(), descricao: descricao.into(), controle: Controle::Outro(controle.into_any_element()) }
+    }
+
+    fn sim_nao(categoria: Categoria, titulo: &str, descricao: &str, ligado: bool, ao: impl Fn(&mut Window, &mut App) + 'static) -> Item {
+        Item { categoria, titulo: titulo.into(), descricao: descricao.into(), controle: Controle::Interruptor(ligado, Rc::new(ao)) }
+    }
+}
+
+/// Os termos da busca, sem acento e em minúsculas.
+fn termos(consulta: &str) -> Vec<String> {
+    crate::modelo::normalize_search(consulta).split_whitespace().map(String::from).collect()
+}
+
+/// Todos os termos aparecem no texto (sem diferença de acento nem de maiúscula).
+fn bate(termos: &[String], texto: &str) -> bool {
+    let texto = crate::modelo::normalize_search(texto);
+    termos.iter().all(|t| texto.contains(t.as_str()))
+}
+
+/// Texto pequeno e apagado, embaixo de um controle.
+fn pequeno(t: &Tema, texto: impl Into<SharedString>) -> gpui::Div {
+    div().text_size(px(12.)).text_color(t.apagado).child(texto.into())
 }
 
 /// O desenho do interruptor, sem o clique (para quem trata o clique na linha inteira).
@@ -31,37 +126,10 @@ pub fn trilho(ligado: bool, t: &Tema) -> gpui::Div {
         .child(div().size(px(14.)).rounded(px(4.)).bg(if ligado { t.texto } else { t.apagado }))
 }
 
-fn linha(id: &str, titulo: &str, texto: &str, ligado: bool, t: &Tema, ao: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(14.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(titulo.to_string()))
-                .child(div().text_size(px(11.5)).text_color(t.apagado).child(texto.to_string())),
-        )
-        .child(interruptor(id, ligado, t, ao))
-}
-
-fn secao(t: &Tema, nome: &str, primeira: bool) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .px(px(16.))
-        .py(px(14.))
-        .when(!primeira, |d| d.border_t_1().border_color(t.linha))
-        .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(nome.to_string()))
-}
-
 /// Botões lado a lado, um aceso (o idioma, o editor externo).
 fn escolhas(t: &Tema, grupo: &str, opcoes: &[(&str, &str)], atual: &str, ao: impl Fn(&str, &mut App) + Clone + 'static) -> impl IntoElement {
-    div().flex().flex_wrap().gap(px(2.)).p(px(2.)).rounded(px(6.)).border_1().border_color(t.linha).children(opcoes.iter().map(|(k, nome)| {
+    // por fora, uma linha: a caixa fica do tamanho dos botões (e não da largura toda)
+    div().flex().child(div().min_w_0().flex().flex_wrap().gap(px(2.)).p(px(2.)).rounded(px(6.)).border_1().border_color(t.linha).children(opcoes.iter().map(|(k, nome)| {
         let ativo = atual == *k;
         let (k2, ao) = (k.to_string(), ao.clone());
         div()
@@ -74,7 +142,7 @@ fn escolhas(t: &Tema, grupo: &str, opcoes: &[(&str, &str)], atual: &str, ao: imp
             .text_color(if ativo { t.texto } else { t.apagado })
             .on_click(move |_, _, cx| ao(&k2, cx))
             .child(nome.to_string())
-    }))
+    })))
 }
 
 /// Embaixo da escolha do editor: com que programa o botão da IDE abre (ou por que não abre).
@@ -108,10 +176,9 @@ fn dica_do_shell(chave: &str) -> String {
 }
 
 /// Aparência: de onde vêm as cores (o VS Code, o Zed, as do app ou um tema do VS Code escolhido aqui).
-fn secao_aparencia(t: &Tema, p: &Preferencias, cx: &App) -> gpui::Div {
+fn item_tema(t: &Tema, p: &Preferencias, cx: &App) -> Item {
     use crate::tema::{EstadoDoTema, Origem};
     let e = cx.try_global::<EstadoDoTema>().cloned().unwrap_or_default();
-    let pequeno = |texto: String| div().text_size(px(11.5)).text_color(t.apagado).child(texto);
     // a escolha gravada; vazia = a do automático
     let atual = Origem::da_preferencia(&p.tema).or(e.automatica.clone());
     let opcao = |id: String, nome: String, detalhe: String, origem: Origem| {
@@ -133,7 +200,7 @@ fn secao_aparencia(t: &Tema, p: &Preferencias, cx: &App) -> gpui::Div {
             .child(div().flex_none().text_size(px(11.)).text_color(t.fraco).child(detalhe))
     };
     let padrao = |o: Origem| if e.automatica.as_ref() == Some(&o) { "padrão".to_string() } else { String::new() };
-    let mut s = secao(t, "Aparência", false).child(div().font_weight(FontWeight::SEMIBOLD).child("Tema de cores"));
+    let mut s = div().flex().flex_col().gap(px(8.)).max_w(px(520.));
     let mut lista = div().flex().flex_col().gap(px(1.));
     if let Some(inst) = &e.vscode {
         let nome = match &e.tema_do_vscode {
@@ -164,12 +231,11 @@ fn secao_aparencia(t: &Tema, p: &Preferencias, cx: &App) -> gpui::Div {
         Some(Origem::Zed) => "As cores e as fontes vêm do settings.json do Zed. Mudou lá, muda aqui.",
         _ => "As cores do Escritório.",
     };
-    let s = s.child(pequeno(dica.into()));
     // o realce semântico (as cores do servidor de linguagem por cima do realce de sintaxe) segue o VS Code
-    match e.semantico.filter(|_| matches!(e.origem, Some(Origem::VsCode(_)))) {
-        Some(texto) => s.child(pequeno(format!("{texto} (as cores que o servidor de linguagem dá a parâmetros, propriedades, constantes…, como no VS Code)."))),
-        None => s,
-    }
+    let s = s.when_some(e.semantico.filter(|_| matches!(e.origem, Some(Origem::VsCode(_)))), |s, texto| {
+        s.child(pequeno(t, format!("{texto} (as cores que o servidor de linguagem dá a parâmetros, propriedades, constantes…, como no VS Code).")))
+    });
+    Item::novo(Categoria::Aparencia, "Tema de cores", dica, s)
 }
 
 /// Os servidores de linguagem (a procura roda numa thread; a tela mostra o último resultado) e o `linguagens.json`.
@@ -193,12 +259,56 @@ pub fn procurar_servidores(cx: &mut App) {
     .detach();
 }
 
-fn secao_linguagens(t: &Tema, p: &Preferencias) -> gpui::Div {
+/// Um botão pequeno (Procurar de novo, Escolher pasta…), como os das Configurações do VS Code.
+fn botao(t: &Tema, id: &str, texto: &str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(format!("config-botao-{id}")))
+        .flex_none()
+        .px(px(10.))
+        .py(px(3.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(t.linha_forte)
+        .bg(t.el_fundo)
+        .hover(|d| d.bg(t.el_hover))
+        .cursor_pointer()
+        .text_color(t.texto)
+        .child(texto.to_string())
+}
+
+/// Servidores de linguagem: os programas achados e o rigor da checagem de tipos do Python.
+fn itens_linguagens(t: &Tema, p: &Preferencias) -> Vec<Item> {
     let achados = SERVIDORES.lock().ok().and_then(|s| s.clone());
-    let pequeno = |texto: String| div().text_size(px(11.5)).text_color(t.apagado).child(texto);
-    let s = secao(t, "Servidores de linguagem", false).child(pequeno(
-        "Os erros sublinhados, o autocompletar, o ir para a definição e o renomear (F2) da IDE vêm destes programas, quando estão instalados no computador (o app não baixa nenhum).".into(),
-    ));
+    let lista = match achados {
+        None => div().child(pequeno(t, "Procurando…")),
+        Some((arquivo, lista)) => div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .children(lista.into_iter().map(|x| {
+                let exts = x.extensoes.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" ");
+                let (cor, onde) = match &x.achado {
+                    // o programa que vai rodar (o primeiro da lista que existe: no Python, o basedpyright ou o pyright)
+                    Some((prog, p)) if x.programas.len() > 1 => (t.apagado, format!("usa o {prog}: {}", p.display())),
+                    Some((_, p)) => (t.apagado, p.display().to_string()),
+                    None => (t.aviso, format!("não encontrado ({})", x.programas.join(", "))),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(x.nome))
+                            .child(div().min_w_0().truncate().text_color(t.apagado).child(exts)),
+                    )
+                    .child(div().text_size(px(11.5)).text_color(cor).child(onde))
+            }))
+            .child(pequeno(t, format!("Para trocar, desligar ou juntar outros servidores: {}", arquivo.display())))
+            .child(div().flex().child(botao(t, "procurar-lsp", "Procurar de novo").on_click(|_, _, cx| procurar_servidores(cx)))),
+    };
     // o rigor da checagem de tipos do Python: o do VS Code (como o Pylance) ou um escolhido aqui
     let do_vscode = crate::ide::rigor_python_do_vscode();
     let nome = |r: &str| match r {
@@ -209,68 +319,44 @@ fn secao_linguagens(t: &Tema, p: &Preferencias) -> gpui::Div {
         _ => "?",
     };
     let estado = if p.rigor_python.is_empty() {
-        format!("segue o VS Code ({})", nome(&do_vscode))
+        format!("Agora: segue o VS Code ({}).", nome(&do_vscode))
     } else {
-        format!("escolhido aqui: {} (no VS Code: {})", nome(&p.rigor_python), nome(&do_vscode))
+        format!("Agora: escolhido aqui, {} (no VS Code: {}).", nome(&p.rigor_python), nome(&do_vscode))
     };
     let opcoes = [("", "Seguir o VS Code"), ("off", "Desligado"), ("basic", "Básico"), ("standard", "Padrão"), ("strict", "Rigoroso")];
-    let s = s.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(format!("Python: rigor da checagem de tipos — {estado}")))
-            .child(escolhas(t, "rigor-python", &opcoes, &p.rigor_python, crate::ide::mudar_rigor_python))
-            .child(pequeno(
-                "Os erros de tipo do basedpyright ou do pyright (sobrecarga que não casa, valor que pode ser None…). O VS Code (Pylance) vem desligado; o básico, o padrão e o rigoroso mostram cada vez mais. Um pyrightconfig.json ou o [tool.pyright] (ou [tool.basedpyright]) do pyproject.toml do projeto vale por cima.".into(),
-            )),
-    );
-    let Some((arquivo, lista)) = achados else { return s.child(pequeno("Procurando…".into())) };
-    s.children(lista.into_iter().map(|x| {
-        let exts = x.extensoes.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" ");
-        let (cor, onde) = match &x.achado {
-            // o programa que vai rodar (o primeiro da lista que existe: no Python, o basedpyright ou o pyright)
-            Some((prog, p)) if x.programas.len() > 1 => (t.apagado, format!("usa o {prog}: {}", p.display())),
-            Some((_, p)) => (t.apagado, p.display().to_string()),
-            None => (t.aviso, format!("não encontrado ({})", x.programas.join(", "))),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .child(
-                div()
-                    .flex()
-                    .gap(px(6.))
-                    .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(x.nome))
-                    .child(div().min_w_0().truncate().text_color(t.apagado).child(exts)),
-            )
-            .child(div().text_size(px(11.)).text_color(cor).child(onde))
-    }))
-    .child(pequeno(format!("Para trocar, desligar ou juntar outros servidores: {}", arquivo.display())))
-    .child(div().id("config-procurar-lsp").text_color(t.texto).hover(|d| d.underline()).cursor_pointer().on_click(|_, _, cx| procurar_servidores(cx)).child("Procurar de novo"))
+    vec![
+        Item::novo(
+            Categoria::Linguagens,
+            "Servidores instalados",
+            "Os erros sublinhados, o autocompletar, o ir para a definição e o renomear (F2) da IDE vêm destes programas, quando estão instalados no computador (o app não baixa nenhum).",
+            lista,
+        ),
+        Item::novo(
+            Categoria::Linguagens,
+            "Python: rigor da checagem de tipos",
+            "Os erros de tipo do basedpyright ou do pyright (sobrecarga que não casa, valor que pode ser None…). O VS Code (Pylance) vem desligado; o básico, o padrão e o rigoroso mostram cada vez mais. Um pyrightconfig.json ou o [tool.pyright] (ou [tool.basedpyright]) do pyproject.toml do projeto vale por cima.",
+            div().flex().flex_col().gap(px(6.)).child(escolhas(t, "rigor-python", &opcoes, &p.rigor_python, crate::ide::mudar_rigor_python)).child(pequeno(t, estado)),
+        ),
+    ]
 }
 
 /// Só no Windows: a atualização a partir de uma pasta (`crate::atualizacao`). `ao_instalar` segue para o aviso da
 /// janela principal (que pede confirmação com sessões abertas).
-fn secao_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> gpui::Div {
+fn item_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) -> Item {
     use crate::principal::atualizacao_ui as au;
-    let pequeno = |texto: String| div().text_size(px(11.5)).text_color(t.apagado).child(texto);
-    let link = |id: &str, texto: &str| div().id(SharedString::from(format!("config-atualizacao-{id}"))).text_color(t.texto).hover(|d| d.underline()).cursor_pointer().child(texto.to_string());
     let pasta = p.pasta_atualizacoes.trim().to_string();
     let ligada = !pasta.is_empty();
-    let s = secao(t, "Atualizações", false)
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Versão atual: {}", env!("CARGO_PKG_VERSION"))))
-        .child(pequeno(
-            "O app não procura versões na internet: ele olha esta pasta (por exemplo target\\pacote do seu clone, onde o pacote\\windows\\gerar.ps1 deixa o instalador). Ao abrir e a cada 30 minutos.".into(),
-        ))
-        .child(div().text_size(px(11.5)).text_color(if ligada { t.texto } else { t.apagado }).child(if ligada { pasta } else { "Nenhuma pasta escolhida: desligado.".into() }))
+    let s = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(div().text_color(if ligada { t.texto } else { t.apagado }).child(if ligada { pasta } else { "Nenhuma pasta escolhida: desligado.".into() }))
         .child(
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(14.))
-                .child(link("escolher", "Escolher pasta…").on_click(|_, _, cx| {
+                .gap(px(8.))
+                .child(botao(t, "atualizacao-escolher", "Escolher pasta…").on_click(|_, _, cx| {
                     let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Escolher".into()) });
                     cx.spawn(async move |cx| {
                         // cancelar o diálogo não muda nada
@@ -281,191 +367,404 @@ fn secao_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: impl Fn(&mut Wind
                     .detach();
                 }))
                 .when(ligada, |d| {
-                    d.child(link("limpar", "Limpar").on_click(|_, _, cx| au::mudar_pasta(String::new(), cx)))
-                        .child(link("procurar", "Procurar agora").on_click(|_, _, cx| au::procurar(cx)))
+                    d.child(botao(t, "atualizacao-limpar", "Limpar").on_click(|_, _, cx| au::mudar_pasta(String::new(), cx)))
+                        .child(botao(t, "atualizacao-procurar", "Procurar agora").on_click(|_, _, cx| au::procurar(cx)))
                 }),
-        );
-    if !ligada {
-        return s;
-    }
-    if au::procurando(cx) {
-        return s.child(pequeno("Procurando…".into()));
-    }
-    let Some(r) = au::resultado(cx) else { return s };
-    let cor = match &r {
-        crate::atualizacao::Resultado::Disponivel(_) => t.destaque,
-        crate::atualizacao::Resultado::Recusado { .. } | crate::atualizacao::Resultado::Erro(_) => t.erro,
-        _ => t.apagado,
+        )
+        .child(pequeno(t, format!("Versão atual: {}", env!("CARGO_PKG_VERSION"))));
+    let s = if !ligada {
+        s
+    } else if au::procurando(cx) {
+        s.child(pequeno(t, "Procurando…"))
+    } else if let Some(r) = au::resultado(cx) {
+        let cor = match &r {
+            crate::atualizacao::Resultado::Disponivel(_) => t.destaque,
+            crate::atualizacao::Resultado::Recusado { .. } | crate::atualizacao::Resultado::Erro(_) => t.erro,
+            _ => t.apagado,
+        };
+        let disponivel = matches!(r, crate::atualizacao::Resultado::Disponivel(_));
+        s.child(div().text_size(px(12.)).text_color(cor).child(r.texto()))
+            .when(disponivel, |d| d.child(div().flex().child(botao(t, "atualizacao-instalar", "Instalar").on_click(move |_, w, cx| ao_instalar(w, cx)))))
+    } else {
+        s
     };
-    let disponivel = matches!(r, crate::atualizacao::Resultado::Disponivel(_));
-    s.child(div().text_size(px(11.5)).text_color(cor).child(r.texto()))
-        .when(disponivel, |d| d.child(link("instalar", "Instalar").on_click(move |_, w, cx| ao_instalar(w, cx))))
+    Item::novo(
+        Categoria::Atualizacoes,
+        "Pasta das atualizações",
+        "O app não procura versões na internet: ele olha esta pasta (por exemplo target\\pacote do seu clone, onde o pacote\\windows\\gerar.ps1 deixa o instalador). Ao abrir e a cada 30 minutos.",
+        s,
+    )
 }
 
-/// O painel. `mostrar_todas` = as sessões de fora entram sozinhas (fica no núcleo; `ao_mostrar_todas` muda lá).
+/// Todos os itens, na ordem das categorias. Sem `mostrar_todas` (o núcleo não respondeu), sem a Barra lateral.
+#[allow(clippy::too_many_arguments)]
+fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entity<SliderState>, comando_editor: &Entity<InputState>, ao_mostrar_todas: Acao, ao_instalar: Acao, cx: &App) -> Vec<Item> {
+    use Categoria as C;
+    let mut v = vec![Item::sim_nao(C::BarraDeCima, "Mostrar uso das contas", "Cartões com o uso de 5 horas e da semana de cada conta, na barra de cima.", p.mostrar_uso, |_, cx| {
+        Preferencias::mudar(cx, |p| p.mostrar_uso = !p.mostrar_uso)
+    })];
+    if let Some(todas) = mostrar_todas {
+        v.push(Item::sim_nao(
+            C::BarraLateral,
+            "Mostrar sempre as sessões de fora",
+            "Sessões do Claude abertas fora do Escritório (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa.",
+            todas,
+            move |w, cx| ao_mostrar_todas(w, cx),
+        ));
+    }
+    v.push(item_tema(t, p, cx));
+    v.push(Item::sim_nao(
+        C::Editor,
+        "Quebra de linha automática",
+        "Linhas compridas continuam embaixo, no mesmo recuo, em vez de rolar para o lado. Alt+Z liga e desliga.",
+        p.quebra_de_linha,
+        |_, cx| Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha),
+    ));
+    v.push(Item::sim_nao(
+        C::Editor,
+        "Guardar alterações não salvas ao fechar (como o VS Code)",
+        "O texto das abas com mudança sem salvar fica guardado na pasta de dados do app e volta, com o ● de modificado, quando a sala abre de novo (também depois de uma queda). Desligado, fechar a janela pergunta se salva.",
+        p.guardar_nao_salvos,
+        |_, cx| Preferencias::mudar(cx, |p| p.guardar_nao_salvos = !p.guardar_nao_salvos),
+    ));
+    let editor = crate::editor_externo::Editor::escolhido(&p.editor);
+    v.push(Item::novo(
+        C::Editor,
+        "Editor externo",
+        "Com que programa o botão da barra da IDE abre a pasta do projeto.",
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(escolhas(t, "editor", crate::editor_externo::Editor::TODOS.map(|e| (e.chave(), e.nome())).as_slice(), editor.chave(), |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.editor = k)
+            }))
+            .when(editor == crate::editor_externo::Editor::Outro, |d| d.child(div().max_w(px(420.)).child(Input::new(comando_editor))))
+            .child(pequeno(t, dica_do_editor(editor, &p.editor_comando))),
+    ));
+    v.push(Item::sim_nao(
+        C::Terminal,
+        "Terminal encaixado embaixo da IDE",
+        "Como no VS Code: um painel embaixo do editor, com uma aba para cada terminal. Desligado, o terminal abre numa janela flutuante por cima da IDE. Ctrl+` ou Ctrl+J abre e fecha.",
+        p.terminal_embaixo,
+        |_, cx| Preferencias::mudar(cx, |p| p.terminal_embaixo = !p.terminal_embaixo),
+    ));
+    {
+        // a escolha gravada que sumiu do computador aparece como Automático (é o que abre)
+        let shell = if shells_achados().iter().any(|o| o.chave == p.shell) { p.shell.as_str() } else { "" };
+        let opcoes: Vec<(&str, &str)> = std::iter::once(("", "Automático")).chain(shells_achados().iter().map(|o| (o.chave.as_str(), o.nome.as_str()))).collect();
+        v.push(Item::novo(
+            C::Terminal,
+            "Shell do terminal",
+            "O programa que o terminal comum abre.",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(escolhas(t, "shell", &opcoes, shell, |k, cx| {
+                    let k = k.to_string();
+                    Preferencias::mudar(cx, move |p| p.shell = k)
+                }))
+                .child(pequeno(t, dica_do_shell(shell))),
+        ));
+    }
+    v.push(Item::sim_nao(
+        C::Celular,
+        "Acesso pelo celular (Remote Control)",
+        "Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Escritório. Vale para as sessões abertas depois, no terminal (o Novo agente também tem a opção).",
+        p.controle_remoto,
+        |_, cx| Preferencias::mudar(cx, |p| p.controle_remoto = !p.controle_remoto),
+    ));
+    v.push(Item::sim_nao(
+        C::Avisos,
+        "Notificações do sistema",
+        "Avisa quando alguém precisa de você ou conclui e a janela do Escritório está em segundo plano.",
+        p.notificacoes,
+        |_, cx| Preferencias::mudar(cx, |p| p.notificacoes = !p.notificacoes),
+    ));
+    v.push(Item::sim_nao(C::Sons, "Sons de aviso", "Um sino quando alguém precisa de você e um estalo quando uma tarefa termina.", p.sons, |_, cx| {
+        Preferencias::mudar(cx, |p| p.sons = !p.sons)
+    }));
+    v.push(Item::novo(
+        C::Sons,
+        "Volume",
+        "O volume do sino e do estalo.",
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .max_w(px(360.))
+            .when(!p.sons, |d| d.opacity(0.5))
+            .child(div().flex_1().child(Slider::new(volume)))
+            .child(div().w(px(40.)).text_color(t.apagado).child(format!("{}%", p.volume))),
+    ));
+    let idiomas = [("auto", "Automático"), ("pt", "Português"), ("en", "English"), ("es", "Español"), ("fr", "Français")];
+    v.push(Item::novo(
+        C::Idioma,
+        "Idioma da interface",
+        "Vale para os menus e botões.",
+        escolhas(t, "idioma", &idiomas, &p.idioma, |k, cx| {
+            let k = k.to_string();
+            Preferencias::mudar(cx, move |p| p.idioma = k)
+        }),
+    ));
+    v.extend(itens_linguagens(t, p));
+    if cfg!(windows) {
+        v.push(item_atualizacoes(t, p, ao_instalar, cx));
+    }
+    v.push(Item {
+        categoria: C::Sobre,
+        titulo: format!("Escritório v{}", env!("CARGO_PKG_VERSION")),
+        descricao: "Uso pessoal: roda só neste computador e não fala com nenhum serviço de fora.".into(),
+        controle: Controle::Nenhum,
+    });
+    v
+}
+
+/// Um item no jeito do VS Code: "Categoria: **Título**", a descrição embaixo e o controle embaixo dela. O mouse por
+/// cima acende o fundo e a barrinha da esquerda.
+fn desenhar_item(t: &Tema, n: usize, item: Item) -> AnyElement {
+    let leve = gpui::Hsla { a: t.hover.a * 0.6, ..t.hover };
+    let cabeca = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(4.))
+        .text_size(px(13.5))
+        .text_color(t.texto)
+        .child(div().flex_none().child(format!("{}:", item.categoria.nome())))
+        .child(div().font_weight(FontWeight::BOLD).child(item.titulo));
+    let base = div()
+        .id(SharedString::from(format!("config-item:{n}")))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .pl(px(14.))
+        .pr(px(16.))
+        .py(px(10.))
+        .border_l_2()
+        .border_color(gpui::transparent_black())
+        .hover(|d| d.bg(leve).border_color(t.linha_forte))
+        .child(cabeca);
+    let descricao = |texto: String| div().text_size(px(12.5)).text_color(t.apagado).child(texto);
+    let el = match item.controle {
+        Controle::Interruptor(ligado, ao) => base.child(
+            div()
+                .id(SharedString::from(format!("config-sim-nao:{n}")))
+                .flex()
+                .items_start()
+                .gap(px(10.))
+                .mt(px(2.))
+                .cursor_pointer()
+                .on_click(move |_, w, cx| ao(w, cx))
+                .child(trilho(ligado, t))
+                .child(descricao(item.descricao).flex_1().min_w_0()),
+        ),
+        Controle::Outro(el) => base.child(descricao(item.descricao)).child(div().mt(px(4.)).child(el)),
+        Controle::Nenhum => base.child(descricao(item.descricao)),
+    };
+    el.into_any_element()
+}
+
+/// As Configurações: o fundo escurecido (um clique nele fecha) e a janela no meio. `categoria` é a escolhida na barra
+/// lateral; `busca`, o campo de cima. `mostrar_todas` = as sessões de fora entram sozinhas (fica no núcleo;
+/// `ao_mostrar_todas` muda lá). `ao_categoria` escolhe uma categoria (e limpa a busca).
 #[allow(clippy::too_many_arguments)]
 pub fn render(
     t: &Tema,
     p: &Preferencias,
     mostrar_todas: Option<bool>,
+    categoria: Categoria,
+    busca: &Entity<InputState>,
     volume: &Entity<SliderState>,
     comando_editor: &Entity<InputState>,
     ao_fechar: impl Fn(&mut Window, &mut App) + 'static,
+    ao_categoria: impl Fn(Categoria, &mut Window, &mut App) + 'static,
     ao_mostrar_todas: impl Fn(&mut Window, &mut App) + 'static,
     ao_instalar: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
-    let editor = crate::editor_externo::Editor::escolhido(&p.editor);
-    let idiomas = [("auto", "Automático"), ("pt", "Português"), ("en", "English"), ("es", "Español"), ("fr", "Français")];
-    div()
-        .id("configuracoes")
-        .absolute()
-        .top(px(46.))
-        .right(px(34.))
-        .w(px(330.))
-        .max_h(px(880.))
+    let consulta = busca.read(cx).value().to_string();
+    let termos = termos(&consulta);
+    let buscando = !termos.is_empty();
+    let todos = itens(t, p, mostrar_todas, volume, comando_editor, Rc::new(ao_mostrar_todas), Rc::new(ao_instalar), cx);
+    // as categorias que têm itens (a Barra lateral some sem o núcleo; Atualizações, fora do Windows)
+    let visiveis: Vec<Categoria> = Categoria::TODAS.into_iter().filter(|c| todos.iter().any(|i| i.categoria == *c)).collect();
+    let categoria = if visiveis.contains(&categoria) { categoria } else { visiveis.first().copied().unwrap_or_default() };
+    let mostrados: Vec<Item> = todos
+        .into_iter()
+        .filter(|i| if buscando { bate(&termos, &format!("{} {} {}", i.categoria.nome(), i.titulo, i.descricao)) } else { i.categoria == categoria })
+        .collect();
+    let total = mostrados.len();
+    let contagem = |c: Categoria| mostrados.iter().filter(|i| i.categoria == c).count();
+
+    // a barra lateral: a categoria escolhida acesa; buscando, quantos itens cada uma tem (as sem resultado, apagadas)
+    let ao_categoria = Rc::new(ao_categoria);
+    let lateral = div()
+        .id("config-categorias")
+        .flex_none()
+        .w(px(220.))
+        .h_full()
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(t.linha_forte)
-        .bg(t.elevado)
-        .shadow_lg()
-        .text_size(px(12.5))
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .gap(px(1.))
+        .px(px(8.))
+        .py(px(12.))
+        .border_r_1()
+        .border_color(t.linha)
+        .children(visiveis.iter().map(|&c| {
+            let n = contagem(c);
+            let acesa = !buscando && c == categoria;
+            let apagada = buscando && n == 0;
+            let ao = ao_categoria.clone();
+            div()
+                .id(SharedString::from(format!("config-categoria:{c:?}")))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .when(acesa, |d| d.bg(t.selecionado).text_color(t.texto).font_weight(FontWeight::SEMIBOLD))
+                .when(!acesa, |d| d.text_color(if apagada { t.fraco } else { t.apagado }).hover(|d| d.bg(t.hover).text_color(t.texto)))
+                .when(apagada, |d| d.opacity(0.6))
+                .on_click(move |_, w, cx| ao(c, w, cx))
+                .child(div().flex_1().min_w_0().truncate().child(c.nome()))
+                .when(buscando && n > 0, |d| d.child(div().flex_none().text_size(px(11.)).text_color(t.fraco).child(n.to_string())))
+        }));
+
+    // à direita: o título da categoria e os itens dela; buscando, os achados de todas, agrupados
+    let mut coluna = div().max_w(px(900.)).flex().flex_col().gap(px(2.));
+    if buscando && total == 0 {
+        coluna = coluna.child(div().pt(px(48.)).flex().justify_center().text_color(t.fraco).child(format!("Nenhuma configuração encontrada para “{}”.", consulta.trim())));
+    }
+    if !buscando {
+        coluna = coluna.child(div().px(px(16.)).pb(px(8.)).text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(t.texto).child(categoria.nome()));
+    }
+    let mut ultima: Option<Categoria> = None;
+    for (n, item) in mostrados.into_iter().enumerate() {
+        if buscando && ultima != Some(item.categoria) {
+            coluna = coluna.child(
+                div()
+                    .px(px(16.))
+                    .pb(px(4.))
+                    .when(ultima.is_some(), |d| d.pt(px(18.)))
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.texto)
+                    .child(item.categoria.nome()),
+            );
+            ultima = Some(item.categoria);
+        }
+        coluna = coluna.child(desenhar_item(t, n, item));
+    }
+    // um id por categoria (e um da busca): a rolagem volta ao topo ao trocar
+    let id_conteudo = if buscando { "config-itens:busca".to_string() } else { format!("config-itens:{categoria:?}") };
+    let conteudo = div().id(SharedString::from(id_conteudo)).flex_1().min_w_0().h_full().overflow_y_scroll().px(px(24.)).py(px(18.)).child(coluna);
+
+    let ao_fechar = Rc::new(ao_fechar);
+    let fechar_fora = ao_fechar.clone();
+    let cabecalho = div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .px(px(20.))
+        .pt(px(14.))
+        .pb(px(12.))
+        .border_b_1()
+        .border_color(t.linha)
+        .child(
+            div().flex().items_center().child(div().flex_1().text_size(px(15.)).font_weight(FontWeight::BOLD).child("Configurações")).child(
+                div()
+                    .id("config-fechar")
+                    .size(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .hover(|d| d.bg(t.hover))
+                    .on_click(move |_, w, cx| ao_fechar(w, cx))
+                    .child(svg().path("icons/x.svg").size(px(15.)).text_color(t.fraco)),
+            ),
+        )
         .child(
             div()
                 .flex()
                 .items_center()
-                .px(px(16.))
-                .pt(px(14.))
-                .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::BOLD).child("Configurações"))
-                .child(
-                    div()
-                        .id("config-fechar")
-                        .size(px(24.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.))
-                        .hover(|d| d.bg(t.hover))
-                        .on_click(move |_, w, cx| ao_fechar(w, cx))
-                        .child(svg().path("icons/x.svg").size(px(14.)).text_color(t.fraco)),
-                ),
-        )
-        .child(secao(t, "Barra de cima", true).child(linha(
-            "uso",
-            "Mostrar uso das contas",
-            "Cartões com o uso de 5 horas e da semana de cada conta, na barra de cima.",
-            p.mostrar_uso,
-            t,
-            |_, cx| Preferencias::mudar(cx, |p| p.mostrar_uso = !p.mostrar_uso),
-        )))
-        .when_some(mostrar_todas, |d, todas| {
-            d.child(secao(t, "Barra lateral", false).child(linha(
-                "fora",
-                "Mostrar sempre as sessões de fora",
-                "Sessões do Claude abertas fora do Escritório (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa.",
-                todas,
-                t,
-                ao_mostrar_todas,
-            )))
+                .gap(px(8.))
+                .px(px(10.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(t.linha_forte)
+                .bg(t.el_fundo)
+                .child(svg().path("icons/search.svg").size(px(14.)).text_color(t.apagado))
+                .child(div().flex_1().child(Input::new(busca).appearance(false).with_size(Size::Size(px(13. / 0.875)))))
+                .when(buscando, |d| {
+                    let rotulo = match total {
+                        0 => "Nenhum resultado".to_string(),
+                        1 => "1 configuração encontrada".to_string(),
+                        n => format!("{n} configurações encontradas"),
+                    };
+                    d.child(div().flex_none().text_size(px(12.)).text_color(t.fraco).child(rotulo))
+                }),
+        );
+
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::rgba(0x00000066))
+        .occlude()
+        .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
+            cx.stop_propagation();
+            fechar_fora(w, cx);
         })
-        .child(secao_aparencia(t, p, cx))
         .child(
-            secao(t, "Editor", false)
-                .child(linha(
-                    "quebra",
-                    "Quebra de linha automática",
-                    "Linhas compridas continuam embaixo, no mesmo recuo, em vez de rolar para o lado. Alt+Z liga e desliga.",
-                    p.quebra_de_linha,
-                    t,
-                    |_, cx| Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha),
-                ))
-                .child(linha(
-                    "nao-salvos",
-                    "Guardar alterações não salvas ao fechar (como o VS Code)",
-                    "O texto das abas com mudança sem salvar fica guardado na pasta de dados do app e volta, com o ● de modificado, quando a sala abre de novo (também depois de uma queda). Desligado, fechar a janela pergunta se salva.",
-                    p.guardar_nao_salvos,
-                    t,
-                    |_, cx| Preferencias::mudar(cx, |p| p.guardar_nao_salvos = !p.guardar_nao_salvos),
-                ))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Editor externo"))
-                .child(escolhas(t, "editor", crate::editor_externo::Editor::TODOS.map(|e| (e.chave(), e.nome())).as_slice(), editor.chave(), |k, cx| {
-                    let k = k.to_string();
-                    Preferencias::mudar(cx, move |p| p.editor = k)
-                }))
-                .when(editor == crate::editor_externo::Editor::Outro, |d| d.child(Input::new(comando_editor)))
-                .child(div().text_size(px(11.5)).text_color(t.apagado).child(dica_do_editor(editor, &p.editor_comando))),
-        )
-        .child({
-            // a escolha gravada que sumiu do computador aparece como Automático (é o que abre)
-            let shell = if shells_achados().iter().any(|o| o.chave == p.shell) { p.shell.as_str() } else { "" };
-            let opcoes: Vec<(&str, &str)> = std::iter::once(("", "Automático")).chain(shells_achados().iter().map(|o| (o.chave.as_str(), o.nome.as_str()))).collect();
-            secao(t, "Terminal", false)
-                .child(linha(
-                    "terminal-embaixo",
-                    "Terminal encaixado embaixo da IDE",
-                    "Como no VS Code: um painel embaixo do editor, com uma aba para cada terminal. Desligado, o terminal abre numa janela flutuante por cima da IDE. Ctrl+` ou Ctrl+J abre e fecha.",
-                    p.terminal_embaixo,
-                    t,
-                    |_, cx| Preferencias::mudar(cx, |p| p.terminal_embaixo = !p.terminal_embaixo),
-                ))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Shell do terminal"))
-                .child(escolhas(t, "shell", &opcoes, shell, |k, cx| {
-                    let k = k.to_string();
-                    Preferencias::mudar(cx, move |p| p.shell = k)
-                }))
-                .child(div().text_size(px(11.5)).text_color(t.apagado).child(dica_do_shell(shell)))
-        })
-        .child(secao(t, "Celular", false).child(linha(
-            "controle-remoto",
-            "Acesso pelo celular (Remote Control)",
-            "Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Escritório. Vale para as sessões abertas depois, no terminal (o Novo agente também tem a opção).",
-            p.controle_remoto,
-            t,
-            |_, cx| Preferencias::mudar(cx, |p| p.controle_remoto = !p.controle_remoto),
-        )))
-        .child(secao(t, "Avisos", false).child(linha(
-            "notif",
-            "Notificações do sistema",
-            "Avisa quando alguém precisa de você ou conclui e a janela do Escritório está em segundo plano.",
-            p.notificacoes,
-            t,
-            |_, cx| Preferencias::mudar(cx, |p| p.notificacoes = !p.notificacoes),
-        )))
-        .child(
-            secao(t, "Sons", false)
-                .child(linha("sons", "Sons de aviso", "Um sino quando alguém precisa de você e um estalo quando uma tarefa termina.", p.sons, t, |_, cx| {
-                    Preferencias::mudar(cx, |p| p.sons = !p.sons)
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .when(!p.sons, |d| d.opacity(0.5))
-                        .child(div().text_color(t.apagado).child("Volume"))
-                        .child(div().flex_1().child(Slider::new(volume)))
-                        .child(div().w(px(34.)).text_color(t.apagado).child(format!("{}%", p.volume))),
-                ),
-        )
-        .child(
-            secao(t, "Idioma", false)
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Idioma da interface"))
-                .child(escolhas(t, "idioma", &idiomas, &p.idioma, |k, cx| {
-                    let k = k.to_string();
-                    Preferencias::mudar(cx, move |p| p.idioma = k)
-                }))
-                .child(div().text_size(px(11.5)).text_color(t.apagado).child("Vale para os menus e botões.")),
-        )
-        .child(secao_linguagens(t, p))
-        .when(cfg!(windows), |d| d.child(secao_atualizacoes(t, p, ao_instalar, cx)))
-        .child(
-            secao(t, "Sobre", false)
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Escritório v{}", env!("CARGO_PKG_VERSION"))))
-                .child(div().text_size(px(11.5)).text_color(t.apagado).child("Uso pessoal: roda só neste computador e não fala com nenhum serviço de fora.")),
+            div()
+                .id("configuracoes")
+                .w(relative(0.88))
+                .max_w(px(1100.))
+                .h(relative(0.86))
+                .max_h(px(820.))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t.linha_forte)
+                .bg(t.elevado)
+                .shadow_lg()
+                .text_size(px(13.))
+                .text_color(t.texto)
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(cabecalho)
+                .child(div().flex().flex_1().min_h_0().child(lateral).child(conteudo)),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn a_busca_ignora_acento_e_maiuscula_e_pede_todos_os_termos() {
+        let texto = "Editor Quebra de linha automática Linhas compridas continuam embaixo";
+        assert!(bate(&termos("automatica"), texto));
+        assert!(bate(&termos("  QUEBRA   linha "), texto));
+        assert!(bate(&termos("editor quebra"), texto));
+        assert!(!bate(&termos("quebra volume"), texto));
+        assert!(termos("   ").is_empty());
+    }
+
+    #[test]
+    fn as_categorias_tem_nomes_diferentes() {
+        let nomes: std::collections::HashSet<_> = Categoria::TODAS.iter().map(|c| c.nome()).collect();
+        assert_eq!(nomes.len(), Categoria::TODAS.len());
+        assert_eq!(Categoria::default(), Categoria::TODAS[0]);
+    }
 }
