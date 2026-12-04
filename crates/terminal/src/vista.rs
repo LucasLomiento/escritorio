@@ -129,6 +129,10 @@ pub struct TerminalView {
     so_viva: bool,
     viva: Option<(usize, usize)>,
     altura_viva_avisada: Option<Option<usize>>,
+    /// A resposta que o Claude está escrevendo, quando a parte viva começa nela (a primeira linha, sem o `● `).
+    resposta_viva: Option<String>,
+    /// A conversa filtrada já mostra o plano que espera aprovação: a caixa do plano sai da parte viva.
+    sem_plano: bool,
     /// Com o programa pedindo o mouse (o Claude Code pede): o botão esquerdo apertado, ainda sem saber se é clique
     /// (vai ao programa, ou abre o link) ou arrasto (seleciona aqui). Célula, lado e quantos cliques.
     clique_pendente: Option<(usize, usize, Side, usize)>,
@@ -162,6 +166,8 @@ impl TerminalView {
             so_viva: false,
             viva: None,
             altura_viva_avisada: None,
+            resposta_viva: None,
+            sem_plano: false,
             clique_pendente: None,
             sobre: false,
             sobre_barra: false,
@@ -256,10 +262,26 @@ impl TerminalView {
             self.so_viva = on;
             self.motor.term.selection = None;
             self.motor.term.scroll_display(Scroll::Bottom);
-            self.viva = if on { crate::claude::parte_viva(&self.motor.term) } else { None };
+            self.viva = if on { crate::claude::parte_viva_com(&self.motor.term, self.sem_plano) } else { None };
             self.altura_viva_avisada = None;
+            self.resposta_viva = None;
             cx.notify();
         }
+    }
+
+    /// A conversa filtrada mostra (ou deixou de mostrar) o plano que espera aprovação: com ele lá, a parte viva fica só
+    /// com a pergunta e as opções do Claude.
+    pub fn plano_na_conversa(&mut self, sim: bool, cx: &mut Context<Self>) {
+        if self.sem_plano != sim {
+            self.sem_plano = sim;
+            cx.notify();
+        }
+    }
+
+    /// A resposta que o Claude está escrevendo e que a parte viva mostra (a primeira linha dela, sem o `● `): a conversa
+    /// filtrada esconde a mesma resposta do transcript enquanto ela aparece aqui.
+    pub fn resposta_ao_vivo(&self) -> Option<&str> {
+        self.resposta_viva.as_deref().filter(|_| self.so_viva)
     }
 
     /// A altura da parte viva em pixels (no modo "só a parte viva"; `None` sem ela).
@@ -838,10 +860,12 @@ impl TerminalView {
         // só a parte viva do Claude: as linhas dela, refeitas a cada quadro (a tela muda o tempo todo); a altura vai ao
         // dono quando muda (ele encaixa a conversa filtrada em cima)
         if self.so_viva {
-            self.viva = crate::claude::parte_viva(&self.motor.term);
+            self.viva = crate::claude::parte_viva_com(&self.motor.term, self.sem_plano);
             let altura = self.viva.map(|(a, b)| b + 1 - a);
-            if self.altura_viva_avisada != Some(altura) {
+            let resposta = self.viva.and_then(|(a, _)| crate::claude::resposta_ao_vivo(&self.motor.term, a));
+            if self.altura_viva_avisada != Some(altura) || self.resposta_viva != resposta {
                 self.altura_viva_avisada = Some(altura);
+                self.resposta_viva = resposta;
                 cx.emit(EventoTerminal::ParteViva(altura));
             }
         }
@@ -1133,8 +1157,11 @@ impl Lote {
         self.texto.truncate(fim);
         let e = &self.estilo;
         let mut font = fontes[e.negrito as usize + 2 * e.italico as usize].clone();
-        if self.largo && self.texto.chars().next().is_some_and(emoji_colorido) {
-            // a fonte de emoji primeiro (as de texto das reservas têm versões sem cor de alguns, como o ✅)
+        if self.largo && crate::emoji::com_fonte_de_emoji(&self.texto) {
+            // Pedir a Noto Color Emoji não a escolhe de fato: o GPUI só aceita como principal uma fonte com "m" e cai na
+            // fonte padrão, mas SEM as reservas do terminal (que têm versões sem cor do ✅ e do ⚠; com elas, o ⚠️ sairia
+            // sem cor). O que a padrão não tem vem da reserva do cosmic-text, que com o FE0F escolhe a fonte de emoji
+            // colorida; para ℹ © ™ ▶ ela prefere uma fonte de texto (conferido em 04/12/2026: ver INVENTARIO).
             let mut lista = vec![font.family.to_string()];
             lista.extend(font.fallbacks.as_ref().map(|f| f.fallback_list().to_vec()).unwrap_or_default());
             font.family = "Noto Color Emoji".into();

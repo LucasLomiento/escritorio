@@ -73,12 +73,14 @@ impl Principal {
         cx.notify();
     }
 
-    /// Botão direito na sala: Recolher, Renomear sala, Novo projeto…, Remover sala… (só sem agente vivo nela).
+    /// Botão direito na sala: Recolher, Nova sessão na sala, Renomear sala, Novo projeto…, Fixar, Remover sala… (só sem
+    /// agente vivo nela).
     pub(super) fn menu_da_sala(&mut self, sala_id: &str, x: f32, y: f32, cx: &mut Context<Self>) {
         let snap = self.escritorio.read(cx).snapshot.clone();
         let Some(sala) = snap.rooms.iter().find(|r| r.id == sala_id).cloned() else { return };
         let recolhida = self.recolhidas.contains(sala_id);
-        let (id1, id2) = (sala.id.clone(), sala.id.clone());
+        let (id1, id2, id3, id4) = (sala.id.clone(), sala.id.clone(), sala.id.clone(), sala.id.clone());
+        let fixa = sala.pinned;
         let (s1, s2) = (sala.clone(), sala.clone());
         let principais: Vec<&AgentInfo> = snap.agents.iter().filter(|a| a.room_id == sala.id && a.kind == AgentKind::Main).collect();
         let vivos = principais.iter().filter(|a| !a.guardado && a.status != AgentStatus::Offline).count();
@@ -90,9 +92,12 @@ impl Principal {
                 p.alternar_sala(&id1);
                 cx.notify();
             })),
+            ItemMenu::novo("Nova sessão na sala", self.agir(move |p, _, cx| p.nova_sessao_no_projeto(id4, None, cx))),
             ItemMenu::Sep,
             ItemMenu::novo("Renomear sala", self.agir(move |p, w, cx| p.abrir_renomear_sala(&id2, ax, ay, w, cx))),
             ItemMenu::novo("Novo projeto…", self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s1, agente: None }, ax, ay, w, cx))),
+            // fixa: fica no escritório mesmo sem ninguém (útil para organizar arrastando)
+            ItemMenu::novo(if fixa { "Deixar de fixar" } else { "Fixar a sala (fica mesmo vazia)" }, self.agir(move |p, _, cx| p.fixar_sala(id3, !fixa, cx))),
             ItemMenu::Sep,
             ItemMenu::novo("Remover sala…", self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::RemoverSala { sala: s2, parados, projetos: n_proj }, ax, ay, w, cx)))
                 .desativado(vivos > 0)
@@ -121,7 +126,7 @@ impl Principal {
         let id = a.id.clone();
         itens.push(ItemMenu::novo("Abrir em outra janela", self.agir(move |p, _, cx| p.abrir_outra_janela(id, cx))));
         itens.push(ItemMenu::Sep);
-        for pr in &sala.projects {
+        for pr in &self.projetos_em_ordem(&sala) {
             let atual = a.project.as_deref() == Some(pr.id.as_str());
             let (id, pid) = (a.id.clone(), pr.id.clone());
             itens.push(ItemMenu::novo(if atual { format!("✓ {}", pr.name) } else { pr.name.clone() }, self.agir(move |p, _, cx| p.mover_para_projeto(id, Some(pid), cx))).desativado(atual));
@@ -134,6 +139,21 @@ impl Principal {
         }
         let id = a.id.clone();
         itens.push(ItemMenu::novo("Novo projeto com esta conversa…", self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala, agente: Some(id) }, ax, ay, w, cx))));
+        // outra sala (também arrastando a conversa até ela): a pasta não muda
+        if snap.rooms.len() > 1 || a.cwd.as_deref().is_some_and(|c| nucleo::modelo::salas::normalize_cwd(c) != a.room_id) {
+            let id = a.id.clone();
+            // o menu atual fecha depois do clique (adiado): o das salas abre depois disso
+            itens.push(ItemMenu::novo(
+                "Mover para outra sala…",
+                self.agir(move |p, _, cx| {
+                    let eu = p.eu.clone();
+                    cx.defer(move |cx| {
+                        let _ = eu.update(cx, |p, cx| p.menu_mover_para_sala(&id, ax, ay, cx));
+                    });
+                }),
+            )
+            .atalho("M"));
+        }
         self.abrir_menu(x, y, itens, cx);
     }
 
@@ -147,7 +167,7 @@ impl Principal {
         let (s1, s3) = (sala.id.clone(), sala.clone());
         let (p1, p2, p3) = (projeto.id.clone(), projeto.clone(), projeto.clone());
         let itens = vec![
-            ItemMenu::novo("Nova sessão no projeto", self.agir(move |p, _, cx| p.nova_sessao_no_projeto(s1, p1, cx))),
+            ItemMenu::novo("Nova sessão no projeto", self.agir(move |p, _, cx| p.nova_sessao_no_projeto(s1, Some(p1), cx))),
             ItemMenu::Sep,
             ItemMenu::novo("Renomear ou mudar a subpasta…", self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Editar { projeto: p2 }, ax, ay, w, cx))),
             ItemMenu::novo("Novo projeto…", self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s3, agente: None }, ax, ay, w, cx))),
@@ -197,24 +217,81 @@ impl Principal {
         .detach();
     }
 
+    /// Leva a conversa para outra sala (e, se vier, para um projeto de lá). A pasta dela não muda: ela continua rodando
+    /// e é retomada onde começou. A sala (e o projeto) de destino abre para mostrar a conversa chegando.
+    pub(super) fn mover_para_sala(&mut self, agente_id: String, sala: String, projeto: Option<String>, cx: &mut Context<Self>) {
+        self.recolhidas.remove(&sala);
+        if let Some(p) = &projeto {
+            self.secoes_fechadas.remove(&format!("{sala}\n{p}"));
+        }
+        self.gravar_interface();
+        let t = self.escritorio.read(cx).com_nucleo(cx, move |n| n.mover_para_sala(&agente_id, &sala, projeto.as_deref()));
+        cx.spawn(async move |this, cx| {
+            if let Some(Err(e)) = t.await {
+                let _ = this.update(cx, |p: &mut Principal, cx| p.avisar(format!("Não deu: {e}"), cx));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Fixa a sala (fica mesmo vazia) ou a solta.
+    pub(super) fn fixar_sala(&mut self, sala: String, fixa: bool, cx: &mut Context<Self>) {
+        let t = self.escritorio.read(cx).com_nucleo(cx, move |n| n.fixar_sala(&sala, fixa));
+        cx.spawn(async move |this, cx| {
+            if let Some(Err(e)) = t.await {
+                let _ = this.update(cx, |p: &mut Principal, cx| p.avisar(format!("Não deu: {e}"), cx));
+            }
+        })
+        .detach();
+    }
+
+    /// "Mover para outra sala…": as outras salas, no mesmo lugar do menu (e a da pasta da conversa, se ela saiu de lá).
+    pub(super) fn menu_mover_para_sala(&mut self, agente_id: &str, x: f32, y: f32, cx: &mut Context<Self>) {
+        let snap = self.escritorio.read(cx).snapshot.clone();
+        let Some(a) = snap.agents.iter().find(|a| a.id == agente_id).cloned() else { return };
+        let casa = a.cwd.as_deref().map(nucleo::modelo::salas::normalize_cwd);
+        let mut itens = Vec::new();
+        for id in self.salas_em_ordem(&snap) {
+            let Some(r) = snap.rooms.iter().find(|r| r.id == id) else { continue };
+            let atual = r.id == a.room_id;
+            let (aid, sid) = (a.id.clone(), r.id.clone());
+            let rotulo = if atual { format!("✓ {}", r.name) } else { r.name.clone() };
+            itens.push(ItemMenu::novo(rotulo, self.agir(move |p, _, cx| p.mover_para_sala(aid, sid, None, cx))).desativado(atual));
+        }
+        // a sala da pasta saiu do escritório (ficou vazia): dá para voltar mesmo assim
+        if let Some(casa) = casa.filter(|c| *c != a.room_id && !snap.rooms.iter().any(|r| r.id == *c)) {
+            let nome = casa.rsplit('/').find(|s| !s.is_empty()).unwrap_or(&casa).to_string();
+            let aid = a.id.clone();
+            itens.push(ItemMenu::Sep);
+            itens.push(ItemMenu::novo(format!("Voltar para {nome}"), self.agir(move |p, _, cx| p.mover_para_sala(aid, casa.clone(), None, cx))));
+        }
+        self.abrir_menu(x, y, itens, cx);
+    }
+
     /// "+" do projeto: o Claude Code num terminal, na pasta da sala, já dentro do projeto.
-    pub(super) fn nova_sessao_no_projeto(&mut self, sala_id: String, projeto_id: String, cx: &mut Context<Self>) {
+    pub(super) fn nova_sessao_no_projeto(&mut self, sala_id: String, projeto_id: Option<String>, cx: &mut Context<Self>) {
         let (snap, s) = {
             let e = self.escritorio.read(cx);
             (e.snapshot.clone(), e.sessoes())
         };
         let (Some(s), Some(sala)) = (s, snap.rooms.iter().find(|r| r.id == sala_id).cloned()) else { return };
-        // a seção fechada abre para mostrar a conversa nova
-        self.secoes_fechadas.remove(&format!("{}\n{}", sala.id, projeto_id));
+        // a sala recolhida e a seção fechada abrem para mostrar a conversa nova
+        self.recolhidas.remove(&sala.id);
+        if let Some(projeto_id) = &projeto_id {
+            self.secoes_fechadas.remove(&format!("{}\n{}", sala.id, projeto_id));
+        }
         self.gravar_interface();
         cx.spawn(async move |this, cx| {
             let r = cx.background_executor().spawn(async move { s.criar_terminal(sessoes::NovaSessao { cwd: sala.path.clone(), conta: sala.account.clone(), ..Default::default() }) }).await;
             let _ = this.update(cx, |p: &mut Principal, cx| match r {
                 Ok(pty) => {
-                    let novo = pty.agent_id.clone();
-                    p.escritorio.read(cx).no_nucleo(move |n| {
-                        let _ = n.atribuir_projeto(&novo, Some(&projeto_id));
-                    });
+                    if let Some(projeto_id) = projeto_id {
+                        let novo = pty.agent_id.clone();
+                        p.escritorio.read(cx).no_nucleo(move |n| {
+                            let _ = n.atribuir_projeto(&novo, Some(&projeto_id));
+                        });
+                    }
                     p.selecionado = Some(pty.agent_id.clone());
                     p.abrir_conversa(cx);
                     cx.notify();

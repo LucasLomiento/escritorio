@@ -74,12 +74,37 @@ fn ha(at: i64, agora: i64) -> String {
     }
 }
 
+/// Quanto cabe de cada cartão de conta na barra de cima.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Cartao {
+    /// a pasta da conta, as barras e o "↻ em …"
+    Cheio,
+    /// as barras
+    Compacto,
+    /// só as porcentagens
+    Mini,
+}
+
+/// Pelo espaço que sobra na barra de cima para cada conta (a janela menos o título, os contadores e os botões).
+pub(super) fn tamanho_do_cartao(largura: f32, contas: usize) -> Cartao {
+    let por_conta = (largura - 780.).max(0.) / contas.max(1) as f32;
+    if por_conta >= 320. {
+        Cartao::Cheio
+    } else if por_conta >= 200. {
+        Cartao::Compacto
+    } else {
+        Cartao::Mini
+    }
+}
+
 impl Principal {
-    /// Os cartões das contas (só com a opção ligada).
-    pub(super) fn cartoes_de_uso(&self, contas: &[AccountInfo], t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Os cartões das contas (só com a opção ligada). A janela estreita encolhe os cartões em vez de deixar eles por
+    /// cima dos botões: primeiro saem a pasta da conta e o "↻ em …", depois as barras (ficam as porcentagens).
+    pub(super) fn cartoes_de_uso(&self, contas: &[AccountInfo], largura: f32, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !crate::preferencias::Preferencias::global(cx).mostrar_uso || contas.is_empty() {
             return None;
         }
+        let tamanho = tamanho_do_cartao(largura, contas.len());
         let agora = crate::escritorio::agora_ms();
         let nivel = |p: f64| if p >= 80. { t.erro } else if p >= 50. { t.aviso } else { t.sucesso };
         let medidor = |rotulo: &'static str, j: Option<Janela>, apagado: bool| {
@@ -100,10 +125,24 @@ impl Principal {
                 // a barra em pedaços (como o app original), com a parte usada na cor do nível
                 .child(div().flex_1().h(px(6.)).relative().child(div().absolute().inset_0().flex().gap(px(1.)).children((0..20).map(|i| {
                     let cheio = pct.is_some_and(|p| (i as f64) < (p / 5.).floor().max(if p > 0. { 1. } else { 0. }));
-                    div().flex_1().h_full().bg(if cheio { cor } else { gpui::rgba(0xffffff1a).into() })
+                    div().flex_1().h_full().bg(if cheio { cor } else { t.tinta(0.1) })
                 }))))
                 .child(div().w(px(32.)).flex_none().flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_size(px(10.)).text_color(if pct.is_some() { cor } else { t.apagado }).child(pct.map(|p| format!("{p}%")).unwrap_or_else(|| "—".into())))
-                .child(div().w(px(78.)).flex_none().truncate().text_color(t.apagado).child(reinicio))
+                .when(tamanho == Cartao::Cheio, |d| d.child(div().w(px(78.)).flex_none().truncate().text_color(t.apagado).child(reinicio)))
+        };
+        // só as porcentagens (a janela estreita)
+        let mini = |rotulo: &'static str, j: Option<Janela>, apagado: bool| {
+            let pct = j.and_then(|j| j.pct);
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(px(11.))
+                .text_size(px(9.5))
+                .line_height(px(11.))
+                .when(apagado, |d| d.opacity(0.55))
+                .child(div().w(px(30.)).flex_none().text_color(t.apagado).child(rotulo))
+                .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(10.)).text_color(pct.map(nivel).unwrap_or(t.apagado)).child(pct.map(|p| format!("{p}%")).unwrap_or_else(|| "—".into())))
         };
         Some(
             div()
@@ -122,9 +161,11 @@ impl Principal {
                         .flex()
                         .items_center()
                         .gap(px(9.))
-                        .w(px(310.))
-                        .flex_shrink(1.)
-                        .min_w(px(220.))
+                        .map(|d| match tamanho {
+                            Cartao::Cheio => d.w(px(310.)).flex_shrink(1.).min_w(px(220.)),
+                            Cartao::Compacto => d.w(px(200.)).flex_shrink(1.).min_w(px(160.)),
+                            Cartao::Mini => d.flex_none(),
+                        })
                         .px(px(8.))
                         .py(px(2.))
                         .rounded(px(6.))
@@ -146,14 +187,19 @@ impl Principal {
                                         .line_height(px(13.))
                                         .text_size(px(11.))
                                         .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(a.name.clone()))
-                                        .child(div().min_w_0().truncate().text_size(px(10.5)).text_color(t.fraco).child(sub))
+                                        .when(tamanho == Cartao::Cheio, |d| d.child(div().min_w_0().truncate().text_size(px(10.5)).text_color(t.fraco).child(sub)))
                                         .when_some(u.filter(|_| antigo), |d, u| d.child(div().flex_none().ml_auto().text_size(px(10.)).text_color(t.aviso).child(ha(u.fetched_at, agora)))),
                                 )
                                 .when(com_janelas, |d| {
                                     let u = u.expect("com janelas");
-                                    d.child(medidor("5h", janela(u.five_hour.as_ref(), u.fetched_at, agora, 5 * 3_600_000), antigo)).child(medidor("Semana", janela(u.seven_day.as_ref(), u.fetched_at, agora, 7 * DIA), antigo))
+                                    let (j5, j7) = (janela(u.five_hour.as_ref(), u.fetched_at, agora, 5 * 3_600_000), janela(u.seven_day.as_ref(), u.fetched_at, agora, 7 * DIA));
+                                    if tamanho == Cartao::Mini {
+                                        d.child(mini("5h", j5, antigo)).child(mini("Sem.", j7, antigo))
+                                    } else {
+                                        d.child(medidor("5h", j5, antigo)).child(medidor("Semana", j7, antigo))
+                                    }
                                 })
-                                .when(!com_janelas, |d| {
+                                .when(!com_janelas && tamanho != Cartao::Mini, |d| {
                                     d.child(
                                         div()
                                             .flex()
@@ -179,5 +225,18 @@ impl Principal {
                 }))
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn cartoes_encolhem_com_a_janela() {
+        assert_eq!(tamanho_do_cartao(1920., 2), Cartao::Cheio);
+        assert_eq!(tamanho_do_cartao(1280., 2), Cartao::Compacto);
+        assert_eq!(tamanho_do_cartao(1024., 2), Cartao::Mini);
+        assert_eq!(tamanho_do_cartao(1280., 1), Cartao::Cheio);
     }
 }

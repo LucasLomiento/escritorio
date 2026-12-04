@@ -1,7 +1,7 @@
 //! A aba Tarefas da IDE: a lista do projeto, com as seções, os checkpoints, os prazos e a repetição. Tudo o que se faz
 //! aqui vai direto para o Markdown (relido antes de cada mudança); o que o Claude muda lá aparece em até 1 s.
 
-use super::{Campos, Lista, Repeticao, Tarefa, Urgencia};
+use super::{Campos, Lista, Repeticao, Tarefa, Tipo, Urgencia};
 use crate::menu::{ItemMenu, Menu};
 use crate::tema::Tema;
 use chrono::{Duration, NaiveDate};
@@ -75,8 +75,28 @@ pub fn cor_da_urgencia(t: &Tema, u: Urgencia) -> Hsla {
     }
 }
 
+/// A cor de um tipo de feita: o verde e o vermelho do tema para o que entrou e o que saiu, e o azul, o âmbar e o roxo na
+/// mesma força deles; o trabalho em volta (testar, conferir, aprovar) fica apagado.
+pub fn cor_do_tipo(t: &Tema, tipo: Tipo) -> Hsla {
+    let base = t.vc_criado;
+    let tom = |h: f32| Hsla { h, s: base.s.max(0.35), l: base.l, a: 1. };
+    match tipo {
+        Tipo::Adicionado => t.vc_criado,
+        Tipo::Alterado => tom(0.58),
+        Tipo::Corrigido => tom(0.11),
+        Tipo::Removido => t.vc_apagado,
+        Tipo::Publicado => tom(0.75),
+        Tipo::Testado | Tipo::Conferido | Tipo::Aprovado => t.apagado,
+    }
+}
+
 /// O quadradinho de marcar.
 pub fn caixa(id: SharedString, feita: bool, pequena: bool, t: &Tema) -> gpui::Stateful<gpui::Div> {
+    caixa_colorida(id, feita, pequena, t.destaque, t)
+}
+
+/// O quadradinho de marcar, na cor `cor` quando marcado.
+pub fn caixa_colorida(id: SharedString, feita: bool, pequena: bool, cor: Hsla, t: &Tema) -> gpui::Stateful<gpui::Div> {
     let lado = if pequena { 14. } else { 16. };
     div()
         .id(id)
@@ -88,9 +108,9 @@ pub fn caixa(id: SharedString, feita: bool, pequena: bool, t: &Tema) -> gpui::St
         .justify_center()
         .rounded(px(4.))
         .border_1()
-        .border_color(if feita { t.destaque } else { t.fraco })
-        .when(feita, |d| d.bg(t.destaque))
-        .hover(|d| d.border_color(t.destaque))
+        .border_color(if feita { cor } else { t.fraco })
+        .when(feita, |d| d.bg(cor))
+        .hover(|d| d.border_color(cor))
         .cursor_pointer()
         .when(feita, |d| d.child(ico("check").size(px(lado - 5.)).text_color(t.elevado)))
 }
@@ -599,7 +619,9 @@ impl VistaTarefas {
     fn feitas_por_dia(&self, t: &Tema, ui: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hoje = super::hoje();
         let mut out = Vec::new();
-        let caixa_de = |i: usize| caixa(SharedString::from(format!("feita-caixa:{}", self.lista.tarefas[i].linha)), true, false, t).on_click(cx.listener(move |this, _, _, cx| this.alternar(i, cx))).into_any_element();
+        let caixa_de = |i: usize, cor: Hsla| {
+            caixa_colorida(SharedString::from(format!("feita-caixa:{}", self.lista.tarefas[i].linha)), true, false, cor, t).on_click(cx.listener(move |this, _, _, cx| this.alternar(i, cx))).into_any_element()
+        };
         for (dia, itens) in super::feitas_por_dia(self.lista.tarefas.iter().enumerate()) {
             let claude = itens.iter().filter(|i| self.lista.tarefas[**i].campos.feita_pelo_claude).count();
             out.push(cabecalho_dia(dia, hoje, itens.len(), claude, None, t, ui));
@@ -659,11 +681,11 @@ pub fn cabecalho_dia(dia: Option<NaiveDate>, hoje: NaiveDate, n: usize, claude: 
         .into_any_element()
 }
 
-/// Uma feita: a caixa marcada (o clique desmarca), o texto e o robô quando foi o Claude; recuada quando é checkpoint;
-/// `direita`, o que vem no fim da linha.
-pub fn linha_feita(id: SharedString, lista: &Lista, i: usize, caixa: impl IntoElement, direita: Option<AnyElement>, t: &Tema) -> AnyElement {
+/// Uma feita: a caixa marcada (o clique desmarca), o texto e o robô quando foi o Claude; recuada quando `recuo` (um
+/// checkpoint embaixo da tarefa dele); `direita`, o que vem no fim da linha.
+#[allow(clippy::too_many_arguments)]
+pub fn linha_feita(id: SharedString, lista: &Lista, i: usize, texto: String, recuo: bool, caixa: impl IntoElement, direita: Option<AnyElement>, t: &Tema) -> AnyElement {
     let tarefa = &lista.tarefas[i];
-    let recuo = tarefa.pai.is_some();
     div()
         .id(id)
         .flex()
@@ -682,10 +704,26 @@ pub fn linha_feita(id: SharedString, lista: &Lista, i: usize, caixa: impl IntoEl
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().max_w_full().text_color(t.texto).child(tarefa.texto().to_string()))
+                .child(div().max_w_full().text_color(t.texto).child(texto))
                 .when(tarefa.campos.feita_pelo_claude, |d| d.child(ico("bot").size(px(13.)).flex_none().text_color(t.apagado))),
         )
         .children(direita)
+        .into_any_element()
+}
+
+/// O título de um grupo de feitas do mesmo tipo: a bolinha e o nome na cor do tipo, e quantas.
+pub fn titulo_tipo(rotulo: &str, n: usize, cor: Hsla, t: &Tema, ui: f32) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .mt(px(12.))
+        .mb(px(2.))
+        .px(px(6.))
+        // a bolinha no meio da coluna das caixas, o nome na coluna dos textos
+        .child(div().flex_none().w(px(16.)).flex().justify_center().child(div().size(px(8.)).rounded_full().bg(cor)))
+        .child(div().text_size(px(ui * 0.85)).font_weight(FontWeight::SEMIBOLD).text_color(cor).child(rotulo.to_string()))
+        .child(div().text_size(px(ui * 0.75)).text_color(t.fraco).child(n.to_string()))
         .into_any_element()
 }
 
@@ -707,23 +745,40 @@ pub fn linha_pai(texto: &str, t: &Tema) -> AnyElement {
         .into_any_element()
 }
 
-/// As feitas de um projeto num dia: por seção, cada checkpoint embaixo da tarefa dele. `caixa` faz a caixa marcada de
-/// uma tarefa (com o clique que desmarca); `id` diferencia os projetos na visão de todos.
-pub fn feitas_do_dia(lista: &Lista, itens: &[usize], id: &str, caixa: &dyn Fn(usize) -> AnyElement, t: &Tema, ui: f32) -> Vec<AnyElement> {
+/// As feitas de um projeto num dia, separadas pelo tipo ("Adicionado: …", "Corrigido: …"), cada grupo com a cor dele e
+/// o texto sem o tipo; as que não começam por um tipo vêm depois, por seção, com cada checkpoint embaixo da tarefa dele.
+/// `caixa` faz a caixa marcada de uma tarefa na cor dada (com o clique que desmarca); `id` diferencia os projetos na visão
+/// de todos.
+pub fn feitas_do_dia(lista: &Lista, itens: &[usize], id: &str, caixa: &dyn Fn(usize, Hsla) -> AnyElement, t: &Tema, ui: f32) -> Vec<AnyElement> {
     let mut out = Vec::new();
-    for (secao, blocos) in super::por_secao(lista, itens) {
-        if let Some(s) = secao {
+    let (tipos, sem_tipo) = super::por_tipo(lista, itens);
+    for (tipo, linhas) in &tipos {
+        let cor = cor_do_tipo(t, *tipo);
+        out.push(titulo_tipo(tipo.rotulo(), linhas.len(), cor, t, ui));
+        for (i, texto) in linhas {
+            out.push(linha_feita(SharedString::from(format!("feita:{id}:{i}")), lista, *i, texto.clone(), false, caixa(*i, cor), None, t));
+        }
+    }
+    if sem_tipo.is_empty() {
+        return out;
+    }
+    // ao lado dos tipos, as outras num grupo só, sem o nome das seções
+    let com_tipos = !tipos.is_empty();
+    if com_tipos {
+        out.push(titulo_tipo("Outras", sem_tipo.len(), t.fraco, t, ui));
+    }
+    let linha = |i: usize| linha_feita(SharedString::from(format!("feita:{id}:{i}")), lista, i, lista.tarefas[i].texto().to_string(), lista.tarefas[i].pai.is_some(), caixa(i, t.destaque), None, t);
+    for (secao, blocos) in super::por_secao(lista, &sem_tipo) {
+        if let (Some(s), false) = (secao, com_tipos) {
             out.push(titulo_secao(&s, t, ui));
         }
         for b in blocos {
             if b.no_dia {
-                out.push(linha_feita(SharedString::from(format!("feita:{id}:{}", b.tarefa)), lista, b.tarefa, caixa(b.tarefa), None, t));
+                out.push(linha(b.tarefa));
             } else {
                 out.push(linha_pai(lista.tarefas[b.tarefa].texto(), t));
             }
-            for f in b.filhos {
-                out.push(linha_feita(SharedString::from(format!("feita:{id}:{f}")), lista, f, caixa(f), None, t));
-            }
+            out.extend(b.filhos.into_iter().map(linha));
         }
     }
     out

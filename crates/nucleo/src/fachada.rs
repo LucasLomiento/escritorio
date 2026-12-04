@@ -13,7 +13,7 @@ use crate::modelo::guardados::AgentesGuardados;
 use crate::modelo::nomes::NameStore;
 use crate::modelo::office::{AgentDetail, Office, OfficeDeps, RemoverSala, Visibilidade};
 use crate::modelo::projetos::Projetos;
-use crate::modelo::salas_fixas::{load_pinned_rooms, unpin_room};
+use crate::modelo::salas_fixas::{load_pinned_rooms, pin_room, pinned_in_file, unpin_room};
 use crate::modelo::sessoes_de_fora::SessoesDeFora;
 use crate::modelo::titulos::TitulosProprios;
 use crate::tipos::{FeedItem, Ms, Notice, OfficeSnapshot};
@@ -230,7 +230,8 @@ impl Escritorio {
         }
         let a = self.office.get(agent_id)?;
         let dir = &self.contas.find(&a.account)?.dir;
-        let cwd = self.office.room_path(&a.room_id)?;
+        // a pasta onde a conversa rodou (o Claude guarda o transcript por ela), mesmo levada para outra sala
+        let cwd = a.cwd.as_deref().or_else(|| self.office.room_path(&a.room_id))?;
         Some(dir.join("projects").join(encode_cwd(cwd)).join(format!("{}.jsonl", a.session_id)))
     }
 
@@ -277,6 +278,19 @@ impl Escritorio {
             unpin_room(&self.config.dados.join("pinned-rooms.json"), &c);
         }
         Ok(())
+    }
+
+    /// Fixa a sala (fica no escritório mesmo vazia) ou a solta, no arquivo das salas fixas e no escritório.
+    pub fn fixar_sala(&mut self, room_id: &str, fixa: bool) -> Result<(), String> {
+        let caminho = self.office.room_path(room_id).map(String::from).ok_or("sala não encontrada")?;
+        let arquivo = self.config.dados.join("pinned-rooms.json");
+        if fixa {
+            pin_room(&arquivo, &caminho)?;
+        } else if !unpin_room(&arquivo, &caminho) && pinned_in_file(&arquivo, &caminho) {
+            // continua no arquivo (ilegível ou sem gravar): voltaria fixa ao reiniciar
+            return Err(format!("não consegui tirar a sala de {}", arquivo.display()));
+        }
+        self.office.fixar_sala(room_id, fixa)
     }
 
     /// Demitir um agente parado ou guardado: sai na hora (o trabalhando, a interface encerra a sessão antes e chama
@@ -371,6 +385,22 @@ impl Escritorio {
         let (conta, sessao) = (a.as_ref().map(|a| a.account.clone()), a.as_ref().map(|a| a.session_id.clone()));
         self.office.deps.projetos.as_mut().ok_or("projetos desligados")?.atribuir(agent_id, conta.as_deref(), sessao.as_deref(), projeto)?;
         self.office.mark_dirty();
+        Ok(())
+    }
+
+    /// Leva a conversa principal para outra sala (e, se vier, para um projeto dela); os subagentes vão junto. A pasta
+    /// da conversa não muda: ela continua rodando e é retomada onde começou.
+    pub fn mover_para_sala(&mut self, agent_id: &str, sala: &str, projeto: Option<&str>) -> Result<(), String> {
+        if let Some(id) = projeto {
+            let do_projeto = self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or("projeto não encontrado")?;
+            if do_projeto != crate::modelo::salas::normalize_cwd(sala) {
+                return Err("o projeto é de outra sala".into());
+            }
+        }
+        self.office.mover_para_sala(agent_id, sala)?;
+        if projeto.is_some() {
+            self.atribuir_projeto(agent_id, projeto)?;
+        }
         Ok(())
     }
 
@@ -522,6 +552,41 @@ mod testes {
         let e = Escritorio::novo_em(config(&tmp), agora + 40_000, opts);
         let a = &e.snapshot().agents[0];
         assert_eq!((a.id.as_str(), a.name.as_str(), a.guardado), (parado.as_str(), "Loja nova", true));
+    }
+
+    #[test]
+    fn conversa_parada_levada_para_outra_sala_acha_o_transcript_pela_pasta() {
+        let tmp = PastaTemp::nova();
+        let conta = tmp.dir.join(".claude");
+        fs::create_dir_all(conta.join("sessions")).unwrap();
+        let agora = crate::js::agora_ms();
+        let (sid, sid2) = ("6f1c2d3e-0000-4000-8000-00000000abcd", "7a1c2d3e-0000-4000-8000-00000000abcd");
+        let transcript = conta.join("projects").join(encode_cwd("/p/loja")).join(format!("{sid}.jsonl"));
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        fs::write(&transcript, format!("{}\n", l::prompt("Arruma o carrinho", at(agora - 1_000)))).unwrap();
+        fs::write(conta.join("sessions/4242.json"), json!({ "pid": 4242, "sessionId": sid, "cwd": "/p/loja", "startedAt": agora - 60_000, "status": "busy" }).to_string()).unwrap();
+        fs::write(conta.join("sessions/4343.json"), json!({ "pid": 4343, "sessionId": sid2, "cwd": "/p/outra", "startedAt": agora - 60_000, "status": "busy" }).to_string()).unwrap();
+        let vivos = Arc::new(|pid: i64| pid == 4242 || pid == 4343);
+        let opts = WatcherOptions { is_alive: Some(vivos), ..WatcherOptions::default() };
+        let mut cfg = config(&tmp);
+        cfg.daqui = [".claude:4242".to_string(), ".claude:4343".to_string()].into();
+        let mut e = Escritorio::novo_em(cfg, agora, opts.clone());
+        e.poll(agora + 1_000);
+        e.mover_para_sala(".claude:4242", "/p/outra", None).unwrap();
+        // a sessão acaba: parada na outra sala, o transcript continua o da pasta dela
+        fs::remove_file(conta.join("sessions/4242.json")).unwrap();
+        e.poll(agora + 3_000);
+        e.poll(agora + 5_000);
+        e.poll(agora + 30_000);
+        let parado = crate::modelo::guardados::id_guardado(".claude", sid);
+        let a = e.snapshot().agents.iter().find(|a| a.id == parado).cloned().unwrap();
+        assert_eq!(a.room_id, "/p/outra");
+        assert_eq!(e.transcript_de(&parado), Some(transcript.clone()));
+        drop(e);
+        // reiniciado também
+        let e = Escritorio::novo_em(config(&tmp), agora + 40_000, opts);
+        assert_eq!(e.snapshot().agents.iter().find(|a| a.id == parado).map(|a| a.room_id.as_str()), Some("/p/outra"));
+        assert_eq!(e.transcript_de(&parado), Some(transcript));
     }
 }
 

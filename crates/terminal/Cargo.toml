@@ -9,6 +9,8 @@ description = "Terminal desenhado pelo GPUI sobre o alacritty_terminal (o termin
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 alacritty_terminal = "0.26"
 regex = "1"
+# o ⚠️ com duas colunas (a mesma grade do guardião das sessões)
+grade = { path = "../grade" }
 
 [dev-dependencies]
 # só o exemplo abre janela: a plataforma (Wayland e X11) entra aqui, a lib não depende dela

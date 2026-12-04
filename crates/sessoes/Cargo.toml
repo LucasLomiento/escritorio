@@ -12,6 +12,8 @@ regex = "1"
 libc = "0.2"
 rustix = { version = "1", features = ["pty", "termios", "process", "fs", "stdio", "rand"] }
 alacritty_terminal = "0.26"
+# o ⚠️ com duas colunas, como no terminal da interface
+grade = { path = "../grade" }
 sha1_smol = "1"
 
 [dev-dependencies]

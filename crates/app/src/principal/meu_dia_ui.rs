@@ -437,7 +437,7 @@ impl Principal {
                 .flex_col()
                 .justify_end()
                 .items_center()
-                .when(ja, |d| d.bg(gpui::rgba(0xffffff08)))
+                .when(ja, |d| d.bg(t.tinta(0.03)))
                 .on_hover(cx.listener(move |this, sim: &bool, _, cx| {
                     if let Some(m) = this.meu_dia.as_mut() {
                         m.dica = sim.then(|| (titulo.clone(), linhas.clone()));

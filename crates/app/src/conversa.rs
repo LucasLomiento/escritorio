@@ -165,8 +165,60 @@ pub fn thinking_keys(itens: &[Item]) -> HashSet<String> {
     fica
 }
 
+/// O plano (ExitPlanMode) e as perguntas (AskUserQuestion) são conversa com você, não ferramenta: aparecem em todos os
+/// filtros.
+pub fn conversa_com_voce(it: &Item) -> bool {
+    match it {
+        Item::Ferramenta { tool: TerminalEntry::Tool { tool, input, perguntas, .. }, .. } => {
+            (tool == "ExitPlanMode" && input.as_deref().is_some_and(|i| !i.trim().is_empty())) || (tool == "AskUserQuestion" && !perguntas.is_empty())
+        }
+        _ => false,
+    }
+}
+
+/// Nos filtros: o plano sempre (esperando, a tela do Claude mostra só a pergunta de aprovar); as perguntas só depois de
+/// respondidas (antes, quem pergunta é a tela do Claude, uma de cada vez).
+fn conversa_no_filtro(it: &Item) -> bool {
+    match it {
+        Item::Ferramenta { tool: TerminalEntry::Tool { tool, .. }, result, .. } => conversa_com_voce(it) && (tool == "ExitPlanMode" || result.is_some()),
+        _ => false,
+    }
+}
+
+/// Na conversa filtrada, a resposta que a parte viva do Claude está mostrando (`primeira` = a primeira linha dela na
+/// tela): a última resposta do turno atual cujo começo bate com ela, se o transcript já a tiver.
+pub fn resposta_repetida(itens: &[Item], primeira: &str) -> Option<usize> {
+    let limpa = |t: &str| -> String {
+        let s: String = t.chars().filter(|c| !matches!(c, '*' | '`' | '#' | '_' | '~')).collect();
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let tela = limpa(primeira);
+    if tela.chars().count() < 6 {
+        return None;
+    }
+    for (i, it) in itens.iter().enumerate().rev() {
+        match it {
+            Item::Entrada { entry: TerminalEntry::User { .. }, .. } => return None,
+            Item::Entrada { entry: TerminalEntry::Assistant { text, .. }, .. } => {
+                let t = limpa(text);
+                let n = tela.chars().count().min(t.chars().count());
+                let a: String = tela.chars().take(n).collect();
+                let b: String = t.chars().take(n).collect();
+                return (n >= 6 && a == b).then_some(i);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Um plano (ExitPlanMode) que ainda espera a sua aprovação.
+pub fn plano_pendente(it: &Item) -> bool {
+    matches!(it, Item::Ferramenta { tool: TerminalEntry::Tool { tool, .. }, result: None, .. } if tool == "ExitPlanMode") && conversa_com_voce(it)
+}
+
 pub fn item_visivel(it: &Item, f: Filtro, fica: &HashSet<String>) -> bool {
-    if f == Filtro::Tudo {
+    if f == Filtro::Tudo || conversa_no_filtro(it) {
         return true;
     }
     let Item::Entrada { key, entry } = it else { return false };
@@ -305,11 +357,45 @@ pub struct CoresTerm {
     pub ok: Hsla,
     pub erro: Hsla,
     pub md: CoresMd,
+    /// O tema é escuro (os véus por cima do fundo: branco no escuro, preto no claro).
+    pub escuro: bool,
 }
 
 impl CoresTerm {
     pub fn do_tema(t: &Tema) -> Self {
         let c = |h: &str| cor(h).unwrap_or_default();
+        if !t.escuro {
+            // tema claro: as cores saem do texto e do apagado do tema (as fixas abaixo são para fundo escuro)
+            let m = |n: f32| crate::tema::misturar(t.texto, t.apagado, n);
+            return CoresTerm {
+                fundo: t.elevado,
+                borda: t.linha_forte,
+                linha: t.linha,
+                texto: t.texto,
+                usuario: t.texto,
+                forte: t.texto,
+                args: m(0.8),
+                entrada: m(0.75),
+                resultado: m(0.55),
+                dim: t.apagado,
+                pensando: c("#a4532c"),
+                ok: t.sucesso,
+                erro: t.erro,
+                md: CoresMd {
+                    codigo_fundo: crate::tema::tinta(false, 0.06),
+                    forte: t.texto,
+                    codigo: c("#6a3fc0"),
+                    link: t.destaque,
+                    linha: t.linha,
+                    linha_forte: t.linha_forte,
+                    apagado: t.apagado,
+                    marca: t.apagado,
+                    bloco_texto: t.texto,
+                    titulo2: c("#1d5aa6"),
+                },
+                escuro: false,
+            };
+        }
         CoresTerm {
             fundo: t.elevado,
             borda: t.linha_forte,
@@ -325,6 +411,7 @@ impl CoresTerm {
             ok: t.sucesso,
             erro: t.erro,
             md: CoresMd {
+                codigo_fundo: gpui::rgba(0x0000004d).into(),
                 forte: c("#f3f6fc"),
                 codigo: c("#b9b4ff"),
                 link: t.destaque,
@@ -335,7 +422,13 @@ impl CoresTerm {
                 bloco_texto: c("#d0d8e8"),
                 titulo2: c("#cfe9ff"),
             },
+            escuro: true,
         }
+    }
+
+    /// Um véu por cima do fundo (o realce do prompt, faixas sutis).
+    pub fn tinta(&self, alfa: f32) -> Hsla {
+        crate::tema::tinta(self.escuro, alfa)
     }
 }
 
@@ -391,6 +484,9 @@ pub struct Conversa {
     _sub_caixa: Option<Subscription>,
     /// A parte viva da tela do Claude mudou de altura: redesenha (a conversa filtrada se encaixa em cima dela).
     _sub_viva: Option<Subscription>,
+    /// A resposta que o Claude está escrevendo, mostrada pela parte viva (a primeira linha): a mesma resposta, se o
+    /// transcript já a tiver, sai da conversa filtrada enquanto isso (para não aparecer duas vezes).
+    resposta_viva: Option<String>,
     _interceptor: Option<Subscription>,
     /// O Ctrl+C que copia o que estiver selecionado na conversa (antes de chegar ao terminal do Claude, onde seria
     /// interromper).
@@ -629,6 +725,7 @@ impl Conversa {
             caixa: None,
             _sub_caixa: None,
             _sub_viva: None,
+            resposta_viva: None,
             _interceptor: None,
             copiar_selecao: None,
             rajada: Default::default(),
@@ -785,8 +882,9 @@ impl Conversa {
     }
 
     /// A sala do agente desta janela.
-    pub fn sala_id(&self) -> Option<String> {
-        self.agente.as_ref().map(|a| a.room_id.clone())
+    /// A pasta onde a sessão roda (sem barra final): a de onde a conversa começou, mesmo levada para outra sala.
+    pub fn pasta_id(&self) -> Option<String> {
+        self.agente.as_ref().map(crate::modelo::pasta_do_agente)
     }
 
     /// Escreve o texto (a menção de um arquivo vinda da IDE) no lugar de digitar desta sessão: a caixa da conversa
@@ -852,7 +950,7 @@ impl Conversa {
         let sala_info = agente.as_ref().and_then(|a| snap.rooms.iter().find(|r| r.id == a.room_id));
         let sala = sala_info.map(|r| r.name.clone()).unwrap_or_default();
         let pty = snap.ptys.iter().find(|p| p.agent_id == id && !p.shell && p.exited_at.is_none()).cloned();
-        let lugar = agente.as_ref().map(|a| (sala_info.map(|r| r.path.clone()), Some(a.account.clone())));
+        let lugar = agente.as_ref().map(|a| (a.cwd.clone().or_else(|| sala_info.map(|r| r.path.clone())), Some(a.account.clone())));
         let estado = pty.as_ref().and_then(|p| e.nativos.get(&p.id).cloned());
         let abas = agente.as_ref().map(|a| abas_da_sala(a, &snap.agents, &snap.ptys)).unwrap_or_default();
         let (agentes, agora, sessoes) = (snap.agents.clone(), e.agora, e.sessoes());
@@ -943,8 +1041,13 @@ impl Conversa {
             let vista = crate::terminal_ui::abrir(s, p.id.clone(), Some(p.cwd.clone()).filter(|c| !c.is_empty()).or_else(|| self.cwd.clone()), cx);
             let so_viva = self.filtro != Filtro::Tudo;
             vista.update(cx, |v, cx| v.so_parte_viva(so_viva, cx));
-            self._sub_viva = Some(cx.subscribe(&vista, |_, _, ev: &terminal::EventoTerminal, cx| {
+            self._sub_viva = Some(cx.subscribe(&vista, |this, vista, ev: &terminal::EventoTerminal, cx| {
                 if let terminal::EventoTerminal::ParteViva(_) = ev {
+                    let r = vista.read(cx).resposta_ao_vivo().map(String::from);
+                    if r != this.resposta_viva {
+                        this.resposta_viva = r;
+                        this.refiltrar();
+                    }
                     cx.notify();
                 }
             }));
@@ -1395,7 +1498,12 @@ impl Conversa {
             Filtro::SemFerramentas => thinking_keys(&self.log.itens),
             Filtro::Tudo => HashSet::new(),
         };
-        let v: Vec<Item> = self.log.itens.iter().filter(|it| item_visivel(it, self.filtro, &fica) && !pensamento_vazio(it)).cloned().collect();
+        let mut v: Vec<Item> = self.log.itens.iter().filter(|it| item_visivel(it, self.filtro, &fica) && !pensamento_vazio(it)).cloned().collect();
+        if let Some(r) = self.resposta_viva.as_deref().filter(|_| self.filtro != Filtro::Tudo) {
+            if let Some(i) = resposta_repetida(&v, r) {
+                v.remove(i);
+            }
+        }
         let n = v.len();
         self.visiveis = Rc::new(v);
         self.com_ao_vivo = self.ao_vivo().is_some();
@@ -1465,7 +1573,7 @@ impl Conversa {
                     .rounded(px(5.))
                     .text_size(px(12.5))
                     .font_weight(if ativa { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                    .text_color(if ativa { cor("#f3f6fc").unwrap_or(t.texto) } else { t.apagado })
+                    .text_color(if ativa { if t.escuro { cor("#f3f6fc").unwrap_or(t.texto) } else { t.texto } } else { t.apagado })
                     .when(ativa, |d| d.bg(t.selecionado))
                     .when(!ativa, |d| d.hover(|d| d.bg(t.hover).text_color(t.texto)))
                     // a aba não arrasta a janela nem a maximiza no clique duplo
@@ -1573,7 +1681,7 @@ impl Conversa {
                     .border_color(t.linha)
                     .min_w_0()
                     .flex_1()
-                    .when(abas.is_none(), |d| d.child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(cor("#f3f6fc").unwrap_or(t.texto)).child(nome)))
+                    .when(abas.is_none(), |d| d.child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(if t.escuro { cor("#f3f6fc").unwrap_or(t.texto) } else { t.texto }).child(nome)))
                     .children(abas)
                     .when(hist.is_none() && !self.sala.is_empty(), |d| d.child(div().flex_none().text_size(px(12.)).text_color(t.apagado).child(format!("sala {}", self.sala))))
                     .when_some(hist.clone(), |d, h| {
@@ -1762,7 +1870,7 @@ impl Conversa {
             .h(px(39.))
             .pl(px(12.))
             .pr(px(10.))
-            .bg(gpui::rgba(0xffffff04))
+            .bg(t.tinta(0.016))
             .border_b_1()
             .border_color(t.linha)
             .when(!com_filtros, |d| d.child(div().text_size(px(11.5)).text_color(t.apagado).child("Terminal do sistema na pasta do agente")))
@@ -1878,14 +1986,15 @@ impl Conversa {
         });
         let fila: Vec<String> = est.fila.iter().map(|f| if f.imagens > 0 { format!("{} [{} imagem(ns)]", f.texto, f.imagens) } else { f.texto.clone() }).collect();
         let modo = est.modo.clone();
+        let veu = t.tinta(0.04);
         div()
             .relative()
             .flex()
             .flex_col()
             // arquivos soltos aqui: imagens viram anexos; o resto, @caminho
-            .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(gpui::rgba(0xffffff0a)))
+            .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| s.bg(veu))
             .on_drop(cx.listener(|this, p: &gpui::ExternalPaths, window, cx| this.soltar(p.paths(), window, cx)))
-            .drag_over::<crate::ide::ArrastoArquivo>(|s, _, _, _| s.bg(gpui::rgba(0xffffff0a)))
+            .drag_over::<crate::ide::ArrastoArquivo>(move |s, _, _, _| s.bg(veu))
             .on_drop(cx.listener(|this, a: &crate::ide::ArrastoArquivo, window, cx| this.soltar(std::slice::from_ref(&a.caminho), window, cx)))
             .children(cartao)
             .children(self.erro.clone().or(est.erro.clone()).map(|e| div().px(px(16.)).pt(px(6.)).text_color(t.erro).child(e)))
@@ -2223,7 +2332,7 @@ impl Conversa {
             .pt(px(8.))
             .px(px(12.))
             .pb(px(12.))
-            .bg(gpui::rgba(0xffffff05))
+            .bg(t.tinta(0.02))
             .text_size(px(12.5))
             .child(
                 div()
@@ -2330,51 +2439,114 @@ fn linha(marca_el: impl IntoElement, corpo: impl IntoElement) -> gpui::Div {
     div().flex().gap(px(celula())).child(marca_el).child(div().flex_1().min_w_0().flex().flex_col().child(corpo))
 }
 
-fn perguntas_bloco(perguntas: &[PerguntaDaConversa], respostas: Option<&HashMap<String, String>>, c: &CoresTerm, t: &Tema) -> AnyElement {
+/// As perguntas do Claude (AskUserQuestion): cada uma com a resposta (→ em verde); sem resposta ainda, as opções.
+fn perguntas_bloco(perguntas: &[PerguntaDaConversa], respostas: Option<&HashMap<String, String>>, c: &CoresTerm) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .gap(px(8.))
-        .mt(px(4.))
+        .gap(px(10.))
         .children(perguntas.iter().map(|p| {
-            let resposta = respostas.and_then(|r| r.get(&p.pergunta));
-            let rotulos: HashSet<&str> = p.opcoes.iter().map(|o| o.rotulo.as_str()).collect();
-            let partes: Vec<String> = match resposta {
-                Some(r) if rotulos.contains(r.as_str()) => vec![r.clone()],
-                Some(r) => r.split(", ").map(String::from).collect(),
-                None => Vec::new(),
-            };
-            let escritas: Vec<&String> = partes.iter().filter(|x| !rotulos.contains(x.as_str())).collect();
-            div()
+            let resposta = respostas.and_then(|r| r.get(&p.pergunta)).filter(|r| !r.trim().is_empty());
+            let pergunta = div()
                 .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .children(p.tag.as_ref().map(|tag| div().px(px(6.)).rounded(px(4.)).bg(t.el_fundo).text_color(c.dim).child(tag.clone())))
-                        .child(div().font_weight(FontWeight::BOLD).text_color(c.forte).child(p.pergunta.clone())),
-                )
-                .children(p.opcoes.iter().map(|o| {
-                    let escolhida = partes.iter().any(|x| x == &o.rotulo);
-                    let apagada = resposta.is_some() && !escolhida;
-                    div()
-                        .flex()
-                        .gap(px(7.8))
-                        .when(apagada, |d| d.opacity(0.45))
-                        .child(div().text_color(if escolhida { c.ok } else { c.dim }).child(if escolhida { "✓" } else { "·" }))
-                        .child(div().text_color(if escolhida { c.forte } else { c.texto }).child(o.rotulo.clone()))
-                        .children(o.descricao.as_ref().map(|d| div().text_color(c.dim).child(format!("— {d}"))))
-                }))
-                .when(!escritas.is_empty(), |d| d.child(div().text_color(c.ok).child(format!("✓ {}", escritas.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")))))
+                .flex_wrap()
+                .gap_x(px(8.))
+                .children(p.tag.as_ref().map(|tag| div().text_color(c.dim).child(tag.clone())))
+                .child(div().font_weight(FontWeight::BOLD).text_color(c.forte).child(p.pergunta.clone()));
+            let corpo: AnyElement = match resposta {
+                Some(r) => div()
+                    .flex()
+                    .gap(px(celula()))
+                    .child(div().flex_none().text_color(c.ok).child("→"))
+                    .child(div().flex_1().min_w_0().text_color(c.ok).child(r.clone()))
+                    .into_any_element(),
+                None => div()
+                    .flex()
+                    .flex_col()
+                    .children(p.opcoes.iter().map(|o| {
+                        div()
+                            .flex()
+                            .gap(px(celula()))
+                            .child(div().flex_none().text_color(c.dim).child("·"))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_x(px(8.))
+                                    .child(div().text_color(c.texto).child(o.rotulo.clone()))
+                                    .children(o.descricao.as_ref().map(|d| div().text_color(c.dim).child(d.clone()))),
+                            )
+                    }))
+                    .into_any_element(),
+            };
+            div().flex().flex_col().gap(px(2.)).child(pergunta).child(corpo)
         }))
         .into_any_element()
 }
 
+/// O que você escreveu ao recusar um plano ou uma pergunta ("… the user said:\n<o pedido>").
+pub fn pedido_da_recusa(texto: &str) -> Option<String> {
+    let (_, r) = texto.split_once("the user said:")?;
+    Some(r.trim().to_string()).filter(|r| !r.is_empty())
+}
+
+/// O plano do Claude (ExitPlanMode), como uma mensagem dele: "Plano", o estado (esperando você, aprovado, recusado) e o
+/// plano em markdown; recusado com um pedido, o pedido embaixo.
+fn bloco_plano(plano: &str, result: Option<&TerminalEntry>, c: &CoresTerm, t: &Tema) -> AnyElement {
+    let (estado, cor_estado, pedido) = match result {
+        None => ("esperando você aprovar", t.st_esperando, None),
+        Some(TerminalEntry::Result { error: true, text, .. }) => ("recusado", c.erro, pedido_da_recusa(text)),
+        Some(_) => ("aprovado", c.ok, None),
+    };
+    linha(
+        marca(DOT, cor_estado),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(div().flex().gap(px(8.)).child(div().font_weight(FontWeight::BOLD).text_color(c.forte).child("Plano")).child(div().text_color(cor_estado).child(estado)))
+            .child(markdown::render_com(plano.trim_end(), &c.md, &ctx_links()))
+            .children(pedido.map(|p| {
+                div()
+                    .mt(px(2.))
+                    .flex()
+                    .gap(px(celula()))
+                    .child(div().flex_none().text_color(c.dim).child(">"))
+                    .child(div().flex_1().min_w_0().text_color(c.usuario).child(p))
+            })),
+    )
+    .into_any_element()
+}
+
+/// As perguntas do Claude como uma mensagem dele: sem resposta ainda, "Perguntas" e o estado em cima.
+fn bloco_das_perguntas(perguntas: &[PerguntaDaConversa], result: Option<&TerminalEntry>, c: &CoresTerm, t: &Tema) -> AnyElement {
+    let respostas = match result {
+        Some(TerminalEntry::Result { text, error: false, .. }) => Some(respostas_do_resultado(text)).filter(|m| !m.is_empty()),
+        _ => None,
+    };
+    let estado = match result {
+        None => Some(("esperando você", t.st_esperando)),
+        Some(TerminalEntry::Result { error: true, .. }) => Some(("sem resposta", c.dim)),
+        _ => None,
+    };
+    let cor_ponto = estado.map_or(c.ok, |(_, cor)| cor);
+    linha(
+        marca(DOT, cor_ponto),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .children(estado.map(|(e, cor)| div().flex().gap(px(8.)).child(div().font_weight(FontWeight::BOLD).text_color(c.forte).child("Perguntas")).child(div().text_color(cor).child(e))))
+            .child(perguntas_bloco(perguntas, respostas.as_ref(), c)),
+    )
+    .into_any_element()
+}
+
 fn caixa_entrada(texto: String, kind: Option<InputKind>, aberto: bool, chave: String, c: &CoresTerm, conversa: &WeakEntity<Conversa>, ix: usize) -> AnyElement {
     let k = kind.unwrap_or(InputKind::Text);
-    let caixa = div().mt(px(4.)).px(px(9.)).py(px(5.)).rounded(px(5.)).bg(gpui::rgba(0x0000004d)).border_1().border_color(c.linha);
+    let caixa = div().mt(px(4.)).px(px(9.)).py(px(5.)).rounded(px(5.)).bg(c.md.codigo_fundo).border_1().border_color(c.linha);
     match k {
         InputKind::Diff => {
             let p = split_preview(&texto, INPUT_PREVIEW_LINES, INPUT_PREVIEW_LINES * 200);
@@ -2451,7 +2623,7 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
                 .px(px(8.))
                 .py(px(4.))
                 .rounded(px(4.))
-                .bg(gpui::rgba(0xffffff11))
+                .bg(c.tinta(0.067))
                 .child(linha(marca(">", c.dim), recolhivel(text, PROMPT_PREVIEW_LINES, abertos.contains(key), key.clone(), c.usuario, c, conversa, ix)))
                 .into_any_element(),
             TerminalEntry::Assistant { text, .. } => linha(marca(DOT, c.usuario), markdown::render_com(text, &c.md, &ctx_links())).into_any_element(),
@@ -2529,23 +2701,19 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
             }
             _ => div().into_any_element(),
         },
+        Item::Ferramenta { tool: TerminalEntry::Tool { tool: nome_ferramenta, input: Some(plano), .. }, result, .. } if nome_ferramenta == "ExitPlanMode" && !plano.trim().is_empty() => {
+            bloco_plano(plano, result.as_ref(), c, t)
+        }
+        Item::Ferramenta { tool: TerminalEntry::Tool { perguntas, .. }, result, .. } if !perguntas.is_empty() => bloco_das_perguntas(perguntas, result.as_ref(), c, t),
         Item::Ferramenta { key, tool, result } => {
-            let TerminalEntry::Tool { title, input, input_kind, perguntas, tool: nome_ferramenta, .. } = tool else { return div().into_any_element() };
+            let TerminalEntry::Tool { title, input, input_kind, .. } = tool else { return div().into_any_element() };
             let (nome, args) = split_tool_title(title);
             let cor_ponto = match result {
                 None => c.dim,
                 Some(TerminalEntry::Result { error: true, .. }) => c.erro,
                 Some(_) => c.ok,
             };
-            let respostas = result.as_ref().and_then(|r| match r {
-                TerminalEntry::Result { text, error: false, .. } if !perguntas.is_empty() => Some(respostas_do_resultado(text)).filter(|m| !m.is_empty()),
-                _ => None,
-            });
-            let entrada: Option<AnyElement> = if !perguntas.is_empty() {
-                Some(perguntas_bloco(perguntas, respostas.as_ref(), c, t))
-            } else if nome_ferramenta == "ExitPlanMode" && input.as_deref().is_some_and(|i| !i.trim().is_empty()) {
-                Some(div().mt(px(4.)).child(markdown::render_com(input.as_deref().unwrap_or("").trim_end(), &c.md, &ctx_links())).into_any_element())
-            } else if show_tool_input(title, input.as_deref(), *input_kind) {
+            let entrada: Option<AnyElement> = if show_tool_input(title, input.as_deref(), *input_kind) {
                 Some(caixa_entrada(input.clone().unwrap_or_default().trim_end().to_string(), *input_kind, abertos.contains(&format!("{key}:in")), format!("{key}:in"), c, conversa, ix))
             } else {
                 None
@@ -2557,9 +2725,7 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
                 .when(!args.is_empty(), |d| d.child(div().text_color(c.args).child(args)));
             let mut col = div().flex().flex_col().child(titulo).children(entrada);
             if let Some(r) = result {
-                if respostas.is_none() {
-                    col = col.child(bloco_resultado(r, abertos.contains(&format!("{key}:out")), format!("{key}:out"), c, conversa, ix));
-                }
+                col = col.child(bloco_resultado(r, abertos.contains(&format!("{key}:out")), format!("{key}:out"), c, conversa, ix));
             }
             linha(marca(DOT, cor_ponto), col).into_any_element()
         }
@@ -2605,7 +2771,7 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
                     .rounded(px(5.))
                     .border_1()
                     .border_color(c.borda)
-                    .bg(gpui::rgba(0x10131bf0))
+                    .bg(c.fundo)
                     .opacity(0.)
                     .group_hover(grupo.clone(), |s| s.opacity(1.))
                     .hover(|d| d.text_color(c.forte))
@@ -2662,6 +2828,11 @@ impl Render for Conversa {
                     window.defer(cx, move |window, cx| v.update(cx, |v, cx| v.focar(window, cx)));
                 }
             }
+        }
+        // o plano que espera aprovação já aparece na conversa filtrada: a tela do Claude mostra só a pergunta dele
+        if let Some(v) = &claude {
+            let pendente = self.filtro != Filtro::Tudo && self.visiveis.iter().any(plano_pendente);
+            v.update(cx, |v, cx| v.plano_na_conversa(pendente, cx));
         }
         let t = Tema::global(cx).clone();
         let c = CoresTerm::do_tema(&t);
@@ -2791,7 +2962,7 @@ impl Render for Conversa {
                 div().into_any_element()
             } else if self.nativa().is_some() {
                 let pe = self.pe_nativo(&t, &c, window, cx);
-                div().flex().flex_col().bg(gpui::rgba(0xffffff05)).child(div().font_family(MONO_SISTEMA).child(self.status_nativo(&t, &c))).child(pe).into_any_element()
+                div().flex().flex_col().bg(t.tinta(0.02)).child(div().font_family(MONO_SISTEMA).child(self.status_nativo(&t, &c))).child(pe).into_any_element()
             } else if let Some(h) = &self.sessao_historico {
                 let texto = texto_encerrada(h.fim.max(0), crate::escritorio::agora_ms());
                 div()
@@ -2802,7 +2973,7 @@ impl Render for Conversa {
                     .pt(px(8.))
                     .px(px(16.))
                     .pb(px(20.))
-                    .bg(gpui::rgba(0xffffff05))
+                    .bg(t.tinta(0.02))
                     .text_size(px(12.5))
                     .text_color(c.dim)
                     .child("■")

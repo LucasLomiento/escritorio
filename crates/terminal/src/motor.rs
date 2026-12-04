@@ -14,6 +14,7 @@ use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, NamedColor, Proces
 use gpui::{Hsla, Rgba};
 
 use crate::cores::Cores;
+use grade::Grade;
 
 /// Linhas de histórico (as do app original: `scrollback: 10000`).
 pub const HISTORICO: usize = 10_000;
@@ -103,9 +104,10 @@ impl Motor {
     pub fn alimentar(&mut self, dados: &[u8], cores: &Cores) -> Vec<Aviso> {
         // atualização sincronizada que passou do prazo: o que ficou guardado entra antes do que chegou agora
         if self.prazo_sync().is_some_and(|p| p <= Instant::now()) {
-            self.parser.stop_sync(&mut self.term);
+            self.parser.stop_sync(&mut Grade(&mut self.term));
         }
-        self.parser.advance(&mut self.term, dados);
+        // pelo meio da `Grade`: o ⚠ com o seletor de emoji (⚠️) fica com duas colunas, como o programa conta
+        self.parser.advance(&mut Grade(&mut self.term), dados);
         self.avisos(cores)
     }
 
@@ -117,7 +119,7 @@ impl Motor {
     /// Fecha a atualização sincronizada que passou do prazo (o programa não fechou a tempo).
     pub fn vencer_sync(&mut self, cores: &Cores) -> Vec<Aviso> {
         if self.prazo_sync().is_some_and(|p| p <= Instant::now()) {
-            self.parser.stop_sync(&mut self.term);
+            self.parser.stop_sync(&mut Grade(&mut self.term));
         }
         self.avisos(cores)
     }

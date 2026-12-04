@@ -44,11 +44,11 @@ const IDE: [&str; 11] = [
     "O arquivo aberto é editável: Ctrl+S salva (a aba com ● tem mudança sem salvar). Se um agente mexer no arquivo enquanto você edita, a aba avisa e você escolhe com qual ficar. Sem mudança sua, ela acompanha o disco sozinha.",
     "Na árvore, o botão direito cria arquivos e pastas, renomeia (F2), recorta e cola para mover (Ctrl+X, Ctrl+V) e manda para a lixeira (Delete). Nada é apagado de vez.",
     "Num .md, o botão Prévia, no canto das abas, mostra o texto formatado ao lado enquanto você escreve.",
-    "Tarefas: cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). Escreva e aperte Enter; #seção agrupa por área, @sexta (ou @05/12, @amanhã, @+3) põe prazo e !semana repete (também !dia e !mes). Clique duplo edita, o + junta checkpoints, o botão direito tem o resto. O botão de lista na barra de cima mostra as de todos os projetos por prazo; em Feitas (lá e na aba), o que foi feito em cada dia: hoje, ontem e antes.",
+    "Tarefas: cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). Escreva e aperte Enter; #seção agrupa por área, @sexta (ou @05/12, @amanhã, @+3) põe prazo e !semana repete (também !dia e !mes). Clique duplo edita, o + junta checkpoints, o botão direito tem o resto. O botão de lista na barra de cima mostra as de todos os projetos por prazo; em Feitas (lá e na aba), o que foi feito em cada dia (hoje, ontem e antes), separado pelo tipo: adicionado, alterado, corrigido, removido, publicado, testado, conferido, aprovado.",
     "O Claude das sessões abertas pelo Escritório recebe a lista do projeto: lê o que falta, anota quando você pedir (“anota como tarefa…”) e marca o que terminar (aparece com o ícone de robô). A lista é um Markdown em ~/.local/share/escritorio-rs/tarefas, fora do repositório.",
 ];
 
-const TERMINAL: [&str; 19] = [
+const TERMINAL: [&str; 20] = [
     "Nos detalhes de uma sala, “Nova sessão” abre um Claude Code novo na pasta e “Continuar conversa” retoma a última conversa dela.",
     "Nos detalhes de um agente, “Abrir terminal” (ou a tecla T) mostra o terminal. Nas sessões abertas aqui, ele é o Claude Code de verdade: dá para digitar e responder.",
     "Sessão aberta em outro terminal: “Assumir daqui” fecha a sessão lá e continua a mesma conversa aqui.",
@@ -56,6 +56,7 @@ const TERMINAL: [&str; 19] = [
     "Fechar a janela do terminal não encerra a sessão; “Encerrar” encerra (a conversa fica salva).",
     "Os agentes ficam na sala depois que a sessão acaba (inclusive depois de reiniciar o computador), parados. Clique num deles: “Continuar conversa” retoma de onde parou. “Demitir”, no topo do painel do agente, tira do escritório (se ele estiver trabalhando, encerra a sessão antes; a conversa continua salva).",
     "Projetos: separe as conversas de trabalhos diferentes que partem da mesma sala. O ícone de pasta com + no nome da sala (ou o botão direito nela) cria um, com uma subpasta opcional. Arraste um agente para o projeto (ou use o botão direito nele); o + do projeto abre uma sessão nova já dentro dele, na pasta da sala. Clicar no projeto abre a IDE na subpasta dele; o ▾ recolhe. Apagar um projeto não apaga nenhuma conversa.",
+    "Arrastar organiza a barra lateral: solte um agente em outra sala (ou num projeto de outra sala) para ele aparecer lá; a pasta dele não muda, ele continua trabalhando e é retomado onde começou (o botão direito tem também Mover para outra sala…, que a tecla M abre). Arraste o nome de uma sala ou de um projeto para mudar a ordem; Esc cancela o arrasto. A sala que fica sem ninguém sai do escritório, a não ser que esteja fixada (botão direito nela, Fixar a sala).",
     "O botão com a seta para fora, na barra do terminal, leva o terminal para uma janela separada, que dá para arrastar pela barra para qualquer lugar (até outro monitor); as próximas conversas abrem lá também, até o botão de voltar para dentro.",
     "Solte um arquivo no terminal (do gerenciador de arquivos ou da árvore) para mandar o caminho ao Claude; imagem vai anexada.",
     "No editor, selecione linhas e use Ctrl+> (ou o botão direito, Mandar para o terminal) para escrever a menção do trecho no terminal da sessão do projeto.",
@@ -76,15 +77,17 @@ const PRIVACIDADE: [&str; 3] = [
     "Sem conta, login, telemetria ou consulta de versão. A IDE não sai da pasta da sala e nunca apaga de vez: o que sai vai para a lixeira.",
 ];
 
-const ATALHOS: [(&str, &str); 12] = [
+const ATALHOS: [(&str, &str); 14] = [
     ("/", "Buscar agente, projeto ou conta"),
+    ("↑ ↓", "Andar pelos agentes da barra lateral (Enter abre o terminal); num menu, marcar um item (Enter escolhe)"),
+    ("M", "Mover o agente selecionado para outra sala"),
     ("T", "Abrir ou fechar o terminal do agente selecionado"),
     ("Ctrl+P", "Buscar um arquivo do projeto aberto no centro"),
     ("Ctrl+F", "Buscar no arquivo aberto ou, com o terminal em foco, na conversa"),
     ("Alt+Z", "Ligar ou desligar a quebra de linha do editor"),
     ("Ctrl+>", "Mandar o trecho selecionado no editor para o terminal da sessão"),
     ("P", "Ir até o próximo pedido de permissão ou pergunta"),
-    ("M", "Meu dia: para onde foi o tempo (trabalhando, esperando você...)"),
+    ("D", "Meu dia: para onde foi o tempo (trabalhando, esperando você...)"),
     ("Esc", "Fechar a busca do terminal, depois o terminal; depois, a gaveta e a seleção"),
     ("[", "Mostrar ou ocultar o painel lateral"),
     ("]", "Mostrar ou ocultar o feed de atividade"),

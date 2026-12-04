@@ -2,7 +2,7 @@
 //! linguagem, `código`, **negrito**, *itálico*, títulos, listas (com aninhamento), citação, linha horizontal, tabelas
 //! e links (viram texto; o endereço fica guardado). O tokenizador é puro e testado aqui; a montagem gera elementos GPUI.
 
-use gpui::{div, px, AnyElement, FontStyle, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, SharedString, Styled, StyledText, UnderlineStyle};
+use gpui::{div, prelude::FluentBuilder, px, AnyElement, FontStyle, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, SharedString, Styled, StyledText, UnderlineStyle};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -480,6 +480,8 @@ pub fn parse_table(text: &str) -> Option<MdTable> {
 /// As cores do Markdown na conversa (fixas, como no CSS do app original).
 #[derive(Clone, Copy)]
 pub struct CoresMd {
+    /// O fundo do bloco de código (mais escuro que o fundo no tema escuro; um véu leve no claro).
+    pub codigo_fundo: Hsla,
     pub forte: Hsla,
     pub codigo: Hsla,
     pub link: Hsla,
@@ -619,7 +621,7 @@ pub fn render_com(src: &str, cores: &CoresMd, ctx: &CtxLinks) -> AnyElement {
             MdBlock::Code { lang, text } => div()
                 .relative()
                 .rounded(px(5.))
-                .bg(gpui::rgba(0x0000004d))
+                .bg(cores.codigo_fundo)
                 .border_1()
                 .border_color(cores.linha)
                 .px(px(10.))
@@ -627,20 +629,32 @@ pub fn render_com(src: &str, cores: &CoresMd, ctx: &CtxLinks) -> AnyElement {
                 .pt(px(if lang.is_empty() { 7. } else { 18. }))
                 .text_color(cores.bloco_texto)
                 .when_some_lang(lang, cores.apagado)
-                .child(div().whitespace_nowrap().child(texto_com_links(&text, ctx)))
+                // a linha comprida quebra (como na tela do Claude), em vez de sumir na borda
+                .child(div().min_w_0().child(texto_com_links(&text, ctx)))
                 .into_any_element(),
             MdBlock::List { items, .. } => div()
                 .flex()
                 .flex_col()
                 .gap(px(2.))
                 .children(items.into_iter().map(|it| {
-                    let marca = if it.ordered { it.marker.clone() } else { BULLETS[it.depth % BULLETS.len()].to_string() };
+                    // "- [ ] tarefa" e "- [x] feita": a caixinha no lugar do marcador
+                    let (caixa, texto) = match tarefa(&it.text) {
+                        Some((feita, resto)) => (Some(feita), resto.to_string()),
+                        None => (None, it.text.clone()),
+                    };
+                    let (marca, cor_marca) = match caixa {
+                        Some(true) => ("✓".to_string(), cores.titulo2),
+                        Some(false) => ("○".to_string(), cores.marca),
+                        None if it.ordered => (it.marker.clone(), cores.marca),
+                        None => (BULLETS[it.depth % BULLETS.len()].to_string(), cores.marca),
+                    };
+                    let base = if caixa == Some(true) { HighlightStyle { color: Some(cores.apagado), ..Default::default() } } else { HighlightStyle::default() };
                     div()
                         .flex()
                         .gap(px(7.8))
                         .pl(px(15.6 * it.depth as f32))
-                        .child(div().flex_none().min_w(px(7.8)).text_color(cores.marca).child(marca))
-                        .child(div().flex_1().min_w_0().child(texto_inline(&it.text, cores, HighlightStyle::default())))
+                        .child(div().flex_none().min_w(px(7.8)).text_color(cor_marca).child(marca))
+                        .child(div().flex_1().min_w_0().child(texto_inline(&texto, cores, base)))
                 }))
                 .into_any_element(),
             MdBlock::Quote(t) => div()
@@ -675,23 +689,56 @@ impl ComLinguagem for gpui::Div {
     }
 }
 
+/// A largura de cada coluna, em fração da tabela: pelo texto mais comprido dela (com piso e teto, para a coluna curta
+/// não sumir e a comprida não espremer as outras).
+pub fn larguras_das_colunas(t: &MdTable) -> Vec<f32> {
+    let cols = t.align.len().max(t.head.len());
+    let pesos: Vec<f32> = (0..cols)
+        .map(|i| {
+            let maior = t.head.get(i).into_iter().chain(t.rows.iter().filter_map(|r| r.get(i))).map(|c| c.chars().count()).max().unwrap_or(0);
+            (maior as f32).clamp(6., 48.)
+        })
+        .collect();
+    let soma: f32 = pesos.iter().sum::<f32>().max(1.);
+    pesos.iter().map(|p| p / soma).collect()
+}
+
+/// A tabela sem grade: o cabeçalho em negrito com uma linha embaixo, uma linha fina entre as fileiras e cada coluna na
+/// largura do que ela tem.
 fn tabela(t: &MdTable, cores: &CoresMd) -> AnyElement {
-    let linha = |cells: &[String], cab: bool| {
-        div().flex().children(cells.iter().enumerate().map(|(i, c)| {
-            let base = if cab { HighlightStyle { font_weight: Some(FontWeight::BOLD), color: Some(cores.forte), ..Default::default() } } else { HighlightStyle::default() };
-            let cel = div().flex_1().min_w_0().px(px(8.)).py(px(2.)).border_1().border_color(cores.linha).child(texto_inline(c, cores, base));
-            match t.align.get(i) {
-                Some(MdAlign::Center) => cel.flex().justify_center(),
-                Some(MdAlign::Right) => cel.flex().justify_end(),
-                _ => cel,
-            }
-        }))
+    let larguras = larguras_das_colunas(t);
+    let linha = |cells: &[String], cab: bool, ultima: bool| {
+        div()
+            .flex()
+            .w_full()
+            .when(!ultima, |d| d.border_b_1().border_color(if cab { cores.linha_forte } else { cores.linha }))
+            .children(cells.iter().enumerate().map(|(i, c)| {
+                let base = if cab { HighlightStyle { font_weight: Some(FontWeight::BOLD), color: Some(cores.forte), ..Default::default() } } else { HighlightStyle::default() };
+                let cel = div().flex_none().w(gpui::relative(larguras.get(i).copied().unwrap_or(0.))).min_w_0().pr(px(14.)).py(px(4.)).child(texto_inline(c, cores, base));
+                match t.align.get(i) {
+                    Some(MdAlign::Center) => cel.flex().justify_center(),
+                    Some(MdAlign::Right) => cel.flex().justify_end(),
+                    _ => cel,
+                }
+            }))
     };
-    let mut el = div().flex().flex_col().my(px(2.));
+    let n = t.rows.len();
+    let mut el = div().flex().flex_col().w_full();
     if !t.head.is_empty() {
-        el = el.child(linha(&t.head, true));
+        el = el.child(linha(&t.head, true, n == 0));
     }
-    el.children(t.rows.iter().map(|r| linha(r, false))).into_any_element()
+    el.children(t.rows.iter().enumerate().map(|(k, r)| linha(r, false, k + 1 == n))).into_any_element()
+}
+
+/// Um item de lista que é tarefa (`[ ] texto` ou `[x] texto`): feita? e o texto sem a caixinha.
+pub fn tarefa(texto: &str) -> Option<(bool, &str)> {
+    let feita = match texto.get(..3)? {
+        "[ ]" => false,
+        "[x]" | "[X]" => true,
+        _ => return None,
+    };
+    let resto = &texto[3..];
+    (resto.is_empty() || resto.starts_with(' ')).then(|| (feita, resto.trim_start()))
 }
 
 #[cfg(test)]
@@ -735,6 +782,17 @@ mod testes {
         // sublinhado no meio da palavra não é itálico
         assert_eq!(tokenize_inline("snake_case_nome"), vec![MdInline::Text("snake_case_nome".into())]);
         assert_eq!(tokenize_inline("\\*literal\\*"), vec![MdInline::Text("*literal*".into())]);
+    }
+
+    #[test]
+    fn tarefas_e_larguras() {
+        assert_eq!(tarefa("[x] Ler o checkout"), Some((true, "Ler o checkout")));
+        assert_eq!(tarefa("[ ] Escrever"), Some((false, "Escrever")));
+        assert_eq!(tarefa("[link](x)"), None);
+        let t = parse_table("| a | uma coluna bem mais comprida que a outra |\n|---|---|\n| 1 | 2 |").unwrap();
+        let l = larguras_das_colunas(&t);
+        assert!(l[1] > l[0] * 3., "{l:?}");
+        assert!((l.iter().sum::<f32>() - 1.).abs() < 0.001);
     }
 
     #[test]

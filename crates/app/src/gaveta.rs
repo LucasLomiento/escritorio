@@ -119,6 +119,10 @@ pub fn render(
     let rotulo_demitir = if confirmando { if trabalhando { "Encerrar e demitir?" } else { "Demitir mesmo?" } } else { "Demitir" };
     let conta = snap.accounts.iter().find(|c| c.id == a.account);
     let sala = snap.rooms.iter().find(|r| r.id == a.room_id);
+    let fora_da_pasta = a.cwd.as_deref().filter(|c| nucleo::modelo::salas::normalize_cwd(c) != a.room_id).map(|c| {
+        let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+        modelo::caminho_curto(c, casa.as_deref())
+    });
     let espera = modelo::shell_wait_in(a, &snap.agents, agora);
     let status = if espera.is_some() { AgentStatus::Shell } else { a.status };
     let cor_ponto = match modelo::estado_da_linha(a, status, agora).tipo {
@@ -235,7 +239,19 @@ pub fn render(
                         .text_size(px(12.5))
                         .child(div().text_color(t.apagado).child("Sala"))
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.destaque).child(sala.map(|s| s.name.clone()).unwrap_or_default())),
-                ),
+                )
+                // levada para outra sala: a pasta onde ela roda (e é retomada) continua a de onde começou
+                .when_some(fora_da_pasta, |d, pasta| {
+                    d.child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .mt(px(5.))
+                            .text_size(px(12.5))
+                            .child(div().flex_none().text_color(t.apagado).child("Pasta"))
+                            .child(div().min_w_0().truncate().font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.)).text_color(t.texto).child(pasta)),
+                    )
+                }),
         );
 
     let linha_estado = div()
@@ -312,7 +328,7 @@ pub fn render(
                             .px(px(10.))
                             .py(px(8.))
                             .rounded(px(7.))
-                            .bg(gpui::rgba(0x00000047))
+                            .bg(if t.escuro { gpui::rgba(0x00000047).into() } else { t.tinta(0.05) })
                             .border_1()
                             .border_color(t.linha)
                             .font_family(SharedString::from(t.fontes.editor.clone()))

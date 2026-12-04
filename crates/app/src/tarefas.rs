@@ -223,6 +223,92 @@ pub fn por_secao(lista: &Lista, itens: &[usize]) -> Vec<(Option<String>, Vec<Blo
     grupos
 }
 
+/// O tipo de uma feita, pelo começo do texto ("Adicionado: …"): os quatro primeiros mudam o produto, os outros não.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tipo {
+    Adicionado,
+    Alterado,
+    Corrigido,
+    Removido,
+    Publicado,
+    Testado,
+    Conferido,
+    Aprovado,
+}
+
+impl Tipo {
+    /// Na ordem em que aparecem nas feitas.
+    pub const TODOS: [Tipo; 8] = [Tipo::Adicionado, Tipo::Alterado, Tipo::Corrigido, Tipo::Removido, Tipo::Publicado, Tipo::Testado, Tipo::Conferido, Tipo::Aprovado];
+
+    /// O título do grupo.
+    pub fn rotulo(self) -> &'static str {
+        match self {
+            Tipo::Adicionado => "Adicionados",
+            Tipo::Alterado => "Alterados",
+            Tipo::Corrigido => "Corrigidos",
+            Tipo::Removido => "Removidos",
+            Tipo::Publicado => "Publicados",
+            Tipo::Testado => "Testados",
+            Tipo::Conferido => "Conferidos",
+            Tipo::Aprovado => "Aprovados",
+        }
+    }
+
+    /// O tipo e o resto do texto (com a primeira letra maiúscula), quando o texto começa por um tipo e dois-pontos
+    /// ("Corrigido: …", "corrigida: …", "Corrigidos: …").
+    pub fn do_texto(texto: &str) -> Option<(Tipo, String)> {
+        let (cabeca, resto) = texto.split_once(':')?;
+        let palavra = cabeca.trim().to_lowercase();
+        let raiz = palavra.strip_suffix('s').unwrap_or(&palavra);
+        let raiz = raiz.strip_suffix(['o', 'a']).unwrap_or(raiz);
+        let tipo = match raiz {
+            "adicionad" | "nov" | "criad" => Tipo::Adicionado,
+            "alterad" | "mudad" => Tipo::Alterado,
+            "corrigid" | "consertad" => Tipo::Corrigido,
+            "removid" | "apagad" => Tipo::Removido,
+            "publicad" => Tipo::Publicado,
+            "testad" => Tipo::Testado,
+            "conferid" | "verificad" => Tipo::Conferido,
+            "aprovad" => Tipo::Aprovado,
+            _ => return None,
+        };
+        let resto = resto.trim();
+        let mut letras = resto.chars();
+        let primeira = letras.next()?;
+        Some((tipo, primeira.to_uppercase().chain(letras).collect()))
+    }
+}
+
+/// Um tipo e as feitas dele: o índice da tarefa e o texto sem o tipo.
+pub type GrupoDoTipo = (Tipo, Vec<(usize, String)>);
+
+/// As feitas de um dia separadas por tipo (na ordem de [`Tipo::TODOS`], cada grupo na ordem do arquivo), com o texto sem
+/// o tipo e sem repetir a mesma frase (a mesma feita anotada em duas seções); e as que não começam por um tipo.
+pub fn por_tipo(lista: &Lista, itens: &[usize]) -> (Vec<GrupoDoTipo>, Vec<usize>) {
+    let mut ordem: Vec<usize> = itens.to_vec();
+    ordem.sort_by_key(|i| lista.tarefas[*i].linha);
+    let mut grupos: Vec<GrupoDoTipo> = Vec::new();
+    let mut sem_tipo = Vec::new();
+    for i in ordem {
+        let Some((tipo, texto)) = Tipo::do_texto(lista.tarefas[i].texto()) else {
+            sem_tipo.push(i);
+            continue;
+        };
+        let g = match grupos.iter().position(|(t, _)| *t == tipo) {
+            Some(g) => g,
+            None => {
+                grupos.push((tipo, Vec::new()));
+                grupos.len() - 1
+            }
+        };
+        if !grupos[g].1.iter().any(|(_, t)| t.to_lowercase() == texto.to_lowercase()) {
+            grupos[g].1.push((i, texto));
+        }
+    }
+    grupos.sort_by_key(|(t, _)| Tipo::TODOS.iter().position(|x| x == t));
+    (grupos, sem_tipo)
+}
+
 // ------------------------------------------------------------------ repetição
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -757,7 +843,14 @@ Formato: \"- [ ] tarefa\" aberta, \"- [x] tarefa\" feita, \"## Seção\" agrupa 
 Leia o arquivo quando precisar saber o que falta neste projeto. Quando concluir algo que está na lista (ou um checkpoint), marque [x] e acrescente \
 \"{FEITA} AAAA-MM-DD {CLAUDE}\" com a data de hoje. Quando a pessoa pedir para anotar uma tarefa, acrescente \"- [ ] texto {CRIADA} AAAA-MM-DD {CLAUDE}\" \
 na seção certa (com {PRAZO} se houver prazo; se o arquivo não existir, crie com \"# Tarefas\" no topo). Não apague nem reescreva tarefas sem ela pedir, \
-e leia o arquivo de novo antes de editar (ele muda pelo app).",
+e leia o arquivo de novo antes de editar (ele muda pelo app). \
+Como escrever: a lista é lida de relance, como um resumo do que mudou no produto, então cada tarefa (e cada checkpoint) é uma frase curta, \
+de até uns 80 caracteres, em português simples, dizendo o que muda para quem usa o sistema e não como foi feito. Nada de hash de commit, \
+nome de arquivo, função, tabela ou migração, ID, número de testes ou jargão técnico (isso fica no commit). As feitas começam pelo tipo: \
+\"Adicionado: …\", \"Corrigido: …\", \"Removido: …\" ou \"Alterado: …\" quando mudam o produto, e \"Testado: …\", \"Conferido: …\", \
+\"Aprovado: …\" ou \"Publicado: …\" quando não mudam (ex.: \"Corrigido: telas do CRM que não carregavam\", \"Adicionado: botão para \
+enriquecer a pessoa com o Apollo\", \"Publicado: a Etapa 4 no site\"). As abertas começam pelo que falta fazer (ex.: \"Rodar a atualização dos emails \
+no banco\"). Ao marcar como feita uma tarefa que você mesmo anotou ({CLAUDE}), reescreva o texto nesse formato.",
         cwd.display(),
         arquivo.display()
     );
@@ -787,16 +880,25 @@ e leia o arquivo de novo antes de editar (ele muda pelo app).",
     s
 }
 
-/// Os argumentos a mais do `claude` numa sessão aberta pelo app: o acesso à pasta das tarefas e o contexto delas.
+/// Os argumentos a mais do `claude` numa sessão aberta pelo app: a permissão de ler e editar a pasta das tarefas e o
+/// contexto delas.
 pub fn args_do_claude(cwd: &str) -> Vec<String> {
     let pasta_tarefas = pasta();
     let cwd = Path::new(cwd);
     let arquivo = arquivo_da_sessao(&pasta_tarefas, cwd);
     let lista = ler(&arquivo);
     let sala = arquivo.exists().then(|| projeto_do_arquivo(&lista.texto())).flatten().unwrap_or_else(|| cwd.to_path_buf());
-    // a pasta precisa existir para o --add-dir
     let _ = std::fs::create_dir_all(&pasta_tarefas);
-    vec!["--add-dir".into(), pasta_tarefas.to_string_lossy().into_owned(), "--append-system-prompt".into(), contexto(&arquivo, &lista, &sala)]
+    vec!["--settings".into(), permissao_das_tarefas(&pasta_tarefas), "--append-system-prompt".into(), contexto(&arquivo, &lista, &sala)]
+}
+
+/// As regras de permissão (só desta sessão, pelo `--settings`; nada é gravado no `~/.claude`) para o Claude ler, editar e
+/// criar as listas da pasta das tarefas sem perguntar. Não é `--add-dir`: o Claude Code pede para confiar numa pasta a
+/// mais toda vez que a sessão abre ("Adding a new directory"). "//" é o caminho absoluto nas regras dele.
+fn permissao_das_tarefas(pasta: &Path) -> String {
+    let p = pasta.to_string_lossy();
+    let p = p.trim_end_matches('/');
+    serde_json::json!({ "permissions": { "allow": [format!("Read(/{p}/**)"), format!("Edit(/{p}/**)")] } }).to_string()
 }
 
 #[cfg(test)]
@@ -968,6 +1070,29 @@ mod testes {
     }
 
     #[test]
+    fn feitas_do_dia_por_tipo_sem_repetir_e_as_sem_tipo_a_parte() {
+        assert_eq!(Tipo::do_texto("Corrigido: telas que não carregavam"), Some((Tipo::Corrigido, "Telas que não carregavam".into())));
+        assert_eq!(Tipo::do_texto("adicionada: a tela nova"), Some((Tipo::Adicionado, "A tela nova".into())));
+        assert_eq!(Tipo::do_texto("Removidos: dois botões"), Some((Tipo::Removido, "Dois botões".into())));
+        assert_eq!(Tipo::do_texto("D21: só o email ligado"), None);
+        assert_eq!(Tipo::do_texto("Testado:"), None);
+        let l = Lista::ler(
+            "## A\n- [x] Removido: o botão velho ✅ 2026-12-01\n- [x] Adicionado: a tela nova ✅ 2026-12-01\n- [ ] pai\n  - [x] Testado: a tela ✅ 2026-12-01\n  - [x] Mandar ao cliente ✅ 2026-12-01\n## B\n- [x] adicionado: A tela nova ✅ 2026-12-01\n- [x] Adicionado: o filtro ✅ 2026-12-01\n",
+        );
+        let feitas: Vec<usize> = (0..l.tarefas.len()).filter(|i| l.tarefas[*i].feita).collect();
+        let (tipos, sem_tipo) = por_tipo(&l, &feitas);
+        assert_eq!(
+            tipos,
+            vec![
+                (Tipo::Adicionado, vec![(1, "A tela nova".into()), (6, "O filtro".into())]),
+                (Tipo::Removido, vec![(0, "O botão velho".into())]),
+                (Tipo::Testado, vec![(3, "A tela".into())]),
+            ]
+        );
+        assert_eq!(sem_tipo, vec![4]);
+    }
+
+    #[test]
     fn caixa_de_tarefa_nova() {
         let h = d("2026-12-01");
         let secoes = vec!["Documentação".to_string()];
@@ -994,6 +1119,12 @@ mod testes {
         assert!(c.contains("Abertas agora (3)"), "{c}");
         assert!(c.contains("- Entregar o relatório [Semanal] (📅 2026-12-05) — checkpoints 1/2"));
         assert!(!c.contains("Reunião"));
+        // o jeito de escrever vai junto: tipo da mudança no começo, sem detalhe técnico
+        assert!(c.contains("\"Adicionado: …\", \"Corrigido: …\", \"Removido: …\""), "{c}");
+        assert!(c.contains("Nada de hash de commit"));
+        // a pasta entra por regras de permissão (sem o --add-dir, que pede confirmação a cada sessão)
+        let regras: serde_json::Value = serde_json::from_str(&permissao_das_tarefas(Path::new("/home/x/.local/share/escritorio-rs/tarefas/"))).unwrap();
+        assert_eq!(regras["permissions"]["allow"], serde_json::json!(["Read(//home/x/.local/share/escritorio-rs/tarefas/**)", "Edit(//home/x/.local/share/escritorio-rs/tarefas/**)"]));
     }
 
     #[test]

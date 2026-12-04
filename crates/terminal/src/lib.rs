@@ -20,6 +20,7 @@ pub mod caixas;
 pub mod claude;
 pub mod links;
 pub mod cores;
+mod emoji;
 pub mod metricas;
 pub mod motor;
 pub mod mouse;

@@ -151,7 +151,7 @@ impl Principal {
                                         .px(px(6.))
                                         .py(px(1.))
                                         .rounded(px(999.))
-                                        .bg(gpui::rgba(0xffffff14))
+                                        .bg(t.tinta(0.08))
                                         .text_size(px(11.))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(t.apagado)

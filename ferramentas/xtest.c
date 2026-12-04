@@ -1,6 +1,7 @@
 // Ferramenta de teste: clica e digita num display X (o Xvfb dos testes). Uso:
 //   xtest clique X Y [botao]   |   xtest texto "abc"   |   xtest tecla Return|Escape|shift+Tab ...
 //   xtest arrastar X1 Y1 X2 Y2 (botão esquerdo, em passos)   |   xtest duplo X Y (clique duplo)
+//   xtest tamanho L A (redimensiona as janelas do app, como um gerenciador de janelas faria)
 #include <X11/Xlib.h>
 #include <X11/extensions/XTest.h>
 #include <X11/keysym.h>
@@ -72,6 +73,18 @@ int main(int argc, char **argv) {
     Window raiz, filho; int rx, ry, wx, wy; unsigned int m;
     XQueryPointer(d, DefaultRootWindow(d), &raiz, &filho, &rx, &ry, &wx, &wy, &m);
     if (filho) { XSetInputFocus(d, filho, RevertToParent, CurrentTime); XRaiseWindow(d, filho); }
+    XFlush(d);
+  } else if (!strcmp(argv[1], "tamanho") && argc > 3) {
+    // o que um gerenciador de janelas faria: muda o tamanho das janelas de cima (as do app), no canto 0,0
+    Window raiz, pai, *filhos; unsigned int n;
+    if (XQueryTree(d, DefaultRootWindow(d), &raiz, &pai, &filhos, &n)) {
+      for (unsigned int i = 0; i < n; i++) {
+        XWindowAttributes at;
+        if (XGetWindowAttributes(d, filhos[i], &at) && at.map_state == IsViewable && at.width > 50)
+          XMoveResizeWindow(d, filhos[i], 0, 0, atoi(argv[2]), atoi(argv[3]));
+      }
+      if (filhos) XFree(filhos);
+    }
     XFlush(d);
   } else if (!strcmp(argv[1], "tecla")) {
     // modificadores na frente: ctrl+, alt+, shift+ (em qualquer ordem)

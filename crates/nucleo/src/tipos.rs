@@ -177,6 +177,9 @@ pub struct AgentInfo {
     pub parent_id: Option<String>,
     #[serde(default)]
     pub room_id: String,
+    /// Pasta onde a conversa começou (onde ela roda e é retomada). Levada para outra sala, continua a mesma.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
     /// Nome exibido: o da conversa (o escolhido no Escritório, senão o título do Claude Code).
     #[serde(default)]
     pub name: String,

@@ -76,6 +76,8 @@ fn texto_da_demo() -> String {
     s.push_str("\x1b[30;43m fundo \x1b[0m  \x1b[38;2;135;169;176mrgb\x1b[0m\r\n");
     s.push_str("largos     漢字かなカナ 한국어 😀🎉👍 ação ñ ü\r\n");
     s.push_str("régua      ||||||||||||||||||||||||||||||||||| (cada largo ocupa 2 colunas)\r\n");
+    s.push_str("seletor    ⚠\u{FE0F}|✔\u{FE0F}|❤\u{FE0F}|ℹ\u{FE0F}|✅|⚠| (com o seletor de emoji, como o Claude conta: 2 colunas)\r\n");
+    s.push_str("régua      ||||||||||||| \x1b[20G← a coluna 20 vem por posição fixa\r\n");
     s.push_str("ligaduras  -> => != === <= >= :: www (desligadas, como no xterm.js)\r\n\r\n");
     s.push_str("\x1b[38;2;195;139;123m ▐▛███▜▌\x1b[0m   \x1b[1mClaude Code\x1b[0m v2\r\n");
     s.push_str("\x1b[38;2;195;139;123m▝▜█████▛▘\x1b[0m  Opus · Claude Max\r\n");

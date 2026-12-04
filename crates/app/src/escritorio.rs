@@ -285,7 +285,8 @@ fn criar_sessoes(casa: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: O
     cfg.agente = Some(Arc::new(move |id: &str| {
         let s = s1.lock().ok()?;
         let a = s.agents.iter().find(|a| a.id == id)?;
-        let cwd = s.rooms.iter().find(|r| r.id == a.room_id).map(|r| r.path.clone());
+        // a pasta da conversa (levada para outra sala, ela é retomada onde começou)
+        let cwd = a.cwd.clone().or_else(|| s.rooms.iter().find(|r| r.id == a.room_id).map(|r| r.path.clone()));
         Some(sessoes::AgenteRef {
             id: a.id.clone(),
             principal: a.kind == AgentKind::Main,

@@ -197,6 +197,25 @@ pub fn a_vista(endereco: &str) -> bool {
     c["workspace"]["id"].as_i64().is_some_and(|id| abertas.contains(&id))
 }
 
+/// O título da janela principal: "Escritório", ou "(3) Escritório" com avisos.
+fn titulo_da_principal(t: &str) -> bool {
+    let resto = match t.strip_prefix('(').and_then(|r| r.split_once(") ")) {
+        Some((n, resto)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => resto,
+        _ => t,
+    };
+    resto == "Escritório"
+}
+
+/// Foca a janela principal deste processo (o Hyprland troca para a área de trabalho dela); `false` se não achou.
+pub fn focar_principal() -> bool {
+    let pid = i64::from(std::process::id());
+    let Some(c) = json(&["-j", "clients"]).into_iter().find(|c| c["pid"].as_i64() == Some(pid) && titulo_da_principal(c["title"].as_str().unwrap_or(""))) else {
+        return false;
+    };
+    let Some(endereco) = c["address"].as_str() else { return false };
+    lua(&format!("hl.dispatch(hl.dsp.focus({{ window = {} }}))", lua_str(&format!("address:{endereco}"))))
+}
+
 /// Sobe entre as flutuantes, sem foco (pedir foco leva o cursor junto no Hyprland).
 pub fn subir(endereco: &str) {
     lua(&format!("hl.dispatch(hl.dsp.window.alter_zorder({{ mode = \"top\", window = {} }}))", lua_str(&format!("address:{endereco}"))));
@@ -210,5 +229,14 @@ mod testes {
     fn string_de_lua_escapa_aspas_e_quebras() {
         assert_eq!(lua_str(r#"a"b\c"#), r#""a\"b\\c""#);
         assert_eq!(lua_str("um\ndois"), "\"um dois\"");
+    }
+
+    #[test]
+    fn titulo_da_janela_principal() {
+        assert!(titulo_da_principal("Escritório"));
+        assert!(titulo_da_principal("(3) Escritório"));
+        assert!(!titulo_da_principal("Terminal · Escritório"));
+        assert!(!titulo_da_principal("() Escritório"));
+        assert!(!titulo_da_principal("(a) Escritório"));
     }
 }

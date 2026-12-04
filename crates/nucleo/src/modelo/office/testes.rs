@@ -771,3 +771,233 @@ fn titulo_limpo_e_cortado() {
     assert_eq!(limpar_titulo("  a \n b  "), "a b");
     assert_eq!(limpar_titulo(&"x".repeat(200)).len(), 80);
 }
+
+// ---------------------------------------------------------------- levar a conversa para outra sala
+
+const LOJA: &str = "/p/loja";
+
+fn agente<'a>(o: &'a Office, id: &str) -> Option<&'a AgentInfo> {
+    o.snapshot().agents.iter().find(|a| a.id == id)
+}
+
+fn salas_de(o: &Office) -> Vec<String> {
+    o.snapshot().rooms.iter().map(|r| r.id.clone()).collect()
+}
+
+#[test]
+fn levada_para_outra_sala_a_conversa_mantem_a_pasta_parada_retomada_e_depois_de_reiniciar() {
+    let tmp = PastaTemp::nova();
+    let mut o = montar(&tmp.dir);
+    vivo(&mut o, "acc:100", SID, &format!("{SALA}/"));
+    vivo(&mut o, "acc:50", SID2, LOJA);
+    o.add_sub(sub_in("sub-1", "acc:100", SID, "Explorar", Some("ler o código"), false, T));
+    o.commit();
+    assert_eq!(o.mover_para_sala("acc:100", &format!("{LOJA}/")), Ok(()));
+    o.commit();
+    let a = agente(&o, "acc:100").unwrap();
+    assert_eq!((a.room_id.as_str(), a.cwd.as_deref()), (LOJA, Some("/p/gitbook/")));
+    // o subagente vai junto; a sala que ficou vazia sai
+    assert_eq!(agente(&o, "sub-1").unwrap().room_id, LOJA);
+    assert_eq!(salas_de(&o), [LOJA]);
+    // parada: fica na sala nova, guardada com a pasta dela
+    o.close_main("acc:100");
+    advance(&mut o, OFFLINE_GRACE_MS + 1);
+    o.tick();
+    o.commit();
+    let parado = id_guardado("acc", SID);
+    assert_eq!(agente(&o, &parado).map(|a| a.room_id.as_str()), Some(LOJA));
+    assert_eq!(o.deps.guardados.as_ref().unwrap().get("acc", SID).map(|g| g.cwd.as_str()), Some("/p/gitbook/"));
+    // reinício: continua na sala nova
+    proj(&mut o).flush();
+    flush_guardados(&mut o);
+    let mut depois = montar(&tmp.dir);
+    depois.begin_boot();
+    depois.end_boot();
+    depois.commit();
+    assert_eq!(agente(&depois, &parado).map(|a| (a.room_id.as_str(), a.cwd.as_deref())), Some((LOJA, Some("/p/gitbook/"))));
+    assert_eq!(salas_de(&depois), [LOJA]);
+    // retomada noutro processo (na pasta dela): aparece na sala nova
+    vivo(&mut depois, "acc:200", SID, SALA);
+    depois.commit();
+    assert_eq!(agente(&depois, "acc:200").map(|a| a.room_id.as_str()), Some(LOJA));
+    // de volta à sala da pasta, mesmo ela não estando mais no escritório
+    assert_eq!(depois.mover_para_sala("acc:200", SALA), Ok(()));
+    depois.commit();
+    assert_eq!(agente(&depois, "acc:200").map(|a| a.room_id.as_str()), Some(SALA));
+    assert_eq!(proj(&mut depois).sala_da_sessao("acc", SID), None);
+}
+
+#[test]
+fn mover_de_sala_recusa_subagente_e_sala_que_nao_existe_e_tira_do_projeto_antigo() {
+    let tmp = PastaTemp::nova();
+    let mut o = montar(&tmp.dir);
+    vivo(&mut o, "acc:100", SID, SALA);
+    vivo(&mut o, "acc:50", SID2, LOJA);
+    o.add_sub(sub_in("sub-1", "acc:100", SID, "Explorar", None, false, T));
+    let oasis = proj(&mut o).criar(SALA, "Oasis", None).unwrap();
+    o.projetos_mudaram(Some(SALA));
+    proj(&mut o).atribuir("acc:100", Some("acc"), Some(SID), Some(&oasis.id)).unwrap();
+    o.commit();
+    assert_eq!(projeto_de(&o, "acc:100"), Some(oasis.id.clone()));
+    assert!(o.mover_para_sala("sub-1", LOJA).is_err());
+    assert!(o.mover_para_sala("acc:100", "/p/nenhuma").is_err());
+    assert!(o.mover_para_sala("nao:existe", LOJA).is_err());
+    assert_eq!(o.mover_para_sala("acc:100", LOJA), Ok(()));
+    o.commit();
+    assert_eq!(projeto_de(&o, "acc:100"), None);
+    assert_eq!(proj(&mut o).do_agente("acc:100", "acc", SID), None);
+    // a sala com projeto fica, mesmo vazia
+    assert!(salas_de(&o).contains(&SALA.to_string()));
+}
+
+#[test]
+fn terminal_sem_sessao_levado_para_outra_sala_passa_para_a_sessao_e_remover_a_sala_devolve() {
+    let tmp = PastaTemp::nova();
+    let mut o = montar(&tmp.dir);
+    vivo(&mut o, "acc:50", SID2, LOJA);
+    vivo(&mut o, "acc:300", "", SALA);
+    o.commit();
+    assert_eq!(o.mover_para_sala("acc:300", LOJA), Ok(()));
+    o.commit();
+    // a sessão apareceu (o mesmo processo): a sala vai junto para ela
+    o.switch_session("acc:300", SID);
+    o.commit();
+    assert_eq!(proj(&mut o).sala_da_sessao("acc", SID).as_deref(), Some(LOJA));
+    // demitir esquece a sala levada
+    o.dismiss("acc:300");
+    assert_eq!(proj(&mut o).sala_da_sessao("acc", SID), None);
+    // remover a sala: as conversas levadas para ela voltam para a pasta delas
+    proj(&mut o).levar_para_sala("acc:9", Some("acc"), Some(SID), Some(LOJA));
+    o.close_main("acc:50");
+    advance(&mut o, OFFLINE_GRACE_MS + 1);
+    o.tick();
+    o.commit();
+    assert_eq!(o.remover_sala(LOJA), Ok(()));
+    assert_eq!(proj(&mut o).sala_da_sessao("acc", SID), None);
+}
+
+#[test]
+fn sala_fixada_fica_quando_o_ultimo_agente_sai_e_solta_ela_vai_embora() {
+    let tmp = PastaTemp::nova();
+    let mut o = montar(&tmp.dir);
+    vivo(&mut o, "acc:100", SID, SALA);
+    vivo(&mut o, "acc:50", SID2, LOJA);
+    o.commit();
+    assert_eq!(o.fixar_sala(SALA, true), Ok(()));
+    o.commit();
+    assert!(o.snapshot().rooms.iter().any(|r| r.id == SALA && r.pinned));
+    assert_eq!(o.mover_para_sala("acc:100", LOJA), Ok(()));
+    o.commit();
+    assert!(salas_de(&o).contains(&SALA.to_string()));
+    assert_eq!(o.fixar_sala(SALA, false), Ok(()));
+    o.commit();
+    assert!(!salas_de(&o).contains(&SALA.to_string()));
+    assert!(o.fixar_sala("/p/nenhuma", true).is_err());
+}
+
+const SID3: &str = "8b1c2d3e-0000-4000-8000-00000000abcd";
+
+#[test]
+fn id_que_saiu_nao_traz_a_sala_antiga_de_volta() {
+    let tmp = PastaTemp::nova();
+    let mut o = montar(&tmp.dir);
+    vivo(&mut o, "acc:100", SID, SALA);
+    vivo(&mut o, "acc:50", SID2, LOJA);
+    o.close_main("acc:100");
+    advance(&mut o, OFFLINE_GRACE_MS + 1);
+    o.tick();
+    o.commit();
+    // a conversa parada vai para a loja, é retomada lá, volta para a pasta dela e para de novo
+    let parado = id_guardado("acc", SID);
+    assert_eq!(o.mover_para_sala(&parado, LOJA), Ok(()));
+    o.commit();
+    vivo(&mut o, "acc:200", SID, SALA);
+    o.commit();
+    assert_eq!(agente(&o, "acc:200").map(|a| a.room_id.as_str()), Some(LOJA));
+    assert_eq!(o.mover_para_sala("acc:200", SALA), Ok(()));
+    o.commit();
+    o.close_main("acc:200");
+    advance(&mut o, OFFLINE_GRACE_MS + 1);
+    o.tick();
+    o.commit();
+    assert_eq!(agente(&o, &parado).map(|a| a.room_id.as_str()), Some(SALA));
+    assert_eq!(proj(&mut o).sala_da_sessao("acc", SID), None);
+    // e depois de reiniciar também
+    proj(&mut o).flush();
+    flush_guardados(&mut o);
+    let mut depois = montar(&tmp.dir);
+    depois.begin_boot();
+    depois.end_boot();
+    depois.commit();
+    assert_eq!(agente(&depois, &parado).map(|a| a.room_id.as_str()), Some(SALA));
+}
+
+#[test]
+fn pid_reaproveitado_nao_herda_a_sala_do_processo_antigo() {
+    let tmp = PastaTemp::nova();
+    let mut o = montar(&tmp.dir);
+    vivo(&mut o, "acc:50", SID2, LOJA);
+    vivo(&mut o, "acc:100", SID, SALA);
+    o.commit();
+    assert_eq!(o.mover_para_sala("acc:100", LOJA), Ok(()));
+    o.commit();
+    o.close_main("acc:100");
+    advance(&mut o, OFFLINE_GRACE_MS + 1);
+    o.tick();
+    o.commit();
+    // outro processo com o mesmo pid, outra conversa, na pasta do gitbook
+    vivo(&mut o, "acc:100", SID3, SALA);
+    o.commit();
+    assert_eq!(agente(&o, "acc:100").map(|a| a.room_id.as_str()), Some(SALA));
+    assert_eq!(proj(&mut o).sala_da_sessao("acc", SID3), None);
+    // a conversa antiga continua na loja
+    assert_eq!(proj(&mut o).sala_da_sessao("acc", SID).as_deref(), Some(LOJA));
+}
+
+#[test]
+fn resume_no_mesmo_processo_mostra_a_conversa_na_sala_dela_e_clear_mantem() {
+    let tmp = PastaTemp::nova();
+    let mut o = montar(&tmp.dir);
+    vivo(&mut o, "acc:50", SID2, LOJA);
+    vivo(&mut o, "acc:300", SID3, SALA);
+    o.commit();
+    // a conversa SID foi levada para a loja antes (noutro processo, que já saiu)
+    proj(&mut o).levar_para_sala("acc:1", Some("acc"), Some(SID), Some(LOJA));
+    proj(&mut o).soltar_agente("acc:1");
+    // /resume dela neste terminal: ela aparece na loja, e a sala do gitbook (vazia) sai
+    o.switch_session("acc:300", SID);
+    o.commit();
+    assert_eq!(agente(&o, "acc:300").map(|a| a.room_id.as_str()), Some(LOJA));
+    assert_eq!(salas_de(&o), [LOJA]);
+    // arrastar de volta para a pasta funciona (antes, a sala mostrada já era a da pasta e nada mudava)
+    assert_eq!(o.mover_para_sala("acc:300", SALA), Ok(()));
+    o.commit();
+    assert_eq!(agente(&o, "acc:300").map(|a| a.room_id.as_str()), Some(SALA));
+    assert_eq!(proj(&mut o).sala_da_sessao("acc", SID), None);
+    // levada de novo e depois /clear: a conversa nova continua na loja
+    assert_eq!(o.mover_para_sala("acc:300", LOJA), Ok(()));
+    o.switch_session("acc:300", SID3);
+    o.commit();
+    assert_eq!(agente(&o, "acc:300").map(|a| a.room_id.as_str()), Some(LOJA));
+    assert_eq!(proj(&mut o).sala_da_sessao("acc", SID3).as_deref(), Some(LOJA));
+}
+
+#[test]
+fn personagem_da_pasta_vai_junto_para_a_outra_sala() {
+    let tmp = PastaTemp::nova();
+    let mut o = montar(&tmp.dir);
+    vivo(&mut o, "acc:50", SID2, LOJA);
+    vivo(&mut o, "acc:100", SID, SALA);
+    o.commit();
+    assert_eq!(o.set_character("acc:100", "Ana", 7, None), Ok(()));
+    assert_eq!(o.mover_para_sala("acc:100", LOJA), Ok(()));
+    o.commit();
+    // retomada noutro processo: continua a Ana (o personagem é do projeto da pasta)
+    o.close_main("acc:100");
+    advance(&mut o, OFFLINE_GRACE_MS + 1);
+    o.tick();
+    vivo(&mut o, "acc:200", SID, SALA);
+    o.commit();
+    let a = agente(&o, "acc:200").unwrap();
+    assert_eq!((a.room_id.as_str(), a.personagem.as_deref(), a.custom), (LOJA, Some("Ana"), true));
+}

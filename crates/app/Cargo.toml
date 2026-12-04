@@ -21,8 +21,11 @@ serde_json = "1"
 log = "0.4"
 regex = "1"
 unicode-normalization = "0.1"
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
 smallvec = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
 rustix = { version = "1", features = ["process"] }
+# o ícone na bandeja (StatusNotifierItem); o mesmo zbus/async-io que a GPUI já usa
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+async-channel = "2"

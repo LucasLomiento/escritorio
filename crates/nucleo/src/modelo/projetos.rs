@@ -81,6 +81,11 @@ pub struct Projetos {
     sessoes: IndexMap<String, String>,
     /// id do agente -> projeto (só em memória).
     agentes: HashMap<String, String>,
+    /// conta + sessão -> sala para onde a pessoa levou a conversa (gravado). A pasta da conversa não muda: ela continua
+    /// (e é retomada) onde começou; a sala é só onde ela aparece.
+    salas: IndexMap<String, String>,
+    /// id do agente -> sala (só em memória, até a sessão aparecer).
+    salas_agentes: HashMap<String, String>,
     sujo: bool,
     agora: Ms,
 }
@@ -100,6 +105,11 @@ impl Projetos {
                 for (k, v) in j.get("sessoes").and_then(Value::as_object).into_iter().flatten() {
                     if let Some(v) = v.as_str().filter(|v| p.projetos.contains_key(*v)) {
                         p.sessoes.insert(k.clone(), v.to_string());
+                    }
+                }
+                for (k, v) in j.get("salas").and_then(Value::as_object).into_iter().flatten() {
+                    if let Some(v) = v.as_str().filter(|v| v.starts_with('/')) {
+                        p.salas.insert(k.clone(), normalize_cwd(v));
                     }
                 }
             }
@@ -235,9 +245,80 @@ impl Projetos {
         Some(do_id)
     }
 
-    /// Esquece o id do agente (o processo saiu); a sessão continua no projeto.
+    /// Esquece o id do agente (o processo saiu); a sessão continua no projeto (e na sala).
     pub fn soltar_agente(&mut self, agent_id: &str) {
         self.agentes.remove(agent_id);
+        self.salas_agentes.remove(agent_id);
+    }
+
+    /// Leva a conversa para outra sala (`None` = de volta à sala da pasta dela). Sem sessão ainda, vale pelo id do
+    /// agente até a sessão aparecer (como o projeto).
+    pub fn levar_para_sala(&mut self, agent_id: &str, account: Option<&str>, session_id: Option<&str>, sala: Option<&str>) {
+        match sala {
+            Some(s) => {
+                self.salas_agentes.insert(agent_id.to_string(), normalize_cwd(s));
+            }
+            None => {
+                self.salas_agentes.remove(agent_id);
+            }
+        }
+        if let (Some(a), Some(s)) = (account.filter(|a| !a.is_empty()), session_id.filter(|s| !s.is_empty()))
+            && sessao_valida(s)
+        {
+            let k = chave(a, s);
+            match sala {
+                Some(x) => {
+                    self.salas.insert(k, normalize_cwd(x));
+                }
+                None => {
+                    self.salas.shift_remove(&k);
+                }
+            }
+            self.sujo = true;
+        }
+    }
+
+    /// A sala para onde a conversa foi levada (None = a da pasta dela). A sessão manda; sem ela registrada, vale o que
+    /// foi preso ao id do agente (e passa para a sessão, como depois de um /clear).
+    pub fn sala_do_agente(&mut self, agent_id: &str, account: &str, session_id: &str) -> Option<String> {
+        let vale_sessao = !session_id.is_empty() && sessao_valida(session_id);
+        let k = if vale_sessao { chave(account, session_id) } else { String::new() };
+        if vale_sessao && let Some(da_sessao) = self.salas.get(&k).cloned() {
+            if self.salas_agentes.get(agent_id) != Some(&da_sessao) {
+                self.salas_agentes.insert(agent_id.to_string(), da_sessao.clone());
+            }
+            return Some(da_sessao);
+        }
+        let do_id = self.salas_agentes.get(agent_id).cloned()?;
+        if vale_sessao {
+            self.salas.insert(k, do_id.clone());
+            self.sujo = true;
+        }
+        Some(do_id)
+    }
+
+    /// A sala da conversa guardada (sem processo): só pela sessão.
+    pub fn sala_da_sessao(&self, account: &str, session_id: &str) -> Option<String> {
+        self.salas.get(&chave(account, session_id)).cloned()
+    }
+
+    /// A conversa saiu do escritório (removida ou demitida): esquece a sala para onde foi levada.
+    pub fn esquecer_sala(&mut self, agent_id: &str, account: &str, session_id: &str) {
+        self.salas_agentes.remove(agent_id);
+        if self.salas.shift_remove(&chave(account, session_id)).is_some() {
+            self.sujo = true;
+        }
+    }
+
+    /// A sala foi removida: as conversas levadas para ela voltam para a sala da pasta delas.
+    pub fn soltar_sala(&mut self, sala: &str) {
+        let k = normalize_cwd(sala);
+        let antes = self.salas.len();
+        self.salas.retain(|_, v| *v != k);
+        self.salas_agentes.retain(|_, v| *v != k);
+        if self.salas.len() != antes {
+            self.sujo = true;
+        }
     }
 
     pub fn pendente(&self) -> bool {
@@ -264,7 +345,11 @@ impl Projetos {
             })
             .collect();
         let sessoes: Map<String, Value> = self.sessoes.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-        let texto = super::json_recuado(&json!({ "version": 1, "projetos": projetos, "sessoes": sessoes }), 1);
+        let mut tudo = json!({ "version": 1, "projetos": projetos, "sessoes": sessoes });
+        if !self.salas.is_empty() {
+            tudo["salas"] = Value::Object(self.salas.iter().map(|(k, v)| (k.clone(), json!(v))).collect());
+        }
+        let texto = super::json_recuado(&tudo, 1);
         if let Err(e) = super::gravar_atomico(arquivo, &texto, true) {
             log::aviso_uma_vez(&format!("projetos:{e}"), &format!("Projetos: não consegui gravar {} ({e}).", arquivo.display()));
         }

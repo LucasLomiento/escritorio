@@ -277,7 +277,7 @@ pub fn cartao(p: &PermissionRequestInfo, marcadas: &std::collections::HashMap<us
                     .px(px(9.))
                     .py(px(5.))
                     .rounded(px(5.))
-                    .bg(gpui::rgba(0x0000004d))
+                    .bg(c.md.codigo_fundo)
                     .border_1()
                     .border_color(c.linha)
                     .text_color(c.entrada)

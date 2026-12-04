@@ -75,6 +75,24 @@ pub fn load_pinned_rooms(file: &Path) -> Vec<PinnedRoom> {
     rooms
 }
 
+/// Grava a lista no arquivo, uma sala por linha, com as outras chaves do objeto como estavam.
+fn gravar_lista(file: &Path, obj: &serde_json::Map<String, Value>, salas: &[&Value]) -> bool {
+    let linha = |item: &Value| match item.as_object() {
+        Some(o) => format!("{{ {} }}", o.iter().map(|(k, v)| format!("{}: {v}", Value::String(k.clone()))).collect::<Vec<_>>().join(", ")),
+        None => item.to_string(),
+    };
+    let outros: String = obj.iter().filter(|(k, _)| *k != "rooms").map(|(k, v)| format!("  {}: {v},\n", Value::String(k.clone()))).collect();
+    let lista = if salas.is_empty() { String::new() } else { format!("\n{}\n  ", salas.iter().map(|r| format!("    {}", linha(r))).collect::<Vec<_>>().join(",\n")) };
+    let texto = format!("{{\n{outros}  \"rooms\": [{lista}]\n}}\n");
+    match super::gravar_atomico(file, &texto, false) {
+        Ok(()) => true,
+        Err(e) => {
+            log::aviso(&format!("Salas fixas: não consegui gravar {} ({e}).", file.display()));
+            false
+        }
+    }
+}
+
 /// Tira a sala do arquivo (Remover sala), deixando o resto como estava: uma sala por linha. false se ela não estava lá
 /// ou não deu para gravar.
 pub fn unpin_room(file: &Path, path: &str) -> bool {
@@ -89,20 +107,39 @@ pub fn unpin_room(file: &Path, path: &str) -> bool {
     if resto.len() == list.len() {
         return false;
     }
-    let linha = |item: &Value| match item.as_object() {
-        Some(o) => format!("{{ {} }}", o.iter().map(|(k, v)| format!("{}: {v}", Value::String(k.clone()))).collect::<Vec<_>>().join(", ")),
-        None => item.to_string(),
+    gravar_lista(file, obj, &resto)
+}
+
+/// A sala está no arquivo? Arquivo ilegível conta como sim (não dá para garantir que saiu).
+pub fn pinned_in_file(file: &Path, path: &str) -> bool {
+    let json = match super::ler_json(file) {
+        Ok(Some(j)) => j,
+        Ok(None) => return false,
+        Err(_) => return true,
     };
-    let outros: String = obj.iter().filter(|(k, _)| *k != "rooms").map(|(k, v)| format!("  {}: {v},\n", Value::String(k.clone()))).collect();
-    let lista = if resto.is_empty() { String::new() } else { format!("\n{}\n  ", resto.iter().map(|r| format!("    {}", linha(r))).collect::<Vec<_>>().join(",\n")) };
-    let texto = format!("{{\n{outros}  \"rooms\": [{lista}]\n}}\n");
-    match super::gravar_atomico(file, &texto, false) {
-        Ok(()) => true,
-        Err(e) => {
-            log::aviso(&format!("Salas fixas: não consegui gravar {} ({e}).", file.display()));
-            false
-        }
+    let alvo = normalize_cwd(path);
+    json.get("rooms")
+        .and_then(Value::as_array)
+        .is_some_and(|list| list.iter().any(|item| matches!(item.get("path").and_then(Value::as_str), Some(raw) if absoluto(raw) && normalize_cwd(raw) == alvo)))
+}
+
+/// Põe a sala no fim do arquivo (Fixar sala), criando o arquivo se ainda não existe (já estando lá, fica como está).
+pub fn pin_room(file: &Path, path: &str) -> Result<(), String> {
+    let json = match super::ler_json(file) {
+        Ok(Some(j)) => j,
+        Ok(None) => serde_json::json!({ "rooms": [] }),
+        Err(e) => return Err(format!("{} ilegível ({e})", file.display())),
+    };
+    let Some(obj) = json.as_object() else { return Err(format!("{} não é um objeto", file.display())) };
+    let list: Vec<Value> = obj.get("rooms").and_then(Value::as_array).cloned().unwrap_or_default();
+    let alvo = normalize_cwd(path);
+    if list.iter().any(|item| matches!(item.get("path").and_then(Value::as_str), Some(raw) if absoluto(raw) && normalize_cwd(raw) == alvo)) {
+        return Ok(());
     }
+    let nova = serde_json::json!({ "path": alvo });
+    let mut salas: Vec<&Value> = list.iter().collect();
+    salas.push(&nova);
+    if gravar_lista(file, obj, &salas) { Ok(()) } else { Err(format!("não consegui gravar {}", file.display())) }
 }
 
 #[cfg(test)]
@@ -153,5 +190,23 @@ mod testes {
         assert!(unpin_room(&arquivo, "/p/c"));
         assert_eq!(serde_json::from_str::<Value>(&fs::read_to_string(&arquivo).unwrap()).unwrap(), json!({ "rooms": [] }));
         assert!(!unpin_room(&tmp.dir.join("nao-existe.json"), "/p/a"));
+    }
+
+    #[test]
+    fn pin_cria_o_arquivo_poe_no_fim_e_nao_repete() {
+        let tmp = PastaTemp::nova();
+        let arquivo = tmp.dir.join("pinned-rooms.json");
+        assert_eq!(pin_room(&arquivo, "/p/a/"), Ok(()));
+        assert_eq!(pin_room(&arquivo, "/p/b"), Ok(()));
+        assert_eq!(pin_room(&arquivo, "/p/a"), Ok(()));
+        assert_eq!(fs::read_to_string(&arquivo).unwrap(), "{\n  \"rooms\": [\n    { \"path\": \"/p/a\" },\n    { \"path\": \"/p/b\" }\n  ]\n}\n");
+        assert!(unpin_room(&arquivo, "/p/a"));
+        assert_eq!(serde_json::from_str::<Value>(&fs::read_to_string(&arquivo).unwrap()).unwrap(), json!({ "rooms": [{ "path": "/p/b" }] }));
+        // está no arquivo? (soltar que não gravou é erro; ilegível conta como sim)
+        assert!(pinned_in_file(&arquivo, "/p/b/"));
+        assert!(!pinned_in_file(&arquivo, "/p/a"));
+        assert!(!pinned_in_file(&tmp.dir.join("nao-existe.json"), "/p/b"));
+        fs::write(&arquivo, "{ quebrado").unwrap();
+        assert!(pinned_in_file(&arquivo, "/p/b"));
     }
 }

@@ -317,6 +317,7 @@ impl NovoAgente {
         let esc_outra = ao_escolher.clone();
         let caminho = self.caminho.clone().expect("criado acima");
         let pedido = self.pedido.clone().expect("criado acima");
+        let veu = t.tinta(0.04);
         div()
             .id("novo-agente")
             .absolute()
@@ -334,7 +335,7 @@ impl NovoAgente {
             .shadow_lg()
             .text_size(px(13.))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(gpui::rgba(0xffffff0a)))
+            .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| s.bg(veu))
             .on_drop(cx.listener(move |v, p: &gpui::ExternalPaths, _, cx| ao_soltar(v, p.paths().to_vec(), cx)))
             .child(
                 div()

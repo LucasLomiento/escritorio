@@ -15,6 +15,7 @@ use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor, StdSyncHandler, Timeout};
+use grade::Grade;
 
 /// Linhas de rolagem guardadas por terminal (as mesmas do app original).
 pub const ROLAGEM: usize = 5_000;
@@ -177,9 +178,10 @@ impl Tela {
         // atualização sincronizada que passou do prazo: o que ficou guardado entra antes do que chegou agora
         let sync = self.parser.sync_timeout();
         if sync.sync_timeout().is_some() && !sync.pending_timeout() {
-            self.parser.stop_sync(&mut self.term);
+            self.parser.stop_sync(&mut Grade(&mut self.term));
         }
-        self.parser.advance(&mut self.term, dados);
+        // pelo meio da `Grade`: o ⚠️ com duas colunas, a mesma grade do terminal da interface
+        self.parser.advance(&mut Grade(&mut self.term), dados);
     }
 
     pub fn redimensionar(&mut self, cols: u16, rows: u16) {
@@ -199,7 +201,7 @@ impl Tela {
         // Atualização sincronizada pela metade (o programa abriu e ainda não fechou): o que já chegou entra agora. O
         // resto chega depois, como saída comum, na mesma ordem.
         if self.parser.sync_timeout().sync_timeout().is_some() {
-            self.parser.stop_sync(&mut self.term);
+            self.parser.stop_sync(&mut Grade(&mut self.term));
         }
         let mut out = String::new();
         let modo = *self.term.mode();
@@ -352,6 +354,19 @@ mod testes {
         t.escrever("ação 😀 漢字漢字漢".as_bytes());
         let n = copia(&mut t);
         assert_eq!(texto(&n), texto(&t));
+        assert_eq!(n.term.grid().cursor.point, t.term.grid().cursor.point);
+    }
+
+    #[test]
+    fn aviso_com_seletor_e_posicao_absoluta_na_mesma_linha() {
+        // o ⚠️ ocupa duas colunas aqui também: o que o programa põe depois numa coluna fixa volta no mesmo lugar
+        let mut t = Tela::nova(20, 4);
+        t.escrever("⚠\u{FE0F} ok\x1b[12Gfim\r\n✔\u{FE0F}x".as_bytes());
+        assert_eq!(t.term.grid()[Line(0)][Column(3)].c, 'o');
+        assert!(t.term.grid()[Line(0)][Column(0)].flags.contains(Flags::WIDE_CHAR));
+        let n = copia(&mut t);
+        assert_eq!(texto(&n), texto(&t));
+        assert_eq!(n.term.grid()[Line(0)][Column(11)].c, 'f');
         assert_eq!(n.term.grid().cursor.point, t.term.grid().cursor.point);
     }
 

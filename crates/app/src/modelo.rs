@@ -280,6 +280,11 @@ fn por_chegada(a: &AgentInfo, b: &AgentInfo) -> std::cmp::Ordering {
     a.started_at.cmp(&b.started_at).then_with(|| a.id.cmp(&b.id))
 }
 
+/// A pasta onde a conversa roda, sem barra final (a de onde começou, mesmo levada para outra sala; sem ela, a da sala).
+pub fn pasta_do_agente(a: &AgentInfo) -> String {
+    a.cwd.as_deref().map(nucleo::modelo::salas::normalize_cwd).unwrap_or_else(|| a.room_id.clone())
+}
+
 /// Agrupa o snapshot em salas (pela vaga) -> principais -> subagentes.
 pub fn agrupar_salas(snap: &OfficeSnapshot, filtro: &Filtro) -> Vec<GrupoSala> {
     let contas: HashMap<&str, &AccountInfo> = snap.accounts.iter().map(|a| (a.id.as_str(), a)).collect();

@@ -42,6 +42,8 @@ contas sem trocar de janela, e sabe na hora quem está parado esperando uma resp
   plano (limite de 5 horas e da semana) na barra de cima.
 - **Projetos dentro da sala**, para separar conversas de trabalhos diferentes na mesma pasta, e busca por agente,
   projeto ou conta (`/`).
+- **Arrastar para organizar**: um agente vai para outra sala ou projeto (a pasta dele não muda: continua trabalhando
+  e é retomado onde começou), e as salas e os projetos mudam de ordem.
 
 <br clear="right">
 
@@ -76,7 +78,7 @@ digitar do Claude.
 - **Tarefas** de cada projeto, numa aba da IDE: seções, checkpoints, prazos em palavras ("amanhã", "sexta") e
   repetição. Ficam num Markdown fora do repositório, no formato do Tasks do Obsidian, e o Claude das sessões abertas
   pelo Escritório sabe onde está a lista e marca o que fez. Um botão na barra de cima junta as de todos os projetos, por
-  prazo, e as Feitas mostram o que foi feito em cada dia.
+  prazo, e as Feitas mostram o que foi feito em cada dia, separado por tipo (adicionado, corrigido, removido…).
 - **Bifurcar**, **Assumir daqui** e **Encerrar** uma conversa; **Continuar** a última sessão da sala. Com mais de um
   terminal na sala (uma bifurcação, por exemplo), cada um ganha uma aba na janela.
 
@@ -109,6 +111,9 @@ os pedidos, as ferramentas e os tokens. Tecla `D`.
 
 Um binário nativo (GPUI, o motor do Zed, desenhando direto na GPU), sem navegador embutido nem servidor. Abre em
 fração de segundo mostrando a última tela enquanto lê as sessões, e fica em poucos por cento de CPU parado.
+
+Fica um ícone na bandeja do sistema: o clique traz a janela, e o menu fecha o Escritório deixando as sessões rodando
+(elas voltam quando ele abre de novo) ou encerrando tudo.
 
 ## Instalar
 
@@ -166,7 +171,9 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 | Tecla | O que faz |
 | --- | --- |
 | `/` | Buscar agente, projeto ou conta |
+| `↑` `↓` / `Enter` | Andar pelos agentes da barra lateral / abrir o terminal |
 | `T` | Abrir ou esconder o terminal do agente |
+| `M` | Mover o agente selecionado para outra sala |
 | `P` | Ir ao próximo agente que precisa de você |
 | `D` | Meu dia |
 | `[` `]` | Barra lateral, feed de atividade |
@@ -219,7 +226,10 @@ O Escritório não é afiliado à Anthropic. "Claude" e "Claude Code" são marca
 each project is a room, each session a character that tells you in plain words what it is doing (working, running
 tests, waiting on a shell, **waiting for you**). Click an agent and its project opens in a built-in IDE (git colors,
 side-by-side diffs, commit history, quick open, per-project task lists) next to the real Claude Code running in the app's own terminal, with
-optional filters that show the clean conversation from the transcript. It also tracks subagents, multiple accounts with
+optional filters that show the clean conversation from the transcript. Drag agents between rooms and projects to
+organize the sidebar (a session keeps running in the folder it started in), reorder rooms and projects, and pin rooms
+that should stay even when empty. A tray icon brings the window back and quits either leaving the sessions running or
+ending them first. It also tracks subagents, multiple accounts with
 plan usage (5-hour and weekly limits), a "My day" report of how long agents waited for you, desktop notifications and a
 character editor. Written in Rust with GPUI; no server, no telemetry, `~/.claude` is only ever read.
 

@@ -64,14 +64,13 @@ pub fn render(
     ao_fechar: impl Fn(&mut Window, &mut App) + 'static,
     ao_mostrar_todas: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let idiomas = [("auto", "Automático"), ("pt", "Português"), ("en", "English"), ("es", "Español"), ("fr", "Français")];
-    div()
+    let idiomas = [("auto", "Auto"), ("pt", "Português"), ("en", "English"), ("es", "Español"), ("fr", "Français")];
+    // a faixa da direita onde o painel cabe (da barra de cima até perto do fim da janela): numa janela baixa ele
+    // rola por dentro em vez de passar do fim
+    let painel = div()
         .id("configuracoes")
-        .absolute()
-        .top(px(46.))
-        .right(px(34.))
-        .w(px(330.))
-        .max_h(px(880.))
+        .w_full()
+        .max_h_full()
         .overflow_y_scroll()
         .flex()
         .flex_col()
@@ -160,7 +159,10 @@ pub fn render(
                     let k2 = k.to_string();
                     div()
                         .id(SharedString::from(format!("idioma:{k}")))
-                        .px(px(8.))
+                        .flex_1()
+                        .flex()
+                        .justify_center()
+                        .px(px(6.))
                         .py(px(3.))
                         .rounded(px(4.))
                         .when(ativo, |d| d.bg(t.selecionado).font_weight(FontWeight::SEMIBOLD))
@@ -172,12 +174,12 @@ pub fn render(
                         })
                         .child(nome.to_string())
                 })))
-                .child(div().text_size(px(11.5)).text_color(t.apagado).child("Vale para os menus e botões.")),
+                .child(div().text_size(px(11.5)).text_color(t.apagado).child("A escolha fica guardada; as traduções ainda não chegaram, então por enquanto tudo aparece em português.")),
         )
         .child(
             secao(t, "Sobre", false)
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Escritório v{}", env!("CARGO_PKG_VERSION"))))
                 .child(div().text_size(px(11.5)).text_color(t.apagado).child("Uso pessoal: roda só neste computador e não fala com nenhum serviço de fora.")),
-        )
-        .into_any_element()
+        );
+    div().absolute().top(px(46.)).bottom(px(12.)).right(px(34.)).w(px(330.)).flex().flex_col().child(painel).into_any_element()
 }

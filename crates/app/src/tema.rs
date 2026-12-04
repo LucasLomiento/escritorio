@@ -76,6 +76,16 @@ impl Tema {
     pub fn global(cx: &App) -> &Tema {
         cx.global::<Tema>()
     }
+
+    /// Um véu por cima do fundo (realce, faixa sutil): branco no tema escuro, preto no claro.
+    pub fn tinta(&self, alfa: f32) -> Hsla {
+        tinta(self.escuro, alfa)
+    }
+}
+
+/// Um véu por cima do fundo: branco no tema escuro, preto (um pouco mais leve) no claro.
+pub fn tinta(escuro: bool, alfa: f32) -> Hsla {
+    if escuro { gpui::hsla(0., 0., 1., alfa) } else { gpui::hsla(0., 0., 0., alfa * 0.8) }
 }
 
 /// `#rgb`, `#rgba`, `#rrggbb` ou `#rrggbbaa`.
@@ -235,7 +245,8 @@ pub fn montar(tema: Option<&Map<String, Value>>, escuro: bool, fontes: Fontes) -
     let destaque = pega(&["text.accent", "icon.accent"], "#6aa8ff");
     let apagado = pega(&["text.muted"], "#9aa4b8");
     Tema {
-        escuro,
+        // sem tema do Zed, as cores são as padrão (escuras), mesmo com o sistema no modo claro
+        escuro: escuro || tema.is_none(),
         fontes,
         janela: pega(&["background"], "#0f1117"),
         titulo: pega(&["title_bar.background", "elevated_surface.background"], "#151821"),

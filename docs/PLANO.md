@@ -23,6 +23,7 @@ janela, lendo tudo direto do `~/.claude`, sem servidor e sem nada sair do comput
 | `nucleo` | Lê o `~/.claude*` (sessões, transcripts, subagentes, shells, uso) e monta o escritório |
 | `sessoes` | Abre e guarda as sessões: guardião, pty, retomar, bifurcar, encerrar |
 | `terminal` | O terminal (`alacritty_terminal` + GPUI), links, seleção, a parte viva da tela do Claude |
+| `grade` | A grade do terminal com o ⚠️ (símbolo + seletor de emoji) em 2 colunas, como o Claude conta; usada pelo `terminal` e pelo guardião (`sessoes`) |
 | `arte` | Os bonecos e a mobília em pixel art, desenhados por código |
 
 ## Regras
@@ -53,9 +54,13 @@ permissões (que, nas sessões abertas pelo app, devolve `skip`: o pedido fica n
 - `cargo test`, `cargo clippy`.
 - Telas fixas para fotos: `ESCRITORIO_RS_SNAPSHOT=<snapshot.json>` e `ESCRITORIO_RS_CONVERSA=<conversa.json>`;
   `ESCRITORIO_RS_ABRIR=<agente>`, `ESCRITORIO_RS_ARQUIVO=<arquivo>` e `ESCRITORIO_RS_GAVETA=1` abrem telas ao iniciar.
-- Ferramentas de teste em `ferramentas/`: `xtest.c` (clique, arrasto e digitação num Xvfb), `claude-tui-falso.mjs` (a
-  tela do Claude Code, falsa, com o plugin de mensagens), `claude-sem-rede.sh` (o Claude Code de verdade sem rede) e
-  `ditado-falso/`. Dados de teste em `target/teste/`.
+- Ferramentas de teste em `ferramentas/`: `xtest.c` (clique, arrasto, digitação e tamanho da janela num Xvfb),
+  `claude-tui-falso.mjs` (a tela do Claude Code, falsa, com o plugin de mensagens), `claude-sem-rede.sh` (o Claude Code
+  de verdade sem rede), `api-falsa.mjs` (uma API da Anthropic local que responde uma conversa pronta, para ver a tela
+  real do Claude: respostas, plano, perguntas) e `ditado-falso/`. Dados de teste em `target/teste/`.
+- Mundo de demonstração: `ferramentas/demo/rodar.sh :143 <binário release>` (casa falsa em /home/ana, sem rede);
+  `CLAUDE_REAL=1 PEDIDO=...` usa o Claude Code de verdade com a API falsa (`ferramentas/demo/roteiro-api.mjs`: "plano",
+  "pergunta", "longa"); `DEMO_PASTA=outra` roda um segundo mundo ao mesmo tempo; `ferramentas/demo/parar.sh` encerra.
 - Uma pasta de dados separada para testar sem mexer na sua: `XDG_DATA_HOME=target/teste/dados`.
 
 ## Andamento
@@ -73,5 +78,9 @@ permissões (que, nas sessões abertas pelo app, devolve `skip`: o pedido fica n
   conversa filtrada, e o mouse com filtro ligado mandando ao Claude a linha certa.
 - **01/12/2026 (0.1.2):** sons e notificações ligados de saída (o sino e a notificação de "precisa de você", o estalo
   quando um agente responde), tocando também com a janela sem foco; nas Tarefas, as Feitas agrupadas por dia.
+- **03-04/12/2026 (0.1.3):** arrastar e soltar na barra lateral (conversa para outra sala ou projeto, sem mudar a pasta;
+  reordenar salas e projetos; fixar sala), tecla M e menus pelo teclado, barra lateral com largura ajustável, tema claro
+  na conversa, ⚠️ com 2 colunas no terminal (crate `grade`) e o ícone na bandeja do sistema (abrir, fechar deixando as
+  sessões rodando ou encerrando tudo).
 
 O que falta está em `docs/INVENTARIO.md` (`[ ]` e `[~]`).

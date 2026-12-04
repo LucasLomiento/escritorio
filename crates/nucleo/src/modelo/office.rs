@@ -258,6 +258,16 @@ fn by_start(a: &ShellJob, b: &ShellJob) -> std::cmp::Ordering {
     a.started_at.cmp(&b.started_at).then_with(|| crate::js::compara_como_locale(&a.id, &b.id))
 }
 
+/// A pasta da conversa (sem barra final).
+fn rec_cwd(info: &AgentInfo) -> Option<String> {
+    info.cwd.as_deref().map(normalize_cwd)
+}
+
+/// A sala dona do personagem da conversa: a da pasta dela, mesmo levada para outra sala (o personagem é do projeto).
+fn casa_de(info: &AgentInfo) -> String {
+    rec_cwd(info).unwrap_or_else(|| info.room_id.clone())
+}
+
 fn chave_sessao(account: &str, session_id: &str) -> String {
     format!("{account}\n{session_id}")
 }
@@ -518,14 +528,19 @@ impl Office {
         if self.demitidos_ids.contains(&p.id) {
             return;
         }
-        // A sessão voltou: o agente parado dela dá lugar ao vivo, sem aviso de saída.
-        self.agents.shift_remove(&id_guardado(&p.account, &p.session_id));
+        // A sessão voltou: o agente parado dela dá lugar ao vivo, sem aviso de saída. O id dele sai também do que ficou
+        // preso a ele (sala e projeto valem pela sessão): senão, parado de novo, o valor velho voltaria por cima.
+        let parado = id_guardado(&p.account, &p.session_id);
+        self.agents.shift_remove(&parado);
+        if let Some(pj) = &mut self.deps.projetos {
+            pj.soltar_agente(&parado);
+        }
         self.demitidas_sessoes.remove(&chave_sessao(&p.account, &p.session_id));
         // A aparência segue a conversa (como o nome): retomada noutro processo, o personagem é o mesmo.
         let salvo_seed = self.deps.guardados.as_ref().and_then(|g| g.get(&p.account, &p.session_id)).map(|g| g.seed);
-        let room_id = normalize_cwd(&p.cwd);
+        let room_id = self.sala_da_conversa(&p.id, &p.account, &p.session_id, &p.cwd);
         self.ensure_room(&room_id, now);
-        let chosen = self.room_character(&room_id, &p.id, &p.session_id);
+        let chosen = self.room_character(&normalize_cwd(&p.cwd), &p.id, &p.session_id);
         let (name, look) = match &chosen {
             Some(c) => (c.name.clone(), c.look),
             None => {
@@ -540,6 +555,7 @@ impl Office {
             provider: p.provider.filter(|x| *x != Provider::Claude),
             parent_id: None,
             room_id: room_id.clone(),
+            cwd: Some(p.cwd.clone()),
             name,
             personagem: None,
             nome_proprio: false,
@@ -602,12 +618,13 @@ impl Office {
         if rec.info.session_id == session_id {
             return;
         }
-        let (custom, room_id, old_session, name, look) = (rec.info.custom, rec.info.room_id.clone(), rec.info.session_id.clone(), rec.info.name.clone(), rec.info.look);
+        let (custom, casa, old_session, name, look) = (rec.info.custom, casa_de(&rec.info), rec.info.session_id.clone(), rec.info.name.clone(), rec.info.look);
+        let (account, atual, cwd) = (rec.info.account.clone(), rec.info.room_id.clone(), rec.info.cwd.clone());
         // Personagem do projeto: o nome escolhido não vira o nome sorteado da sessão nova, e a sessão nova vira a dona.
         if custom {
-            let owner = self.deps.names.character(&room_id).and_then(|c| c.owner);
+            let owner = self.deps.names.character(&casa).and_then(|c| c.owner);
             if owner.is_none() || owner.as_deref() == Some(old_session.as_str()) {
-                self.deps.names.claim_character(&room_id, session_id);
+                self.deps.names.claim_character(&casa, session_id);
             }
         } else {
             self.deps.names.remember(session_id, &super::nomes::PersonName { name, look });
@@ -620,6 +637,11 @@ impl Office {
         self.seq += 1;
         let act = atividade(format!("{id}#clear:{}", self.seq), self.now, special::cleared());
         self.add_activity(id, act, true, Opcoes::default());
+        // /resume de uma conversa levada para outra sala: ela aparece lá (depois de um /clear, a sala desta continua)
+        let nova = self.sala_da_conversa(id, &account, session_id, cwd.as_deref().unwrap_or(&atual));
+        if nova != atual {
+            self.trocar_de_sala(id, &atual, &nova);
+        }
         self.mark_dirty();
     }
 
@@ -857,7 +879,7 @@ impl Office {
 
     pub fn add_sub(&mut self, p: SubInput) -> bool {
         let Some(parent) = self.agents.get(&p.parent_id) else { return false };
-        let (room_id, account, provider) = (parent.info.room_id.clone(), parent.info.account.clone(), parent.info.provider);
+        let (room_id, cwd, account, provider) = (parent.info.room_id.clone(), parent.info.cwd.clone(), parent.info.account.clone(), parent.info.provider);
         if self.agents.contains_key(&p.id) {
             self.reactivate_sub(&p.id);
             return true;
@@ -871,6 +893,7 @@ impl Office {
             provider,
             parent_id: Some(p.parent_id.clone()),
             room_id,
+            cwd,
             name: person.name,
             personagem: None,
             nome_proprio: false,
@@ -1108,12 +1131,14 @@ impl Office {
             let rec = &self.agents[&id];
             let continua = rec.info.kind == AgentKind::Main && rec.remove_at.is_some() && vivas.contains(&chave_sessao(&rec.info.account, &rec.info.session_id));
             if continua {
-                self.agents.shift_remove(&id);
+                let rec = self.agents.shift_remove(&id).expect("existe");
+                self.soltar_id(&rec.info);
                 removed = true;
                 continue;
             }
             if rec.remove_at.is_some_and(|r| now >= r) {
                 let rec = self.agents.shift_remove(&id).expect("existe");
+                self.soltar_id(&rec.info);
                 removed = true;
                 // principal que saiu: fica parado na sala (se não foi removido nem voltou vivo)
                 if rec.info.kind == AgentKind::Main
@@ -1150,7 +1175,8 @@ impl Office {
             if self.oculto(info) || self.demitidas_sessoes.contains(&chave_sessao(&info.account, &info.session_id)) {
                 continue;
             }
-            let cwd = self.rooms.get(&info.room_id).map_or(info.room_id.clone(), |s| s.path.clone());
+            // a pasta da conversa (levada para outra sala, ela continua a mesma)
+            let cwd = info.cwd.clone().unwrap_or_else(|| self.rooms.get(&info.room_id).map_or(info.room_id.clone(), |s| s.path.clone()));
             novos.push(de_agente(info, &cwd));
         }
         if let Some(g) = &mut self.deps.guardados {
@@ -1172,9 +1198,13 @@ impl Office {
         if self.agents.values().any(|r| r.info.kind == AgentKind::Main && r.info.account == g.account && r.info.session_id == g.session_id) {
             return;
         }
-        let room_id = normalize_cwd(&g.cwd);
+        let room_id = match self.deps.projetos.as_ref().and_then(|p| p.sala_da_sessao(&g.account, &g.session_id)) {
+            Some(levada) => levada,
+            None => normalize_cwd(&g.cwd),
+        };
         if !self.rooms.contains_key(&room_id) {
-            self.rooms.insert(room_id.clone(), Sala { path: g.cwd.clone(), created_at: self.now });
+            let path = if room_id == normalize_cwd(&g.cwd) { g.cwd.clone() } else { room_id.clone() };
+            self.rooms.insert(room_id.clone(), Sala { path, created_at: self.now });
             self.recompute_room_names();
         }
         let info = AgentInfo {
@@ -1183,6 +1213,7 @@ impl Office {
             provider: None,
             parent_id: None,
             room_id,
+            cwd: Some(g.cwd.clone()),
             name: g.name.clone(),
             personagem: None,
             nome_proprio: false,
@@ -1239,6 +1270,10 @@ impl Office {
         if let Some(g) = &mut self.deps.guardados {
             g.remove(&account, &session);
         }
+        if let Some(p) = &mut self.deps.projetos {
+            p.esquecer_sala(id, &account, &session);
+            p.soltar_agente(id);
+        }
         self.agents.shift_remove(id);
         let occupied = self.agents.values().any(|r| r.info.room_id == room);
         if !occupied && !self.fica_vazia(&room) {
@@ -1254,9 +1289,9 @@ impl Office {
     /// motivo (nome em uso, agente não encontrado).
     pub fn set_character(&mut self, id: &str, name: &str, seed: u32, parts: Option<serde_json::Map<String, serde_json::Value>>) -> Result<(), String> {
         let Some(rec) = self.agents.get(id).filter(|r| r.info.kind == AgentKind::Main && r.remove_at.is_none()) else { return Err("agente não encontrado".into()) };
-        let (room, session, look) = (rec.info.room_id.clone(), rec.info.session_id.clone(), rec.info.look);
+        let (room, casa, session, look) = (rec.info.room_id.clone(), casa_de(&rec.info), rec.info.session_id.clone(), rec.info.look);
         // quem está saindo conta aqui: ao reabrir dentro do período de graça, ele volta com o nome dele
-        if let Some(c) = self.name_conflict(name, id, &room, true) {
+        if let Some(c) = self.name_conflict(name, id, &casa, true) {
             return Err(c);
         }
         let parts = parts.filter(|p| !p.is_empty());
@@ -1265,7 +1300,7 @@ impl Office {
         let outros: Vec<(String, String, char)> = self
             .agents
             .values()
-            .filter(|r| r.info.id != id && r.info.kind == AgentKind::Main && r.info.room_id == room && r.info.custom)
+            .filter(|r| r.info.id != id && r.info.kind == AgentKind::Main && casa_de(&r.info) == casa && r.info.custom)
             .map(|r| (r.info.id.clone(), r.info.session_id.clone(), r.info.look))
             .collect();
         for (oid, osess, olook) in outros {
@@ -1275,7 +1310,7 @@ impl Office {
                 r.info.custom = false;
             }
         }
-        self.deps.names.set_character(&room, StoredCharacter { name: name.to_string(), look, seed, parts: parts.clone(), owner: Some(session), at: self.now });
+        self.deps.names.set_character(&casa, StoredCharacter { name: name.to_string(), look, seed, parts: parts.clone(), owner: Some(session), at: self.now });
         if let Some(rec) = self.agents.get_mut(id) {
             rec.info.name = name.to_string();
             rec.info.seed = seed;
@@ -1293,10 +1328,10 @@ impl Office {
     /// desta sessão.
     pub fn reset_character(&mut self, id: &str) -> bool {
         let Some(rec) = self.agents.get(id).filter(|r| r.info.kind == AgentKind::Main && r.remove_at.is_none()) else { return false };
-        let (room, session, custom) = (rec.info.room_id.clone(), rec.info.session_id.clone(), rec.info.custom);
-        let dona = self.deps.names.character(&room).and_then(|c| c.owner);
+        let (casa, session, custom) = (casa_de(&rec.info), rec.info.session_id.clone(), rec.info.custom);
+        let dona = self.deps.names.character(&casa).and_then(|c| c.owner);
         if dona.is_none() || dona.as_deref() == Some(session.as_str()) {
-            self.deps.names.clear_character(&room);
+            self.deps.names.clear_character(&casa);
         }
         if custom {
             let usados = self.taken_names(Some(id), None);
@@ -1326,6 +1361,10 @@ impl Office {
         self.demitidas_sessoes.insert(chave_sessao(&account, &session));
         if let Some(g) = &mut self.deps.guardados {
             g.remove(&account, &session);
+        }
+        if let Some(p) = &mut self.deps.projetos {
+            p.esquecer_sala(id, &account, &session);
+            p.soltar_agente(id);
         }
         for sub in self.descendants(id) {
             self.agents.shift_remove(&sub);
@@ -1367,10 +1406,30 @@ impl Office {
             for proj in p.da_sala(room_id) {
                 p.apagar(&proj.id);
             }
+            p.soltar_sala(room_id);
         }
         self.pinned.shift_remove(room_id);
         self.rooms.shift_remove(room_id);
         self.recompute_room_names();
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Fixa a sala (ela fica no escritório mesmo vazia) ou a solta (vazia, sem projetos, ela sai). Quem chama grava o
+    /// arquivo das fixas.
+    pub fn fixar_sala(&mut self, room_id: &str, fixa: bool) -> Result<(), String> {
+        let Some(sala) = self.rooms.get(room_id) else { return Err("sala não encontrada".into()) };
+        if fixa {
+            let path = sala.path.clone();
+            self.pinned.entry(room_id.to_string()).or_insert(PinnedRoom { path, name: None, account: None });
+        } else {
+            self.pinned.shift_remove(room_id);
+            let ocupada = self.agents.values().any(|r| r.info.room_id == room_id);
+            if !ocupada && !self.fica_vazia(room_id) {
+                self.rooms.shift_remove(room_id);
+                self.recompute_room_names();
+            }
+        }
         self.mark_dirty();
         Ok(())
     }
@@ -1565,6 +1624,8 @@ impl Office {
                 if a.kind != AgentKind::Main {
                     continue;
                 }
+                // a sala para onde foi levada passa do id do agente para a sessão (terminal novo, /clear)
+                let _ = projetos.sala_do_agente(&a.id, &a.account, &a.session_id);
                 if let Some(p) = projetos.do_agente(&a.id, &a.account, &a.session_id)
                     && da_sala.get(&a.room_id).is_some_and(|s| s.contains(&p))
                 {
@@ -1672,6 +1733,85 @@ impl Office {
             }
         }
         out
+    }
+
+    /// A sala de uma conversa: a para onde a pessoa a levou ou, se não, a da pasta dela.
+    fn sala_da_conversa(&mut self, id: &str, account: &str, session_id: &str, cwd: &str) -> String {
+        self.deps.projetos.as_mut().and_then(|p| p.sala_do_agente(id, account, session_id)).unwrap_or_else(|| normalize_cwd(cwd))
+    }
+
+    /// Leva a conversa principal (e os subagentes dela) para outra sala. A pasta não muda: a conversa continua rodando
+    /// e é retomada onde começou; ela só passa a aparecer na outra sala, fora de qualquer projeto. Voltar para a sala da
+    /// própria pasta vale mesmo se ela não estiver mais no escritório (ela volta).
+    pub fn mover_para_sala(&mut self, id: &str, sala: &str) -> Result<(), String> {
+        let sala = normalize_cwd(sala);
+        let Some(rec) = self.agents.get(id) else { return Err("agente não encontrado".into()) };
+        if rec.info.kind != AgentKind::Main {
+            return Err("só a conversa principal muda de sala (os subagentes vão junto)".into());
+        }
+        let antiga = rec.info.room_id.clone();
+        let casa = rec.info.cwd.as_deref().map(normalize_cwd).unwrap_or_else(|| antiga.clone());
+        let (account, session) = (rec.info.account.clone(), rec.info.session_id.clone());
+        if !self.rooms.contains_key(&sala) && sala != casa {
+            return Err("sala não encontrada".into());
+        }
+        if antiga == sala {
+            return Ok(());
+        }
+        if let Some(p) = &mut self.deps.projetos {
+            p.levar_para_sala(id, Some(&account), Some(&session), (sala != casa).then_some(sala.as_str()));
+            // o projeto era da sala antiga
+            p.atribuir(id, Some(&account), Some(&session), None)?;
+        }
+        let now = self.now;
+        if sala == casa {
+            let path = rec_cwd(&self.agents[id].info).unwrap_or_else(|| sala.clone());
+            if !self.rooms.contains_key(&sala) {
+                self.rooms.insert(sala.clone(), Sala { path, created_at: now });
+            }
+        }
+        for sub in std::iter::once(id.to_string()).chain(self.descendants(id)) {
+            if let Some(r) = self.agents.get_mut(&sub) {
+                r.info.room_id = sala.clone();
+            }
+        }
+        // a sala que ficou vazia sai (como quando o último agente vai embora)
+        let ocupada = self.agents.values().any(|r| r.info.room_id == antiga);
+        if !ocupada && !self.fica_vazia(&antiga) {
+            self.rooms.shift_remove(&antiga);
+        }
+        self.recompute_room_names();
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Põe a conversa (e os subagentes dela) noutra sala já decidida, criando a sala se precisar; a antiga, vazia, sai.
+    fn trocar_de_sala(&mut self, id: &str, antiga: &str, nova: &str) {
+        let now = self.now;
+        self.ensure_room(nova, now);
+        for sub in std::iter::once(id.to_string()).chain(self.descendants(id)) {
+            if let Some(r) = self.agents.get_mut(&sub) {
+                r.info.room_id = nova.to_string();
+            }
+        }
+        let ocupada = self.agents.values().any(|r| r.info.room_id == antiga);
+        if !ocupada && !self.fica_vazia(antiga) {
+            self.rooms.shift_remove(antiga);
+        }
+        self.recompute_room_names();
+    }
+
+    /// O processo do agente saiu: a sala e o projeto presos ao id passam para a sessão (se ainda não passaram) e o id é
+    /// esquecido. Um id que ficasse lá voltaria depois por cima da sessão (o mesmo id parado, ou um pid reaproveitado).
+    fn soltar_id(&mut self, info: &AgentInfo) {
+        if info.kind != AgentKind::Main {
+            return;
+        }
+        if let Some(p) = &mut self.deps.projetos {
+            let _ = p.sala_do_agente(&info.id, &info.account, &info.session_id);
+            let _ = p.do_agente(&info.id, &info.account, &info.session_id);
+            p.soltar_agente(&info.id);
+        }
     }
 
     fn ensure_room(&mut self, room_id: &str, now: Ms) {

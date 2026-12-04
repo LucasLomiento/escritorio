@@ -5,6 +5,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 ## Janela principal e barra de cima
 - [x] Marca, ponto de conexão, contadores (somem conforme a largura), "precisa de você"
 - [x] Painel lateral (botão e `[`)
+- [x] Centro sem nada aberto (03/12/2026): as salas na ordem da barra lateral, com a cor delas, e o clique abre a sala; sem nenhuma sala, "Seu escritório está vazio" com o botão Novo agente
 - [x] Meu dia (estatísticas do dia) — botão de gráfico, tecla `D`, importa o histórico do app original (só leitura)
 - [x] Histórico de sessões — botão de relógio, busca, conversa só leitura
 - [x] Sessões de fora (importar, não importar, importar todas, mostrar sempre)
@@ -13,9 +14,10 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Feed de atividade (botão e `]`)
 - [x] Configurações (barra de cima, barra lateral, editor, avisos, sons, idioma, sobre)
 - [x] Ajuda (`?`)
+- [x] Ícone na bandeja do sistema (04/12/2026): o clique traz a janela principal (no Hyprland, pelo foco dele) e a reabre se ela foi fechada com outra janela aberta; o menu mostra quantas sessões e terminais estão abertos e fecha o app deixando-os rodando ou encerrando tudo antes (espera até 5 s). StatusNotifierItem pelo D-Bus da sessão (crate `ksni`); sem barra que mostre a bandeja, segue sem o ícone, e ele volta sozinho quando a barra reinicia. Teste: `ferramentas/bandeja-falsa.py` com `ferramentas/dbus-teste.conf` e `DBUS_DEMO` no `rodar.sh`
 - [x] Uso das contas (cartões, opção nas configurações; cache do .claude.json + tap de statusline)
 - [x] Avisos (toasts) e notificações do sistema (notify-send em segundo plano); sons (sino e estalo, pw-play), ligados de saída e tocando também com a janela sem foco; título "(N) Escritório"
-- [x] Atalhos globais: `/` busca, `T` terminal, `P` próximo pedido, `D` meu dia, Esc em cascata
+- [x] Atalhos globais: `/` busca, `T` terminal, `P` próximo pedido, `D` meu dia, Esc em cascata; ↑ ↓ andam pelos agentes da barra lateral na ordem dela (sem as salas recolhidas e os projetos fechados; a lista rola até o escolhido, com o nome da sala à vista) e Enter abre o terminal (03/12/2026); `M` abre o "Mover para outra sala" do agente selecionado ao lado dele. Nos menus de contexto, ↑ ↓ marcam um item e Enter escolhe; o item desativado diz o porquê com o mouse em cima (a dica existia e não aparecia)
 
 ## Barra lateral
 - [x] Busca (agente, projeto, conta)
@@ -23,10 +25,12 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Projetos dentro da sala (cabeçalho, recolher)
 - [x] Recolher sala (seta), guardado entre aberturas
 - [x] Ícone de terminal vivo na linha do agente (aparece com o mouse; aceso com o terminal aberto; pisca esperando você)
-- [x] Menu da sala: Recolher, Renomear sala, Novo projeto…, Remover sala… (+ botão de novo projeto no cabeçalho)
+- [x] Menu da sala: Recolher, Nova sessão na sala (03/12/2026), Renomear sala, Novo projeto…, Fixar a sala / Deixar de fixar (fica mesmo vazia; `pinned-rooms.json` nos dados do app, alfinete ao lado do nome, e vazia diz "arraste uma conversa para cá"; 03/12/2026), Remover sala… (+ botão de novo projeto no cabeçalho)
 - [x] Menu do agente: Renomear…, Bifurcar conversa, Abrir em outra janela, Novo projeto com esta conversa…, mover para projeto
 - [x] Projetos: criar, renomear/subpasta, apagar, "+" nova sessão, "⋯", arrastar conversa para o projeto, nome leva a IDE à subpasta
 - [x] Ponto piscando na sala recolhida com alguém esperando você
+- [x] Barra lateral com largura ajustável (03/12/2026): puxar a borda (220 a 560 px), clique duplo nela volta aos 300; guardada em `interface.json`
+- [x] Arrastar e soltar (03/12/2026): a conversa vai para outra sala (a sala de destino se tinge com a cor dela) ou para um projeto de outra sala (a seção do projeto se tinge); a pasta não muda (`cwd` do agente: roda, é guardada e retomada lá; a IDE e o "Mandar para o terminal" seguem a pasta; o painel do agente mostra "Pasta" quando ela não é a da sala). A sala para onde foi levada fica presa à conta + sessão em `projetos.json` (`salas`), vale parada, retomada noutro processo, depois de /clear e de reiniciar; a sala que fica vazia sai, e "Voltar para <pasta>" a traz de volta; remover a sala devolve as conversas levadas para ela. Menu do agente: Mover para outra sala…. Salas e projetos mudam de ordem arrastando o nome (linha de onde vai entrar), guardado em `interface.json`. Arrastando perto da borda de cima ou de baixo da lista, ela rola sozinha (mais rápido quanto mais perto); Esc cancela o arrasto (sem chegar ao Claude, mesmo com o terminal em foco). /resume no mesmo terminal de uma conversa levada mostra ela na sala dela (o /clear mantém a sala do terminal); a conversa parada abre pelo transcript da pasta; o personagem é o da pasta, não o da sala para onde foi levada; o id do processo que saiu é esquecido (um pid reaproveitado não herda a sala)
 
 ## Conversa (janela do terminal)
 - [x] Conversa do transcript, filtros, Markdown, ferramentas, perguntas marcadas, recolher longos
@@ -75,16 +79,22 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Texto da conversa filtrada (Só prompts / Sem ferramentas) selecionável: arrastar atravessa as linhas, Ctrl+C copia sem interromper o Claude (`app/src/selecao.rs`, a seleção da janela do gpui_base)
 - [x] Mouse com filtro ligado: a linha mandada ao Claude é a da tela dele (antes, com linhas em branco embaixo da pergunta, a opção marcada ficava abaixo do ponteiro)
 - [x] Abas na barra da janela do terminal: os terminais da sala (a bifurcação com o mesmo título ganha um número) e o "›_ Terminal"
+- [x] Conversa filtrada (Só prompts / Sem ferramentas): o plano aparece como mensagem ("Plano" e o estado: esperando você aprovar, aprovado, recusado com o seu pedido), e a caixa do plano na tela do Claude sai da parte viva (fica só a pergunta de aprovar); as perguntas respondidas aparecem com a resposta (→); a resposta chegando aparece embaixo enquanto o Claude escreve (ele só grava no transcript no fim), sem repetir a do transcript; a frase do Claude colada em cima de uma pergunta não aparece duas vezes
+- [x] Markdown da conversa: código com linha comprida quebra (antes sumia na borda), tabela sem grade (linha entre as fileiras, coluna na largura do conteúdo), `- [x]` / `- [ ]` com ✓ e ○
+- [x] Barra de cima em janela estreita: os cartões de uso encolhem (sem a pasta e o "↻ em …"; mais estreita, só as porcentagens) em vez de ficar por cima dos botões; Configurações rolam por dentro numa janela baixa; a IDE não passa por baixo da gaveta da Sala
+- [x] ⚠️ (com o seletor de emoji) no terminal: o símbolo de texto seguido do FE0F (⚠️ ✔️ ❤️ ☀️ ℹ️ ▶️…) ocupa 2 colunas na grade, como o Claude conta, e sai com a fonte de emoji colorida em vez do ▲ de texto (crate `grade`: entre o leitor de sequências e o `Term`, refaz a célula como caractere largo; o terminal da interface e a tela do guardião passam por ela, então a tela refeita ao reconectar sai igual; 03/12/2026)
+- [ ] ℹ️ ©️ ™️ ▶️ ocupam as 2 colunas certas mas saem com a fonte de texto (o ⚠️ ✔️ ❤️ ☀️ ✅ saem coloridos). Causa (04/12/2026, conferido com um programa de teste): o GPUI só aceita como fonte principal, ou na lista de reservas, uma fonte que tenha "m", então a Noto Color Emoji nunca é pedida; o emoji colorido só entra pela reserva do próprio cosmic-text, que para esses quatro prefere uma fonte de texto do sistema. Testado e sem efeito: uma fonte principal só com o "m". Corrigir pede desenhar esses emoji à mão ou mudar o GPUI
+- [x] Cores da conversa no tema claro (03/12/2026): saem do texto e do apagado do tema (prompt, ferramentas, resultado, Markdown, código), e os véus fixos brancos (realce do prompt, faixas, barras de uso, arrastar por cima) viram um véu que segue o tema (`Tema::tinta`: branco no escuro, preto no claro); sem tema do Zed, a paleta padrão conta como escura. A tela do Claude em si (as cores do diff) segue o tema escolhido no próprio Claude Code (/theme)
 
 ## Tarefas dos projetos (01/12/2026)
 - [x] Aba Tarefas na IDE (ao lado de Arquivos), com o número de abertas (vermelho com atrasada ou para hoje): seções (`## Área`), checkpoints, notas, prazo em palavras, repetição (todo dia, toda semana, todo mês: a feita gera a próxima), "anotada há…" / "feita…", mostrar ou esconder as feitas, "Abrir o .md"
 - [x] Caixa de tarefa nova com `#seção`, `@prazo` (hoje, amanhã, sexta, +3, 05/12) e `!semana`; clique duplo edita; + junta checkpoint; botão direito / ⋯: editar, checkpoint, repetir, apagar; menu de prazo (hoje, amanhã, sexta, segunda, uma semana, outra data)
 - [x] Um Markdown por projeto em `~/.local/share/escritorio-rs/tarefas` (fora do repositório), no formato do plugin Tasks do Obsidian (📅 ➕ ✅ 🔁, 🤖 = feito pelo Claude); relido a cada 1 s (o Claude edita) e regravado linha a linha
-- [x] O Claude das sessões abertas pelo app recebe `--add-dir` da pasta das tarefas e `--append-system-prompt` com o arquivo, o formato, como marcar/anotar e as abertas (sem hook, nada instalado no Claude Code)
+- [x] O Claude das sessões abertas pelo app recebe a permissão de ler e editar a pasta das tarefas (regras `Read`/`Edit` pelo `--settings`, só da sessão; não `--add-dir`, que no Claude Code 2.1.33x pede para confiar na pasta toda vez) e `--append-system-prompt` com o arquivo, o formato, como marcar/anotar, o jeito de escrever (frase curta e simples; as feitas começam por "Adicionado:", "Corrigido:", "Removido:" ou "Alterado:" e, quando não mudam o produto, "Testado:", "Conferido:", "Aprovado:" ou "Publicado:"; sem hash nem nome de arquivo) e as abertas (sem hook, nada instalado no Claude Code)
 - [x] Tarefas de todos os projetos (botão de lista na barra de cima, com o número de atrasadas e de hoje): por prazo, marcar direto, o projeto leva à aba dele
-- [x] Abertas | Feitas (na aba e na visão de todos): as feitas separadas por dia (Hoje, Ontem, "sexta, 27/11"), com quantas foram pelo Claude; dentro do dia, por projeto (na visão de todos) e por seção, cada checkpoint embaixo da tarefa dele; o clique na caixa desmarca
+- [x] Abertas | Feitas (na aba e na visão de todos): as feitas separadas por dia (Hoje, Ontem, "sexta, 27/11"), com quantas foram pelo Claude; dentro do dia, por projeto (na visão de todos) e pelo tipo, com uma cor para cada (Adicionados, Alterados, Corrigidos, Removidos, Publicados; Testados, Conferidos e Aprovados apagados), o texto sem o tipo e a mesma frase uma vez só; as sem tipo por seção, cada checkpoint embaixo da tarefa dele; o clique na caixa desmarca
 
 ## Outros
 - [x] Entregas: não se aplica (no app original só aparece na página do celular, com o acesso remoto)
 - [ ] Codex
-- [ ] Traduções (en/es/fr): ficam para depois, (o app original também nasceu em português)
+- [ ] Traduções (en/es/fr): ficam para depois, (o app original também nasceu em português). O seletor de idioma das Configurações só guarda a escolha (o texto embaixo dele avisa)
