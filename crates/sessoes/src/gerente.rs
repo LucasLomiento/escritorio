@@ -398,6 +398,15 @@ impl Sessoes {
             .map(|(_, p)| p.clone())
     }
 
+    /// O agente tem uma sessão do Claude aberta aqui que já acabou (o processo dele saiu)? O id do agente leva o PID do
+    /// processo (`<conta>:<pid>`): esse agente acabou, mesmo que o escritório ainda não tenha visto.
+    fn saiu_daqui(&self, agente: &str) -> bool {
+        trava(&self.int.lista).ptys.iter().any(|(_, p)| {
+            let p = trava(p);
+            !p.info.shell && p.info.agent_id == agente && p.info.exited_at.is_some()
+        })
+    }
+
     fn tirar(&self, id: &str) {
         trava(&self.int.lista).ptys.retain(|(i, _)| i != id);
     }
@@ -983,12 +992,15 @@ impl Sessoes {
 
     // ------------------------------------------------------------------ sessões de fora
 
-    /// Encerra um agente principal. Aberto aqui: fecha a sessão. Aberto noutro terminal: encerra o processo, mas só se o
-    /// registro de sessões da conta confirmar que aquele PID é aquela sessão (e o processo vivo começou quando o registro
-    /// diz e é o Claude Code).
+    /// Encerra um agente principal. Aberto aqui: fecha a sessão (se ela já acabou aqui, não há o que encerrar). Aberto
+    /// noutro terminal: encerra o processo, mas só se o registro de sessões da conta confirmar que aquele PID é aquela
+    /// sessão (e o processo vivo começou quando o registro diz e é o Claude Code).
     pub fn encerrar_agente(&self, agente: &str) -> Result<(), Erro> {
         if let Some(p) = self.por_agente(agente) {
             trava(&p).proc.matar();
+            return Ok(());
+        }
+        if self.saiu_daqui(agente) {
             return Ok(());
         }
         let ext = self.externo(agente)?;
@@ -1027,6 +1039,9 @@ impl Sessoes {
     fn tomar(&self, agente: &str, a: Abrir) -> Result<PtyInfo, Erro> {
         if let Some(p) = self.por_agente(agente) {
             return Ok(trava(&p).info.clone());
+        }
+        if self.saiu_daqui(agente) {
+            return Err(Erro::novo(409, "esta sessão já acabou; para seguir com ela, use Continuar conversa"));
         }
         let ag = self.agente_principal(agente)?;
         if !e_id_de_sessao(&ag.session_id) {

@@ -239,6 +239,84 @@ process.stdin.once('data', (d) => { console.log(`lido:${String(d).trim()}`); set
     assert!(esperar(5_000, || amb.sockets() == 0));
 }
 
+/// Um "Claude" no Node como o de verdade no terminal: teclado cru, um processo filho (o papel de um servidor MCP, que ele
+/// não encerra ao sair: quem leva é o job do guardião), Ctrl+C pede confirmação e o segundo sai.
+const CLAUDE_CTRL_C: &str = r#"const { spawn } = require('child_process');
+const neto = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore' });
+process.stdin.setRawMode(true);
+process.stdin.resume();
+console.log(`neto:${neto.pid}:`);
+let antes = 0;
+process.stdin.on('data', (d) => {
+  for (const c of String(d)) {
+    if (c !== '\x03') continue;
+    if (Date.now() - antes < 2000) { console.log('saindo'); process.exit(0); }
+    antes = Date.now();
+    console.log('Press Ctrl-C again to exit');
+  }
+});
+"#;
+
+fn neto(saida: &str) -> u32 {
+    saida.split("neto:").nth(1).and_then(|r| r.split(':').next()).and_then(|n| n.trim().parse().ok()).expect("o pid do neto")
+}
+
+#[test]
+fn ctrl_c_duas_vezes_no_claude_encerra_a_sessao_daqui() {
+    if node().is_none() {
+        eprintln!("sem node: pulando");
+        return;
+    }
+    let amb = Ambiente::novo();
+    let script = amb.p("claude-ctrl-c.cjs");
+    fs::write(&script, CLAUDE_CTRL_C).unwrap();
+    let s = Sessoes::novo(amb.config_com(Some(script)));
+    let info = s.criar_terminal(NovaSessao { cwd: amb.projeto(), ..Default::default() }).unwrap();
+    let a = s.assinar(&info.id).unwrap();
+    let mut saida = a.tela.clone();
+    assert!(ler_ate(&a.saida, "neto:", &mut saida), "{saida:?}");
+    let filho = neto(&saida);
+    // o primeiro Ctrl+C chega como tecla (\x03 no pseudoconsole), não derruba ninguém
+    s.entrada(&info.id, "\x03").unwrap();
+    assert!(ler_ate(&a.saida, "again to exit", &mut saida), "{saida:?}");
+    assert!(s.listar()[0].exited_at.is_none());
+    assert!(sessoes::procinfo::pid_alive(info.pid));
+    // o segundo sai: o fim chega, a sessão fica encerrada e o guardião some
+    s.entrada(&info.id, "\x03").unwrap();
+    assert!(fim(&a.saida).is_some(), "{saida:?}");
+    assert!(s.listar()[0].exited_at.is_some());
+    assert!(esperar(5_000, || !sessoes::procinfo::pid_alive(info.pid)));
+    // até o escritório ver, o agente ainda parece vivo: encerrar não tem o que encerrar, assumir não abre nada
+    s.encerrar_agente(&info.agent_id).unwrap();
+    assert_eq!(s.assumir(&info.agent_id, Abrir::default()).unwrap_err().status, 409);
+    assert!(esperar(10_000, || amb.sockets() == 0));
+    assert!(esperar(10_000, || !sessoes::procinfo::pid_alive(filho)), "o processo filho do Claude ficou vivo");
+}
+
+#[test]
+fn encerrar_leva_o_claude_e_o_que_ele_abriu() {
+    if node().is_none() {
+        eprintln!("sem node: pulando");
+        return;
+    }
+    let amb = Ambiente::novo();
+    let script = amb.p("claude-ctrl-c.cjs");
+    fs::write(&script, CLAUDE_CTRL_C).unwrap();
+    let s = Sessoes::novo(amb.config_com(Some(script)));
+    let info = s.criar_terminal(NovaSessao { cwd: amb.projeto(), ..Default::default() }).unwrap();
+    let a = s.assinar(&info.id).unwrap();
+    let mut saida = a.tela.clone();
+    assert!(ler_ate(&a.saida, "neto:", &mut saida), "{saida:?}");
+    let filho = neto(&saida);
+    assert!(sessoes::procinfo::pid_alive(filho));
+    // o botão Encerrar: o pseudoconsole fecha e, sem sair a tempo, o job leva o Claude e o filho dele
+    s.encerrar_agente(&info.agent_id).unwrap();
+    assert!(fim(&a.saida).is_some());
+    assert!(esperar(10_000, || !sessoes::procinfo::pid_alive(info.pid)));
+    assert!(esperar(10_000, || !sessoes::procinfo::pid_alive(filho)), "o processo filho do Claude ficou vivo");
+    assert!(esperar(10_000, || amb.sockets() == 0));
+}
+
 #[test]
 fn o_app_fecha_e_o_guardiao_volta_com_a_tela() {
     let amb = Ambiente::novo();

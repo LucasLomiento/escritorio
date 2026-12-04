@@ -398,6 +398,18 @@ pub struct AbaDaSala {
 
 /// As abas da sala do agente: os principais da mesma sala com um terminal do Claude vivo aqui (e o próprio agente,
 /// mesmo sem terminal), na ordem em que começaram. Uma bifurcação aparece ao lado da conversa de onde saiu.
+/// O agente com a sessão do Claude aberta aqui que já acabou (Ctrl+C duas vezes, /exit) está parado: o id dele leva o
+/// PID do processo que saiu. O escritório só vê isso no ciclo seguinte; até lá a conversa mostraria o agente vivo, sem
+/// terminal daqui, com "Assumir daqui" e "Encerrar" para uma sessão que não existe mais.
+fn parado_se_saiu_daqui(agente: Option<AgentInfo>, ptys: &[PtyInfo]) -> Option<AgentInfo> {
+    let mut a = agente?;
+    let deste = |p: &&PtyInfo| p.agent_id == a.id && !p.shell;
+    if a.status != AgentStatus::Offline && !ptys.iter().filter(deste).any(|p| p.exited_at.is_none()) && ptys.iter().filter(deste).any(|p| p.exited_at.is_some()) {
+        a.status = AgentStatus::Offline;
+    }
+    Some(a)
+}
+
 pub fn abas_da_sala(agente: &AgentInfo, agentes: &[AgentInfo], ptys: &[PtyInfo]) -> Vec<AbaDaSala> {
     let vivo = |id: &str| ptys.iter().any(|p| p.agent_id == id && !p.shell && p.exited_at.is_none());
     let mut v: Vec<&AgentInfo> = agentes
@@ -945,7 +957,7 @@ impl Conversa {
         let (Some(esc), Some(id)) = (self.escritorio.clone(), self.agente_id.clone()) else { return };
         let e = esc.read(cx);
         let snap = &e.snapshot;
-        let agente = snap.agents.iter().find(|a| a.id == id).cloned();
+        let agente = parado_se_saiu_daqui(snap.agents.iter().find(|a| a.id == id).cloned(), &snap.ptys);
         let sala_info = agente.as_ref().and_then(|a| snap.rooms.iter().find(|r| r.id == a.room_id));
         let sala = sala_info.map(|r| r.name.clone()).unwrap_or_default();
         let pty = snap.ptys.iter().find(|p| p.agent_id == id && !p.shell && p.exited_at.is_none()).cloned();
@@ -3396,6 +3408,19 @@ mod testes {
         iguais[0].name = iguais[1].name.clone();
         let abas = abas_da_sala(&iguais[0], &iguais, &ptys);
         assert_eq!(abas.iter().map(|a| a.numero).collect::<Vec<_>>(), [None, Some(2)]);
+    }
+
+    #[test]
+    fn agente_cuja_sessao_daqui_saiu_fica_parado_antes_de_o_escritorio_ver() {
+        let status = |a: Option<AgentInfo>| a.map(|a| a.status);
+        // o Claude do terminal daqui saiu (Ctrl+C duas vezes): parado, sem "Assumir daqui" nem "Encerrar"
+        assert_eq!(status(parado_se_saiu_daqui(Some(agente("a", "/loja", "idle", 1)), &[pty("a", false, true)])), Some(AgentStatus::Offline));
+        // ainda rodando aqui, ou sem terminal daqui (sessão de fora), ou só um shell que saiu: como o escritório diz
+        assert_eq!(status(parado_se_saiu_daqui(Some(agente("a", "/loja", "idle", 1)), &[pty("a", false, false)])), Some(AgentStatus::Idle));
+        assert_eq!(status(parado_se_saiu_daqui(Some(agente("a", "/loja", "working", 1)), &[])), Some(AgentStatus::Working));
+        assert_eq!(status(parado_se_saiu_daqui(Some(agente("a", "/loja", "idle", 1)), &[pty("a", true, true)])), Some(AgentStatus::Idle));
+        assert_eq!(status(parado_se_saiu_daqui(Some(agente("a", "/loja", "idle", 1)), &[pty("b", false, true)])), Some(AgentStatus::Idle));
+        assert!(parado_se_saiu_daqui(None, &[pty("a", false, true)]).is_none());
     }
 
     fn tool(id: &str) -> TerminalEntry {
