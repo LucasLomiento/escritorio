@@ -825,7 +825,9 @@ pub const CAPTURAS: &[(&str, &[&str])] = &[
     ("embedded", &["meta.embedded"]),
     ("emphasis", &["markup.italic"]),
     ("emphasis.strong", &["markup.bold"]),
-    ("enum", &["entity.name.type.enum", "entity.name.type"]),
+    // nenhuma consulta embutida usa `@enum`: o app manda para ele os tipos embutidos (`@type.builtin`; ver
+    // `tema::consulta_ajustada`)
+    ("enum", &["support.type.primitive", "support.type", "entity.name.type"]),
     ("function", &["entity.name.function", "support.function", "meta.function-call"]),
     ("keyword", &["keyword", "storage.type", "storage.modifier"]),
     ("label", &["entity.name.type.lifetime", "storage.modifier.lifetime", "entity.name.label"]),
@@ -856,6 +858,9 @@ pub const CAPTURAS: &[(&str, &[&str])] = &[
     // as palavras de controle (if, return, match…), que o app separa das outras palavras-chave nas consultas do
     // tree-sitter (ver `tema::separar_controle`)
     ("keyword.control", &["keyword.control"]),
+    // as palavras de declaração (const, function, class, struct, def…), que as gramáticas do VS Code marcam como
+    // `storage.type` (ver `tema::DECLARACAO`)
+    ("storage.type", &["storage.type"]),
 ];
 
 /// `#rrggbbaa`.
@@ -913,14 +918,24 @@ pub fn realce_json(l: &TemaLido) -> Value {
     let estilos = estilos_das_capturas(l);
     for (nome, e) in &estilos {
         // `keyword.control` não é um nome do gpui-kit: vai em `preproc` (ver `tema::separar_controle`)
-        let nome = if *nome == "keyword.control" { "preproc" } else { nome };
-        syntax.insert(nome.into(), estilo_json(e));
+        // nem `storage.type`: vai em `primary`
+        let (nome, e) = match *nome {
+            "keyword.control" | "storage.type" => {
+                // uma regra só de estilo (itálico, sem cor) fica com a cor das outras palavras-chave
+                let cor = e.cor.or_else(|| estilos.iter().find(|(n, _)| *n == "keyword").and_then(|(_, k)| k.cor));
+                (if *nome == "keyword.control" { "preproc" } else { "primary" }, Estilo { cor, ..*e })
+            }
+            n => (n, *e),
+        };
+        syntax.insert(nome.into(), estilo_json(&e));
     }
-    // sem regra de controle, as palavras de controle seguem as outras palavras-chave
-    if !syntax.contains_key("preproc")
-        && let Some(k) = syntax.get("keyword").cloned()
-    {
-        syntax.insert("preproc".into(), k);
+    // sem regra própria, as palavras de controle e as de declaração seguem as outras palavras-chave
+    for nome in ["preproc", "primary"] {
+        if !syntax.contains_key(nome)
+            && let Some(k) = syntax.get("keyword").cloned()
+        {
+            syntax.insert(nome.into(), k);
+        }
     }
     if let Some(c) = l.cor("editorInlayHint.foreground") {
         syntax.insert("hint".into(), estilo_json(&Estilo { cor: Some(c), fonte: None }));
@@ -1021,6 +1036,7 @@ pub fn montar(l: &TemaLido, fontes: Fontes) -> Tema {
     let fraco = legivel(k(&["input.placeholderForeground", "disabledForeground"]), 1.8).unwrap_or_else(|| crate::tema::misturar(texto, janela, 0.5));
     let destaque = legivel(k(&["textLink.foreground"]), 2.0).or_else(|| legivel(k(&["focusBorder", "button.background"]), 1.5)).unwrap_or(texto);
     let texto_fraco = |a: f32| Hsla { a, ..texto };
+    let fundo_de_botao = |chave: &str| l.cor(chave).filter(|c| contraste(texto, sobre(*c, janela)) >= 4.5);
     let erro = k(&["errorForeground", "editorError.foreground"]).unwrap_or(destaque);
     let aviso = k(&["editorWarning.foreground", "charts.yellow"]).unwrap_or(destaque);
     let info = k(&["editorInfo.foreground", "charts.blue"]).unwrap_or(destaque);
@@ -1042,8 +1058,10 @@ pub fn montar(l: &TemaLido, fontes: Fontes) -> Tema {
         linha_forte: k(&["editorWidget.border", "contrastBorder", "editorGroup.border"]).unwrap_or(texto_fraco(0.25)),
         hover: k(&["list.hoverBackground"]).unwrap_or(texto_fraco(0.08)),
         selecionado: k(&["list.inactiveSelectionBackground", "list.activeSelectionBackground"]).unwrap_or(texto_fraco(0.16)),
-        el_fundo: k(&["button.secondaryBackground", "input.background"]).unwrap_or(texto_fraco(0.08)),
-        el_hover: k(&["button.secondaryHoverBackground", "list.hoverBackground"]).unwrap_or(texto_fraco(0.14)),
+        // o fundo dos botões leva o texto da interface por cima: o secundário do tema só se o texto for legível nele
+        // (no Light+ ele é cinza-escuro, feito para texto branco)
+        el_fundo: fundo_de_botao("button.secondaryBackground").unwrap_or(texto_fraco(0.08)),
+        el_hover: fundo_de_botao("button.secondaryHoverBackground").or_else(|| k(&["list.hoverBackground"])).unwrap_or(texto_fraco(0.14)),
         sucesso,
         aviso,
         info,
@@ -1067,6 +1085,7 @@ pub fn montar(l: &TemaLido, fontes: Fontes) -> Tema {
         editor: crate::tema::CoresEditor {
             texto: editor_texto,
             numero: sobre(k(&["editorLineNumber.foreground"]).unwrap_or(apagado), editor_fundo),
+            numero_atual: sobre(k(&["editorLineNumber.activeForeground"]).unwrap_or(editor_texto), editor_fundo),
             selecao: editor_selecao,
             cursor: k(&["editorCursor.foreground"]).unwrap_or(editor_texto),
         },
@@ -1493,8 +1512,27 @@ mod testes {
         assert_eq!(claro.tipo, TipoUi::Claro);
         assert_eq!(h(claro.estilo(&["keyword.control"]).cor), "#af00dbff");
         assert_eq!(h(claro.cor("editor.background")), "#ffffffff");
+        let tc = montar(&claro, Fontes::default());
+        // o botão secundário do Light+ (#5F6A79, para texto branco) não serve de fundo para o texto escuro
+        assert!(contraste(tc.texto, sobre(tc.el_fundo, tc.janela)) >= 4.5);
+        assert_eq!(h(Some(tc.editor.numero)), "#237893ff");
+        assert_eq!(h(Some(tc.editor.numero_atual)), "#0b216fff");
+        assert_eq!(h(Some(tc.fraco)), "#767676ff");
+        // o terminal: as 16 cores ANSI do tema (o vermelho e o azul claro do Light+) e o fundo do editor
+        let term = tc.terminal.expect("terminal");
+        assert_eq!(h(Some(term.ansi[1])), "#cd3131ff");
+        assert_eq!(h(Some(term.ansi[12])), "#0451a5ff");
+        assert_eq!(h(Some(term.fundo)), "#ffffffff");
         if let Some((m, _)) = carregar(&lista, &Map::new(), Some("Monokai")) {
             assert_eq!(h(m.cor("editor.background")), "#272822ff");
+            // o Monokai pinta as palavras de declaração (`storage.type`, em itálico) de outra cor que as outras
+            let j = realce_json(&m);
+            assert_eq!(j["style"]["syntax"]["keyword"]["color"], "#f92672ff");
+            assert_eq!(j["style"]["syntax"]["primary"]["color"], "#66d9efff");
+            assert_eq!(j["style"]["syntax"]["primary"]["font_style"], "italic");
+            // e os tipos embutidos (`support.type`) de outra cor que os declarados
+            assert_eq!(j["style"]["syntax"]["type"]["color"], "#a6e22eff");
+            assert_eq!(j["style"]["syntax"]["enum"]["color"], "#66d9efff");
         }
     }
 }

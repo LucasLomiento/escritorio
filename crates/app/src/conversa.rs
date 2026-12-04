@@ -1860,7 +1860,7 @@ impl Conversa {
                     .rounded(px(5.))
                     .text_size(px(12.5))
                     .font_weight(if ativa { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                    .text_color(if ativa { cor("#f3f6fc").unwrap_or(t.texto) } else { t.apagado })
+                    .text_color(if ativa { cor("#f3f6fc").filter(|_| t.escuro).unwrap_or(t.texto) } else { t.apagado })
                     .when(ativa, |d| d.bg(t.selecionado))
                     .when(!ativa, |d| d.hover(|d| d.bg(t.hover).text_color(t.texto)))
                     // a aba não arrasta a janela nem a maximiza no clique duplo
@@ -2076,7 +2076,7 @@ impl Conversa {
                     .border_color(t.linha)
                     .min_w_0()
                     .flex_1()
-                    .when(abas.is_none(), |d| d.child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(cor("#f3f6fc").unwrap_or(t.texto)).child(nome)))
+                    .when(abas.is_none(), |d| d.child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(cor("#f3f6fc").filter(|_| t.escuro).unwrap_or(t.texto)).child(nome)))
                     .children(abas)
                     .when(hist.is_none() && !self.sala.is_empty() && !self.encaixada, |d| d.child(div().flex_none().text_size(px(12.)).text_color(t.apagado).child(format!("sala {}", self.sala))))
                     .when_some(hist.clone(), |d, h| {

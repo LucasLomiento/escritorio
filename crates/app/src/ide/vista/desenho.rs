@@ -726,6 +726,12 @@ impl Ide {
                         .appearance(false)
                         .bordered(false)
                         .h_full()
+                        // os números das linhas com as cores do tema (o muted_foreground do kit fica para os campos)
+                        .gutter_style(
+                            gpui_kit::component::input::GutterStyle::default()
+                                .with_line_number_color(t.editor.numero)
+                                .with_active_line_number_color(t.editor.numero_atual),
+                        )
                         // a altura da linha e as ligaduras do editor seguido (o VS Code); sem elas, as do gpui-kit
                         .when_some(t.fontes.editor_altura_linha, |e, a| e.line_height(px(a)))
                         .when(t.fontes.editor_ligaduras == Some(false), |e| e.font_features(gpui::FontFeatures::disable_ligatures())),

@@ -43,7 +43,9 @@ impl Default for Fontes {
 #[derive(Clone, Debug)]
 pub struct CoresEditor {
     pub texto: Hsla,
+    /// Os números das linhas (e o da linha do cursor), pela margem do editor (`GutterStyle`).
     pub numero: Hsla,
+    pub numero_atual: Hsla,
     pub selecao: Hsla,
     pub cursor: Hsla,
 }
@@ -300,7 +302,13 @@ pub fn montar(tema: Option<&Map<String, Value>>, escuro: bool, fontes: Fontes) -
         abas: pega(&["tab_bar.background"], "#21252b"),
         aba_ativa: pega(&["tab.active_background"], "#282c34"),
         foco: pega(&["border.focused"], "#61afef"),
-        editor: CoresEditor { texto, numero: fraco, selecao: Hsla { a: 0.2, ..destaque }, cursor: destaque },
+        editor: CoresEditor {
+            texto,
+            numero: pega(&["editor.line_number"], "#6b7280"),
+            numero_atual: pega(&["editor.active_line_number", "text"], "#e6e9ef"),
+            selecao: Hsla { a: 0.2, ..destaque },
+            cursor: destaque,
+        },
         terminal: None,
     }
 }
@@ -439,6 +447,8 @@ pub fn carregar(cx: &mut App) {
             let mut h = tema.as_ref().and_then(|estilo| sintaxe_do_zed(estilo, escuro)).unwrap_or_else(padrao);
             // as palavras de controle seguem as outras palavras-chave (o Zed e o padrão não as separam)
             h.style.syntax.preproc = h.style.syntax.keyword;
+            h.style.syntax.primary = h.style.syntax.keyword;
+            h.style.syntax.enum_ = h.style.syntax.type_;
             (t, h)
         }
     };
@@ -499,9 +509,9 @@ fn aplicar_nos_componentes(t: &Tema, cx: &mut App) {
         k.font_size = gpui::px(13.);
         k.radius = gpui::px(6.);
         let c = &mut k.colors;
-        // o texto, os números das linhas, o cursor e a seleção do editor de código vêm daqui
+        // o texto, o cursor e a seleção do editor de código vêm daqui (os números das linhas, do GutterStyle do editor)
         c.foreground = t.editor.texto;
-        c.muted_foreground = t.editor.numero;
+        c.muted_foreground = t.fraco;
         c.background = gpui::transparent_black();
         c.border = t.linha;
         c.input = t.linha;
@@ -539,17 +549,43 @@ const CONTROLE: &[(&str, &[&str])] = &[
     ("bash", &["if", "then", "elif", "else", "fi", "case", "esac", "for", "while", "until", "do", "done", "in"]),
 ];
 
+/// As palavras de declaração que as gramáticas do VS Code marcam como `storage.type` (const, function, class, struct,
+/// def…), e não como `keyword`: o Monokai e o Solarized as pintam de outra cor. Vão para `@primary`, outro nome do
+/// gpui-kit que nenhuma linguagem embutida usa; o tema dá a ele a cor de `storage.type` (ou a de `keyword`).
+const DECLARACAO: &[(&str, &[&str])] = &[
+    ("rust", &["struct", "enum", "trait", "type", "let", "mod", "extern", "const", "static", "union"]),
+    ("typescript", &["const", "let", "var", "function", "class", "interface", "type", "enum", "namespace", "module", "get", "set"]),
+    ("tsx", &["const", "let", "var", "function", "class", "interface", "type", "enum", "namespace", "module", "get", "set"]),
+    ("javascript", &["const", "let", "var", "function", "class", "get", "set"]),
+    ("python", &["def", "class", "lambda", "async"]),
+];
+
 /// As capturas que já separam o controle (`@keyword.conditional`, `@keyword.repeat`…; Zig, Lua, Kotlin, Swift…).
 const CAPTURAS_DE_CONTROLE: &[&str] = &["@keyword.conditional", "@keyword.repeat", "@keyword.return", "@keyword.exception", "@keyword.coroutine", "@keyword.control"];
 
-/// A consulta de realce com as palavras de controle como `@preproc` na frente (a primeira captura de um mesmo trecho
-/// é a que vale no gpui-kit). Só entram as palavras que a gramática tem (uma que não existe derrubaria a consulta).
-pub fn consulta_com_controle(linguagem: &tree_sitter::Language, consulta: &str, palavras: &[&str]) -> String {
-    let validas: Vec<String> = palavras
-        .iter()
-        .map(|p| format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\"")))
-        .filter(|p| tree_sitter::Query::new(linguagem, &format!("{p} @preproc")).is_ok())
-        .collect();
+/// Os tipos embutidos que a gramática do VS Code marca como `support.type` e a consulta do tree-sitter como uma variável
+/// qualquer (ou como `@type`, numa anotação).
+const TIPOS_EMBUTIDOS: &[(&str, &[&str])] = &[(
+    "python",
+    &["bool", "bytearray", "bytes", "classmethod", "complex", "dict", "float", "frozenset", "int", "list", "object", "property", "set", "slice", "staticmethod", "str", "tuple", "type", "super"],
+)];
+
+/// A consulta de realce de uma linguagem ajustada às cores do VS Code: as palavras de controle como `@preproc` na frente
+/// (a primeira captura de um mesmo trecho é a que vale no gpui-kit), as de declaração como `@primary`, os tipos
+/// embutidos como `@enum`, e outros nomes de captura trocados. Só entram as palavras que a gramática tem (uma que não
+/// existe derrubaria a consulta).
+pub fn consulta_ajustada(nome: &str, linguagem: &tree_sitter::Language, consulta: &str) -> String {
+    let da_lista = |l: &[(&str, &'static [&'static str])]| l.iter().find(|(n, _)| *n == nome).map(|(_, p)| *p).unwrap_or(&[]);
+    let (palavras, declaracao, tipos) = (da_lista(CONTROLE), da_lista(DECLARACAO), da_lista(TIPOS_EMBUTIDOS));
+    let validas_de = |lista: &[&str]| -> Vec<String> {
+        lista
+            .iter()
+            .map(|p| format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\"")))
+            .filter(|p| tree_sitter::Query::new(linguagem, &format!("{p} @preproc")).is_ok())
+            .collect()
+    };
+    let validas = validas_de(palavras);
+    let declaracao = validas_de(declaracao);
     let mut resto = consulta.to_string();
     for c in CAPTURAS_DE_CONTROLE {
         // só o nome inteiro (`@keyword.return` e não `@keyword.returned`)
@@ -560,10 +596,58 @@ pub fn consulta_com_controle(linguagem: &tree_sitter::Language, consulta: &str, 
     // assim), em vez de `@variable.builtin`, que o gpui-kit pinta como qualquer variável
     let re = regex::Regex::new(r"\((self|this|super)\)(\s*)@variable\.builtin\b").expect("regex");
     resto = re.replace_all(&resto, "($1)$2@variable.special").into_owned();
-    if validas.is_empty() {
-        return resto;
+    // `@constant.builtin` (true, false, null, None, undefined…) cai em `constant` no gpui-kit, a cor das constantes em
+    // maiúsculas: vai para `@boolean` (o `constant.language` do VS Code). Os números do Rust, que a consulta do gpui-kit
+    // também marca assim, vão para `@number`.
+    let re = regex::Regex::new(r"\((integer_literal|float_literal)\)(\s*)@constant\.builtin\b").expect("regex");
+    resto = re.replace_all(&resto, "($1)$2@number").into_owned();
+    let re = regex::Regex::new(r"@constant\.builtin\b").expect("regex");
+    resto = re.replace_all(&resto, "@boolean").into_owned();
+    // as expressões regulares do JavaScript/TypeScript (`@string.special`) com a cor de `string.regexp`
+    let re = regex::Regex::new(r"\(regex\)(\s*)@string\.special\b").expect("regex");
+    resto = re.replace_all(&resto, "(regex)$1@string.regex").into_owned();
+    // os tipos embutidos (string, number, i64…: `support.type` no VS Code; o Monokai os pinta de outra cor que os tipos
+    // declarados) em `@enum`, que nenhuma consulta embutida usa; o tema dá a ele a cor de `support.type` (ou a de `type`)
+    let re = regex::Regex::new(r"@type\.builtin\b").expect("regex");
+    resto = re.replace_all(&resto, "@enum").into_owned();
+    let mut frente = String::new();
+    if !validas.is_empty() {
+        frente.push_str(&format!("; palavras de controle (Escritório)\n[{}] @preproc\n\n", validas.join(" ")));
     }
-    format!("; palavras de controle (Escritório)\n[{}] @preproc\n\n{resto}", validas.join(" "))
+    if !declaracao.is_empty() {
+        frente.push_str(&format!("; palavras de declaração (Escritório)\n[{}] @primary\n\n", declaracao.join(" ")));
+    }
+    if !tipos.is_empty() {
+        let lista = tipos.iter().map(|t| format!("\"{t}\"")).collect::<Vec<_>>().join(" ");
+        for padrao in [
+            format!("(type (identifier) @enum (#any-of? @enum {lista}))"),
+            format!("(call function: (identifier) @enum (#any-of? @enum {lista}))"),
+            format!("((identifier) @enum (#any-of? @enum {lista}))"),
+        ] {
+            if tree_sitter::Query::new(linguagem, &padrao).is_ok() {
+                frente.push_str(&format!("; tipos embutidos (Escritório)\n{padrao}\n\n"));
+            }
+        }
+    }
+    // as constantes em maiúsculas do JavaScript/TypeScript: a consulta do gpui-kit as marca depois de
+    // `(identifier) @variable`, e a primeira captura é a que vale; uma cópia na frente as deixa com a cor de
+    // `variable.other.constant`, como no VS Code
+    const CONSTANTE: &str = r#"(#match? @constant "^_*[A-Z_][A-Z\\d_]*$")"#;
+    let constante = format!("((identifier) @constant {CONSTANTE})");
+    if resto.contains(CONSTANTE) && tree_sitter::Query::new(linguagem, &constante).is_ok() {
+        frente.push_str(&format!("; constantes em maiúsculas (Escritório)\n{constante}\n\n"));
+    }
+    // o mesmo para as outras convenções de nome (`((identifier) @constructor (#match? … "^[A-Z]"))` no Python…), que
+    // vêm de consultas escritas para o Zed, onde a última captura é a que vale: uma cópia na frente, as constantes antes
+    let re = regex::Regex::new(r#"\(\(identifier\)\s*@([\w.]+)\s*\(#(?:match|eq)\?\s*@[\w.]+\s*"(?:[^"\\]|\\.)*"\)\)"#).expect("regex");
+    let mut copias: Vec<(bool, String)> = re.captures_iter(&resto).map(|c| (&c[1] != "constant", c[0].to_string())).collect();
+    copias.sort_by_key(|(depois, _)| *depois);
+    for (_, padrao) in copias {
+        if padrao != constante && tree_sitter::Query::new(linguagem, &padrao).is_ok() {
+            frente.push_str(&format!("; convenção de nome (Escritório)\n{padrao}\n\n"));
+        }
+    }
+    frente + &resto
 }
 
 /// Registra de novo as linguagens do gpui-kit com as palavras de controle separadas ([`CONTROLE`]). Uma vez só; uma
@@ -578,8 +662,7 @@ fn separar_controle() {
         for nome in nomes {
             let Some(mut config) = registro.language(&nome) else { continue };
             let Some(linguagem) = config.language.clone() else { continue };
-            let palavras = CONTROLE.iter().find(|(n, _)| *n == nome).map(|(_, p)| *p).unwrap_or(&[]);
-            let nova = consulta_com_controle(&linguagem, &config.highlights, palavras);
+            let nova = consulta_ajustada(&nome, &linguagem, &config.highlights);
             if nova == config.highlights.as_ref() {
                 continue;
             }
@@ -622,7 +705,7 @@ mod testes {
         }
         let tema: HighlightTheme = serde_json::from_value(serde_json::json!({
             "name": "t", "appearance": "dark",
-            "style": { "syntax": { "keyword": { "color": "#0000ffff" }, "preproc": { "color": "#ff00ffff" }, "variable": { "color": "#777777ff" }, "variable.special": { "color": "#00ff00ff" } } }
+            "style": { "syntax": { "keyword": { "color": "#0000ffff" }, "preproc": { "color": "#ff00ffff" }, "variable": { "color": "#777777ff" }, "variable.special": { "color": "#00ff00ff" }, "number": { "color": "#123456ff" }, "boolean": { "color": "#654321ff" }, "constant": { "color": "#999999ff" }, "string": { "color": "#111111ff" }, "string.regex": { "color": "#abcdefff" }, "primary": { "color": "#0abcdeff" }, "enum": { "color": "#fedcbaff" }, "constructor": { "color": "#c0ffeeff" }, "type": { "color": "#0f0f0fff" } } }
         }))
         .unwrap();
         let cor_em = |lang: &str, codigo: &str, trecho: &str| -> String {
@@ -639,25 +722,51 @@ mod testes {
         };
         let rust = "fn f(x: bool) -> i32 { if x { return 1; } let y = 2; y }";
         assert_eq!(cor_em("rust", rust, "fn"), "#0000ffff");
-        assert_eq!(cor_em("rust", rust, "let"), "#0000ffff");
+        // `let` é `storage.type` na gramática do VS Code
+        assert_eq!(cor_em("rust", rust, "let"), "#0abcdeff");
+        assert_eq!(cor_em("python", "def f(): pass", "def"), "#0abcdeff");
         assert_eq!(cor_em("rust", rust, "if"), "#ff00ffff");
         assert_eq!(cor_em("rust", rust, "return"), "#ff00ffff");
         assert!(LanguageRegistry::singleton().language("rust").unwrap().highlights.contains("(self) @variable.special"));
-        let metodo = "impl A { fn f(&self) -> i32 { self.x } }";
+        let metodo = "impl A { fn f(&self) -> i32 { self.x + 10 } }";
         assert_eq!(cor_em("rust", metodo, "self."), "#00ff00ff");
+        assert_eq!(cor_em("rust", metodo, "10"), "#123456ff");
+        assert_eq!(cor_em("python", "x = None", "None"), "#654321ff");
         let py = "import os
 def f(x):
     if x:
         return 1
 ";
-        assert_eq!(cor_em("python", py, "def"), "#0000ffff");
+        assert_eq!(cor_em("python", py, "def"), "#0abcdeff");
         assert_eq!(cor_em("python", py, "if"), "#ff00ffff");
         assert_eq!(cor_em("python", py, "import"), "#ff00ffff");
         let ts = "import { a } from 'b';
 const c = () => { if (a) { return 1; } };";
-        assert_eq!(cor_em("typescript", ts, "const"), "#0000ffff");
+        assert_eq!(cor_em("typescript", ts, "const"), "#0abcdeff");
         assert_eq!(cor_em("typescript", ts, "if"), "#ff00ffff");
         assert_eq!(cor_em("typescript", ts, "from"), "#ff00ffff");
+        // as constantes em maiúsculas e as expressões regulares do TypeScript
+        let ts = "const LIMITE = 1;
+const v = LIMITE + 2;
+const r = /a+/g;";
+        assert_eq!(cor_em("typescript", ts, "LIMITE + 2"), "#999999ff");
+        assert_eq!(cor_em("typescript", ts, "v ="), "#777777ff");
+        assert_eq!(cor_em("typescript", ts, "/a+/"), "#abcdefff");
+        assert_eq!(cor_em("typescript", "let n: number = 1;", "number"), "#fedcbaff");
+        assert_eq!(cor_em("rust", "let n: i64 = 1;", "i64"), "#fedcbaff");
+        // no Python: os tipos embutidos (numa anotação, numa chamada), as classes e as constantes
+        let py = "LIMITE = 3
+class Ponto:
+    x: float
+def f(a: Ponto) -> int:
+    return int(a.x) + LIMITE
+";
+        assert_eq!(cor_em("python", py, "float"), "#fedcbaff");
+        assert_eq!(cor_em("python", py, "int:"), "#fedcbaff");
+        assert_eq!(cor_em("python", py, "int(a"), "#fedcbaff");
+        assert_eq!(cor_em("python", py, "Ponto:"), "#c0ffeeff");
+        assert_eq!(cor_em("python", py, "LIMITE\n"), "#999999ff");
+        assert_eq!(cor_em("rust", "const LIMITE: i64 = 1;", "LIMITE"), "#999999ff");
     }
 
     #[test]
