@@ -2,6 +2,7 @@
 //! nome, "Sortear" e as peças (pele, cabelo, roupa...) com a prévia de corpo inteiro. "Salvar" grava o personagem do
 //! projeto (a sala): a próxima sessão nesta sala chega com ele.
 
+use crate::menu::AoClicar;
 use crate::tema::Tema;
 use arte::editor;
 use arte::{Aparencia, Look};
@@ -103,13 +104,16 @@ impl EditorPersonagem {
     }
 }
 
+/// Escolher uma peça do personagem: a parte e o valor.
+pub type AoEscolherPeca = Rc<dyn Fn(&'static str, String, &mut Window, &mut App)>;
+
 /// As ações do editor (na vista que o mostra).
 pub struct AcoesPersonagem {
-    pub escolher: Rc<dyn Fn(&'static str, String, &mut Window, &mut App)>,
-    pub sortear: Box<dyn Fn(&mut Window, &mut App)>,
-    pub salvar: Box<dyn Fn(&mut Window, &mut App)>,
-    pub cancelar: Box<dyn Fn(&mut Window, &mut App)>,
-    pub reset: Box<dyn Fn(&mut Window, &mut App)>,
+    pub escolher: AoEscolherPeca,
+    pub sortear: AoClicar,
+    pub salvar: AoClicar,
+    pub cancelar: AoClicar,
+    pub reset: AoClicar,
 }
 
 /// O editor, embaixo do topo do painel. `custom`: o agente já tem personagem salvo ("Voltar ao sorteio" aparece).

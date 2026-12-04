@@ -1142,10 +1142,11 @@ mod testes {
     }
 
     fn snap(agentes: Vec<AgentInfo>) -> OfficeSnapshot {
-        let mut s = OfficeSnapshot::default();
-        s.rooms = vec![serde_json::from_value::<RoomInfo>(serde_json::json!({"id": "/sala", "name": "Sala", "path": "/sala", "account": null})).unwrap()];
-        s.agents = agentes;
-        s
+        OfficeSnapshot {
+            rooms: vec![serde_json::from_value::<RoomInfo>(serde_json::json!({"id": "/sala", "name": "Sala", "path": "/sala", "account": null})).unwrap()],
+            agents: agentes,
+            ..Default::default()
+        }
     }
 
     #[test]

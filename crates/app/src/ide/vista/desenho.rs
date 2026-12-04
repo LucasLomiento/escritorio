@@ -6,7 +6,7 @@ use crate::ide::icones;
 
 fn cor_do_git(t: &Tema, tipo: TipoGit) -> gpui::Hsla {
     match tipo {
-        TipoGit::Modificado | TipoGit::Renomeado | TipoGit::MudouTipo => t.vc_modificado,
+        TipoGit::Modificado | TipoGit::Renomeado | TipoGit::Transformado => t.vc_modificado,
         TipoGit::Adicionado | TipoGit::Novo => t.vc_criado,
         TipoGit::Apagado => t.vc_apagado,
         TipoGit::Conflito => t.vc_conflito,

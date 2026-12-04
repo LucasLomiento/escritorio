@@ -19,7 +19,8 @@ pub enum Tipo {
     Renomeado,
     Novo,
     Conflito,
-    MudouTipo,
+    /// Mudou de tipo (arquivo comum ↔ link simbólico): o `T` do git.
+    Transformado,
 }
 
 impl Tipo {
@@ -32,7 +33,7 @@ impl Tipo {
             Tipo::Renomeado => "R",
             Tipo::Novo => "U",
             Tipo::Conflito => "!",
-            Tipo::MudouTipo => "T",
+            Tipo::Transformado => "T",
         }
     }
 }
@@ -117,7 +118,7 @@ fn tipo_de(x: char, y: char) -> Tipo {
         'D' => Tipo::Apagado,
         _ if y == 'D' => Tipo::Apagado,
         'R' | 'C' => Tipo::Renomeado,
-        'T' => Tipo::MudouTipo,
+        'T' => Tipo::Transformado,
         _ => Tipo::Modificado,
     }
 }
@@ -408,7 +409,7 @@ mod testes {
 
     #[test]
     fn status_v2_com_branch_renomeado_e_novo() {
-        let out = "# branch.oid 1234567890abcdef\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\01 .M N... 100644 100644 100644 aaa bbb src/a.rs\02 R. N... 100644 100644 100644 aaa bbb R100 novo nome.rs\0velho.rs\0? solto.txt\0u UU N... 1 2 3 4 h1 h2 h3 briga.rs\0";
+        let out = "# branch.oid 1234567890abcdef\x00# branch.head main\x00# branch.upstream origin/main\x00# branch.ab +2 -1\x001 .M N... 100644 100644 100644 aaa bbb src/a.rs\x002 R. N... 100644 100644 100644 aaa bbb R100 novo nome.rs\x00velho.rs\x00? solto.txt\x00u UU N... 1 2 3 4 h1 h2 h3 briga.rs\x00";
         let st = ler_status_v2(out);
         assert_eq!(st.branch.as_deref(), Some("main"));
         assert_eq!(st.head.as_deref(), Some("12345678"));
@@ -423,7 +424,7 @@ mod testes {
 
     #[test]
     fn numstat_com_renomeado_e_binario() {
-        let out = "3\t1\tsrc/a.rs\0-\t-\timg.png\05\t0\t\0velho.rs\0novo.rs\0";
+        let out = "3\t1\tsrc/a.rs\x00-\t-\timg.png\x005\t0\t\x00velho.rs\x00novo.rs\x00";
         let m = ler_numstat(out);
         assert_eq!(m.get("src/a.rs"), Some(&(3, 1)));
         assert!(!m.contains_key("img.png"));

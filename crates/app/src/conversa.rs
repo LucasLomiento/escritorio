@@ -388,6 +388,15 @@ pub fn abas_da_sala(agente: &AgentInfo, agentes: &[AgentInfo], ptys: &[PtyInfo])
 /// Diz a pasta (e a conta) de um terminal comum novo.
 pub type PastaNova = Rc<dyn Fn(&App) -> (String, Option<String>)>;
 
+/// Abre um agente (pelo id) em outro lugar: a conversa dele, ou mais uma janela.
+pub type AbrirAgente = Rc<dyn Fn(String, &mut App)>;
+
+/// Separa a conversa da principal, ou a devolve para dentro (com o agente, se houver).
+pub type AoSeparar = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
+
+/// A caixa da conversa mudou.
+pub type AoMudarCaixa = Rc<dyn Fn(&mut App)>;
+
 /// Um terminal comum aberto na janela: o pty, a vista e o nome da aba (a pasta).
 struct ShellAberto {
     id: String,
@@ -409,7 +418,7 @@ pub struct Conversa {
     lista: ListState,
     agentes: Vec<AgentInfo>,
     agora: i64,
-    pub ao_fechar: Option<Box<dyn Fn(&mut Window, &mut App)>>,
+    pub ao_fechar: Option<crate::menu::AoClicar>,
     // ---- conversa nativa
     /// A sessão nativa deste agente (pty), o estado vivo dela e as sessões do app.
     pty: Option<PtyInfo>,
@@ -476,7 +485,7 @@ pub struct Conversa {
     menu: Option<&'static str>,
     /// Abre a conversa de outro agente (a sessão nova de Bifurcar, Assumir ou Continuar). Sem ele (janela separada),
     /// a própria janela passa a acompanhar o agente novo.
-    pub ao_abrir_agente: Option<std::rc::Rc<dyn Fn(String, &mut App)>>,
+    pub ao_abrir_agente: Option<AbrirAgente>,
     // ---- a janela
     /// De onde vêm o agente, a sessão e o transcript ao vivo.
     escritorio: Option<Entity<Escritorio>>,
@@ -508,11 +517,11 @@ pub struct Conversa {
     /// Imagens coladas ou soltas para a próxima mensagem (o envio e a miniatura).
     anexos: Vec<(sessoes::Imagem, std::sync::Arc<gpui::Image>)>,
     /// Separar (na principal) / voltar para dentro (na separada).
-    pub ao_separar: Option<std::rc::Rc<dyn Fn(Option<String>, &mut Window, &mut App)>>,
+    pub ao_separar: Option<AoSeparar>,
     /// Abrir este agente em mais uma janela.
-    pub ao_outra_janela: Option<std::rc::Rc<dyn Fn(String, &mut App)>>,
+    pub ao_outra_janela: Option<AbrirAgente>,
     /// A caixa mudou (devolvida ao lugar, maximizada): a principal guarda.
-    pub ao_mudar_caixa: Option<std::rc::Rc<dyn Fn(&mut App)>>,
+    pub ao_mudar_caixa: Option<AoMudarCaixa>,
 }
 
 /// Uma sessão do histórico aberta na janela: só leitura.
@@ -2775,6 +2784,7 @@ impl Conversa {
 }
 
 /// Bloco de texto que recolhe quando é longo ("… +N linhas" expande; "recolher" volta).
+#[allow(clippy::too_many_arguments)]
 fn recolhivel(texto: &str, max_linhas: usize, aberto: bool, chave: String, cor_texto: Hsla, c: &CoresTerm, conversa: &WeakEntity<Conversa>, ix: usize) -> AnyElement {
     let p = split_preview(texto, max_linhas, max_linhas * 200);
     if !p.recolhido {
@@ -3056,10 +3066,7 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
     };
     // o que o botão de copiar leva: o prompt, a resposta, o comando (ou a entrada da ferramenta) ou o resultado
     let copiar: Option<String> = match it {
-        Item::Entrada { entry, .. } => match entry {
-            TerminalEntry::User { text, .. } | TerminalEntry::Assistant { text, .. } => Some(text.clone()),
-            _ => None,
-        },
+        Item::Entrada { entry: TerminalEntry::User { text, .. } | TerminalEntry::Assistant { text, .. }, .. } => Some(text.clone()),
         Item::Ferramenta { tool: TerminalEntry::Tool { input, title, .. }, result, .. } => {
             let entrada = input.clone().filter(|i| !i.trim().is_empty()).unwrap_or_else(|| title.clone());
             match result {

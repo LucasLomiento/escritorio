@@ -588,7 +588,7 @@ impl Principal {
                 .hover(|d| d.bg(t.el_hover))
                 .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if destaque { t.texto } else { t.texto })
+                .text_color(t.texto)
                 .child(rotulo)
         };
         let itens: Vec<AnyElement> = lista

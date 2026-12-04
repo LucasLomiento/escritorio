@@ -116,13 +116,22 @@ struct Busca {
     _sub: Subscription,
 }
 
+/// O que roda se a pergunta for confirmada.
+type AcaoConfirmada = Rc<dyn Fn(&mut Ide, &mut Context<Ide>)>;
+
 /// Pergunta antes de algo que não dá para desfazer daqui.
 struct Confirmacao {
     titulo: String,
     texto: String,
     botao: String,
-    acao: Rc<dyn Fn(&mut Ide, &mut Context<Ide>)>,
+    acao: AcaoConfirmada,
 }
+
+/// Manda a menção (@arquivo#L1-5) para uma sessão; `false` se não havia.
+pub type AoMencionar = Rc<dyn Fn(String, &mut Window, &mut App) -> bool>;
+
+/// Uma ação do menu de arquivos, já com a IDE e a janela à mão.
+type AcaoNaIde = Box<dyn Fn(&mut Ide, &mut Window, &mut Context<Ide>)>;
 
 pub struct Ide {
     pub raiz: PathBuf,
@@ -169,7 +178,7 @@ pub struct Ide {
     /// Aviso curto no canto (texto, é erro, até quando).
     nota: Option<(String, bool, Instant)>,
     /// Manda a menção (@arquivo#L1-5) para o terminal interativo de uma sessão deste projeto; `false` se não havia.
-    pub ao_mencionar: Option<Rc<dyn Fn(String, &mut Window, &mut App) -> bool>>,
+    pub ao_mencionar: Option<AoMencionar>,
     /// O git está sendo relido (não começa outra leitura).
     lendo_git: bool,
     /// Abas que mudaram no disco sem nada digitado aqui: recarregam no próximo desenho (precisa da janela).
@@ -1367,7 +1376,7 @@ impl Ide {
     fn menu_arquivos(&mut self, caminhos: Vec<String>, x: f32, y: f32, na_arvore: bool, cx: &mut Context<Self>) {
         let um = caminhos.len() == 1;
         let fraca = cx.entity().downgrade();
-        let acao = |f: Box<dyn Fn(&mut Ide, &mut Window, &mut Context<Ide>)>| {
+        let acao = |f: AcaoNaIde| {
             let fraca = fraca.clone();
             move |w: &mut Window, cx: &mut App| {
                 let _ = fraca.update(cx, |ide, cx| f(ide, w, cx));
