@@ -66,7 +66,8 @@ pub fn conhecidos() -> Vec<Definicao> {
         def(
             "Python",
             &[("py", "python"), ("pyi", "python")],
-            &[&["pyright-langserver", "--stdio"], &["basedpyright-langserver", "--stdio"], &["pylsp"], &["jedi-language-server"]],
+            // o basedpyright antes: ele manda o realce semântico (o pyright não) e responde às mesmas configurações
+            &[&["basedpyright-langserver", "--stdio"], &["pyright-langserver", "--stdio"], &["pylsp"], &["jedi-language-server"]],
             &["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile"],
             false,
         ),
@@ -559,7 +560,8 @@ pub struct Situacao {
     pub nome: String,
     pub extensoes: Vec<String>,
     pub programas: Vec<String>,
-    pub achado: Option<PathBuf>,
+    /// O programa achado (o primeiro da lista que existe: o que o app vai rodar) e onde.
+    pub achado: Option<(String, PathBuf)>,
 }
 
 /// A situação de cada servidor (procura o programa no PATH e nos lugares padrão: rode fora da thread da interface).
@@ -570,7 +572,7 @@ pub fn situacao(defs: &[Definicao]) -> Vec<Situacao> {
             nome: d.nome.clone(),
             extensoes: d.extensoes.keys().cloned().collect(),
             programas: d.comandos.iter().filter_map(|c| c.first().cloned()).collect(),
-            achado: d.comandos.iter().find_map(|c| achar_programa(c.first()?, &pastas)),
+            achado: d.comandos.iter().find_map(|c| Some((c.first()?.clone(), achar_programa(c.first()?, &pastas)?))),
         })
         .collect()
 }
