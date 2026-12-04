@@ -17,3 +17,12 @@ opt-level = 2
 # o rasterizador do visor 3D roda na CPU: sem otimização, girar um modelo grande engasga
 [profile.dev.package.modelo3d]
 opt-level = 3
+
+# o executável do instalador (pacote/windows/gerar.ps1): LTO completo numa unidade de código só sai uns 4% menor (e
+# nada mais lento), mas a compilação dobra e cada mudança refaz o LTO inteiro (~6 min); por isso fica fora do release
+# do dia a dia. panic = "abort" tiraria outros 15%, mas um panic numa thread de fundo (que hoje morre sozinha) passaria a
+# derrubar o app e o guardião com as sessões.
+[profile.distribuicao]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

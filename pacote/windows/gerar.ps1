@@ -5,14 +5,20 @@
 #   powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1 -SubirVersao patch
 #       sobe a versão (patch, minor ou major) em [workspace.package] do Cargo.toml antes de compilar: o app instalado
 #       só oferece o instalador novo (Configurações > Atualizações, olhando o target\pacote) se a versão for maior
+#   powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1 -Distribuicao
+#       compila com o perfil distribuicao (LTO completo) em vez do release: o executável sai uns 4% menor, mas cada
+#       compilação leva ~6 a 9 min em vez de ~1 (para um instalador que vai ser distribuído; no dia a dia, o release)
 #
 # Precisa do Rust (com as ferramentas de build do Visual Studio) e do Inno Setup 6
 # (winget install --id JRSoftware.InnoSetup -e). O ISCC é procurado em $env:ISCC, no PATH e na pasta do Inno Setup.
 # A versão vem do crate do app (escritorio), que a herda de [workspace.package] no Cargo.toml da raiz. O programa sai
-# com o runtime do C embutido (crt-static): o executável não depende do vcruntime140.dll, que nem todo Windows tem.
+# com o runtime do C embutido (crt-static): o executável não depende do vcruntime140.dll, que nem todo Windows tem. O
+# perfil distribuicao (no Cargo.toml da raiz, com -Distribuicao) é o release com LTO completo numa unidade de código só.
 
 param(
     [switch]$SemCompilar,
+    # o perfil distribuicao (executável ~4% menor, compilação bem mais lenta) em vez do release
+    [switch]$Distribuicao,
     # sobe a versão do workspace antes de compilar (o Cargo.lock acompanha no build)
     [ValidateSet('patch', 'minor', 'major')]
     [string]$SubirVersao,
@@ -23,6 +29,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $raiz = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $alvo = 'x86_64-pc-windows-msvc'
+$perfil = if ($Distribuicao) { 'distribuicao' } else { 'release' }
 
 function Sair([string]$mensagem) {
     Write-Host "erro: $mensagem" -ForegroundColor Red
@@ -61,7 +68,7 @@ $versao = $pacote.version
 $numeros = @((($versao -split '[-+]')[0] -split '\.') | ForEach-Object { [int]$_ })
 while ($numeros.Count -lt 4) { $numeros += 0 }
 $versaoNumerica = ($numeros[0..3] -join '.')
-$exe = Join-Path $meta.target_directory "$alvo\release\escritorio-rs.exe"
+$exe = Join-Path $meta.target_directory "$alvo\$perfil\escritorio-rs.exe"
 $saida = Join-Path $meta.target_directory 'pacote'
 if (-not $SubirVersao -and (Test-Path (Join-Path $saida "Escritorio-$versao-setup.exe"))) {
     Write-Host ("aviso: já existe um instalador da versão $versao em $saida. Se o app instalado já é a $versao, ele não " +
@@ -91,12 +98,12 @@ if (-not $iscc) { Sair 'não achei o Inno Setup 6 (ISCC.exe). Instale com: winge
 
 # --- compilar -------------------------------------------------------------------------------------------------------
 if (-not $SemCompilar) {
-    Write-Host "Compilando o Escritório $versao (release)…"
+    Write-Host "Compilando o Escritório $versao (perfil $perfil)…"
     # com --target, o crt-static vale só para o programa (não para os build scripts)
     $antes = $env:RUSTFLAGS
     $env:RUSTFLAGS = (@($antes, '-C target-feature=+crt-static') | Where-Object { $_ }) -join ' '
     try {
-        $argumentos = @('build', '--release', '-p', 'escritorio', '--target', $alvo, '--manifest-path', (Join-Path $raiz 'Cargo.toml'))
+        $argumentos = @('build', '--profile', $perfil, '-p', 'escritorio', '--target', $alvo, '--manifest-path', (Join-Path $raiz 'Cargo.toml'))
         # com a versão nova, o Cargo.lock muda junto (a versão dos crates do workspace): sem --locked só nesse caso
         if (-not $SubirVersao) { $argumentos += '--locked' }
         if ($Jobs -gt 0) { $argumentos += @('-j', "$Jobs") }
