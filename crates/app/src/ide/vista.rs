@@ -8,6 +8,7 @@
 mod cartao;
 mod desenho;
 mod grupos;
+mod lembrar;
 mod lsp;
 mod provisoria;
 
@@ -187,6 +188,8 @@ pub struct Ide {
     /// As tarefas do projeto (a aba Tarefas).
     pub tarefas: Entity<crate::tarefas::vista::VistaTarefas>,
     _subs_tarefas: Vec<gpui::Subscription>,
+    /// As abas guardadas deste projeto (`lembrar.rs`): reabrem ao abrir a sala e são gravadas quando mudam.
+    lembrar: lembrar::Lembrar,
 }
 
 fn pai(c: &str) -> String {
@@ -308,6 +311,7 @@ impl Ide {
             }),
             cx.observe(&tarefas, |_, _, cx| cx.notify()),
         ];
+        let lembrar = lembrar::Lembrar::novo(&raiz);
         let mut ide = Ide {
             raiz,
             nome,
@@ -347,8 +351,10 @@ impl Ide {
             pendente_recarga: Vec::new(),
             tarefas,
             _subs_tarefas: subs_tarefas,
+            lembrar,
         };
         ide.carregar_pasta("", cx);
+        ide.lembrar_inicio(cx);
         ide.reler_git(cx);
         // o git e os arquivos abertos são relidos a cada 4 s (um agente pode estar mexendo neles)
         cx.spawn(async move |this, cx| loop {
@@ -1640,6 +1646,8 @@ impl Ide {
     /// Antes de cada desenho: o arquivo pedido (o editor precisa da janela), as abas que mudaram no disco, a quebra de
     /// linha das Configurações e o aviso vencido.
     fn antes_de_desenhar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // as abas guardadas deste projeto, no primeiro desenho
+        self.lembrar_abas(window, cx);
         if let Some((p, ir)) = self.pendente.take() {
             self.painel = Painel::Arquivos;
             // links do terminal, F12, tarefas: abrem como o clique na árvore (na aba provisória)
