@@ -15,6 +15,7 @@ mod lembrar;
 mod lsp;
 mod nao_salvos;
 mod provisoria;
+mod rodar;
 mod snippet_ativo;
 #[cfg(test)]
 pub(crate) mod testes_arrasto;
@@ -219,6 +220,9 @@ pub struct Ide {
     nota: Option<(String, bool, Instant)>,
     /// Manda a menção (@arquivo#L1-5) para o terminal interativo de uma sessão deste projeto; `false` se não havia.
     pub ao_mencionar: Option<AoMencionar>,
+    /// "Rodar no terminal": manda o texto para o terminal comum do painel de baixo (abre o painel e um shell se
+    /// precisar); `false` se não deu.
+    pub ao_rodar: Option<AoMencionar>,
     /// O git está sendo relido (não começa outra leitura).
     lendo_git: bool,
     /// Abas que mudaram no disco sem nada digitado aqui: recarregam no próximo desenho (precisa da janela).
@@ -409,6 +413,7 @@ impl Ide {
             confirmacao: None,
             nota: None,
             ao_mencionar: None,
+            ao_rodar: None,
             lendo_git: false,
             pendente_recarga: Vec::new(),
             tarefas,
@@ -1742,8 +1747,10 @@ impl Ide {
         let referencia = if ini == fim { format!("{}:{ini}", a.caminho) } else { format!("{}:{ini}-{fim}", a.caminho) };
         let texto = ed.read(cx).selected_text().to_string();
         let caminho = a.caminho.clone();
+        let rodar = self.texto_do_editor_para_rodar(cx);
+        let sem_rodar = rodar.is_none();
         let fraca = cx.entity().downgrade();
-        let (f1, f2) = (fraca.clone(), fraca);
+        let (f1, f2, f3) = (fraca.clone(), fraca.clone(), fraca);
         let r2 = referencia.clone();
         self.menu = Some(Menu::novo(
             x,
@@ -1753,6 +1760,13 @@ impl Ide {
                     let _ = f1.update(cx, |ide: &mut Ide, cx| ide.mencionar(&caminho, Some((ini, fim)), w, cx));
                 })
                 .atalho("Ctrl+>"),
+                ItemMenu::novo(tr!("Rodar no terminal"), move |w, cx| {
+                    if let Some(t) = rodar.clone() {
+                        let _ = f3.update(cx, |ide: &mut Ide, cx| ide.rodar_no_terminal(t, w, cx));
+                    }
+                })
+                .atalho("Ctrl+Shift+Enter")
+                .desativado(sem_rodar),
                 ItemMenu::novo(tr!("Copiar referência"), move |_, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(r2.clone()));
                     let _ = f2.update(cx, |ide: &mut Ide, cx| {
@@ -1882,6 +1896,10 @@ impl Ide {
             cx.stop_propagation();
         } else if m.control && m.shift && (k.key == ">" || k.key == "." || k.key_char.as_deref() == Some(">")) {
             self.mencionar_selecao(window, cx);
+            cx.stop_propagation();
+        } else if m.control && m.shift && !m.alt && k.key == "enter" && self.editor_em_foco(window, cx) {
+            // Ctrl+Shift+Enter (só com o foco no editor): o trecho, ou a linha do cursor, roda no terminal do painel
+            self.rodar_selecao(window, cx);
             cx.stop_propagation();
         } else if m.alt && !m.control && !m.shift && k.key == "z" {
             crate::preferencias::Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha);

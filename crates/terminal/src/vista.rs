@@ -12,16 +12,20 @@ use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
+use alacritty_terminal::term::search::Match;
 use gpui::{
-    App, BorderStyle, Bounds, ClipboardItem, ContentMask, Context, Corners, CursorStyle, DispatchPhase, Edges, Element,
-    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontFallbacks,
-    FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
-    InteractiveElement, IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, ShapedLine, SharedString, StrikethroughStyle, Style,
-    Styled, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point, px, quad, relative, size,
-    transparent_black,
+    AnyElement, AnyView, App, AppContext, BorderStyle, Bounds, ClipboardItem, ContentMask, Context, Corners, CursorStyle,
+    DispatchPhase, Edges, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
+    InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, ShapedLine,
+    SharedString, StatefulInteractiveElement, StrikethroughStyle, Style, Styled, Subscription, Task, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, div, fill, point, px, quad, relative, size, svg, transparent_black,
 };
+use gpui::prelude::FluentBuilder;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 
+use crate::busca::{Busca, Opcoes};
 use crate::caixas::{self, Canto, Peca};
 use crate::colagem::Colagem;
 use crate::cores::{Cores, com_alfa};
@@ -37,6 +41,9 @@ const ESPERA_TAMANHO: Duration = Duration::from_millis(120);
 const SENSIBILIDADE_RODA: f32 = 2.3;
 /// Menor altura da alça da barra de rolagem.
 const ALCA_MINIMA: f32 = 20.0;
+/// Espera antes de procurar de novo depois de saída nova (com a caixa da busca aberta): uma rajada de saída procura
+/// uma vez só.
+const ESPERA_BUSCA: Duration = Duration::from_millis(150);
 
 /// O que o terminal avisa ao dono.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,6 +153,13 @@ pub struct TerminalView {
     /// Com o programa pedindo o mouse (o Claude Code pede): o botão esquerdo apertado, ainda sem saber se é clique
     /// (vai ao programa, ou abre o link) ou arrasto (seleciona aqui). Célula, lado e quantos cliques.
     clique_pendente: Option<(usize, usize, Side, usize)>,
+    /// A busca (Ctrl+F): o campo da caixa (criado na primeira vez e guardado com o último texto), se ela está aberta, as
+    /// opções, os achados e a espera para procurar de novo depois da saída nova.
+    campo_busca: Option<(Entity<InputState>, Subscription)>,
+    busca_aberta: bool,
+    opcoes_busca: Opcoes,
+    busca: Busca,
+    tarefa_busca: Option<Task<()>>,
 }
 
 impl EventEmitter<EventoTerminal> for TerminalView {}
@@ -183,6 +197,11 @@ impl TerminalView {
             link: None,
             validar_caminho: None,
             gravar_imagem: None,
+            campo_busca: None,
+            busca_aberta: false,
+            opcoes_busca: Opcoes::default(),
+            busca: Busca::default(),
+            tarefa_busca: None,
         }
     }
 
@@ -193,6 +212,7 @@ impl TerminalView {
         let avisos = self.motor.alimentar(dados, &self.cores);
         self.tratar_avisos(avisos, cx);
         self.agendar_sync(cx);
+        self.agendar_busca(cx);
         cx.notify();
     }
 
@@ -211,6 +231,9 @@ impl TerminalView {
         self.selecionando = false;
         self.botao_relatado = None;
         self.marcado = None;
+        if self.busca_aberta {
+            self.busca.refazer(&self.motor.term);
+        }
         cx.notify();
     }
 
@@ -220,6 +243,13 @@ impl TerminalView {
             return;
         }
         let s = self.motor.colagem(texto);
+        self.mandar_do_usuario(s, cx);
+    }
+
+    /// Roda o texto no programa, como o "Run Selected Text in Active Terminal" do VS Code: vai colado (entre colchetes
+    /// quando o programa pediu, então as várias linhas entram juntas) e depois o Enter.
+    pub fn rodar(&mut self, texto: &str, cx: &mut Context<Self>) {
+        let s = self.motor.para_rodar(texto);
         self.mandar_do_usuario(s, cx);
     }
 
@@ -267,6 +297,11 @@ impl TerminalView {
     /// Texto de uma linha da tela visível (0 = a de cima).
     pub fn linha_visivel(&self, i: usize) -> String {
         self.motor.linha_visivel(i)
+    }
+
+    /// A tela visível tem algum texto (o shell já escreveu o prompt)?
+    pub fn tem_texto(&self) -> bool {
+        (0..self.motor.linhas() as usize).any(|i| !self.motor.linha_visivel(i).is_empty())
     }
 
     pub fn texto_selecionado(&self) -> Option<String> {
@@ -350,6 +385,135 @@ impl TerminalView {
         }
     }
 
+    // ------------------------------------------------------------------ busca (Ctrl+F)
+
+    /// A caixa da busca está aberta?
+    pub fn busca_aberta(&self) -> bool {
+        self.busca_aberta
+    }
+
+    /// "N de M" da busca aberta (ver [`Busca::contagem`]).
+    pub fn contagem_busca(&self) -> Option<(usize, usize, bool)> {
+        self.busca.contagem().filter(|_| self.busca_aberta)
+    }
+
+    /// Abre a caixa da busca no canto de cima, com o foco no campo e o texto dele selecionado. A seleção de uma linha
+    /// só no terminal vira o texto procurado, como no VS Code. Aberta, procura de novo.
+    pub fn abrir_busca(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let campo = match &self.campo_busca {
+            Some((c, _)) => c.clone(),
+            None => {
+                let campo = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Buscar")));
+                let sub = cx.subscribe_in(&campo, window, |v: &mut Self, c, ev: &InputEvent, _, cx| match ev {
+                    // só o texto novo procura de novo (o Enter também avisa mudança, com o mesmo texto)
+                    InputEvent::Change if c.read(cx).value().as_ref() != v.busca.termo() => v.buscar_de_novo(cx),
+                    InputEvent::PressEnter { shift, .. } => v.ir_ao_achado(!*shift, cx),
+                    _ => {}
+                });
+                self.campo_busca = Some((campo.clone(), sub));
+                campo
+            }
+        };
+        if let Some(s) = self.texto_selecionado().filter(|s| !s.contains('\n') && !s.trim().is_empty()) {
+            campo.update(cx, |c, cx| c.set_value(s, window, cx));
+        }
+        campo.update(cx, |c, cx| {
+            c.focus(window, cx);
+            c.select_all(window, cx);
+        });
+        self.busca_aberta = true;
+        self.buscar_de_novo(cx);
+    }
+
+    /// Abre a caixa da busca já procurando `termo` (o exemplo usa, para a foto).
+    pub fn buscar(&mut self, termo: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_busca(window, cx);
+        if let Some((c, _)) = &self.campo_busca {
+            c.update(cx, |c, cx| c.set_value(termo.to_string(), window, cx));
+        }
+        self.buscar_de_novo(cx);
+    }
+
+    /// Fecha a caixa e devolve o foco ao terminal (o texto fica para a próxima vez).
+    pub fn fechar_busca(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.busca_aberta = false;
+        self.busca.limpar();
+        self.tarefa_busca = None;
+        window.focus(&self.foco, cx);
+        cx.notify();
+    }
+
+    /// O texto do campo ou as opções mudaram: procura de novo a partir da parte à vista.
+    fn buscar_de_novo(&mut self, cx: &mut Context<Self>) {
+        let termo = self.campo_busca.as_ref().map(|(c, _)| c.read(cx).value().to_string()).unwrap_or_default();
+        self.busca.definir(&termo, self.opcoes_busca, &self.motor.term);
+        self.mostrar_achado();
+        cx.notify();
+    }
+
+    fn alternar_opcao(&mut self, regex: bool, cx: &mut Context<Self>) {
+        if regex {
+            self.opcoes_busca.regex = !self.opcoes_busca.regex;
+        } else {
+            self.opcoes_busca.maiusculas = !self.opcoes_busca.maiusculas;
+        }
+        self.buscar_de_novo(cx);
+    }
+
+    /// Enter (o próximo, para cima) e Shift+Enter (o anterior, para baixo); rola até ele.
+    fn ir_ao_achado(&mut self, proximo: bool, cx: &mut Context<Self>) {
+        if proximo {
+            self.busca.proximo();
+        } else {
+            self.busca.anterior();
+        }
+        self.mostrar_achado();
+        cx.notify();
+    }
+
+    /// Rola o histórico até o achado atual, no meio da vista, se ele não aparece inteiro.
+    fn mostrar_achado(&mut self) {
+        if self.faixa_viva().is_some() {
+            return;
+        }
+        let Some(m) = self.busca.atual().cloned() else { return };
+        let linhas = self.motor.linhas() as i32;
+        let g = self.motor.term.grid();
+        let desloc = g.display_offset() as i32;
+        let a_vista = |l: Line| (0..linhas).contains(&(l.0 + desloc));
+        if a_vista(m.start().line) && a_vista(m.end().line) {
+            return;
+        }
+        let alvo = (linhas / 2 - m.start().line.0).clamp(0, g.history_size() as i32);
+        self.motor.term.scroll_display(Scroll::Delta(alvo - desloc));
+    }
+
+    /// Saída nova (ou tamanho novo) com a caixa aberta: procura de novo depois de um respiro, ficando no mesmo achado.
+    fn agendar_busca(&mut self, cx: &mut Context<Self>) {
+        if !self.busca_aberta || self.busca.termo().is_empty() || self.tarefa_busca.is_some() {
+            return;
+        }
+        self.tarefa_busca = Some(cx.spawn(async move |este, cx| {
+            cx.background_executor().timer(ESPERA_BUSCA).await;
+            let _ = este.update(cx, |v, cx| {
+                v.tarefa_busca = None;
+                if v.busca_aberta {
+                    v.busca.refazer(&v.motor.term);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Os achados que aparecem nas linhas `topo..=base` da grade e se cada um é o atual.
+    fn achados_a_vista(&self, topo: Line, base: Line) -> Vec<(Match, bool)> {
+        if !self.busca_aberta || self.faixa_viva().is_some() {
+            return Vec::new();
+        }
+        let atual = self.busca.atual();
+        self.busca.achados().iter().filter(|m| m.end().line >= topo && m.start().line <= base).map(|m| (m.clone(), Some(m) == atual)).collect()
+    }
+
     // ------------------------------------------------------------------ por dentro
 
     fn tratar_avisos(&mut self, avisos: Vec<Aviso>, cx: &mut Context<Self>) {
@@ -399,10 +563,26 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn tecla(&mut self, e: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn tecla(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let t = &e.keystroke;
-        // Ctrl+C com texto selecionado copia (como no VS Code); sem seleção, segue para o programa (interromper)
         let m = &t.modifiers;
+        // Ctrl+F abre a busca, como no VS Code (que também toma o Ctrl+F do terminal: o programa não recebe o ^F; o
+        // Ctrl+B, o Ctrl+→ e as setas andam igual no shell). Mostrando só a parte viva do Claude, a tela não aparece
+        // inteira: o Ctrl+F segue para o dono (a busca da conversa filtrada, que está por cima)
+        if t.key == "f" && m.control && !m.shift && !m.alt && !m.platform {
+            if self.faixa_viva().is_none() {
+                self.abrir_busca(window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        // Esc com a caixa da busca aberta (e o foco no terminal) fecha a caixa; o Esc seguinte vai ao programa
+        if t.key == "escape" && self.busca_aberta && !m.control && !m.shift && !m.alt {
+            self.fechar_busca(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        // Ctrl+C com texto selecionado copia (como no VS Code); sem seleção, segue para o programa (interromper)
         if t.key == "c" && m.control && !m.shift && !m.alt && !m.platform
             && let Some(s) = self.texto_selecionado()
         {
@@ -834,7 +1014,12 @@ impl TerminalView {
 
         // tamanho: a grade acompanha o espaço; o dono fica sabendo depois de um respiro
         if let Some((cols, rows)) = metricas::grade(f32::from(bounds.size.width), f32::from(bounds.size.height), &celula) {
+            let antes = (self.motor.cols(), self.motor.linhas());
             self.motor.redimensionar(cols, rows);
+            // as linhas quebram de novo no tamanho novo: os achados mudam de lugar
+            if (self.motor.cols(), self.motor.linhas()) != antes {
+                self.agendar_busca(cx);
+            }
             if self.avisado != Some((cols, rows)) {
                 self.avisado = Some((cols, rows));
                 self.tarefa_tamanho = Some(cx.spawn(async move |este, cx| {
@@ -857,7 +1042,9 @@ impl TerminalView {
         let mut q = Quadro {
             hitbox,
             fundos_px: Vec::new(),
+            achados_px: Vec::new(),
             selecao_px: Vec::new(),
+            contorno_atual: Vec::new(),
             cursor: None,
             textos: Vec::new(),
             caixas: Vec::new(),
@@ -872,6 +1059,9 @@ impl TerminalView {
             }),
         };
         let cor_selecao = if self.cores.selecao.a >= 1.0 { com_alfa(self.cores.selecao, 0.3) } else { self.cores.selecao };
+        // os achados da busca na cor da seleção: os outros mais claros, o atual mais forte e com o contorno da cor cheia
+        let selecao_cheia = Hsla { a: 1.0, ..self.cores.selecao };
+        let (cor_achado, cor_atual) = (com_alfa(selecao_cheia, 0.3), com_alfa(selecao_cheia, 0.65));
 
         // só a parte viva do Claude: as linhas dela, refeitas a cada quadro (a tela muda o tempo todo); a altura vai ao
         // dono quando muda (ele encaixa a conversa filtrada em cima)
@@ -895,8 +1085,14 @@ impl TerminalView {
         let bloco_cheio = mostra_cursor && focado && cursor.shape == CursorShape::Block;
         let selecao = conteudo.selection;
         let cores_term = conteudo.colors;
+        let achados = match (linhas_da_vista.first(), linhas_da_vista.last()) {
+            (Some((_, topo)), Some((_, base))) => self.achados_a_vista(*topo, *base),
+            _ => Vec::new(),
+        };
 
         let mut fundos: Vec<Faixa> = Vec::new();
+        let mut achado_faixas: Vec<Faixa> = Vec::new();
+        let mut atual_faixas: Vec<Faixa> = Vec::new();
         let mut selecao_faixas: Vec<Faixa> = Vec::new();
         let mut lote: Option<Lote> = None;
         let mut linha_atual = -1;
@@ -935,6 +1131,17 @@ impl TerminalView {
                 }
                 if selecionada {
                     juntar(&mut selecao_faixas, linha, col, celulas, cor_selecao);
+                }
+                match achados.iter().find(|(m, _)| m.contains(&ponto)) {
+                    Some((_, true)) => {
+                        juntar(&mut achado_faixas, linha, col, celulas, cor_atual);
+                        juntar(&mut atual_faixas, linha, col, celulas, selecao_cheia);
+                        if let Some(t) = self.cores.selecao_texto {
+                            fg = t;
+                        }
+                    }
+                    Some((_, false)) => juntar(&mut achado_faixas, linha, col, celulas, cor_achado),
+                    None => {}
                 }
                 if flags.intersects(Flags::HIDDEN | Flags::LEADING_WIDE_CHAR_SPACER) {
                     continue;
@@ -1053,6 +1260,8 @@ impl TerminalView {
         };
         q.fundos_px = para_px(&fundos);
         q.selecao_px = para_px(&selecao_faixas);
+        q.achados_px = para_px(&achado_faixas);
+        q.contorno_atual = para_px(&atual_faixas);
         q
     }
 }
@@ -1208,6 +1417,9 @@ struct Quadro {
     hitbox: Hitbox,
     fundos_px: Vec<(Bounds<Pixels>, Hsla)>,
     selecao_px: Vec<(Bounds<Pixels>, Hsla)>,
+    /// Os achados da busca (o atual mais forte) e o contorno do atual.
+    achados_px: Vec<(Bounds<Pixels>, Hsla)>,
+    contorno_atual: Vec<(Bounds<Pixels>, Hsla)>,
     cursor: Option<CursorPintura>,
     textos: Vec<(Point<Pixels>, ShapedLine)>,
     caixas: Vec<(Point<Pixels>, Peca, Hsla)>,
@@ -1222,7 +1434,7 @@ struct Quadro {
 
 impl Quadro {
     fn pintar(&self, window: &mut Window, cx: &mut App) {
-        for (b, cor) in self.fundos_px.iter().chain(self.selecao_px.iter()) {
+        for (b, cor) in self.fundos_px.iter().chain(self.achados_px.iter()).chain(self.selecao_px.iter()) {
             window.paint_quad(fill(*b, *cor));
         }
         if let Some(CursorPintura::Cheio(b)) = &self.cursor {
@@ -1233,6 +1445,9 @@ impl Quadro {
         }
         for (o, peca, cor) in &self.caixas {
             pintar_peca(*o, peca, *cor, window);
+        }
+        for (b, cor) in &self.contorno_atual {
+            window.paint_quad(quad(*b, px(2.0), transparent_black(), px(1.0), *cor, BorderStyle::Solid));
         }
         if let Some(CursorPintura::Contorno(b, fino)) = &self.cursor {
             window.paint_quad(quad(*b, px(0.0), transparent_black(), *fino, self.cor_cursor, BorderStyle::Solid));
@@ -1391,15 +1606,140 @@ impl Render for TerminalView {
                 cx.emit(EventoTerminal::Entrada(if focado { "\x1b[I" } else { "\x1b[O" }.into()));
             }
         }
+        // a caixa da busca fica ao lado da grade, e não dentro dela: as teclas do campo não passam pelo terminal
         div()
-            .id("terminal")
+            .relative()
             .size_full()
-            .track_focus(&self.foco)
-            .key_context("Terminal")
-            .on_action(cx.listener(|v, _: &crate::TabNoTerminal, _, cx| v.mandar_do_usuario("\t".into(), cx)))
-            .on_action(cx.listener(|v, _: &crate::TabParaTrasNoTerminal, _, cx| v.mandar_do_usuario("\x1b[Z".into(), cx)))
-            .on_key_down(cx.listener(Self::tecla))
-            .child(Grade { vista: cx.entity() })
+            .child(
+                div()
+                    .id("terminal")
+                    .size_full()
+                    .track_focus(&self.foco)
+                    .key_context("Terminal")
+                    .on_action(cx.listener(|v, _: &crate::TabNoTerminal, _, cx| v.mandar_do_usuario("\t".into(), cx)))
+                    .on_action(cx.listener(|v, _: &crate::TabParaTrasNoTerminal, _, cx| v.mandar_do_usuario("\x1b[Z".into(), cx)))
+                    .on_key_down(cx.listener(Self::tecla))
+                    .child(Grade { vista: cx.entity() }),
+            )
+            .children(self.caixa_busca(cx))
+    }
+}
+
+impl TerminalView {
+    /// A caixa da busca, como a do VS Code: flutuando no canto de cima à direita, com o campo, "N de M", próximo,
+    /// anterior, maiúsculas e minúsculas, regex e fechar. Nas cores do terminal.
+    fn caixa_busca(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.busca_aberta || self.faixa_viva().is_some() {
+            return None;
+        }
+        let (campo, _) = self.campo_busca.as_ref()?;
+        let c = &self.cores;
+        let fundo = Hsla { a: 1.0, ..c.fundo };
+        let texto = c.texto;
+        let apagado = com_alfa(texto, texto.a * 0.65);
+        let hover = com_alfa(texto, 0.1);
+        let borda = com_alfa(texto, 0.18);
+        let ligado = com_alfa(Hsla { a: 1.0, ..c.selecao }, 0.45);
+        let dicas = CoresDica { fundo, texto, borda };
+        let (contagem, sem): (SharedString, bool) = match self.busca.contagem() {
+            _ if self.busca.invalida() => (tr!("Regex inválida").into(), true),
+            Some((i, n, true)) => (trf!("{i} de {n}+", i, n).into(), false),
+            Some((i, n, false)) => (trf!("{i} de {n}", i, n).into(), false),
+            None if self.busca.termo().is_empty() => ("".into(), true),
+            None => (tr!("Sem resultados").into(), true),
+        };
+        let botao = |id: &'static str, dica: SharedString| {
+            div().id(id).flex_none().h(px(22.)).min_w(px(22.)).px(px(3.)).flex().items_center().justify_center().rounded(px(4.)).cursor_pointer().hover(move |d| d.bg(hover)).tooltip(dicas.dica(dica))
+        };
+        let icone = |nome: &str| svg().path(SharedString::from(format!("icons/{nome}.svg"))).size(px(14.)).text_color(apagado);
+        let opcao = |id: &'static str, rotulo: &'static str, dica: SharedString, on: bool| {
+            botao(id, dica).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(if on { texto } else { apagado }).when(on, |d| d.bg(ligado)).child(rotulo)
+        };
+        Some(
+            div()
+                .id("busca-terminal")
+                .absolute()
+                .top(px(2.))
+                .right(px(BARRA_ROLAGEM + 8.))
+                .w(px(330.))
+                .max_w_full()
+                .occlude()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .py(px(3.))
+                .pl(px(8.))
+                .pr(px(3.))
+                .rounded(px(6.))
+                .bg(fundo)
+                .border_1()
+                .border_color(borda)
+                .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.35), offset: point(px(0.), px(2.)), blur_radius: px(8.), spread_radius: px(0.), inset: false }])
+                // a letra do terminal (a caixa é dele; e assim não depende da letra da janela em volta)
+                .font_family(self.fonte.familia.clone())
+                .text_color(texto)
+                .text_size(px(12.5))
+                .on_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
+                    let k = &e.keystroke;
+                    let m = &k.modifiers;
+                    let sem_mods = !m.control && !m.alt && !m.shift && !m.platform;
+                    if k.key == "escape" && sem_mods {
+                        v.fechar_busca(window, cx);
+                    } else if k.key == "enter" {
+                        // o campo já tratou (próximo ou anterior); o Enter não segue adiante
+                    } else if k.key == "f3" && !m.control && !m.alt {
+                        v.ir_ao_achado(!m.shift, cx);
+                    } else if m.alt && !m.control && !m.shift && k.key == "c" {
+                        v.alternar_opcao(false, cx);
+                    } else if m.alt && !m.control && !m.shift && k.key == "r" {
+                        v.alternar_opcao(true, cx);
+                    } else if m.control && !m.alt && !m.shift && k.key == "f" {
+                        if let Some(c) = v.campo_busca.as_ref().map(|(c, _)| c.clone()) {
+                            c.update(cx, |c, cx| c.select_all(window, cx));
+                        }
+                    } else {
+                        return;
+                    }
+                    cx.stop_propagation();
+                }))
+                // o clique na caixa não chega à grade (nem seleciona nem vai ao programa)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(div().flex_1().min_w(px(60.)).child(Input::new(campo).appearance(false).bordered(false).text_size(px(12.5)).text_color(texto)))
+                .child(div().flex_none().px(px(4.)).text_size(px(11.5)).text_color(if sem { apagado } else { texto }).whitespace_nowrap().child(contagem))
+                .child(opcao("busca-maiusculas", "Aa", tr!("Diferenciar maiúsculas e minúsculas (Alt+C)").into(), self.opcoes_busca.maiusculas).on_click(cx.listener(|v, _, _, cx| v.alternar_opcao(false, cx))))
+                .child(opcao("busca-regex", ".*", tr!("Usar expressão regular (Alt+R)").into(), self.opcoes_busca.regex).on_click(cx.listener(|v, _, _, cx| v.alternar_opcao(true, cx))))
+                .child(botao("busca-proximo", tr!("Próximo, mais acima (Enter)").into()).child(icone("chevron-up")).on_click(cx.listener(|v, _, _, cx| v.ir_ao_achado(true, cx))))
+                .child(botao("busca-anterior", tr!("Anterior, mais abaixo (Shift+Enter)").into()).child(icone("chevron-down")).on_click(cx.listener(|v, _, _, cx| v.ir_ao_achado(false, cx))))
+                .child(botao("busca-fechar", tr!("Fechar (Esc)").into()).child(icone("x")).on_click(cx.listener(|v, _, window, cx| v.fechar_busca(window, cx))))
+                .into_any_element(),
+        )
+    }
+}
+
+/// As cores da dica dos botões da caixa da busca (as do terminal: o crate não conhece o tema do app).
+#[derive(Clone, Copy)]
+struct CoresDica {
+    fundo: Hsla,
+    texto: Hsla,
+    borda: Hsla,
+}
+
+impl CoresDica {
+    fn dica(self, texto: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+        move |_, cx| cx.new(|_| Dica { texto: texto.clone(), cores: self }).into()
+    }
+}
+
+/// A dica que aparece com o mouse parado num botão da caixa da busca.
+struct Dica {
+    texto: SharedString,
+    cores: CoresDica,
+}
+
+impl Render for Dica {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let c = self.cores;
+        div().px(px(8.)).py(px(4.)).rounded(px(6.)).bg(c.fundo).border_1().border_color(c.borda).text_size(px(12.)).text_color(c.texto).child(self.texto.clone())
     }
 }
 

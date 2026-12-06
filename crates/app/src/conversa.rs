@@ -20,6 +20,11 @@ use nucleo::tipos::{AgentInfo, AgentStatus, InputKind, NativoEstado, PerguntaDaC
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+// "Rodar no terminal" do editor da IDE: o texto para o shell do painel
+mod rodar;
+#[cfg(test)]
+mod de_teste;
+
 pub const RESULT_PREVIEW_LINES: usize = 6;
 pub const INPUT_PREVIEW_LINES: usize = 10;
 pub const PROMPT_PREVIEW_LINES: usize = 24;
@@ -4005,14 +4010,30 @@ impl Render for Conversa {
         } else {
             (None, None)
         };
+        // a busca da conversa filtrada vai junto com ela, por cima do Claude
+        let barra_sobre = if altura_viva.is_some() { self.barra_busca(&t, cx) } else { None };
         div()
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
-                if k.modifiers.control && k.key == "f" && !this.claude_na_tela() && this.shell_atual.is_none() {
-                    this.abrir_busca(window, cx);
+                if k.modifiers.control && !k.modifiers.shift && k.key == "f" {
+                    // o terminal à vista (um shell, a tela inteira do Claude em "Tudo") tem a busca dele: com o foco nele,
+                    // ele mesmo a abre e a tecla nem chega aqui. A conversa lida, ou a filtrada por cima do Claude, busca aqui
+                    let terminal = match &this.shell_atual {
+                        Some(_) => this.shell_visto().map(|s| s.vista.clone()),
+                        None if this.claude_na_tela() && this.filtro == Filtro::Tudo => this.term_rodape.as_ref().map(|(_, v)| v.clone()),
+                        None => None,
+                    };
+                    match terminal {
+                        Some(v) => v.update(cx, |v, cx| v.abrir_busca(window, cx)),
+                        None if this.shell_atual.is_none() => this.abrir_busca(window, cx),
+                        None => return,
+                    }
                     cx.stop_propagation();
                 } else if k.key == "escape" && this.busca_aberta {
                     this.fechar_busca(cx);
+                    if this.claude_na_tela() {
+                        this.focar_claude(window, cx);
+                    }
                     cx.stop_propagation();
                 }
             }))
@@ -4093,6 +4114,7 @@ impl Render for Conversa {
                     .pb(px(6.))
                     .font_family(SharedString::from(t.fontes.editor.clone()))
                     .line_height(px(20.15))
+                    .children(barra_sobre.map(|b| div().mx(px(-16.)).mt(px(-14.)).mb(px(8.)).child(b)))
                     .child(div().flex_1().min_h_0().child(l))
             }))
             .when(self.shell_atual.is_some(), |d| {

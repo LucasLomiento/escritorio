@@ -16,11 +16,13 @@
 //! vista.update(cx, |v, cx| { v.limpar(cx); v.redimensionar_para(a.cols, a.rows, cx); v.alimentar(a.tela.as_bytes(), cx) });
 //! ```
 
-// sem texto visível aqui por enquanto: quem precisar põe a dependência do crate `traducao` e `#[macro_use] extern crate
-// traducao;` (tr!, trf!, trn!, tm!)
+// o texto visível (a caixa da busca) em tr!/trf!, com o inglês em crates/traducao/en/terminal.toml
+#[macro_use]
+extern crate traducao;
 
 #[cfg(windows)]
 pub mod area_de_transferencia;
+pub mod busca;
 pub mod caixas;
 pub mod claude;
 pub mod colagem;

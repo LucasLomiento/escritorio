@@ -186,6 +186,12 @@ impl Motor {
         }
     }
 
+    /// O texto para rodar no programa (o "Rodar no terminal" do editor): a colagem dele, sem as quebras de linha do fim,
+    /// e o Enter. Com a colagem entre colchetes, as várias linhas entram juntas e o Enter roda tudo.
+    pub fn para_rodar(&self, texto: &str) -> String {
+        format!("{}\r", self.colagem(texto.trim_end_matches(['\n', '\r'])))
+    }
+
     /// O texto de uma linha da tela visível (0 = a de cima), sem os espaços do fim.
     pub fn linha_visivel(&self, i: usize) -> String {
         let grade = self.term.grid();
@@ -267,6 +273,15 @@ mod testes {
         m.alimentar(b"\x1b[?2004h", &Cores::default());
         assert_eq!(m.colagem("x\ny"), "\x1b[200~x\ry\x1b[201~");
         assert_eq!(m.colagem("x\x1b[201~y"), "\x1b[200~xy\x1b[201~");
+    }
+
+    #[test]
+    fn rodar_cola_e_manda_o_enter() {
+        let mut m = Motor::novo(20, 5);
+        assert_eq!(m.para_rodar("ls -la\n"), "ls -la\r");
+        m.alimentar(b"\x1b[?2004h", &Cores::default());
+        assert_eq!(m.para_rodar("ls"), "\x1b[200~ls\x1b[201~\r");
+        assert_eq!(m.para_rodar("cd /tmp\r\nls\r\n\n"), "\x1b[200~cd /tmp\rls\x1b[201~\r");
     }
 
     #[test]
