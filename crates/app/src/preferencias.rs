@@ -25,8 +25,12 @@ pub struct Preferencias {
     pub editor: String,
     /// O comando do editor "outro" (a pasta vai no fim).
     pub editor_comando: String,
-    /// Terminal encaixado embaixo da IDE, com uma aba por terminal (como o VS Code); desligado, janela flutuante.
+    /// A preferência de antes do `lugar_conversa` (o terminal encaixado embaixo da IDE ou numa janela flutuante): vale
+    /// enquanto o `lugar_conversa` estiver vazio e continua sendo gravada (uma versão antiga lê só ela).
     pub terminal_embaixo: bool,
+    /// Onde a conversa e os terminais ficam (`lugar_conversa::Lugar`): "editor" (uma aba na área dos editores), "embaixo"
+    /// (o painel embaixo da IDE) ou "janela" (solta por cima da IDE). Vazio: o que diz o `terminal_embaixo`.
+    pub lugar_conversa: String,
     /// O shell do terminal comum: vazio = automático; senão a chave de `sessoes::shells` ("pwsh", "gitbash", o caminho
     /// no Linux…). Um que sumiu do computador volta ao automático.
     pub shell: String,
@@ -51,7 +55,7 @@ pub struct Preferencias {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, shell: String::new(), controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new() }
     }
 }
 
@@ -82,6 +86,17 @@ impl Preferencias {
         self.abrir_sessoes == "conversa"
     }
 
+    /// Onde a conversa fica (com as preferências de antes, o que dizia o `terminal_embaixo`).
+    pub fn lugar(&self) -> crate::lugar_conversa::Lugar {
+        crate::lugar_conversa::do_guardado(&self.lugar_conversa, self.terminal_embaixo)
+    }
+
+    /// Muda o lugar da conversa (e a preferência de antes junto, para uma versão antiga abrir no lugar mais parecido).
+    pub fn mudar_lugar(&mut self, l: crate::lugar_conversa::Lugar) {
+        self.lugar_conversa = l.chave().to_string();
+        self.terminal_embaixo = crate::lugar_conversa::terminal_embaixo(l);
+    }
+
     pub fn global(cx: &App) -> &Preferencias {
         cx.global::<Preferencias>()
     }
@@ -107,4 +122,35 @@ pub fn aplicar_idioma(cx: &App) {
     let i = traducao::da_preferencia(&Preferencias::global(cx).idioma);
     traducao::definir(i);
     gpui_kit::component::set_locale(i.etiqueta());
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::lugar_conversa::Lugar;
+
+    #[test]
+    fn lugar_da_conversa_migra_do_terminal_embaixo() {
+        // as preferências de uma versão anterior: só o terminalEmbaixo
+        let antigas: Preferencias = serde_json::from_str(r#"{"terminalEmbaixo": false, "volume": 30}"#).unwrap();
+        assert_eq!(antigas.lugar(), Lugar::Janela);
+        assert_eq!(antigas.volume, 30);
+        let antigas: Preferencias = serde_json::from_str(r#"{"terminalEmbaixo": true}"#).unwrap();
+        assert_eq!(antigas.lugar(), Lugar::Embaixo);
+        // sem nada: o painel embaixo (o padrão de sempre)
+        assert_eq!(Preferencias::default().lugar(), Lugar::Embaixo);
+        // mudar grava as duas chaves
+        let mut p = antigas;
+        p.mudar_lugar(Lugar::Editor);
+        let j = serde_json::to_value(&p).unwrap();
+        assert_eq!(j["lugarConversa"], "editor");
+        assert_eq!(j["terminalEmbaixo"], true);
+        let lida: Preferencias = serde_json::from_value(j).unwrap();
+        assert_eq!(lida.lugar(), Lugar::Editor);
+        p.mudar_lugar(Lugar::Janela);
+        assert_eq!((p.lugar(), p.terminal_embaixo), (Lugar::Janela, false));
+        // uma chave que esta versão não conhece não estraga as outras preferências
+        let futura: Preferencias = serde_json::from_str(r#"{"lugarConversa": "lateral", "terminalEmbaixo": true, "volume": 10}"#).unwrap();
+        assert_eq!((futura.lugar(), futura.volume), (Lugar::Embaixo, 10));
+    }
 }

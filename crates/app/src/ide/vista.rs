@@ -7,6 +7,7 @@
 
 mod buscar;
 mod cartao;
+mod conversa_aba;
 mod desenho;
 mod espelho;
 mod grupos;
@@ -16,6 +17,7 @@ mod nao_salvos;
 mod provisoria;
 mod snippet_ativo;
 
+pub use conversa_aba::{AoConversa, PedidoConversa, DE_FORA, ID_CONVERSA};
 pub use lsp::{iniciar as iniciar_linguagens, mudar_rigor_python, rigor_python_do_vscode, StatusLsp};
 use grupos::{Alvo, NoGrupo, MAX_GRUPOS};
 use provisoria::Destino;
@@ -52,6 +54,9 @@ pub enum Vista {
     /// STL, 3MF e OBJ (`visor3d.rs`).
     Modelo3d(Entity<super::visor3d::Visor3d>),
     Aviso(String),
+    /// A conversa (o terminal do Claude, a conversa nativa ou um terminal comum) numa aba, como a extensão do Claude no
+    /// VS Code (`conversa_aba.rs`). Só uma, e nunca nos dois grupos ao mesmo tempo.
+    Conversa(Entity<crate::conversa::Conversa>),
 }
 
 pub struct Aba {
@@ -106,6 +111,11 @@ pub struct ArrastoAba {
 }
 
 impl Aba {
+    /// É a aba da conversa (e não de um arquivo)?
+    pub fn eh_conversa(&self) -> bool {
+        matches!(self.vista, Vista::Conversa(_))
+    }
+
     /// A aba ainda sem conteúdo (o editor, o diff... entram depois).
     fn vazia(id: String, caminho: String) -> Aba {
         Aba { id, caminho, diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, provisoria: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, grupo: 0, editado: None, guardado: false, recuperado: false, _sub: None }
@@ -228,6 +238,13 @@ pub struct Ide {
     largura_abas: [f32; MAX_GRUPOS],
     /// A largura do grupo da esquerda (fração da área), com o editor dividido.
     proporcao: f32,
+    /// A conversa que deve aparecer numa aba (a principal decide; `conversa_aba.rs`), onde ela volta a entrar (grupo e
+    /// posição no grupo) e o que a aba pede à principal (fechar, ir para outro lugar).
+    conversa: Option<Entity<crate::conversa::Conversa>>,
+    pos_conversa: Option<(usize, usize)>,
+    pub ao_conversa: Option<AoConversa>,
+    /// Arrastando a aba da conversa, o mouse está sobre a faixa "Painel de baixo".
+    alvo_embaixo: bool,
 }
 
 fn pai(c: &str) -> String {
@@ -398,6 +415,10 @@ impl Ide {
             rolada: Default::default(),
             largura_abas: Default::default(),
             proporcao: grupos::PROPORCAO_PADRAO,
+            conversa: None,
+            pos_conversa: None,
+            ao_conversa: None,
+            alvo_embaixo: false,
         };
         ide.carregar_pasta("", cx);
         ide.lembrar_inicio(cx);
@@ -500,7 +521,7 @@ impl Ide {
         let raiz = self.raiz.clone();
         // as versões no disco das abas de arquivo (para ver se um agente mexeu nelas)
         // (os modelos 3D ficam de fora: são grandes para ler inteiros a cada vez; o visor confere tamanho e data)
-        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none() && !matches!(a.vista, Vista::Modelo3d(_))).map(|a| a.caminho.clone()).collect();
+        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none() && !matches!(a.vista, Vista::Modelo3d(_) | Vista::Conversa(_))).map(|a| a.caminho.clone()).collect();
         for a in &self.abas {
             if let Vista::Modelo3d(v) = &a.vista {
                 v.update(cx, |v, cx| v.conferir_disco(cx));
@@ -715,9 +736,9 @@ impl Ide {
 
     /// Põe a aba no fim do grupo em foco.
     fn empurrar_aba(&mut self, mut aba: Aba) {
-        // no máximo 14 abas: sai a mais antiga que não tem mudança sem salvar
+        // no máximo 14 abas: sai a mais antiga que não tem mudança sem salvar (a da conversa fica)
         if self.abas.len() >= MAX_ABAS
-            && let Some(i) = self.abas.iter().position(|a| !a.sujo) {
+            && let Some(i) = self.abas.iter().position(|a| !a.sujo && !a.eh_conversa()) {
                 self.tirar_aba(i);
             }
         aba.grupo = self.grupo_foco.min(self.grupos - 1);
@@ -908,6 +929,14 @@ impl Ide {
     fn soltar_aba(&mut self, a: &ArrastoAba, window: &mut Window, cx: &mut Context<Self>) {
         self.arrasto = None;
         let alvo = self.alvo.take();
+        // a conversa vinda do painel de baixo ou da janela solta: vira uma aba ali
+        if a.grupo == DE_FORA {
+            if let Some(alvo) = alvo {
+                self.receber_conversa(alvo, cx);
+            }
+            cx.notify();
+            return;
+        }
         let de = self.abas.iter().position(|x| x.id == a.id && x.grupo == a.grupo);
         if let (Some(alvo), Some(de)) = (alvo, de) {
             let m = window.modifiers();
@@ -1093,6 +1122,11 @@ impl Ide {
 
     fn fechar_aba(&mut self, i: usize, sem_perguntar: bool, x: f32, y: f32, cx: &mut Context<Self>) {
         if i >= self.abas.len() {
+            return;
+        }
+        // a da conversa fecha a conversa (a sessão continua), como o "×" do painel
+        if self.abas[i].eh_conversa() {
+            self.fechar_conversa(cx);
             return;
         }
         // o mesmo arquivo continua aberto no outro grupo (com o texto): fecha sem perguntar, como no VS Code
@@ -1820,6 +1854,13 @@ impl Ide {
         if ctrl && !m.shift && k.key == "s" {
             self.salvar(cx);
             cx.stop_propagation();
+        } else if ctrl && !m.shift && k.key == "w" {
+            // fecha a aba ativa do grupo em foco (a da conversa fecha a conversa; com mudança sem salvar, pergunta)
+            if let Some(i) = self.ativa() {
+                let p = window.mouse_position();
+                self.fechar_aba(i, false, f32::from(p.x), f32::from(p.y), cx);
+            }
+            cx.stop_propagation();
         } else if ctrl && !m.shift && k.key == "p" {
             self.abrir_busca(window, cx);
             cx.stop_propagation();
@@ -1836,11 +1877,17 @@ impl Ide {
         cx.notify();
     }
 
-    /// Ctrl+\ (antes do editor, que receberia o caractere): divide o editor.
+    /// Ctrl+\ (antes do editor, que receberia o caractere): divide o editor. Ctrl+Tab e Ctrl+Shift+Tab (antes do
+    /// terminal da aba da conversa, que mandaria um Tab): a aba seguinte e a anterior do grupo em foco.
     fn teclas_antes(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         if k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift && (k.key == "\\" || k.key_char.as_deref() == Some("\\")) {
             self.dividir(window, cx);
+            cx.stop_propagation();
+        } else if k.modifiers.control && !k.modifiers.alt && k.key == "tab" {
+            if let Some(i) = self.ativa().and_then(|i| grupos::vizinha_em_volta(&self.abas, i, !k.modifiers.shift)) {
+                self.ativar_aba(i, cx);
+            }
             cx.stop_propagation();
         }
     }
@@ -1884,6 +1931,8 @@ impl Ide {
     fn antes_de_desenhar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // as abas guardadas deste projeto, no primeiro desenho
         self.lembrar_abas(window, cx);
+        // a aba da conversa aparece ou sai conforme a principal pediu
+        self.sincronizar_conversa(cx);
         if let Some((p, ir)) = self.pendente.take() {
             self.painel = Painel::Arquivos;
             // links do terminal, F12, tarefas: abrem como o clique na árvore (na aba provisória)
@@ -1940,6 +1989,10 @@ impl Ide {
 
     fn ativar_aba(&mut self, i: usize, cx: &mut Context<Self>) {
         self.ativar_indice(i);
+        // a da conversa leva o teclado para o terminal (ou a caixa) dela
+        if let Some(Vista::Conversa(c)) = self.abas.get(i).map(|a| &a.vista) {
+            c.update(cx, |c, cx| c.pedir_foco(cx));
+        }
         cx.notify();
     }
 
@@ -2027,7 +2080,8 @@ impl Ide {
 
     /// Itens da barra de status: o caminho, o cursor, as linhas, o tipo e se falta salvar.
     pub fn status(&self, cx: &App) -> Option<Status> {
-        let a = self.ativa().and_then(|i| self.abas.get(i))?;
+        // a aba da conversa não tem arquivo: a barra de status fica sem nada da IDE
+        let a = self.ativa().and_then(|i| self.abas.get(i)).filter(|a| !a.eh_conversa())?;
         let nome = a.caminho.clone();
         let (linhas, cursor) = match (&a.vista, &a.diff) {
             (Vista::Editor(e), None) => {

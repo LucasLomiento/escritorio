@@ -480,7 +480,15 @@ impl Ide {
                     .track_scroll(&self.rolagem_abas[g])
             .children(abas.iter().enumerate().filter(|(_, a)| a.grupo == g).map(|(i, a)| {
                 let on = Some(i) == ativa;
-                let nome = a.caminho.rsplit('/').next().unwrap_or(&a.caminho).to_string();
+                // a da conversa: o nome do agente (ou do terminal) e o ícone do Claude ou do terminal
+                let conversa = match &a.vista {
+                    Vista::Conversa(c) => Some(Ide::aba_da_conversa(c, on, t, cx)),
+                    _ => None,
+                };
+                let (icone_conversa, nome) = match conversa {
+                    Some((icone, nome)) => (Some(icone), nome),
+                    None => (None, a.caminho.rsplit('/').next().unwrap_or(&a.caminho).to_string()),
+                };
                 let eh_diff = a.diff.is_some();
                 let grupo = SharedString::from(format!("aba-g:{}:{g}", a.id));
                 let arrastada = arrastando && self.arrasto.as_ref().is_some_and(|(id, de)| *id == a.id && *de == g);
@@ -537,7 +545,10 @@ impl Ide {
                     .on_drop(cx.listener(|this, a: &ArrastoAba, window, cx| this.soltar_aba(a, window, cx)))
                     .when(on && marca_foco, |d| d.child(div().absolute().left_0().right_0().top_0().h(px(1.)).bg(t.foco)))
                     .when(alvo.is_some_and(|x| x.antes == Some(i)), |d| d.child(marcador()))
-                    .child(icones::de_arquivo(&nome, 16., t.escuro).when(!on, |s| s.opacity(0.75)))
+                    .child(match icone_conversa {
+                        Some(i) => i,
+                        None => icones::de_arquivo(&nome, 16., t.escuro).when(!on, |s| s.opacity(0.75)).into_any_element(),
+                    })
                     .child(div().text_color(if eh_diff { t.vc_modificado } else if on { t.texto } else { t.apagado }).when(a.provisoria, |d| d.italic()).child(nome))
                     .child(
                         div()
@@ -639,11 +650,14 @@ impl Ide {
         let arrastando = cx.has_active_drag() && origem.is_some();
         let camada = arrastando.then(|| {
             let origem = origem.unwrap_or(0);
+            // a conversa vinda do painel de baixo ou da janela solta: entra em qualquer grupo
+            let de_fora = origem == DE_FORA;
             let no_grupo = self.abas.iter().filter(|a| a.grupo == g).count();
             let alvo = self.alvo.filter(|a| a.antes.is_none());
-            // com um grupo só, a metade da direita fica marcada (o grupo novo); no outro grupo, ele todo
+            // com um grupo só, a metade da direita fica marcada (o grupo novo); no outro grupo (ou vinda de fora, neste),
+            // ele todo
             let dividir = self.grupos == 1 && alvo.is_some_and(|a| a.grupo == 1);
-            let mover = self.grupos > 1 && origem != g && alvo.is_some_and(|a| a.grupo == g);
+            let mover = (self.grupos > 1 || de_fora) && origem != g && alvo.is_some_and(|a| a.grupo == g);
             let grupos = self.grupos;
             div()
                 .id(SharedString::from(format!("ide-soltar:{g}")))
@@ -653,9 +667,13 @@ impl Ide {
                     if !ev.bounds.contains(&ev.event.position) {
                         return;
                     }
-                    let alvo = if grupos == 1 {
+                    let direita = ev.event.position.x > ev.bounds.center().x;
+                    let alvo = if de_fora && grupos == 1 {
+                        // de fora: a metade da direita divide (com algo ficando à esquerda); o resto, neste grupo
+                        Some(Alvo { grupo: if no_grupo > 0 && direita { 1 } else { 0 }, antes: None })
+                    } else if grupos == 1 {
                         // dividir só faz sentido com outra aba ficando no grupo
-                        (no_grupo > 1 && ev.event.position.x > ev.bounds.center().x).then_some(Alvo { grupo: 1, antes: None })
+                        (no_grupo > 1 && direita).then_some(Alvo { grupo: 1, antes: None })
                     } else {
                         (origem != g).then_some(Alvo { grupo: g, antes: None })
                     };
@@ -815,6 +833,8 @@ impl Ide {
                 .into_any_element(),
             Vista::Imagem(p) => div().size_full().flex().items_center().justify_center().p(px(24.)).overflow_hidden().child(img(p.clone()).max_w_full().max_h_full()).into_any_element(),
             Vista::Modelo3d(v) => v.clone().into_any_element(),
+            // a conversa ocupa o grupo (a barra, o terminal ou a conversa nativa, como no painel)
+            Vista::Conversa(c) => div().size_full().child(c.clone()).into_any_element(),
             Vista::Aviso(m) => div().size_full().flex().items_center().justify_center().p(px(40.)).text_color(t.apagado).text_center().child(m.clone()).into_any_element(),
         };
         let conflito = a.conflito.then(|| {
@@ -1065,7 +1085,15 @@ impl Render for Ide {
                             .min_w_0()
                             .h_full()
                             .flex()
-                            .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<ArrastoAba>, _, cx| this.definir_alvo(None, cx)))
+                            .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<ArrastoAba>, _, cx| {
+                                // a conversa arrastada do painel de baixo ou da janela solta: os grupos passam a recebê-la
+                                let a = ev.drag(cx);
+                                if a.grupo == DE_FORA && this.arrasto.as_ref().is_none_or(|(id, de)| *id != a.id || *de != a.grupo) {
+                                    this.arrasto = Some((a.id.clone(), a.grupo));
+                                    cx.notify();
+                                }
+                                this.definir_alvo(None, cx);
+                            }))
                             // puxando a divisória entre os grupos
                             .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<ArrastoDivisoria>, _, cx| {
                                 let x = f32::from(ev.event.position.x - ev.bounds.left());
@@ -1073,6 +1101,8 @@ impl Render for Ide {
                             }))
                             .children(grupos)
                             .when(self.grupos > 1, |d| d.child(self.divisoria_el(&t, cx)))
+                            // arrastando a aba da conversa: a faixa de baixo a leva para o painel embaixo da IDE
+                            .children(self.faixa_embaixo(&t, cx))
                     }),
             ))
             .children(self.busca_el(&t, cx))

@@ -460,13 +460,20 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
             }),
         ));
     }
-    v.push(Item::sim_nao(
-        C::Terminal,
-        tr!("Terminal encaixado embaixo da IDE"),
-        tr!("Como no VS Code: um painel embaixo do editor, com uma aba para cada terminal. Desligado, o terminal abre numa janela flutuante por cima da IDE. Ctrl+` ou Ctrl+J abre e fecha."),
-        p.terminal_embaixo,
-        |_, cx| Preferencias::mudar(cx, |p| p.terminal_embaixo = !p.terminal_embaixo),
-    ));
+    {
+        use crate::lugar_conversa::Lugar;
+        let opcoes: Vec<(&str, &str)> = Lugar::TODOS.iter().map(|l| (l.chave(), l.nome())).collect();
+        v.push(Item::novo(
+            C::Terminal,
+            tr!("Onde a conversa e o terminal abrem"),
+            tr!("Como no VS Code. Na aba do editor, a conversa fica numa aba ao lado dos arquivos, em qualquer grupo (sem sala aberta na IDE, no painel de baixo). No painel de baixo, embaixo do editor, com uma aba para cada terminal. Na janela solta, por cima da IDE. Também dá para arrastar: a aba para a faixa do painel de baixo, ou o ícone da barra da conversa para a área dos editores. Ctrl+` ou Ctrl+J abre e fecha."),
+            escolhas(t, "lugar-conversa", &opcoes, p.lugar().chave(), |k, cx| {
+                if let Some(l) = Lugar::de_chave(k) {
+                    Preferencias::mudar(cx, move |p| p.mudar_lugar(l));
+                }
+            }),
+        ));
+    }
     {
         // a escolha gravada que sumiu do computador aparece como Automático (é o que abre)
         let shell = if shells_achados().iter().any(|o| o.chave == p.shell) { p.shell.as_str() } else { "" };

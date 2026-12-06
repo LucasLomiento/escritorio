@@ -4,6 +4,7 @@
 
 use crate::escritorio::{Escritorio, Fonte};
 use crate::janela_movel::{Arrasto, Caixa, Nada, Pegada};
+use crate::lugar_conversa::Lugar;
 use crate::markdown::{self, CoresMd};
 use crate::modelo;
 use crate::tema::{cor, Tema};
@@ -494,10 +495,10 @@ pub struct Conversa {
     shell_atual: Option<String>,
     /// As abas da barra (os terminais da sala); com uma só e sem o terminal comum, a barra mostra só o nome.
     abas: Vec<AbaDaSala>,
-    // ---- o painel embaixo da IDE
-    /// Encaixada embaixo da IDE (como o painel de terminal do VS Code): as abas são as abertas nela (`painel`), de
-    /// qualquer sala, e não as da sala do agente.
-    pub encaixada: bool,
+    // ---- o lugar e o painel embaixo da IDE
+    /// Onde ela está (`lugar_conversa`). Encaixada embaixo da IDE (como o painel de terminal do VS Code), as abas são as
+    /// abertas nela (`painel`), de qualquer sala, e não as da sala do agente; numa aba do editor ou solta, as da sala.
+    pub lugar: Lugar,
     /// As abas do painel, na ordem em que abriram (as sessões do Claude e os shells; guardadas no `interface.json`).
     pub painel: Vec<crate::painel::Aba>,
     /// Arrastando uma aba do painel: qual e onde ela cai se soltar agora.
@@ -845,7 +846,7 @@ impl Conversa {
             shells: Vec::new(),
             shell_atual: None,
             abas: Vec::new(),
-            encaixada: false,
+            lugar: Lugar::Janela,
             painel: Vec::new(),
             arrasto_painel: None,
             alvo_painel: None,
@@ -900,7 +901,7 @@ impl Conversa {
         self.sessao_historico = None;
         // o agente escolhido aparece (no lugar de um shell à vista) e, no painel, ganha uma aba
         self.shell_atual = None;
-        if self.encaixada {
+        if self.encaixada() {
             self.abrir_aba(crate::painel::Aba::Claude(id.clone()), cx);
         }
         self.agente_id = Some(id.clone());
@@ -1257,17 +1258,48 @@ impl Conversa {
         }
     }
 
-    /// Muda entre o painel embaixo da IDE e a janela flutuante: o agente à vista ganha aba no painel.
-    pub fn definir_encaixada(&mut self, sim: bool, cx: &mut Context<Self>) {
-        if self.encaixada == sim {
+    /// Encaixada no painel embaixo da IDE (as abas são as do painel)?
+    pub fn encaixada(&self) -> bool {
+        self.lugar == Lugar::Embaixo
+    }
+
+    /// Muda de lugar (a aba do editor, o painel embaixo da IDE ou a janela flutuante): indo para o painel, o agente à
+    /// vista ganha aba nele. O teclado continua no terminal à vista.
+    pub fn mudar_lugar(&mut self, lugar: Lugar, cx: &mut Context<Self>) {
+        if self.lugar == lugar {
             return;
         }
-        self.encaixada = sim;
+        self.lugar = lugar;
         self.max = false;
         self.pegada = None;
-        if let Some(id) = self.agente_id.clone().filter(|_| sim && self.sessao_historico.is_none()) {
+        self.focar_pendente = true;
+        if let Some(id) = self.agente_id.clone().filter(|_| lugar == Lugar::Embaixo && self.sessao_historico.is_none()) {
             self.abrir_aba(crate::painel::Aba::Claude(id), cx);
         }
+        cx.notify();
+    }
+
+    /// O próximo desenho põe o teclado no terminal à vista (a aba do editor que acaba de ficar ativa).
+    pub fn pedir_foco(&mut self, cx: &mut Context<Self>) {
+        self.focar_pendente = true;
+        cx.notify();
+    }
+
+    /// O título e o ícone da aba do editor: o shell à vista, a sessão do histórico ou o agente; `true` no segundo quando
+    /// é um terminal (o shell ou o Claude no terminal daqui), `false` quando é a conversa (a nativa ou a lida do
+    /// transcript).
+    pub fn titulo_da_aba(&self) -> (String, bool) {
+        if let Some(s) = self.shell_visto() {
+            return (s.nome.clone(), true);
+        }
+        if let Some(h) = &self.sessao_historico {
+            return (h.titulo.clone(), false);
+        }
+        if self.agente_id.is_none() {
+            return ("terminal".into(), true);
+        }
+        let nome = self.agente.as_ref().map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Claude".into());
+        (nome, self.term_rodape.is_some() && self.nativa().is_none())
     }
 
     /// Nada para mostrar: sem agente, sem sessão do histórico e sem shell (o painel recém-aberto, com o shell a caminho).
@@ -1302,7 +1334,7 @@ impl Conversa {
 
     /// Há algum terminal para mostrar (Ctrl+` reabre em vez de abrir um shell novo)?
     pub fn tem_terminal(&self, cx: &App) -> bool {
-        if self.encaixada {
+        if self.encaixada() {
             !self.abas_visiveis(cx).is_empty()
         } else {
             self.agente_id.is_some() || self.sessao_historico.is_some() || !self.shells.is_empty()
@@ -1320,7 +1352,7 @@ impl Conversa {
             return;
         }
         if self.shell_atual.is_none() && self.sessao_historico.is_none() {
-            let primeira = if self.encaixada { self.abas_visiveis(cx).into_iter().next() } else { self.shells.first().map(|s| crate::painel::Aba::Shell(s.id.clone())) };
+            let primeira = if self.encaixada() { self.abas_visiveis(cx).into_iter().next() } else { self.shells.first().map(|s| crate::painel::Aba::Shell(s.id.clone())) };
             if let Some(a) = primeira {
                 self.ativar(a, cx);
             }
@@ -1363,8 +1395,8 @@ impl Conversa {
     /// Sem aba nenhuma, o painel fecha.
     fn fechar_aba(&mut self, aba: crate::painel::Aba, window: &mut Window, cx: &mut Context<Self>) {
         use crate::painel::Aba;
-        if !self.encaixada {
-            // na janela flutuante, fechar o shell volta à conversa do agente (ou a outro shell); sem nada, ela fecha
+        if !self.encaixada() {
+            // na janela flutuante (e na aba do editor), fechar o shell volta à conversa do agente (ou a outro shell); sem nada, ela fecha
             if let Aba::Shell(id) = &aba {
                 self.encerrar_shell(id, cx);
             }
@@ -2046,7 +2078,7 @@ impl Conversa {
         };
         // as abas: no painel, as abertas nele (sessões do Claude de qualquer sala e shells, com "×" e o "+"); na janela
         // flutuante, os terminais da sala e os shells (com um só terminal e sem shell, só o nome)
-        let com_abas = hist.is_none() && (self.encaixada || self.abas.len() >= 2 || !self.shells.is_empty());
+        let com_abas = hist.is_none() && (self.encaixada() || self.abas.len() >= 2 || !self.shells.is_empty());
         let abas = com_abas.then(|| {
             use crate::painel::Aba;
             let atual = self.agente_id.clone();
@@ -2094,7 +2126,7 @@ impl Conversa {
                     }))
             };
             let faixa = div().flex().items_center().gap(px(2.)).min_w_0().flex_shrink(1.).overflow_hidden();
-            if self.encaixada {
+            if self.encaixada() {
                 let visiveis = self.abas_visiveis(cx);
                 let (salas, agentes) = self.escritorio.as_ref().map(|e| (e.read(cx).snapshot.rooms.clone(), e.read(cx).snapshot.agents.clone())).unwrap_or_default();
                 let escala = self.escala.round().max(1.) as u32;
@@ -2239,13 +2271,15 @@ impl Conversa {
         // a alça: o ícone, "terminal" e o nome ou as abas (os botões à direita não arrastam)
         let fora = self.fora;
         let max = self.max;
-        // encaixada embaixo, a janela não se move: só o clique duplo maximiza
-        let movel = fora.is_none() && !max && !self.encaixada;
+        // encaixada embaixo, a janela não se move: só o clique duplo maximiza (na aba do editor, nem isso)
+        let movel = fora.is_none() && !max && self.lugar == Lugar::Janela;
         let alca = div()
             .id("alca")
             .flex()
             .flex_1()
-            .min_w_0()
+            // estreita (a aba num grupo dividido): a alça fica com o ícone e o começo do nome; os botões é que cortam
+            .min_w(px(110.))
+            .overflow_hidden()
             .h_full()
             .items_center()
             .gap(px(8.))
@@ -2258,7 +2292,7 @@ impl Conversa {
                         window.start_window_move();
                         return;
                     }
-                    if e.click_count == 2 {
+                    if e.click_count == 2 && this.lugar != Lugar::Editor {
                         // clique duplo: tira da tela toda ou devolve ao lugar (e esquece a posição guardada)
                         if this.max {
                             this.max = false;
@@ -2270,20 +2304,40 @@ impl Conversa {
                             cx.defer(move |cx| f(cx));
                         }
                         cx.notify();
-                    } else if !this.max && !this.encaixada {
+                    } else if !this.max && this.lugar == Lugar::Janela {
                         this.pegada = Some(Pegada { mouse: e.position, caixa: this.caixa_atual, borda: None });
                     }
                 }),
             )
             .when(movel, |d| d.on_drag(Arrasto, |_, _, _, cx| cx.new(|_| Nada)))
-            .child(svg().path("icons/square-terminal.svg").size(px(16.)).text_color(t.destaque))
-            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(if hist.is_some() {
-                tr!("histórico")
-            } else if self.nativa().is_some() {
-                tr!("conversa")
-            } else {
-                "terminal"
-            }))
+            .child({
+                // o ícone e o "terminal": arrastados para a área dos editores, a conversa vira uma aba (num grupo ou
+                // dividindo, como no VS Code); na aba do editor, quem arrasta é a aba da IDE
+                let pegavel = fora.is_none() && self.lugar != Lugar::Editor;
+                let nome_arrasto = self.titulo_da_aba().0;
+                div()
+                    .id("pegador")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(svg().path("icons/square-terminal.svg").size(px(16.)).text_color(t.destaque))
+                    .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(if hist.is_some() {
+                        tr!("histórico")
+                    } else if self.nativa().is_some() {
+                        tr!("conversa")
+                    } else {
+                        "terminal"
+                    }))
+                    .when(pegavel, |d| {
+                        d.cursor(gpui::CursorStyle::OpenHand)
+                            .tooltip(crate::dica::dica(tr!("Arraste para a área dos editores para virar uma aba")))
+                            .on_drag(crate::ide::ArrastoAba::conversa(), move |_, _, _, cx| {
+                                let nome = nome_arrasto.clone();
+                                cx.new(|_| crate::ide::FantasmaArquivo { nome })
+                            })
+                    })
+            })
             .child(
                 div()
                     .flex()
@@ -2296,7 +2350,7 @@ impl Conversa {
                     .flex_1()
                     .when(abas.is_none(), |d| d.child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(cor("#f3f6fc").filter(|_| t.escuro).unwrap_or(t.texto)).child(nome)))
                     .children(abas)
-                    .when(hist.is_none() && !self.sala.is_empty() && !self.encaixada, |d| d.child(div().flex_none().text_size(px(12.)).text_color(t.apagado).child(trf!("sala {sala}", sala = self.sala))))
+                    .when(hist.is_none() && !self.sala.is_empty() && self.lugar == Lugar::Janela, |d| d.child(div().min_w(px(30.)).truncate().text_size(px(12.)).text_color(t.apagado).child(trf!("sala {sala}", sala = self.sala))))
                     .when_some(hist.clone(), |d, h| {
                         let quando = chrono::DateTime::from_timestamp_millis(h.inicio)
                             .map(|x| {
@@ -2331,9 +2385,11 @@ impl Conversa {
                 div()
                     .flex()
                     .gap(px(6.))
+                    .min_w_0()
+                    .overflow_hidden()
                     .children(self.msg.clone().map(|(m, erro)| div().id("msg").max_w(px(220.)).truncate().text_size(px(12.)).text_color(if erro { t.erro } else { t.apagado }).tooltip(crate::dica::dica(m.clone())).child(m)))
                     // no painel, o "+" das abas abre o terminal comum
-                    .when(!self.encaixada && self.agente_id.is_some(), |d| d.child(botao("terminal", "Terminal").on_click(cx.listener(|this, _, _, cx| this.abrir_shell(cx)))))
+                    .when(!self.encaixada() && self.agente_id.is_some(), |d| d.child(botao("terminal", "Terminal").on_click(cx.listener(|this, _, _, cx| this.abrir_shell(cx)))))
                     .when(principal_claude, |d| d.child(botao("bifurcar", tr!("Bifurcar")).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("bifurcar", cx)))))
                     .when(principal_claude && parado, |d| d.child(botao("continuar", tr!("Continuar conversa")).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("continuar", cx)))))
                     // o Claude num terminal daqui: a mesma conversa na conversa nativa (com ele parado entre turnos)
@@ -2412,8 +2468,8 @@ impl Conversa {
                         }),
                 )
             })
-            .when(fora.is_none(), |d| {
-                d.child(icone_btn("maximizar", if max { "minimize-2" } else { "maximize-2" }).tooltip(crate::dica::dica(match (max, self.encaixada) {
+            .when(fora.is_none() && self.lugar != Lugar::Editor, |d| {
+                d.child(icone_btn("maximizar", if max { "minimize-2" } else { "maximize-2" }).tooltip(crate::dica::dica(match (max, self.encaixada()) {
                     (true, _) => tr!("Voltar ao tamanho"),
                     (false, true) => tr!("Maximizar o painel"),
                     (false, false) => tr!("Maximizar"),
@@ -2441,18 +2497,14 @@ impl Conversa {
                     }
                 })))
             })
-            // encaixar embaixo da IDE / soltar como janela flutuante (fica gravado nas Configurações)
+            // mover para a aba do editor, o painel embaixo da IDE ou a janela flutuante (fica gravado nas Configurações)
             .when(fora.is_none(), |d| {
-                let (icone, dica) = if self.encaixada { ("picture-in-picture-2", tr!("Soltar: terminal em janela flutuante")) } else { ("panel-bottom", tr!("Encaixar embaixo da IDE (como o VS Code)")) };
-                d.child(icone_btn("encaixar", icone).tooltip(crate::dica::dica(dica)).on_click(cx.listener(|this, _, _, cx| {
-                    let embaixo = !this.encaixada;
-                    crate::preferencias::Preferencias::mudar(cx, |p| p.terminal_embaixo = embaixo);
-                    this.definir_encaixada(embaixo, cx);
-                    this.focar_pendente = true;
+                d.child(icone_btn("mover-lugar", self.lugar.icone()).tooltip(crate::dica::dica(tr!("Mover para: aba do editor, painel de baixo ou janela solta"))).on_click(cx.listener(|this, _, _, cx| {
+                    this.menu = if this.menu == Some("lugar") { None } else { Some("lugar") };
                     cx.notify();
                 })))
             })
-            .child(icone_btn("fechar", "x").tooltip(crate::dica::dica(if self.encaixada { tr!("Fechar o painel (as sessões continuam; Ctrl+` reabre)") } else { tr!("Fechar (a sessão continua)") })).on_click(cx.listener(|this, _, window, cx| {
+            .child(icone_btn("fechar", "x").tooltip(crate::dica::dica(if self.encaixada() { tr!("Fechar o painel (as sessões continuam; Ctrl+` reabre)") } else { tr!("Fechar (a sessão continua)") })).on_click(cx.listener(|this, _, window, cx| {
                 if let Some(f) = &this.ao_fechar {
                     f(window, cx);
                 }
@@ -2503,6 +2555,58 @@ impl Conversa {
                             cx.notify();
                         }))
                         .child(format!("{} — {}", a.name, modelo::motivo_da_espera(a.permission.as_ref(), a.waiting_for.as_deref(), a.activity.as_ref().map(|x| x.text.as_str()))))
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// O menu "Mover para" da barra: a aba do editor, o painel embaixo da IDE ou a janela solta (o atual marcado). A
+    /// escolha fica gravada nas Configurações; a principal põe a conversa no lugar novo no próximo desenho.
+    fn menu_lugar(&self, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.menu != Some("lugar") || self.fora.is_some() {
+            return None;
+        }
+        let atual = self.lugar;
+        Some(
+            div()
+                .id("menu-lugar")
+                .absolute()
+                .top(px(34.))
+                .right(px(30.))
+                .w(px(220.))
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(t.linha_forte)
+                .bg(t.elevado)
+                .shadow_lg()
+                .text_size(px(12.5))
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.menu = None;
+                    cx.notify();
+                }))
+                .child(div().px(px(8.)).pt(px(3.)).pb(px(4.)).text_size(px(11.5)).text_color(t.apagado).child(tr!("Mover para")))
+                .children(Lugar::TODOS.into_iter().map(|l| {
+                    div()
+                        .id(SharedString::from(format!("lugar:{}", l.chave())))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .py(px(5.))
+                        .rounded(px(4.))
+                        .when(l == atual, |d| d.bg(t.selecionado))
+                        .hover(|d| d.bg(t.hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            crate::preferencias::Preferencias::mudar(cx, |p| p.mudar_lugar(l));
+                            cx.notify();
+                        }))
+                        .child(svg().path(SharedString::from(format!("icons/{}.svg", l.icone()))).size(px(14.)).text_color(t.fraco))
+                        .child(div().flex_1().text_color(t.texto).child(l.nome()))
+                        .when(l == atual, |d| d.child(svg().path("icons/check.svg").size(px(13.)).text_color(t.destaque)))
                 }))
                 .into_any_element(),
         )
@@ -3805,9 +3909,10 @@ impl Render for Conversa {
             .flex()
             .flex_col()
             // numa janela do sistema, a janela é a própria conversa: sem borda nem sombra, o fundo é o da janela
-            // encaixada embaixo da IDE: uma faixa com a borda de cima, sem sombra
-            .when(self.fora.is_none() && self.encaixada, |d| d.border_t_1().border_color(c.borda).bg(c.fundo))
-            .when(self.fora.is_none() && !self.encaixada, |d| {
+            // encaixada embaixo da IDE: uma faixa com a borda de cima, sem sombra; numa aba do editor, ocupa o grupo
+            .when(self.fora.is_none() && self.encaixada(), |d| d.border_t_1().border_color(c.borda).bg(c.fundo))
+            .when(self.fora.is_none() && self.lugar == Lugar::Editor, |d| d.bg(c.fundo))
+            .when(self.fora.is_none() && self.lugar == Lugar::Janela, |d| {
                 d.rounded(px(8.)).border_1().border_color(c.borda).bg(c.fundo).shadow(vec![
                     BoxShadow { color: gpui::hsla(0., 0., 0., 0.42), offset: gpui::point(px(0.), px(12.)), blur_radius: px(32.), spread_radius: px(0.), inset: false },
                     BoxShadow { color: gpui::hsla(0., 0., 0., 0.3), offset: gpui::point(px(0.), px(2.)), blur_radius: px(6.), spread_radius: px(0.), inset: false },
@@ -3888,6 +3993,7 @@ impl Render for Conversa {
                 mono_sistema(div()).child(self.pe(&t, &c, cx)).into_any_element()
             })
             .children(self.menu_sino(&t, cx))
+            .children(self.menu_lugar(&t, cx))
     }
 }
 

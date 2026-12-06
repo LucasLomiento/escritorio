@@ -36,11 +36,17 @@ pub struct AbaGuardada {
     pub cursor: Option<(u32, u32)>,
     /// A rolagem vertical do editor (em pixels, <= 0).
     pub rolagem: Option<f64>,
+    /// É a aba da conversa (`conversa_aba.rs`; sem caminho): volta só se a conversa estiver aberta no editor.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub conversa: bool,
 }
 
 impl AbaGuardada {
-    /// O id da aba na IDE ("arquivo:caminho" ou "diff:ref:caminho").
+    /// O id da aba na IDE ("arquivo:caminho", "diff:ref:caminho" ou "conversa").
     pub fn id(&self) -> String {
+        if self.conversa {
+            return super::ID_CONVERSA.to_string();
+        }
         match &self.diff {
             None => format!("arquivo:{}", self.caminho),
             Some(r) => format!("diff:{r}:{}", self.caminho),
@@ -107,6 +113,32 @@ pub fn juntar(mut todos: Vec<Registro>, novo: Registro) -> Vec<Registro> {
 
 pub fn escrever_em(todos: Vec<Registro>) -> String {
     serde_json::to_string_pretty(&Arquivo { versao: 1, projetos: todos }).unwrap_or_default()
+}
+
+impl super::grupos::NoGrupo for AbaGuardada {
+    fn grupo(&self) -> usize {
+        self.grupo
+    }
+    fn mudar_grupo(&mut self, g: usize) {
+        self.grupo = g;
+    }
+}
+
+/// A conversa fechada continua com o lugar dela guardado: uma aba "fantasma" na posição em que ela volta (sem a
+/// conversa aberta, ela não volta; o lugar sim).
+pub fn com_lugar_da_conversa(mut abas: Vec<AbaGuardada>, pos: Option<(usize, usize)>) -> Vec<AbaGuardada> {
+    if let Some((g, k)) = pos.filter(|_| !abas.iter().any(|a| a.conversa)) {
+        let i = super::grupos::indice_para(&abas, g, k);
+        abas.insert(i, AbaGuardada { grupo: g, conversa: true, ..Default::default() });
+    }
+    abas
+}
+
+/// O grupo e a ordem no grupo da aba da conversa guardada (é onde ela volta quando abrir).
+pub fn posicao_da_conversa(r: &Registro) -> Option<(usize, usize)> {
+    let i = r.abas.iter().position(|a| a.conversa)?;
+    let g = r.abas[i].grupo;
+    Some((g, r.abas[..i].iter().filter(|a| a.grupo == g).count()))
 }
 
 /// Tira as abas cujo arquivo sumiu (`existe` diz se ainda está lá) e as repetidas; o grupo que ficou sem abas por isso
@@ -200,6 +232,11 @@ impl Lembrar {
 }
 
 impl Ide {
+    /// As abas guardadas já voltaram (até o primeiro desenho, não)?
+    pub(super) fn lembrar_pronto(&self) -> bool {
+        self.lembrar.pendente.is_none()
+    }
+
     /// Ao abrir a sala: o painel e as pastas abertas voltam já (as abas, no primeiro desenho); daí em diante grava
     /// ~1 s depois de mudar, ao trocar de sala (a IDE sai) e ao fechar o app.
     pub(super) fn lembrar_inicio(&mut self, cx: &mut Context<Self>) {
@@ -251,7 +288,14 @@ impl Ide {
         for c in extras {
             r.abas.push(AbaGuardada { caminho: c.clone(), grupo: r.grupo_foco.min(r.grupos.clamp(1, MAX_GRUPOS) - 1), ..Default::default() });
         }
+        // a aba da conversa volta onde estava se a conversa estiver aberta no editor; senão o lugar fica guardado (o
+        // grupo que só tinha ela fecha) para quando ela abrir
+        let com_conversa = self.conversa.is_some();
+        if let Some(p) = posicao_da_conversa(&r) {
+            self.pos_conversa = Some(p);
+        }
         let r = filtrar(r, |a| match (&a.diff, super::resolver_aba(&raiz, &a.caminho)) {
+            _ if a.conversa => com_conversa,
             // a aba "Comparar" (o disco x o não salvo) não volta (o grupo que só tinha ela fecha)
             (Some(r), _) if r == super::nao_salvos::COMPARAR => false,
             // com texto não salvo, volta até se o arquivo sumiu (salvar cria de novo)
@@ -272,6 +316,16 @@ impl Ide {
                     continue;
                 }
                 contadas += 1;
+            }
+            if g.conversa {
+                if let Some(c) = self.conversa.clone() {
+                    let mut aba = Aba::vazia(g.id(), String::new());
+                    aba.vista = Vista::Conversa(c);
+                    aba.grupo = g.grupo;
+                    abas.push(aba);
+                    self.pos_conversa = None;
+                }
+                continue;
             }
             let mut aba = Aba::vazia(g.id(), g.caminho.clone());
             aba.grupo = g.grupo;
@@ -357,6 +411,9 @@ impl Ide {
             .abas
             .iter()
             .map(|a| {
+                if a.eh_conversa() {
+                    return AbaGuardada { grupo: a.grupo, conversa: true, ..Default::default() };
+                }
                 let (diff, orig) = match &a.diff {
                     Some((r, o)) => (Some(r.clone().unwrap_or_default()), o.clone()),
                     None => (None, None),
@@ -371,9 +428,10 @@ impl Ide {
                     }
                     _ => (None, None),
                 };
-                AbaGuardada { caminho: a.caminho.clone(), diff, orig, grupo: a.grupo, provisoria: a.provisoria, previa: a.previa, cursor, rolagem }
+                AbaGuardada { caminho: a.caminho.clone(), diff, orig, grupo: a.grupo, provisoria: a.provisoria, previa: a.previa, cursor, rolagem, conversa: false }
             })
             .collect();
+        let abas = com_lugar_da_conversa(abas, self.pos_conversa);
         let mut pastas: Vec<String> = self.abertas.iter().cloned().collect();
         pastas.sort();
         pastas.truncate(MAX_PASTAS);
@@ -516,6 +574,45 @@ mod testes {
         assert_eq!(r.grupos, 2);
         assert_eq!(r.abas.len(), 1);
         assert!(r.grupo_foco < r.grupos);
+    }
+
+    #[test]
+    fn aba_da_conversa_guarda_o_lugar() {
+        let conversa = |g| AbaGuardada { grupo: g, conversa: true, ..Default::default() };
+        // a conversa dividida à direita, depois de um arquivo
+        let mut r = reg("/x", 1);
+        r.abas = vec![aba("a.rs", 0), aba("b.rs", 1), conversa(1)];
+        r.grupos = 2;
+        r.ativas = vec![Some("arquivo:a.rs".into()), Some("conversa".into())];
+        // vai e volta do arquivo sem caminho (e sem a chave nas abas comuns)
+        let texto = escrever_em(vec![r.clone()]);
+        assert_eq!(texto.matches("\"conversa\": true").count(), 1);
+        assert_eq!(ler_de(&texto), vec![r.clone()]);
+        assert_eq!(r.abas[2].id(), "conversa");
+        assert_eq!(posicao_da_conversa(&r), Some((1, 1)));
+        // com a conversa aberta no editor, ela volta (a ativa também)
+        let aberta = filtrar(r.clone(), |_| true);
+        assert_eq!(aberta.abas.len(), 3);
+        assert_eq!(aberta.ativas[1].as_deref(), Some("conversa"));
+        // fechada, ela não volta; o grupo continua (tem outro arquivo)
+        let fechada = filtrar(r.clone(), |a| !a.conversa);
+        assert_eq!((fechada.abas.len(), fechada.grupos), (2, 2));
+        assert_eq!(fechada.ativas[1], None);
+        // sozinha no grupo da direita e fechada: o grupo fecha (o lugar fica guardado à parte)
+        let mut r = reg("/x", 1);
+        r.abas = vec![aba("a.rs", 0), conversa(1)];
+        r.grupos = 2;
+        assert_eq!(posicao_da_conversa(&r), Some((1, 0)));
+        let fechada = filtrar(r, |a| !a.conversa);
+        assert_eq!(fechada.grupos, 1);
+        // fechada antes de gravar: o lugar entra como a aba fantasma, no grupo e na posição dela
+        let abas = com_lugar_da_conversa(vec![aba("a.rs", 0), aba("b.rs", 0), aba("c.rs", 1)], Some((0, 1)));
+        let ids: Vec<String> = abas.iter().map(|a| a.id()).collect();
+        assert_eq!(ids, vec!["arquivo:a.rs", "conversa", "arquivo:b.rs", "arquivo:c.rs"]);
+        // já aberta (ou sem lugar guardado): nada muda
+        let ja = vec![aba("a.rs", 0), conversa(0)];
+        assert_eq!(com_lugar_da_conversa(ja.clone(), Some((1, 0))), ja);
+        assert_eq!(com_lugar_da_conversa(vec![aba("a.rs", 0)], None).len(), 1);
     }
 
     #[test]

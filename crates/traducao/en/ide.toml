@@ -200,6 +200,9 @@
 "{n} avisos" = "{n} warnings"
 "Não deu para aplicar “{acao}”: {e}" = "Couldn't apply “{acao}”: {e}"
 
+[ide/vista/conversa_aba.rs]
+"Soltar aqui para levar ao painel de baixo" = "Drop here to move it to the bottom panel"
+
 [ide/vista/nao_salvos.rs]
 "{nome} não existe mais no disco: o texto não salvo voltou (salvar cria o arquivo de novo)." = "{nome} no longer exists on disk: the unsaved text was restored (saving creates the file again)."
 "No disco" = "On disk"

@@ -14,6 +14,7 @@ mod personagem_ui;
 
 use crate::escritorio::Escritorio;
 use crate::janela_movel::Caixa;
+use crate::lugar_conversa::Lugar;
 use crate::modelo::{self, GrupoSala, No, TipoEstado};
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
@@ -203,7 +204,8 @@ impl Principal {
             c.ligar_escritorio(escritorio.clone(), cx);
             c.solta = interface.caixa_terminal;
             c.painel = interface.painel.clone();
-            c.encaixada = crate::preferencias::Preferencias::global(cx).terminal_embaixo;
+            // sem IDE aberta ainda: a aba do editor espera no painel embaixo
+            c.lugar = crate::lugar_conversa::efetivo(crate::preferencias::Preferencias::global(cx).lugar(), false);
             c
         });
         let fraca = cx.entity().downgrade();
@@ -1375,8 +1377,13 @@ impl Principal {
         let ide = cx.new(|cx| crate::ide::Ide::nova(raiz, nome, curto, cx));
         // "Mandar para o terminal": a menção vai para a sessão deste projeto (a conversa aberta ou a de um agente vivo)
         let (fraca, sala_id) = (self.eu.clone(), sala.id.clone());
+        let fraca2 = self.eu.clone();
         ide.update(cx, |i, _| {
             i.ao_mencionar = Some(std::rc::Rc::new(move |texto, _, cx| fraca.update(cx, |p, cx| p.mencionar_na_sala(&sala_id, texto, cx)).unwrap_or(false)));
+            // a aba da conversa fechada ou arrastada (para o painel de baixo, ou de fora para cá)
+            i.ao_conversa = Some(std::rc::Rc::new(move |pedido, cx| {
+                let _ = fraca2.update(cx, |p, cx| p.pedido_da_aba(pedido, cx));
+            }));
         });
         self.ide = Some((sala.id.clone(), ide));
     }
@@ -1452,8 +1459,9 @@ impl Principal {
         cx.notify();
     }
 
-    /// Abre a conversa do agente selecionado: na janela flutuante daqui ou, com o terminal separado ligado, na janela
-    /// separada.
+    /// Abre a conversa do agente selecionado: no lugar escolhido (a aba do editor, o painel embaixo ou a janela
+    /// flutuante daqui) ou, com o terminal separado ligado, na janela separada. Na aba do editor sem IDE aberta, abre a
+    /// da sala do agente; a aba atrás de um arquivo vem para a frente.
     fn abrir_conversa(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.selecionado.clone() else { return };
         if self.terminal_separado && self.mostrar_na_separada(id.clone(), cx) {
@@ -1461,6 +1469,33 @@ impl Principal {
         }
         self.conversa_aberta = true;
         self.conversa.update(cx, |c, cx| c.seguir(id, cx));
+        if crate::preferencias::Preferencias::global(cx).lugar() == Lugar::Editor {
+            if self.ide.is_none() {
+                self.abrir_ide_do_selecionado(cx);
+            }
+            if let Some((_, ide)) = &self.ide {
+                ide.update(cx, |i, cx| i.revelar_conversa(cx));
+            }
+        }
+    }
+
+    /// Onde a conversa fica agora: o lugar escolhido, com a aba do editor no painel embaixo enquanto não há IDE aberta.
+    fn lugar_da_conversa(&self, cx: &gpui::App) -> Lugar {
+        crate::lugar_conversa::efetivo(crate::preferencias::Preferencias::global(cx).lugar(), self.ide.is_some())
+    }
+
+    /// O que a aba da conversa na IDE pede: fechar (a sessão continua) ou mudar de lugar (arrastada para a faixa do
+    /// painel de baixo, ou do painel e da janela solta para a área dos editores). O lugar fica gravado nas
+    /// Configurações; o próximo desenho põe a conversa nele.
+    fn pedido_da_aba(&mut self, pedido: crate::ide::PedidoConversa, cx: &mut Context<Self>) {
+        match pedido {
+            crate::ide::PedidoConversa::Fechar => self.fechar_conversa(cx),
+            crate::ide::PedidoConversa::Lugar(l) => {
+                crate::preferencias::Preferencias::mudar(cx, |p| p.mudar_lugar(l));
+                self.conversa.update(cx, |c, cx| c.pedir_foco(cx));
+            }
+        }
+        cx.notify();
     }
 
     fn fechar_conversa(&mut self, cx: &mut Context<Self>) {
@@ -1471,7 +1506,15 @@ impl Principal {
     /// Ctrl+`: abre ou fecha o terminal (o painel embaixo ou a janela flutuante, conforme as Configurações). Reabre
     /// como estava; sem terminal nenhum, abre um shell na pasta do projeto da IDE (sem projeto, na pasta pessoal).
     fn alternar_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.conversa_aberta {
+        // a aba da conversa atrás de um arquivo: vem para a frente (o próximo Ctrl+` fecha)
+        let escondida = self.conversa_aberta
+            && self.lugar_da_conversa(cx) == Lugar::Editor
+            && self.ide.as_ref().is_some_and(|(_, i)| i.read(cx).tem_conversa() && !i.read(cx).conversa_a_vista());
+        if escondida {
+            if let Some((_, ide)) = &self.ide {
+                ide.update(cx, |i, cx| i.revelar_conversa(cx));
+            }
+        } else if self.conversa_aberta {
             self.fechar_conversa(cx);
             window.focus(&self.foco, cx);
         } else {
@@ -2026,8 +2069,8 @@ impl Principal {
                 }
             } else if em_campo {
                 window.focus(&self.foco, cx);
-            } else if self.conversa_aberta && !crate::preferencias::Preferencias::global(cx).terminal_embaixo {
-                // o painel embaixo não sai com Esc (como no VS Code): Ctrl+` ou o "×" dele
+            } else if self.conversa_aberta && self.lugar_da_conversa(cx) == Lugar::Janela {
+                // o painel embaixo e a aba do editor não saem com Esc (como no VS Code): Ctrl+`, Ctrl+W ou o "×"
                 self.fechar_conversa(cx);
             } else if self.gaveta.is_some() || self.gaveta_sala.is_some() {
                 self.gaveta = None;
@@ -2258,14 +2301,23 @@ impl Render for Principal {
         let historico = self.render_historico(window, cx);
         // a janela da conversa: no lugar (no meio da área livre, até 920×719, encolhendo com a janela), solta (arrastada
         // ou redimensionada; pode ir por cima da barra lateral) ou na tela toda (abaixo da barra de cima)
-        // o terminal encaixado embaixo da IDE ou flutuando por cima dela (as Configurações e o botão da barra dele mudam)
-        let encaixado = crate::preferencias::Preferencias::global(cx).terminal_embaixo;
-        if self.conversa.read(cx).encaixada != encaixado {
-            self.conversa.update(cx, |c, cx| c.definir_encaixada(encaixado, cx));
+        // o terminal numa aba do editor, encaixado embaixo da IDE ou flutuando por cima dela (as Configurações, o "Mover
+        // para" da barra dele e o arrastar mudam)
+        let lugar = self.lugar_da_conversa(cx);
+        if self.conversa.read(cx).lugar != lugar {
+            self.conversa.update(cx, |c, cx| c.mudar_lugar(lugar, cx));
+        }
+        // a aba do editor: a IDE põe ou tira (no lugar onde ela estava)
+        let na_ide = self.conversa_aberta && lugar == Lugar::Editor;
+        if let Some((_, ide)) = &self.ide
+            && ide.read(cx).tem_conversa() != na_ide
+        {
+            let c = na_ide.then(|| self.conversa.clone());
+            ide.update(cx, |i, cx| i.mostrar_conversa(c, cx));
         }
         self.altura_central = f32::from(janela.height) - ALTURA_TOPO - ALTURA_RODAPE - if self.feed_aberto { ALTURA_FEED } else { 0. };
-        let painel = (self.conversa_aberta && encaixado).then(|| (crate::painel::limitar_altura(self.altura_painel, self.altura_central), self.conversa.read(cx).max));
-        let caixa_conversa = (self.conversa_aberta && !encaixado).then(|| {
+        let painel = (self.conversa_aberta && lugar == Lugar::Embaixo).then(|| (crate::painel::limitar_altura(self.altura_painel, self.altura_central), self.conversa.read(cx).max));
+        let caixa_conversa = (self.conversa_aberta && lugar == Lugar::Janela).then(|| {
             let (largura, altura) = (f32::from(janela.width), f32::from(janela.height));
             let (max, solta) = {
                 let c = self.conversa.read(cx);
@@ -2396,12 +2448,23 @@ impl Render for Principal {
             // a janela da conversa, com as alças de redimensionar nas bordas (fora da tela toda)
             .children(caixa_conversa.map(|(b, max)| {
                 let c = self.conversa.clone();
+                let ide = self.ide.as_ref().map(|(_, i)| i.downgrade());
                 div()
+                    .id("janela-conversa")
                     .absolute()
                     .left(px(b.x))
                     .top(px(b.y))
                     .w(px(b.w))
                     .h(px(b.h))
+                    // por cima da IDE: o que fica embaixo não recebe o mouse (nem a conversa arrastada pela barra dela)
+                    .occlude()
+                    .on_drag_move(move |ev: &gpui::DragMoveEvent<crate::ide::ArrastoAba>, _, cx| {
+                        if ev.bounds.contains(&ev.event.position)
+                            && let Some(ide) = ide.as_ref()
+                        {
+                            let _ = ide.update(cx, |i, cx| i.limpar_alvo(cx));
+                        }
+                    })
                     .child(self.conversa.clone())
                     .when(!max, |d| {
                         d.children(crate::janela_movel::alcas("conversa", move |borda, mouse, _, cx| {
