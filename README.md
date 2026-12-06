@@ -75,10 +75,13 @@ digitar do Claude.
   (`/config`, `/resume`…) só existem no terminal.
 - O terminal comum abre o shell escolhido em Configurações > Terminal (no Windows: PowerShell 7, Windows PowerShell,
   Prompt de Comando, Git Bash ou WSL, os que houver).
-- **Onde a conversa fica**, como na extensão do VS Code: numa aba do editor da IDE (em qualquer grupo, ao lado dos
-  arquivos), no painel de baixo ou numa janela solta por cima da IDE. Troque pelo botão "Mover para" na barra dela ou
-  arrastando: o ícone da barra para a área dos editores vira aba (ou divide o editor), e a aba arrastada para a faixa
-  embaixo volta ao painel. A escolha e a posição da aba ficam guardadas (Configurações > Terminal).
+- **Onde cada conversa fica**, como na extensão do VS Code: cada sessão do Claude numa aba do editor da IDE (várias,
+  em qualquer grupo, ao lado dos arquivos), numa aba do painel de baixo (junto dos terminais comuns) ou numa janela
+  solta por cima da IDE. Abrir um agente que já está aberto o traz para a frente onde ele está; os novos abrem onde
+  as Configurações dizem (Terminal > "Onde as conversas do Claude abrem"). Troque uma sessão de lugar pelo botão
+  "Mover para" na barra dela ou arrastando a aba: do painel para a área dos editores vira aba (ou divide o editor), do
+  editor para o painel volta ao painel. `Ctrl+J` ou ``Ctrl+` `` abre e fecha só o painel de baixo. As abas do editor de
+  cada sala ficam guardadas com ela.
 
 ### Uma IDE em cada sala, e o painel de cada agente
 
