@@ -80,8 +80,13 @@ digitar do Claude.
 - O terminal comum abre o shell escolhido em Configurações > Terminal (no Windows: PowerShell 7, Windows PowerShell,
   Prompt de Comando, Git Bash ou WSL, os que houver). O "+" do painel de baixo abre um na pasta do projeto, e a setinha
   ao lado dele, com outro desses shells.
-- **Botão direito nas abas**, como no VS Code. Na de um terminal comum: Renomear…, Limpar terminal, Copiar caminho da
-  pasta e Fechar, Fechar as outras, Fechar as da direita, Fechar todos os terminais. Na de uma sessão do Claude (no
+- **Terminal dividido**, como no VS Code: o botão das colunas ao lado do "+", "Dividir terminal" no botão direito da
+  aba ou `Ctrl+Shift+5` abre outro terminal ao lado do ativo, na mesma pasta e na mesma aba. A divisória entre eles se
+  arrasta; o clique num deles o faz ativo; fechar um deixa os outros. O botão da setinha na barra do painel (ou o
+  clique duplo na barra) maximiza o painel por cima do editor e volta à altura de antes. Com muitas abas, a faixa do
+  painel rola com a roda do mouse, com a aba ativa à vista.
+- **Botão direito nas abas**, como no VS Code. Na de um terminal comum: Renomear…, Dividir terminal, Limpar terminal,
+  Copiar caminho da pasta e Fechar (numa aba dividida, também Fechar o grupo), Fechar as outras, Fechar as da direita, Fechar todos os terminais. Na de uma sessão do Claude (no
   painel ou no editor): Mover para, Abrir na conversa / Abrir no terminal, Renomear sessão…, Bifurcar, Continuar
   conversa ou Encerrar sessão (com a confirmação), Copiar id da sessão, Revelar no escritório, Fechar aba (a sessão
   continua) e Fechar as outras abas.
