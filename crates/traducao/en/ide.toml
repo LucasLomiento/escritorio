@@ -161,7 +161,6 @@
 "Prévia" = "Preview"
 "Dividir à direita (Ctrl+\\)" = "Split Right (Ctrl+\\)"
 "Abra um arquivo na árvore ou arraste uma aba para cá." = "Open a file from the tree or drag a tab here."
-"Fechar o grupo" = "Close Group"
 "Abra um arquivo na árvore, uma alteração ou use Ctrl+P." = "Open a file from the tree, a change, or use Ctrl+P."
 "{nome} mudou no disco desde a alteração não salva." = "{nome} changed on disk since the unsaved change."
 "{nome} mudou no disco enquanto você editava (talvez um agente)." = "{nome} changed on disk while you were editing (maybe an agent)."

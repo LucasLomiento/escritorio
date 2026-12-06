@@ -243,3 +243,25 @@ fn abas_do_painel_rolam_com_a_ativa_a_vista() {
         assert!(caixa(vcx, b.into()).left() >= faixa.right() - gpui::px(1.), "{b}");
     }
 }
+
+#[test]
+fn cada_terminal_dividido_tem_a_sua_busca() {
+    let pasta = pasta_com(&["a.txt"]);
+    let mut cx = TestAppContext::single();
+    let (_p, painel, vcx) = com_painel(&mut cx, pasta.path());
+    clicar(vcx, "painel-dividir");
+    let vista = |vcx: &mut VisualTestContext, id: &str| painel.read_with(vcx, |c, _| c.vista_do_shell(id)).unwrap();
+    let (v1, v2) = (vista(vcx, "teste-1"), vista(vcx, "teste-2"));
+    let aberta = |vcx: &mut VisualTestContext, v: &Entity<terminal::TerminalView>| v.read_with(vcx, |t, _| t.busca_aberta());
+    // o Ctrl+F no terminal da esquerda abre a busca dele, só dele
+    clicar(vcx, "painel-terminal:teste-1");
+    vcx.simulate_keystrokes("ctrl-f");
+    redesenhar(vcx);
+    assert!(aberta(vcx, &v1) && !aberta(vcx, &v2));
+    // no da direita, a dele (a da esquerda continua aberta)
+    clicar(vcx, "painel-terminal:teste-2");
+    vcx.simulate_keystrokes("ctrl-f");
+    redesenhar(vcx);
+    assert!(aberta(vcx, &v1) && aberta(vcx, &v2));
+    assert_eq!(ativo(&painel, vcx).as_deref(), Some("teste-2"));
+}

@@ -9,6 +9,7 @@
 "Abrir em outra janela" = "Open in new window"
 "Algo deu errado" = "Something went wrong"
 "Apagar" = "Delete"
+"Fechar o grupo" = "Close Group"
 "As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento)." = "Sessions only open when the app reads ~/.claude (not in the development modes)."
 "Buscando no código" = "Searching the code"
 "Comando no terminal" = "Terminal command"

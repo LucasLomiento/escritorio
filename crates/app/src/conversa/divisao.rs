@@ -224,6 +224,11 @@ impl Conversa {
     }
 
     #[cfg(test)]
+    pub fn vista_do_shell(&self, id: &str) -> Option<Entity<TerminalView>> {
+        self.shells.iter().find(|s| s.id == id).map(|s| s.vista.clone())
+    }
+
+    #[cfg(test)]
     pub fn grade_do_shell(&self, id: &str, cx: &App) -> Option<(u16, u16)> {
         self.shells.iter().find(|s| s.id == id).map(|s| s.vista.read(cx).tamanho())
     }
