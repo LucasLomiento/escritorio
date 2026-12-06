@@ -311,3 +311,39 @@ fn botao_da_barra_lateral_e_t_mostram_e_escondem_o_lugar_da_sessao() {
     assert_eq!(onde(&p, vcx, "ag1"), None);
     assert!(p.read_with(vcx, |p, _| p.painel_aberto));
 }
+
+#[test]
+fn abas_guardadas_da_sala_voltam_com_a_conversa_da_principal() {
+    let pasta = pasta_com(&["a.txt"]);
+    let mut cx = TestAppContext::single();
+    let (p, vcx) = janela(&mut cx, snapshot(pasta.path(), &["ag1", "ag2", "ag3"]), Lugar::Editor);
+    // a ag2 está no painel; a ag3 não existe mais no escritório
+    abrir_agente(&p, vcx, "ag2", Some(Lugar::Embaixo));
+    p.update(vcx, |p, cx| p.escritorio.update(cx, |e, _| e.snapshot.agents.retain(|a| a.id != "ag3")));
+    let memoria = pasta.path().join("memoria.json");
+    let ide = ide_de(&p, vcx);
+    let raiz = ide.read_with(vcx, |i, _| i.chave_da_sala());
+    let guardado = serde_json::json!({ "versao": 1, "projetos": [{
+        "raiz": raiz, "em": 1, "grupos": 2, "grupo_foco": 0,
+        "abas": [
+            { "caminho": "a.txt", "grupo": 0 },
+            { "caminho": "", "grupo": 1, "conversa": true, "agente": "ag1" },
+            { "caminho": "", "grupo": 1, "conversa": true, "agente": "ag2" },
+            { "caminho": "", "grupo": 0, "conversa": true, "agente": "ag3" }
+        ],
+        "ativas": ["arquivo:a.txt", "conversa:ag2"]
+    }]});
+    std::fs::write(&memoria, guardado.to_string()).unwrap();
+    // a sala abre de novo: as abas voltam no desenho da IDE, com as conversas criadas pela principal
+    ide.update(vcx, |i, _| i.lembrar_de_novo(memoria.clone()));
+    assert_eq!(onde(&p, vcx, "ag1"), Some(Lugar::Editor), "guardada na sala, antes de voltar");
+    redesenhar(vcx);
+    assert_eq!(grupo_de(&ide, vcx, "arquivo:a.txt"), vec![0]);
+    assert_eq!(grupo_de(&ide, vcx, "conversa:ag1"), vec![1]);
+    assert!(grupo_de(&ide, vcx, "conversa:ag2").is_empty(), "a do painel fica no painel");
+    assert!(grupo_de(&ide, vcx, "conversa:ag3").is_empty(), "a do agente que não existe mais não volta");
+    assert_eq!(onde(&p, vcx, "ag2"), Some(Lugar::Embaixo));
+    // a conversa da aba é a da principal (abre outro agente, muda de lugar...)
+    let c = ide.read_with(vcx, |i, _| i.conversa_de("ag1")).unwrap();
+    assert!(c.read_with(vcx, |c, _| c.ao_mover.is_some() && c.agente_id.as_deref() == Some("ag1")));
+}

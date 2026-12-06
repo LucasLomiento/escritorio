@@ -240,6 +240,18 @@ impl Ide {
         self.lembrar.pendente.is_none()
     }
 
+    /// Para os testes: as abas guardadas em `arquivo` voltam no próximo desenho, como ao abrir a sala.
+    #[cfg(test)]
+    pub fn lembrar_de_novo(&mut self, arquivo: PathBuf) {
+        self.lembrar = Lembrar::em(arquivo, &self.raiz.clone());
+    }
+
+    /// Para os testes: a chave desta sala no arquivo (`chave()`).
+    #[cfg(test)]
+    pub fn chave_da_sala(&self) -> String {
+        self.lembrar.chave().to_string()
+    }
+
     /// A sessão do agente tem uma aba guardada nesta sala, que ainda vai voltar (antes do primeiro desenho)?
     pub fn guardada(&self, agente: &str) -> bool {
         self.lembrar.pendente.as_ref().is_some_and(|r| agentes_guardados(r).iter().any(|a| a == agente))
