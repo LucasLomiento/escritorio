@@ -20,6 +20,13 @@ pub fn cores(t: &Tema) -> Cores {
 
 /// Cria a vista e a liga à sessão `id`. A vista some sozinha quando ninguém mais a segura (o acompanhamento para).
 pub fn abrir(sessoes: sessoes::Sessoes, id: String, cwd: Option<String>, cx: &mut App) -> Entity<TerminalView> {
+    abrir_com(sessoes, id, cwd, None, cx)
+}
+
+/// Como [`abrir`], com `antes` escrito só na vista antes da tela do processo (nada vai para o shell): as últimas linhas
+/// do terminal que não voltou, num terminal novo que tomou o lugar dele (`conversa/restaurar.rs`). A tela do processo
+/// vem inteira depois, então elas ficam no histórico, logo acima dela.
+pub fn abrir_com(sessoes: sessoes::Sessoes, id: String, cwd: Option<String>, antes: Option<String>, cx: &mut App) -> Entity<TerminalView> {
     let t = Tema::global(cx).clone();
     let pasta = cwd.map(std::path::PathBuf::from);
     let p2 = pasta.clone();
@@ -63,6 +70,9 @@ pub fn abrir(sessoes: sessoes::Sessoes, id: String, cwd: Option<String>, cx: &mu
         let _ = fraca.update(cx, |v: &mut TerminalView, cx| {
             v.limpar(cx);
             v.redimensionar_para(a.cols, a.rows, cx);
+            if let Some(antes) = &antes {
+                v.alimentar(antes.as_bytes(), cx);
+            }
             v.alimentar(a.tela.as_bytes(), cx);
         });
         let saida = Arc::new(Mutex::new(a.saida));

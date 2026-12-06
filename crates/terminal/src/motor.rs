@@ -212,7 +212,32 @@ impl Motor {
         if i >= grade.screen_lines() {
             return String::new();
         }
-        let linha = Line(i as i32 - grade.display_offset() as i32);
+        self.texto_da_linha(Line(i as i32 - grade.display_offset() as i32))
+    }
+
+    /// As últimas `n` linhas de texto (o histórico e a tela, sem as cores), sem as linhas em branco do fim. Na tela
+    /// alternativa (um programa de tela cheia), a dele.
+    pub fn ultimas_linhas(&self, n: usize) -> Vec<String> {
+        let grade = self.term.grid();
+        let (topo, fundo) = (grade.topmost_line().0, grade.bottommost_line().0);
+        let mut v: Vec<String> = Vec::new();
+        let mut l = fundo;
+        // de baixo para cima, até juntar `n` (as em branco do fim não contam)
+        while l >= topo && v.len() < n + grade.screen_lines() {
+            v.push(self.texto_da_linha(Line(l)));
+            l -= 1;
+        }
+        v.reverse();
+        while v.last().is_some_and(|x| x.is_empty()) {
+            v.pop();
+        }
+        let tirar = v.len().saturating_sub(n);
+        v.drain(..tirar);
+        v
+    }
+
+    fn texto_da_linha(&self, linha: Line) -> String {
+        let grade = self.term.grid();
         let row = &grade[linha];
         let mut s = String::new();
         for c in 0..grade.columns() {
@@ -243,6 +268,21 @@ mod testes {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn ultimas_linhas_do_historico_e_da_tela() {
+        let mut m = Motor::novo(20, 3);
+        let cores = Cores::default();
+        m.alimentar(b"um\r\ndois\r\ntres\r\nquatro\r\ncinco", &cores);
+        // "um" e "dois" já subiram para o histórico
+        assert_eq!(m.ultimas_linhas(10), vec!["um", "dois", "tres", "quatro", "cinco"]);
+        assert_eq!(m.ultimas_linhas(2), vec!["quatro", "cinco"]);
+        // as em branco do fim não contam
+        let mut m = Motor::novo(20, 5);
+        m.alimentar(b"a\r\n\r\nb\r\n", &cores);
+        assert_eq!(m.ultimas_linhas(10), vec!["a", "", "b"]);
+        assert!(Motor::novo(20, 5).ultimas_linhas(10).is_empty());
     }
 
     #[test]

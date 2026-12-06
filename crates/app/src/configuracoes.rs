@@ -494,6 +494,13 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
         ));
     }
     v.push(Item::sim_nao(
+        C::Terminal,
+        tr!("Restaurar terminais ao abrir o app"),
+        tr!("Como o \"persistent sessions\" do VS Code. Fechar o app deixa os terminais rodando e eles voltam com a tela. Quando um terminal guardado não existe mais (o computador reiniciou, o processo caiu), ele volta como um terminal novo, na mesma pasta, com o mesmo nome, shell, cor e ícone, no mesmo lugar do painel ou do editor, com a linha \"Sessão restaurada\" em cima. Desligado, essas abas saem."),
+        p.restaurar_terminais,
+        |_, cx| Preferencias::mudar(cx, |p| p.restaurar_terminais = !p.restaurar_terminais),
+    ));
+    v.push(Item::sim_nao(
         C::Celular,
         tr!("Acesso pelo celular (Remote Control)"),
         tr!("Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Escritório. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Celular liga e desliga)."),

@@ -12,6 +12,8 @@ mod testes_dividir;
 mod testes_busca;
 #[cfg(test)]
 mod testes_terminal_editor;
+#[cfg(test)]
+mod testes_restaurar;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
@@ -109,6 +111,10 @@ struct Interface {
     nomes_terminais: std::collections::HashMap<String, String>,
     /// Os terminais divididos lado a lado nas abas do painel.
     divisoes: Vec<crate::painel::Divisao>,
+    /// O que se guarda de cada terminal das abas (a pasta, a conta, o nome, o shell, a cor, o ícone), para ele voltar
+    /// novo se o shell não existir mais ao reabrir o app (`conversa/restaurar.rs`). As versões anteriores só tinham os
+    /// nomes (`nomes_terminais`, que continua sendo gravado).
+    terminais: std::collections::HashMap<String, crate::painel::TerminalGuardado>,
 }
 
 pub struct Principal {
@@ -155,6 +161,7 @@ pub struct Principal {
     painel_salvo: Vec<crate::painel::Aba>,
     nomes_salvos: std::collections::HashMap<String, String>,
     divisoes_salvas: Vec<crate::painel::Divisao>,
+    terminais_salvos: std::collections::HashMap<String, crate::painel::TerminalGuardado>,
     /// O painel do agente à direita (id do agente) e o estado dele.
     gaveta: Option<String>,
     estado_gaveta: crate::gaveta::EstadoGaveta,
@@ -227,9 +234,12 @@ impl Principal {
         painel.update(cx, |c, _| {
             c.painel = interface.painel.clone();
             c.divisoes = crate::painel::divisoes_validas(&interface.divisoes, &c.painel);
-            // só os das abas guardadas (o de um terminal que fechou com o app fechado sai)
+            // só os das abas guardadas (o de um terminal que fechou com o app fechado sai); o que se sabe de cada um volta
+            // com ele (o mesmo shell, ou um novo igual se o dele não existir mais)
             let terminais = crate::painel::todos_os_terminais(&c.painel, &c.divisoes);
-            c.nomes_shell = interface.nomes_terminais.iter().filter(|(id, _)| terminais.contains(id)).map(|(k, v)| (k.clone(), v.clone())).collect();
+            c.guardados = crate::painel::guardados_do_painel(&interface.terminais, &interface.nomes_terminais, &terminais);
+            c.nomes_shell = c.guardados.iter().filter_map(|(id, g)| Some((id.clone(), g.nome.clone()?))).collect();
+            c.marcas_shell = c.guardados.iter().map(|(id, g)| (id.clone(), g.marca())).filter(|(_, m)| !m.vazia()).collect();
         });
         let solta = lugares::criar_conversa(Lugar::Janela, escritorio.clone(), fraca.clone(), cx);
         solta.update(cx, |c, _| c.solta = interface.caixa_terminal);
@@ -288,6 +298,13 @@ impl Principal {
                 cx.notify();
             }
         });
+        // fechar o app: as últimas linhas de cada terminal ficam guardadas (aparecem, apagadas, em cima do terminal novo
+        // que toma o lugar de um que não existir mais ao reabrir; `conversa/restaurar.rs`)
+        cx.on_app_quit(|p: &mut Principal, cx| {
+            p.guardar_telas_dos_terminais(cx);
+            async {}
+        })
+        .detach();
         // fechar a janela: o texto não salvo da IDE fica guardado (ou, com a opção desligada, ela pergunta antes)
         {
             let f = cx.entity().downgrade();
@@ -324,6 +341,7 @@ impl Principal {
             painel_salvo: interface.painel.clone(),
             nomes_salvos: interface.nomes_terminais.clone(),
             divisoes_salvas: interface.divisoes.clone(),
+            terminais_salvos: interface.terminais.clone(),
             projeto_ativo: None,
             personagem: None,
             meu_dia: None,
@@ -1082,6 +1100,7 @@ impl Principal {
             "painel": self.painel_salvo,
             "nomesTerminais": self.nomes_salvos,
             "divisoesPainel": self.divisoes_salvas,
+            "terminais": self.terminais_salvos,
         });
         let arq = nucleo::Config::padrao().dados.join("interface.json");
         if let Some(d) = arq.parent() {
@@ -1107,6 +1126,12 @@ impl Principal {
             painel: v.get("painel").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
             nomes_terminais: v.get("nomesTerminais").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
             divisoes: v.get("divisoesPainel").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
+            // um a um: um terminal que esta versão não entende não leva os outros junto
+            terminais: v
+                .get("terminais")
+                .and_then(|x| x.as_object())
+                .map(|o| o.iter().filter_map(|(k, x)| Some((k.clone(), serde_json::from_value(x.clone()).ok()?))).collect())
+                .unwrap_or_default(),
         }
     }
 

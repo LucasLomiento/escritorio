@@ -9,7 +9,7 @@ use super::lugares::criar_terminal_do_editor;
 use super::*;
 use crate::conversa::Conversa;
 use crate::ide::Fechada;
-use crate::painel::{Aba, TerminalFechado};
+use crate::painel::{Aba, TerminalGuardado};
 
 impl Principal {
     /// "Mover para o editor" (do painel) e "Mover para o painel" (da aba do editor), no botão direito da aba do terminal.
@@ -47,22 +47,38 @@ impl Principal {
         cx.notify();
     }
 
-    /// A conversa para a aba guardada de um terminal comum que volta com as abas da sala: ela espera o shell aparecer
-    /// vivo na lista. `None` (não volta): o shell não existe mais (com o app aberto há mais de 20 s, a lista já veio) ou
-    /// está no painel de baixo. A IDE pede no desenho dela: aqui não se mexe nela.
-    pub(super) fn terminal_guardado_para_o_editor(&mut self, pty: String, cx: &mut Context<Self>) -> Option<Entity<Conversa>> {
+    /// A conversa para a aba guardada de um terminal comum que volta com as abas da sala, com o que se guardou dele:
+    /// ela espera o shell aparecer vivo na lista ou, se ele não existir mais, abre um novo igual no lugar
+    /// (`conversa/restaurar.rs`). `None` (não volta): o terminal está no painel de baixo, ou não existe mais (a lista já
+    /// veio) com "Restaurar terminais ao abrir o app" desligado. A IDE pede no desenho dela: aqui não se mexe nela.
+    pub(super) fn terminal_guardado_para_o_editor(&mut self, pty: String, g: TerminalGuardado, cx: &mut Context<Self>) -> Option<Entity<Conversa>> {
         let painel = self.painel.read(cx);
         if crate::painel::todos_os_terminais(&painel.painel, &painel.divisoes).contains(&pty) {
             return None;
         }
-        let recem = painel.recem_aberta();
+        let pronta = self.escritorio.read(cx).terminais_prontos || !painel.recem_aberta();
         let vivo = self.escritorio.read(cx).snapshot.ptys.iter().any(|p| p.id == pty && p.shell && p.exited_at.is_none());
-        if !vivo && !recem {
+        if crate::painel::decidir(vivo, pronta, crate::preferencias::Preferencias::global(cx).restaurar_terminais) == crate::painel::Decisao::Sai {
             return None;
         }
         let c = criar_terminal_do_editor(self.escritorio.clone(), self.eu.clone(), cx);
-        c.update(cx, |c, cx| c.esperar_shell(pty, cx));
+        // nos testes, o terminal novo nasce sem processo, com o próximo número dos do painel
+        #[cfg(test)]
+        self.numerar_terminal_de_teste(&c, cx);
+        c.update(cx, |c, cx| c.esperar_shell(pty, g, cx));
         Some(c)
+    }
+
+    /// Ao fechar o app: as últimas linhas dos terminais abertos (no painel e nas abas do editor da sala), para um que
+    /// não existir mais ao reabrir mostrar o fim do de antes.
+    pub(super) fn guardar_telas_dos_terminais(&self, cx: &gpui::App) {
+        let mut telas: std::collections::HashMap<String, Vec<String>> = self.painel.read(cx).telas_dos_terminais(cx).into_iter().collect();
+        if let Some((_, ide)) = &self.ide {
+            for (_, c) in ide.read(cx).terminais() {
+                telas.extend(c.read(cx).telas_dos_terminais(cx));
+            }
+        }
+        crate::conversa::restaurar::guardar_telas(&telas);
     }
 
     /// O terminal da aba do editor saiu (`exit`) ou o guardado não voltou: a aba sai.
@@ -122,20 +138,24 @@ impl Principal {
     }
 
     /// Um terminal novo numa aba do editor (o reaberto): na pasta, com a conta, o nome e o shell do que fechou.
-    fn novo_terminal_no_editor(&mut self, t: TerminalFechado, pos: Option<(usize, usize)>, cx: &mut Context<Self>) {
+    fn novo_terminal_no_editor(&mut self, t: TerminalGuardado, pos: Option<(usize, usize)>, cx: &mut Context<Self>) {
         let Some((_, ide)) = self.ide.clone() else { return };
         let c = criar_terminal_do_editor(self.escritorio.clone(), self.eu.clone(), cx);
         // nos testes, o terminal nasce sem processo, com o próximo número dos do painel
         #[cfg(test)]
-        {
-            let n = self.painel.update(cx, |p, _| {
-                let n = p.shells_de_teste;
-                p.shells_de_teste = n.map(|n| n + 1);
-                n
-            });
-            c.update(cx, |c, _| c.shells_de_teste = n);
-        }
+        self.numerar_terminal_de_teste(&c, cx);
         c.update(cx, |c, cx| c.abrir_shell_reaberto(t, cx));
         ide.update(cx, |i, cx| i.abrir_terminal(c, pos, cx));
+    }
+
+    /// Nos testes: o terminal novo da aba do editor nasce sem processo, com o próximo número dos do painel (`teste-N`).
+    #[cfg(test)]
+    fn numerar_terminal_de_teste(&mut self, c: &Entity<Conversa>, cx: &mut Context<Self>) {
+        let n = self.painel.update(cx, |p, _| {
+            let n = p.shells_de_teste;
+            p.shells_de_teste = n.map(|n| n + 1);
+            n
+        });
+        c.update(cx, |c, _| c.shells_de_teste = n);
     }
 }

@@ -8,9 +8,9 @@
 
 use super::*;
 use crate::menu::{Acao, ItemMenu};
-use crate::painel::{self, Aba, Opcao, TerminalFechado};
+use crate::painel::{self, Aba, Opcao, TerminalGuardado};
 
-/// Depois de quanto tempo o terminal guardado que não apareceu vivo desiste de voltar (como as abas do painel).
+/// Depois de quanto tempo o app deixa de ser "recém-aberto" (os terminais de antes ainda podem aparecer na lista).
 const ESPERA_DO_GUARDADO: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Um terminal comum mudando de lugar (do painel para uma aba do editor, ou de volta): a vista (o mesmo terminal, com o
@@ -18,15 +18,25 @@ const ESPERA_DO_GUARDADO: std::time::Duration = std::time::Duration::from_secs(2
 pub struct ShellMovido {
     aberto: ShellAberto,
     nome: Option<String>,
+    marca: Option<painel::Marca>,
+    guardado: Option<TerminalGuardado>,
 }
 
 impl Conversa {
-    /// O que fica do terminal para reabri-lo depois de fechado: a pasta, a conta, o nome dado e o shell.
-    pub(super) fn terminal_fechado(&self, id: &str, cx: &App) -> Option<TerminalFechado> {
-        let cwd = self.pasta_do_shell(id, cx).filter(|c| !c.is_empty())?;
-        let conta = self.pty_do_shell(id, cx).map(|p| p.account).filter(|a| !a.is_empty());
-        let shell = self.shells.iter().find(|s| s.id == id).and_then(|s| s.programa.clone());
-        Some(TerminalFechado { cwd, conta, nome: self.nomes_shell.get(id).cloned(), shell })
+    /// O que fica do terminal para reabri-lo depois de fechado (ou para ele voltar novo ao reabrir o app, sem o shell):
+    /// a pasta, a conta, o nome dado, o shell, a cor e o ícone. O que não está aqui (o guardado que ainda não voltou)
+    /// vem do que foi lido do disco.
+    pub(super) fn terminal_fechado(&self, id: &str, cx: &App) -> Option<TerminalGuardado> {
+        let antes = self.guardados.get(id);
+        let cwd = self.pasta_do_shell(id, cx).filter(|c| !c.is_empty()).or_else(|| antes.map(|g| g.cwd.clone()).filter(|c| !c.is_empty()))?;
+        let aberto = self.shells.iter().find(|s| s.id == id);
+        let conta = aberto
+            .and_then(|s| s.conta.clone())
+            .or_else(|| self.pty_do_shell(id, cx).map(|p| p.account).filter(|a| !a.is_empty()))
+            .or_else(|| antes.and_then(|g| g.conta.clone()));
+        let shell = aberto.and_then(|s| s.programa.clone()).or_else(|| antes.and_then(|g| g.shell.clone()));
+        let marca = self.marcas_shell.get(id).copied().unwrap_or_default();
+        Some(TerminalGuardado { cwd, conta, nome: self.nomes_shell.get(id).cloned(), shell, cor: marca.cor, icone: marca.icone })
     }
 
     /// O terminal sai daqui sem ser encerrado (vai para outro lugar). No painel, a aba dele sai (na aba dividida, só o
@@ -77,20 +87,28 @@ impl Conversa {
         let i = self.shells.iter().position(|s| s.id == id)?;
         let aberto = self.shells.remove(i);
         let nome = self.nomes_shell.remove(&id);
+        let marca = self.marcas_shell.remove(&id);
+        let guardado = self.guardados.remove(&id);
         if self.shell_atual.as_deref() == Some(id.as_str()) {
             self.shell_atual = None;
         }
         cx.notify();
-        Some(ShellMovido { aberto, nome })
+        Some(ShellMovido { aberto, nome, marca, guardado })
     }
 
     /// Recebe o terminal vindo de outro lugar: no painel, na aba dele antes da aba `antes` (`None`: no fim); na aba do
     /// editor, é o terminal dela. Fica à vista, com o teclado nele.
     pub fn receber_shell(&mut self, m: ShellMovido, antes: Option<Aba>, cx: &mut Context<Self>) {
-        let ShellMovido { aberto, nome } = m;
+        let ShellMovido { aberto, nome, marca, guardado } = m;
         let id = aberto.id.clone();
         if let Some(n) = nome {
             self.nomes_shell.insert(id.clone(), n);
+        }
+        if let Some(m) = marca {
+            self.marcas_shell.insert(id.clone(), m);
+        }
+        if let Some(g) = guardado {
+            self.guardados.insert(id.clone(), g);
         }
         self.shells.retain(|s| s.id != id);
         self.shells.push(aberto);
@@ -109,9 +127,17 @@ impl Conversa {
         cx.notify();
     }
 
-    /// A aba do editor de um terminal guardado (de antes do app fechar, ou da sala que voltou): o terminal aparece
-    /// quando estiver vivo na lista; se não aparecer em 20 s, a aba fecha.
-    pub fn esperar_shell(&mut self, id: String, cx: &mut Context<Self>) {
+    /// A aba do editor de um terminal guardado (de antes do app fechar, ou da sala que voltou), com o que foi guardado
+    /// dele (o nome, a cor, o ícone, a pasta e o shell): o terminal aparece quando estiver vivo na lista; se ele não
+    /// existir mais, abre um novo igual no lugar (ou, com "Restaurar terminais ao abrir o app" desligado, a aba fecha).
+    pub fn esperar_shell(&mut self, id: String, g: TerminalGuardado, cx: &mut Context<Self>) {
+        if let Some(n) = g.nome.clone() {
+            self.nomes_shell.insert(id.clone(), n);
+        }
+        if !g.marca().vazia() {
+            self.marcas_shell.insert(id.clone(), g.marca());
+        }
+        self.guardados.insert(id.clone(), g);
         self.shell_esperado = Some(id.clone());
         self.garantir_vista_do_shell(&id, cx);
         if self.shells.iter().any(|s| s.id == id) {
@@ -121,29 +147,42 @@ impl Conversa {
         cx.notify();
     }
 
-    /// A cada desenho da aba do editor: o terminal guardado que ficou vivo aparece; o que não apareceu em 20 s fecha a
-    /// aba (pela principal, como o `exit`).
+    /// A cada desenho da aba do editor: o terminal guardado que ficou vivo aparece; o que não existe mais (a lista dos
+    /// guardiões achados já veio) volta novo no lugar ou, com a preferência desligada, fecha a aba (pela principal, como
+    /// o `exit`).
     pub(super) fn esperar_o_shell_do_editor(&mut self, ptys: &[PtyInfo], window: &mut Window, cx: &mut Context<Self>) {
         if !self.so_terminal {
             return;
         }
-        let Some(id) = self.shell_esperado.clone() else { return };
-        if ptys.iter().any(|p| p.id == id && p.shell && p.exited_at.is_none()) {
-            self.garantir_vista_do_shell(&id, cx);
-        }
-        if self.shells.iter().any(|s| s.id == id) {
-            self.shell_atual = Some(id);
-            self.shell_esperado = None;
-        } else if self.nasceu.elapsed() > ESPERA_DO_GUARDADO {
-            self.shell_esperado = None;
+        if std::mem::take(&mut self.fechar_aba_pendente) {
             self.fechar_janela(window, cx);
+            return;
+        }
+        let Some(id) = self.shell_esperado.clone().filter(|id| !self.restaurando.contains(id)) else { return };
+        let existe = ptys.iter().any(|p| p.id == id && p.shell && p.exited_at.is_none());
+        match painel::decidir(existe, self.lista_pronta(cx), crate::preferencias::Preferencias::global(cx).restaurar_terminais) {
+            painel::Decisao::Volta => {
+                self.garantir_vista_do_shell(&id, cx);
+                if self.shells.iter().any(|s| s.id == id) {
+                    self.shell_atual = Some(id);
+                    self.shell_esperado = None;
+                }
+            }
+            painel::Decisao::Esperar => {}
+            painel::Decisao::Novo => self.restaurar_guardado(&id, cx),
+            painel::Decisao::Sai => {
+                self.shell_esperado = None;
+                self.fechar_janela(window, cx);
+            }
         }
     }
 
-    /// Um terminal novo nesta aba do editor (o reaberto: na pasta, com a conta, o nome e o shell do que fechou).
-    pub fn abrir_shell_reaberto(&mut self, f: TerminalFechado, cx: &mut Context<Self>) {
+    /// Um terminal novo nesta aba do editor (o reaberto: na pasta, com a conta, o nome, o shell, a cor e o ícone do que
+    /// fechou).
+    pub fn abrir_shell_reaberto(&mut self, f: TerminalGuardado, cx: &mut Context<Self>) {
         self.cwd = Some(f.cwd.clone());
-        self.novo_shell_em(f.cwd, f.conta, f.shell, None, f.nome, cx);
+        let extra = Extra { nome: f.nome.clone(), marca: f.marca(), ..Default::default() };
+        self.novo_shell_em(f.cwd, f.conta, f.shell, extra, cx);
     }
 
     /// O terminal da aba do editor (o pty), aberto ou esperando voltar.
@@ -161,7 +200,7 @@ impl Conversa {
 
     /// A aba do editor fechou (Ctrl+W, o "×", o botão do meio, o menu): o shell é encerrado, como o "×" do painel.
     /// Devolve o que guardar para reabrir.
-    pub fn encerrar_terminal_do_editor(&mut self, cx: &mut Context<Self>) -> Option<TerminalFechado> {
+    pub fn encerrar_terminal_do_editor(&mut self, cx: &mut Context<Self>) -> Option<TerminalGuardado> {
         let id = self.terminal_do_editor()?;
         let f = self.terminal_fechado(&id, cx);
         self.shell_esperado = None;
@@ -195,7 +234,8 @@ impl Conversa {
     /// pasta, com o mesmo nome e o mesmo shell, à vista. `false`: nenhum fechado.
     pub fn reabrir_fechado(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(f) = self.fechados.pop() else { return false };
-        self.novo_shell_em(f.cwd, f.conta, f.shell, None, f.nome, cx);
+        let extra = Extra { nome: f.nome.clone(), marca: f.marca(), ..Default::default() };
+        self.novo_shell_em(f.cwd, f.conta, f.shell, extra, cx);
         true
     }
 
@@ -205,10 +245,22 @@ impl Conversa {
     }
 
     /// Os itens do menu do botão direito na aba do editor de um terminal comum (a IDE abre o menu e dá o fechar, o
-    /// fechar as outras abas e o reabrir).
+    /// fechar as outras abas, o reabrir e como mostrar outro menu no mesmo ponto, o das cores e o dos ícones).
     #[allow(clippy::too_many_arguments)]
-    pub fn itens_do_terminal_no_editor(este: WeakEntity<Conversa>, id: &str, x: f32, y: f32, opcoes: Vec<Opcao>, fechar: Acao, fechar_outras: Option<Acao>, reabrir: Option<Acao>, cx: &App) -> Vec<ItemMenu> {
+    pub fn itens_do_terminal_no_editor(
+        este: WeakEntity<Conversa>,
+        id: &str,
+        x: f32,
+        y: f32,
+        opcoes: Vec<Opcao>,
+        fechar: Acao,
+        fechar_outras: Option<Acao>,
+        reabrir: Option<Acao>,
+        outro_menu: AbrirMenu,
+        cx: &App,
+    ) -> Vec<ItemMenu> {
         let pasta = este.upgrade().and_then(|c| c.read(cx).pasta_do_shell(id, cx));
+        let (mudar_cor, mudar_icone) = Conversa::itens_de_marca(este.clone(), id, outro_menu);
         let com = |f: fn(&mut Conversa, &str, &mut Window, &mut Context<Conversa>)| {
             let (este, id) = (este.clone(), id.to_string());
             move |w: &mut Window, cx: &mut App| {
@@ -229,6 +281,8 @@ impl Conversa {
                             }
                         })
                     }
+                    Opcao::MudarCor => mudar_cor.clone(),
+                    Opcao::MudarIcone => mudar_icone.clone(),
                     Opcao::Limpar => ItemMenu::novo(tr!("Limpar terminal"), com(|c, id, _, cx| c.limpar_shell(id, cx))),
                     Opcao::CopiarPasta => {
                         let p = pasta.clone();

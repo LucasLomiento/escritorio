@@ -145,7 +145,7 @@ fn terminal_pelo_menu_com_o_nome_e_so_o_ativo_do_grupo() {
 
     // o botão direito na aba do editor: as opções do terminal que valem ali
     clique_direito(vcx, "aba:shell:teste-2:0");
-    assert_eq!(rotulos_da_ide(&ide, vcx), ["Renomear…", "Limpar terminal", "Copiar caminho da pasta", "Mover para o painel", "Fechar", "Fechar as outras abas"]);
+    assert_eq!(rotulos_da_ide(&ide, vcx), ["Renomear…", "Mudar cor…", "Mudar ícone…", "Limpar terminal", "Copiar caminho da pasta", "Mover para o painel", "Fechar", "Fechar as outras abas"]);
     // Renomear…: o campo flutuante da principal; o nome aparece na aba
     clicar(vcx, "menu:Renomear…");
     assert!(p.read_with(vcx, |p, _| p.form.is_some()));

@@ -88,7 +88,7 @@ fn botao_direito_na_aba_do_terminal_renomeia_e_fecha_as_outras() {
     clique_direito(vcx, "painel-aba:shell:sh1");
     assert_eq!(
         rotulos(&p, vcx).unwrap(),
-        ["Renomear…", "Copiar caminho da pasta", "Fechar", "Fechar as outras", "Fechar as da direita", "Fechar todos os terminais"]
+        ["Renomear…", "Mudar cor…", "Mudar ícone…", "Copiar caminho da pasta", "Fechar", "Fechar as outras", "Fechar as da direita", "Fechar todos os terminais"]
     );
     // Esc fecha o menu
     vcx.simulate_keystrokes("escape");

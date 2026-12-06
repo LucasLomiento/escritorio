@@ -307,9 +307,14 @@ fn abas_dos_terminais_voltam_com_a_sala_com_o_nome() {
     // a sala abre de novo: o p1 ainda existe e volta no lugar dele, com o nome; o p2 fechou (a principal não o cria)
     let pedidos: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
     let p2 = pedidos.clone();
-    let novo: NovoTerminal = std::rc::Rc::new(move |pty, cx| {
+    // (como a principal: a aba volta com o que se guardou dela, o nome aqui)
+    let novo: NovoTerminal = std::rc::Rc::new(move |pty, g, cx| {
         p2.borrow_mut().push(pty.clone());
-        (pty == "p1").then(|| terminal_de_teste(cx, &pty))
+        (pty == "p1").then(|| {
+            let c = terminal_de_teste(cx, &pty);
+            c.update(cx, |c, cx| c.dar_nome(&pty, g.nome.clone(), cx));
+            c
+        })
     });
     let (ide, vcx) = janela_com_ide_e_terminais(&mut cx, pasta.path(), &memoria, None, Some(novo));
     redesenhar(vcx);

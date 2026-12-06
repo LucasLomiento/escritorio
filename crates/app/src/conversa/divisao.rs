@@ -92,7 +92,7 @@ impl Conversa {
         let conta = pty.map(|p| p.account).filter(|a| !a.is_empty());
         // com o mesmo shell do ativo (o escolhido na setinha do "+")
         let programa = self.shells.iter().find(|s| s.id == id).and_then(|s| s.programa.clone());
-        self.novo_shell_em(cwd, conta, programa, Some(id), None, cx);
+        self.novo_shell_em(cwd, conta, programa, Extra { dividir: Some(id), ..Default::default() }, cx);
         true
     }
 
@@ -139,7 +139,9 @@ impl Conversa {
         let topo = if self.so_terminal { 0. } else { 73. };
         let caixa = div().absolute().top(px(topo)).bottom_0().left_0().right_0().pt(px(10.)).pr(px(MARGEM_DIR)).pb(px(6.)).pl(px(MARGEM_ESQ)).rounded_b(px(8.)).bg(c.fundo);
         let Some(g) = painel::grupo_de(&self.divisoes, &atual).filter(|_| self.encaixada()) else {
-            return self.shell_visto().map(|s| caixa.child(s.vista.clone()).into_any_element());
+            let s = self.shell_visto()?;
+            let (id, vista) = (s.id.clone(), s.vista.clone());
+            return Some(caixa.flex().flex_col().children(self.linha_restaurada(&id, t, cx)).child(div().relative().flex_1().min_h_0().child(vista)).into_any_element());
         };
         let cabeca = g.cabeca().to_string();
         let mut filhos: Vec<AnyElement> = Vec::new();
@@ -171,7 +173,10 @@ impl Conversa {
                     // o ativo: uma risca em cima, como a aba ativa do grupo do editor em foco
                     .when(ativo, |d| d.child(div().absolute().top(px(-7.)).left_0().right_0().h(px(2.)).bg(t.foco)))
                     .when(!ativo, |d| d.opacity(0.85))
-                    .children(vista)
+                    .flex()
+                    .flex_col()
+                    .children(self.linha_restaurada(id, t, cx))
+                    .child(div().relative().flex_1().min_h_0().children(vista))
                     .into_any_element(),
             );
         }

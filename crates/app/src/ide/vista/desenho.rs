@@ -485,9 +485,9 @@ impl Ide {
                     Vista::Conversa(c) => Some(Ide::aba_da_conversa(c, on, t, cx)),
                     _ => None,
                 };
-                let (icone_conversa, nome) = match conversa {
-                    Some((icone, nome)) => (Some(icone), nome),
-                    None => (None, a.caminho.rsplit('/').next().unwrap_or(&a.caminho).to_string()),
+                let (icone_conversa, nome, risca) = match conversa {
+                    Some((icone, nome, risca)) => (Some(icone), nome, risca),
+                    None => (None, a.caminho.rsplit('/').next().unwrap_or(&a.caminho).to_string(), None),
                 };
                 let eh_diff = a.diff.is_some();
                 let grupo = SharedString::from(format!("aba-g:{}:{g}", a.id));
@@ -555,6 +555,11 @@ impl Ide {
                     }))
                     .on_drop(cx.listener(|this, a: &ArrastoAba, window, cx| this.soltar_aba(a, window, cx)))
                     .when(on && marca_foco, |d| d.child(div().absolute().left_0().right_0().top_0().h(px(1.)).bg(t.foco)))
+                    // a cor dada ao terminal ("Mudar cor…"): uma risca embaixo da aba
+                    .when_some(risca, |d, c| {
+                        let id = a.id.clone();
+                        d.child(div().debug_selector(move || format!("aba-cor:{id}:{g}")).absolute().left_0().right_0().bottom_0().h(px(2.)).bg(c))
+                    })
                     .when(alvo.is_some_and(|x| x.antes == Some(i)), |d| d.child(marcador()))
                     .child(match icone_conversa {
                         Some(i) => i,

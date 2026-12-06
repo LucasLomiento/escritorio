@@ -391,7 +391,7 @@ impl Principal {
         let f = self.eu.clone();
         ide.nova_conversa = Some(Rc::new(move |id, cx| f.update(cx, |p: &mut Principal, cx| p.conversa_para_o_editor(id, cx)).ok().flatten()));
         let f = self.eu.clone();
-        ide.novo_terminal = Some(Rc::new(move |pty, cx| f.update(cx, |p: &mut Principal, cx| p.terminal_guardado_para_o_editor(pty, cx)).ok().flatten()));
+        ide.novo_terminal = Some(Rc::new(move |pty, g, cx| f.update(cx, |p: &mut Principal, cx| p.terminal_guardado_para_o_editor(pty, g, cx)).ok().flatten()));
         let f = self.eu.clone();
         ide.ao_conversa = Some(Rc::new(move |pedido, cx| {
             let _ = f.update(cx, |p: &mut Principal, cx| p.pedido_da_aba(pedido, cx));
@@ -454,6 +454,7 @@ impl Principal {
         self.painel_salvo = self.painel.read(cx).painel.clone();
         self.nomes_salvos = self.painel.read(cx).nomes_shell.clone();
         self.divisoes_salvas = self.painel.read(cx).divisoes.clone();
+        self.terminais_salvos = self.painel.read(cx).terminais_guardados(cx);
         self.gravar_interface();
     }
 

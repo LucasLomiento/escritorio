@@ -1,5 +1,5 @@
 //! O botão direito nas abas, como no VS Code: no painel de baixo, o menu da aba de um terminal comum (Renomear…,
-//! Limpar terminal, Copiar caminho da pasta e os de fechar) e o da aba de uma sessão do Claude (Mover para, a troca de
+//! Mudar cor…, Mudar ícone…, Limpar terminal, Copiar caminho da pasta e os de fechar) e o da aba de uma sessão do Claude (Mover para, a troca de
 //! modo, Renomear sessão…, Bifurcar, Continuar ou Encerrar, Copiar id da sessão, Revelar no escritório, Fechar aba);
 //! o mesmo menu da sessão serve à aba dela no editor (`ide/vista/conversa_aba.rs`). E a setinha ao lado do "+" do
 //! painel, com os shells deste computador. Quais opções aparecem em cada estado fica em `painel.rs`.
@@ -117,10 +117,14 @@ impl Conversa {
                 let _ = este.update(cx, |c, cx| f(c, &id, w, cx));
             }
         };
+        // "Mudar cor…" e "Mudar ícone…" trocam este menu pelo das cores / dos ícones, no mesmo ponto
+        let (mudar_cor, mudar_icone) = Conversa::itens_de_marca(este.clone(), &id, self.abrir_menu_no_lugar(x, y, cx));
         let itens = painel::opcoes_do_terminal(na_faixa)
             .into_iter()
             .map(|o| match o {
                 Opcao::Renomear => ItemMenu::novo(tr!("Renomear…"), com(|c, id, w, cx| c.comecar_a_renomear(id.to_string(), w, cx))),
+                Opcao::MudarCor => mudar_cor.clone(),
+                Opcao::MudarIcone => mudar_icone.clone(),
                 // o ativo da aba (dividida, o marcado) ganha outro ao lado
                 Opcao::Dividir => ItemMenu::novo(tr!("Dividir terminal"), com(|c, id, _, cx| {
                     c.mostrar_aba_de_shell(id, cx);

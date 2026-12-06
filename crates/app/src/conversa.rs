@@ -26,6 +26,8 @@ mod menu_abas;
 mod rodar;
 // os terminais comuns em abas da área dos editores e as abas fechadas do painel
 mod terminal_editor;
+// os terminais guardados que voltam ao reabrir o app (o mesmo shell ou um novo igual) e a cor e o ícone das abas
+pub(crate) mod restaurar;
 #[cfg(test)]
 mod de_teste;
 
@@ -451,6 +453,9 @@ pub type AoSeparar = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
 /// A caixa da conversa mudou.
 pub type AoMudarCaixa = Rc<dyn Fn(&mut App)>;
 
+/// Mostra outro menu no lugar do que estava aberto ("Mudar cor…" e "Mudar ícone…" abrem o deles no mesmo ponto).
+pub type AbrirMenu = Rc<dyn Fn(Vec<crate::menu::ItemMenu>, &mut Window, &mut App)>;
+
 /// Leva a sessão do agente para outro lugar (o "Mover para" da barra).
 pub type AoMover = Rc<dyn Fn(String, Lugar, &mut App)>;
 
@@ -479,10 +484,25 @@ struct ShellAberto {
     vista: Entity<TerminalView>,
     nome: String,
     cwd: String,
+    /// A conta do ambiente do shell (`None`: a padrão).
+    conta: Option<String>,
     /// Já apareceu vivo na lista dos terminais: daí em diante, sumir dela (ou sair) fecha a aba, como o `exit`.
     visto: bool,
-    /// O shell com que abriu (para reabrir igual; `None`: o das Configurações ou um de antes do app fechar).
+    /// O shell com que abriu (para reabrir igual; `None`: não se sabe, como o de uma versão anterior do app).
     programa: Programa,
+    /// É um terminal novo no lugar de um guardado cujo shell não existia mais: a linha "Sessão restaurada" aparece em
+    /// cima dele até o primeiro uso (`conversa/restaurar.rs`).
+    restaurado: bool,
+}
+
+/// O que acompanha o pedido de um terminal novo: ao lado de qual (`dividir`), o nome e a cor e o ícone da aba, e o
+/// guardado cujo lugar ele toma (`no_lugar_de`: a aba, a posição no grupo dividido; com a linha "Sessão restaurada").
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Extra {
+    pub dividir: Option<String>,
+    pub nome: Option<String>,
+    pub marca: crate::painel::Marca,
+    pub no_lugar_de: Option<String>,
 }
 
 pub struct Conversa {
@@ -619,6 +639,12 @@ pub struct Conversa {
     foco_do_menu: Option<gpui::FocusHandle>,
     /// Os nomes dados às abas dos terminais comuns ("Renomear…"), pelo id do pty; guardados com as abas do painel.
     pub nomes_shell: HashMap<String, String>,
+    /// A cor e o ícone dados às abas dos terminais ("Mudar cor…", "Mudar ícone…"), pelo id do pty; guardados com eles.
+    pub marcas_shell: HashMap<String, crate::painel::Marca>,
+    /// O que ficou guardado dos terminais das abas (a pasta, a conta, o shell…), lido ao abrir o app ou a sala: quem
+    /// ainda não tem a tela volta igual ou, sem o shell, novo (`conversa/restaurar.rs`). Os que estão voltando novos.
+    pub guardados: HashMap<String, crate::painel::TerminalGuardado>,
+    restaurando: HashSet<String>,
     /// A aba do terminal sendo renomeada: o id do pty e o campo.
     renomeando: Option<(String, Entity<gpui_kit::component::input::InputState>, Subscription)>,
     /// "Renomear sessão…" e "Revelar no escritório" do menu da aba de uma sessão (a principal faz).
@@ -641,8 +667,10 @@ pub struct Conversa {
     pub so_terminal: bool,
     /// O shell guardado na aba do editor, esperando aparecer vivo (os de antes do app fechar voltam assim).
     shell_esperado: Option<String>,
+    /// O terminal novo no lugar do guardado não abriu: a aba do editor fecha no próximo desenho.
+    fechar_aba_pendente: bool,
     /// Os terminais fechados no painel, para "Reabrir aba fechada" (o último no fim).
-    pub fechados: Vec<crate::painel::TerminalFechado>,
+    pub fechados: Vec<crate::painel::TerminalGuardado>,
     /// Fechando pelo `exit` (o shell saiu sozinho): não entra nos fechados.
     sem_guardar_fechado: bool,
     /// "Mover para o editor" e "Mover para o painel" do terminal comum (a principal faz), "Renomear…" na aba do editor
@@ -979,6 +1007,9 @@ impl Conversa {
             menu_aba: None,
             foco_do_menu: None,
             nomes_shell: HashMap::new(),
+            marcas_shell: HashMap::new(),
+            guardados: HashMap::new(),
+            restaurando: HashSet::new(),
             renomeando: None,
             ao_renomear_sessao: None,
             ao_revelar: None,
@@ -990,6 +1021,7 @@ impl Conversa {
             largura_faixa: 0.,
             so_terminal: false,
             shell_esperado: None,
+            fechar_aba_pendente: false,
             fechados: Vec::new(),
             sem_guardar_fechado: false,
             ao_mover_terminal: None,
@@ -1495,7 +1527,7 @@ impl Conversa {
     }
 
     /// As abas do painel que aparecem: as sessões do Claude que o escritório conhece e os shells abertos (ou vivos na
-    /// lista, os guardados de antes do app fechar).
+    /// lista, os guardados de antes do app fechar; ou os guardados que vão voltar novos, `guardado_aparece`).
     fn abas_visiveis(&self, cx: &App) -> Vec<crate::painel::Aba> {
         use crate::painel::Aba;
         let Some(esc) = &self.escritorio else { return Vec::new() };
@@ -1506,7 +1538,7 @@ impl Conversa {
                 Aba::Claude(id) => snap.agents.iter().any(|x| x.id == *id) || self.agente_id.as_deref() == Some(id.as_str()),
                 Aba::Shell(id) => crate::painel::terminais_da_aba(&self.divisoes, id)
                     .iter()
-                    .any(|id| self.shells.iter().any(|s| s.id == *id) || snap.ptys.iter().any(|p| p.id == *id && p.shell && p.exited_at.is_none())),
+                    .any(|id| self.shells.iter().any(|s| s.id == *id) || snap.ptys.iter().any(|p| p.id == *id && p.shell && p.exited_at.is_none()) || self.guardado_aparece(id, cx)),
             })
             .cloned()
             .collect()
@@ -1682,36 +1714,43 @@ impl Conversa {
     /// Um terminal comum novo na pasta, numa aba do painel (ou, com `dividir`, ao lado daquele terminal, na aba dele), à
     /// vista e com o teclado nele.
     fn novo_shell_com(&mut self, cwd: String, conta: Option<String>, shell: Option<(std::path::PathBuf, Vec<String>)>, cx: &mut Context<Self>) {
-        self.novo_shell_em(cwd, conta, shell, None, None, cx);
+        self.novo_shell_em(cwd, conta, shell, Extra::default(), cx);
     }
 
-    /// `nome`: o nome dado à aba (o terminal reaberto volta com o dele).
-    fn novo_shell_em(&mut self, cwd: String, conta: Option<String>, shell: Programa, dividir: Option<String>, nome: Option<String>, cx: &mut Context<Self>) {
+    /// Um terminal novo, com o que acompanha o pedido (`Extra`: dividir, o nome, a cor e o ícone, o guardado de quem ele
+    /// toma o lugar). O shell com que ele abriu fica guardado com ele (para reabrir e restaurar igual).
+    pub(crate) fn novo_shell_em(&mut self, cwd: String, conta: Option<String>, shell: Programa, extra: Extra, cx: &mut Context<Self>) {
         #[cfg(test)]
         if let Some(n) = self.shells_de_teste.as_mut() {
             *n += 1;
             let id = format!("teste-{n}");
             let vista = cx.new(|cx| TerminalView::new(cx, crate::terminal_ui::cores(Tema::global(cx))));
-            self.por_shell(id, cwd, vista, shell, dividir, nome, cx);
+            self.por_shell(id, cwd, conta, vista, shell, extra, cx);
             cx.notify();
             return;
         }
         let Some(s) = self.sessoes_do_app(cx) else {
             self.msg = Some((tr!("O terminal só abre com o app lendo o ~/.claude (sem os modos de desenvolvimento).").into(), true));
+            self.desistir_de_restaurar(&extra, cx);
             cx.notify();
             return;
         };
         cx.spawn(async move |this, cx| {
-            let (s2, programa) = (s.clone(), shell.clone());
-            let r = cx.background_executor().spawn(async move { s2.criar_shell_com(&cwd, conta.as_deref(), None, None, shell) }).await;
+            let s2 = s.clone();
+            let r = cx.background_executor().spawn(async move { s2.criar_shell_dizendo(&cwd, conta.as_deref(), None, None, shell) }).await;
             let _ = this.update(cx, |c: &mut Conversa, cx| {
                 match r {
-                    Ok(p) => {
+                    Ok((p, programa)) => {
                         c.msg = None;
-                        let vista = crate::terminal_ui::abrir(s, p.id.clone(), Some(p.cwd.clone()), cx);
-                        c.por_shell(p.id, p.cwd, vista, programa, dividir, nome, cx);
+                        let linhas = extra.no_lugar_de.as_deref().map(restaurar::linhas_antigas).unwrap_or_default();
+                        let vista = crate::terminal_ui::abrir_com(s, p.id.clone(), Some(p.cwd.clone()), restaurar::antes_da_tela(&linhas), cx);
+                        let conta = Some(p.account).filter(|a| !a.is_empty());
+                        c.por_shell(p.id, p.cwd, conta, vista, Some(programa), extra, cx);
                     }
-                    Err(e) => c.msg = Some((trf!("O terminal não abriu: {e}", e = e.mensagem), true)),
+                    Err(e) => {
+                        c.msg = Some((trf!("O terminal não abriu: {e}", e = e.mensagem), true));
+                        c.desistir_de_restaurar(&extra, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -1719,13 +1758,22 @@ impl Conversa {
         .detach();
     }
 
-    /// O terminal novo aberto: na aba dele ou, com `dividir`, ao lado daquele (que continua aberto), à vista e com o
-    /// teclado nele.
+    /// O terminal novo aberto: na aba dele, com `dividir` ao lado daquele (que continua aberto), ou no lugar do guardado
+    /// que não voltou (`no_lugar_de`), à vista e com o teclado nele.
     #[allow(clippy::too_many_arguments)]
-    fn por_shell(&mut self, id: String, cwd: String, vista: Entity<TerminalView>, programa: Programa, dividir: Option<String>, nome: Option<String>, cx: &mut Context<Self>) {
-        self.shells.push(ShellAberto { id: id.clone(), vista, nome: crate::painel::nome_da_pasta(&cwd), cwd, visto: false, programa });
+    fn por_shell(&mut self, id: String, cwd: String, conta: Option<String>, vista: Entity<TerminalView>, programa: Programa, extra: Extra, cx: &mut Context<Self>) {
+        let Extra { dividir, nome, marca, no_lugar_de } = extra;
+        let restaurado = no_lugar_de.is_some();
+        self.shells.push(ShellAberto { id: id.clone(), vista, nome: crate::painel::nome_da_pasta(&cwd), cwd, conta, visto: false, programa, restaurado });
         if let Some(n) = nome {
             self.nomes_shell.insert(id.clone(), n);
+        }
+        if !marca.vazia() {
+            self.marcas_shell.insert(id.clone(), marca);
+        }
+        if let Some(velho) = no_lugar_de {
+            self.no_lugar_do_guardado(&velho, &id, cx);
+            return;
         }
         match dividir.filter(|a| self.encaixada() && self.shells.iter().any(|s| s.id == *a)) {
             Some(a) => {
@@ -1749,7 +1797,10 @@ impl Conversa {
         let Some(p) = esc.read(cx).snapshot.ptys.iter().find(|p| p.id == id && p.shell && p.exited_at.is_none()).cloned() else { return };
         let Some(s) = self.sessoes_do_app(cx) else { return };
         let vista = crate::terminal_ui::abrir(s, p.id.clone(), Some(p.cwd.clone()), cx);
-        self.shells.push(ShellAberto { id: p.id.clone(), vista, nome: crate::painel::nome_da_pasta(&p.cwd), cwd: p.cwd, visto: true, programa: None });
+        // o shell com que abriu, de antes do app fechar (o guardado com as abas)
+        let programa = self.guardados.get(id).and_then(|g| g.shell.clone());
+        let conta = Some(p.account).filter(|a| !a.is_empty());
+        self.shells.push(ShellAberto { id: p.id.clone(), vista, nome: crate::painel::nome_da_pasta(&p.cwd), cwd: p.cwd, conta, visto: true, programa, restaurado: false });
     }
 
     /// Encerra o shell (pelo id do pty, no guardião dele) e tira a vista e a aba.
@@ -1763,7 +1814,7 @@ impl Conversa {
         }
         self.tirar_do_grupo(id);
         self.shells.retain(|s| s.id != id);
-        self.nomes_shell.remove(id);
+        self.esquecer_shell(id);
         self.painel.retain(|a| *a != crate::painel::Aba::Shell(id.to_string()));
         if self.shell_atual.as_deref() == Some(id) {
             self.shell_atual = None;
@@ -1775,7 +1826,8 @@ impl Conversa {
     }
 
     /// Acompanha os shells na lista dos terminais: o que saiu (`exit`) fecha a aba; os guardados de antes do app fechar
-    /// ganham a vista quando aparecem vivos, e os que não aparecem em 20 s saem das abas.
+    /// ganham a vista quando aparecem vivos; os que não existem mais (a lista dos guardiões achados já veio, ou 20 s
+    /// depois de abrir) voltam como terminais novos no mesmo lugar ou, com a preferência desligada, saem das abas.
     fn sincronizar_shells(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::painel::Aba;
         let Some(esc) = self.escritorio.clone() else { return };
@@ -1796,16 +1848,21 @@ impl Conversa {
         }
         self.sem_guardar_fechado = false;
         self.esperar_o_shell_do_editor(&ptys, window, cx);
-        let guardados: Vec<String> = crate::painel::todos_os_terminais(&self.painel, &self.divisoes).into_iter().filter(|id| !self.shells.iter().any(|s| s.id == *id)).collect();
+        let guardados: Vec<String> = crate::painel::todos_os_terminais(&self.painel, &self.divisoes).into_iter().filter(|id| !self.shells.iter().any(|s| s.id == *id) && !self.restaurando.contains(id)).collect();
+        let (pronta, restaurar) = (self.lista_pronta(cx), crate::preferencias::Preferencias::global(cx).restaurar_terminais);
         let mut mudou = false;
         for id in guardados {
-            if ptys.iter().any(|p| p.id == id && p.shell && p.exited_at.is_none()) {
-                self.garantir_vista_do_shell(&id, cx);
-            } else if self.nasceu.elapsed() > std::time::Duration::from_secs(20) {
-                self.tirar_do_grupo(&id);
-                self.painel.retain(|a| *a != Aba::Shell(id.clone()));
-                self.nomes_shell.remove(&id);
-                mudou = true;
+            let existe = ptys.iter().any(|p| p.id == id && p.shell && p.exited_at.is_none());
+            match crate::painel::decidir(existe, pronta, restaurar) {
+                crate::painel::Decisao::Volta => self.garantir_vista_do_shell(&id, cx),
+                crate::painel::Decisao::Esperar => {}
+                crate::painel::Decisao::Novo => self.restaurar_guardado(&id, cx),
+                crate::painel::Decisao::Sai => {
+                    self.tirar_do_grupo(&id);
+                    self.painel.retain(|a| *a != Aba::Shell(id.clone()));
+                    self.esquecer_shell(&id);
+                    mudou = true;
+                }
             }
         }
         if mudou {
@@ -2440,9 +2497,19 @@ impl Conversa {
                                     None => self.shells.iter().find(|s| s.id == *id).map(|s| s.cwd.clone()).unwrap_or_default(),
                                 };
                                 let id_fechar = id.clone();
+                                // a cor e o ícone dados ("Mudar cor…", "Mudar ícone…"): o ícone na cor e uma risca embaixo
+                                let marca_id = grupo.map(|g| g.ativo().to_string()).unwrap_or_else(|| id.clone());
+                                let risca = self.cor_da_aba(&marca_id, t);
                                 aba(SharedString::from(format!("aba-shell:{id}")), ativa)
+                                .relative()
                                 .tooltip(crate::dica::dica(dica_aba))
-                                .child(div().flex_none().text_color(t.st_shell).child("›_"))
+                                .child(self.icone_da_marca(&marca_id, 13., t).unwrap_or_else(|| div().flex_none().text_color(t.st_shell).child("›_").into_any_element()))
+                                .when_some(risca, |d, c| {
+                                    d.child(div().debug_selector({
+                                        let id = id.clone();
+                                        move || format!("painel-cor:{id}")
+                                    }).absolute().left(px(6.)).right(px(6.)).bottom_0().h(px(2.)).rounded(px(1.)).bg(c))
+                                })
                                 // "Renomear…": o nome vira um campo (Enter guarda, Esc desiste)
                                 .child(match campo {
                                     Some(campo) => div()

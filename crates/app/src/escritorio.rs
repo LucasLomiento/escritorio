@@ -105,6 +105,10 @@ pub struct Escritorio {
     pub feed: Vec<nucleo::tipos::FeedItem>,
     /// A portinha dos plugins do Claude Code (mensagens da gaveta, quem precisa de você).
     pub portinha: Option<crate::plugins::Portinha>,
+    /// A lista dos terminais (`snapshot.ptys`) já tem os guardiões que ficaram rodando, achados ao abrir o app: um
+    /// terminal guardado que não está nela não existe mais (e volta novo, se a preferência deixar). Até lá, a lista pode
+    /// ser a da última tela guardada.
+    pub terminais_prontos: bool,
 }
 
 /// Avisos novos do núcleo (toasts, sons, notificação do sistema).
@@ -116,6 +120,8 @@ impl Escritorio {
     pub fn novo(cx: &mut App) -> Entity<Escritorio> {
         let mut portinha = None;
         let mut ultima: Option<OfficeSnapshot> = None;
+        // os guardiões achados ao abrir já entraram na lista (sem o núcleo ao vivo, não há o que esperar)
+        let adotados = Arc::new(std::sync::atomic::AtomicBool::new(std::env::var_os("ESCRITORIO_RS_SNAPSHOT").is_some()));
         let fonte = if let Some(a) = std::env::var_os("ESCRITORIO_RS_SNAPSHOT") {
             Fonte::Arquivo(PathBuf::from(a))
         } else {
@@ -138,8 +144,10 @@ impl Escritorio {
                 .expect("thread do núcleo");
             // os terminais que ficaram abertos (o app fechou com eles vivos) voltam
             let s2 = sessoes.clone();
+            let a2 = adotados.clone();
             std::thread::spawn(move || {
                 s2.adotar();
+                a2.store(true, std::sync::atomic::Ordering::SeqCst);
             });
             Fonte::Nucleo(nucleo, sessoes, snap)
         };
@@ -152,6 +160,7 @@ impl Escritorio {
             nativos: HashMap::new(),
             feed: Vec::new(),
             portinha: portinha.clone(),
+            terminais_prontos: adotados.load(std::sync::atomic::Ordering::SeqCst),
         });
         // o estado das conversas nativas muda a todo instante (a resposta chegando): os avisos das sessões chegam aqui
         if let Fonte::Nucleo(_, sessoes, _) = &fonte {
@@ -185,12 +194,15 @@ impl Escritorio {
         cx.spawn(async move |cx| {
             loop {
                 let detalhe_de = fraca.update(cx, |e: &mut Escritorio, _| e.detalhe_de.clone()).ok().flatten();
+                // visto antes de ler: a lista lida depois disto já tem os guardiões adotados
+                let prontos = adotados.load(std::sync::atomic::Ordering::SeqCst);
                 let f = fonte.clone();
                 let pt = portinha.clone();
                 // a leitura (disco ou rede) roda numa thread de fundo: a interface nunca espera por ela
                 let lido = cx.background_executor().spawn(async move { ler(&f, detalhe_de.as_deref(), pt.as_ref()) }).await;
                 let Ok(()) = fraca.update(cx, |e: &mut Escritorio, cx: &mut Context<Escritorio>| {
                     if let Some((snap, agora, historia, nativos, feed, avisos)) = lido {
+                        e.terminais_prontos |= prontos;
                         if !avisos.is_empty() {
                             cx.emit(AvisosNovos(avisos));
                         }
@@ -229,6 +241,7 @@ impl Escritorio {
             nativos: HashMap::new(),
             feed: Vec::new(),
             portinha: None,
+            terminais_prontos: true,
         })
     }
 

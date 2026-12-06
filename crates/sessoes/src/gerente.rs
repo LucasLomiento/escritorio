@@ -455,6 +455,13 @@ impl Sessoes {
     /// Como [`Sessoes::criar_shell`], com o shell pedido (o programa e os argumentos, de `shells::opcoes`; a setinha do
     /// "+" do painel) no lugar do escolhido nas Configurações. `None`, ou um que não existe mais: o das Configurações.
     pub fn criar_shell_com(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>, shell: Option<(PathBuf, Vec<String>)>) -> Result<PtyInfo, Erro> {
+        self.criar_shell_dizendo(cwd, conta, cols, rows, shell).map(|(info, _)| info)
+    }
+
+    /// Como [`Sessoes::criar_shell_com`], dizendo também com que programa (e argumentos) o shell abriu: o pedido, o das
+    /// Configurações ou o automático. O app guarda para reabrir o terminal com o mesmo shell (depois de reiniciar o
+    /// computador, por exemplo), mesmo que as Configurações mudem.
+    pub fn criar_shell_dizendo(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>, shell: Option<(PathBuf, Vec<String>)>) -> Result<(PtyInfo, (PathBuf, Vec<String>)), Erro> {
         let (plano, _vaga) = self.planejar(cwd, conta, cols, rows)?;
         let env = self.ambiente(&plano.conta);
         let valido = |(p, _): &(PathBuf, Vec<String>)| p.is_absolute() && e_executavel(p);
@@ -463,6 +470,7 @@ impl Sessoes {
             Some(x) => x,
             None => (self.shell_bin(&env)?, Vec::new()),
         };
+        let programa = (file.clone(), args.clone());
         let spec = Spec { file: file.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
         let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o terminal: {e}", e)))?;
         let pid = proc.pid();
@@ -484,7 +492,7 @@ impl Sessoes {
         };
         self.inserir_terminal(info.clone(), proc, plano.cols, plano.rows);
         self.int.eventos.emitir(Evento::Lista);
-        Ok(info)
+        Ok((info, programa))
     }
 
     /// A conversa mais recente da pasta na conta (fora as abertas agora), para o "continuar conversa".
