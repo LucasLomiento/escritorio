@@ -38,6 +38,13 @@
 "Colar" = "Paste"
 "Move para a pasta da sala" = "Moves to the room folder"
 "Move para {pasta}" = "Moves to {pasta}"
+"Copia os arquivos para a pasta da sala" = "Copies the files to the room folder"
+"Copia os arquivos para {pasta}" = "Copies the files to {pasta}"
+"Cria a imagem na pasta da sala" = "Creates the image in the room folder"
+"Cria a imagem em {pasta}" = "Creates the image in {pasta}"
+"Não copiou {nome}: {e}" = "Couldn't copy {nome}: {e}"
+"Não colou a imagem: {e}" = "Couldn't paste the image: {e}"
+"Nada para colar: recorte itens, ou copie arquivos ou uma imagem." = "Nothing to paste: cut items, or copy files or an image."
 "Copiar arquivo" = "Copy File"
 "Copiar itens" = "Copy Items"
 "Copiar caminho" = "Copy Path"
@@ -64,6 +71,10 @@
 "a pasta da sala não pode ser alterada" = "the room folder can't be changed"
 "caminho inválido" = "invalid path"
 "não dá para mover uma pasta para dentro dela mesma" = "can't move a folder into itself"
+"não dá para copiar uma pasta para dentro dela mesma" = "can't copy a folder into itself"
+
+[colagem.rs]
+"imagem que não deu para ler: {e}" = "couldn't read the image: {e}"
 "não deu para mandar para a lixeira: {r}" = "couldn't move to the Trash: {r}"
 
 [ide/busca.rs]

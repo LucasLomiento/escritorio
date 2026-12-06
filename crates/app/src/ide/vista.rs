@@ -119,6 +119,14 @@ enum TipoEdicao {
     Renomear,
 }
 
+/// O que o Colar da árvore faz: move os recortados, copia os arquivos da área de transferência ou cria a imagem dela.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColarNaArvore {
+    Mover,
+    Copiar,
+    Imagem,
+}
+
 /// Nome sendo digitado na árvore: arquivo ou pasta novos dentro de `dir`, ou o nome novo de `caminho`.
 struct Edicao {
     tipo: TipoEdicao,
@@ -1375,8 +1383,68 @@ impl Ide {
         cx.notify();
     }
 
-    /// Cola (move) os itens recortados para dentro de `dir`.
+    /// O que o Colar da árvore faria agora: mover os recortados; sem eles, o que a área de transferência tem (arquivos
+    /// copiados no Explorador, ou um print). None: nada para colar.
+    fn o_que_colar(&self, cx: &App) -> Option<ColarNaArvore> {
+        if self.recortados.as_ref().is_some_and(|r| !r.is_empty()) {
+            return Some(ColarNaArvore::Mover);
+        }
+        match terminal::colagem::o_que_colar(&cx.read_from_clipboard()?) {
+            terminal::colagem::Colagem::Caminhos(_) => Some(ColarNaArvore::Copiar),
+            terminal::colagem::Colagem::Imagem(_) => Some(ColarNaArvore::Imagem),
+            _ => None,
+        }
+    }
+
+    /// Colar em `dir`: move os itens recortados; sem recorte, copia os arquivos e pastas copiados (no Explorador, ou com
+    /// Copiar arquivo) ou cria `image.png` com a imagem da área de transferência, como o VS Code. O texto não cola aqui.
     fn colar(&mut self, dir: String, cx: &mut Context<Self>) {
+        if self.recortados.as_ref().is_some_and(|r| !r.is_empty()) {
+            self.mover_recortados(dir, cx);
+            return;
+        }
+        let mut novos = Vec::new();
+        match cx.read_from_clipboard().map(|i| terminal::colagem::o_que_colar(&i)) {
+            Some(terminal::colagem::Colagem::Caminhos(caminhos)) => {
+                for p in caminhos {
+                    match escrita::copiar_para(&self.raiz, &p, &dir) {
+                        Ok(n) => novos.push(n),
+                        Err(e) => {
+                            let nome = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string());
+                            self.aviso(trf!("Não copiou {nome}: {e}", nome, e));
+                            break;
+                        }
+                    }
+                }
+            }
+            Some(terminal::colagem::Colagem::Imagem(img)) => {
+                let criada = crate::colagem::para_gravar(&img).and_then(|(ext, bytes)| {
+                    let nome = escrita::nome_livre_em(&self.raiz, &dir, &format!("image.{ext}"));
+                    escrita::criar_com(&self.raiz, &if dir.is_empty() { nome } else { format!("{dir}/{nome}") }, &bytes)
+                });
+                match criada {
+                    Ok(n) => novos.push(n),
+                    Err(e) => self.aviso(trf!("Não colou a imagem: {e}", e)),
+                }
+            }
+            _ => self.nota(tr!("Nada para colar: recorte itens, ou copie arquivos ou uma imagem.").into()),
+        }
+        if !novos.is_empty() {
+            // a pasta abre para mostrar o que chegou, já selecionado
+            if !dir.is_empty() {
+                self.abertas.insert(dir.clone());
+            }
+            self.carregar_pasta(&dir, cx);
+            self.selecao = novos.iter().cloned().collect();
+            self.ancora = novos.first().cloned();
+            self.arquivos = None;
+            self.reler_git(cx);
+        }
+        cx.notify();
+    }
+
+    /// Move os itens recortados para dentro de `dir`.
+    fn mover_recortados(&mut self, dir: String, cx: &mut Context<Self>) {
         let Some(itens) = self.recortados.clone() else { return };
         let mut pares = Vec::new();
         for de in itens {
@@ -1560,12 +1628,20 @@ impl Ide {
                     .desativado(!um),
             );
             itens.push(ItemMenu::novo(tr!("Recortar"), acao(Box::new(move |ide, _, cx| ide.recortar(c2.clone(), cx)))).atalho("Ctrl+X"));
-            let tem = self.recortados.as_ref().is_some_and(|r| !r.is_empty());
+            let colar = self.o_que_colar(cx);
+            let dica = colar.map(|c| match (c, dir.is_empty()) {
+                (ColarNaArvore::Mover, true) => tr!("Move para a pasta da sala").to_string(),
+                (ColarNaArvore::Mover, false) => trf!("Move para {pasta}", pasta = dir),
+                (ColarNaArvore::Copiar, true) => tr!("Copia os arquivos para a pasta da sala").to_string(),
+                (ColarNaArvore::Copiar, false) => trf!("Copia os arquivos para {pasta}", pasta = dir),
+                (ColarNaArvore::Imagem, true) => tr!("Cria a imagem na pasta da sala").to_string(),
+                (ColarNaArvore::Imagem, false) => trf!("Cria a imagem em {pasta}", pasta = dir),
+            });
             itens.push(
                 ItemMenu::novo(tr!("Colar"), acao(Box::new(move |ide, _, cx| ide.colar(d3.clone(), cx))))
                     .atalho("Ctrl+V")
-                    .desativado(!tem)
-                    .dica(tem.then(|| if dir.is_empty() { tr!("Move para a pasta da sala").to_string() } else { trf!("Move para {pasta}", pasta = dir) })),
+                    .desativado(colar.is_none())
+                    .dica(dica),
             );
             itens.push(ItemMenu::novo(tr!("Mandar para a lixeira"), acao(Box::new(move |ide, _, cx| ide.apagar_itens(c3.clone(), cx)))).atalho("Delete"));
             itens.push(ItemMenu::Sep);
@@ -1590,7 +1666,7 @@ impl Ide {
         let fraca = cx.entity().downgrade();
         let (f1, f2, f3) = (fraca.clone(), fraca.clone(), fraca);
         let (d1, d2, d3) = (dir.clone(), dir.clone(), dir);
-        let tem = self.recortados.as_ref().is_some_and(|r| !r.is_empty());
+        let tem = self.o_que_colar(cx).is_some();
         self.menu = Some(Menu::novo(
             x,
             y,
@@ -1784,7 +1860,7 @@ impl Ide {
             self.apagar_itens(sel, cx);
         } else if ctrl && !m.shift && k.key == "x" && !sel.is_empty() {
             self.recortar(sel, cx);
-        } else if ctrl && !m.shift && k.key == "v" && self.recortados.as_ref().is_some_and(|r| !r.is_empty()) {
+        } else if ctrl && !m.shift && !m.alt && k.key == "v" {
             let dir = self.pasta_de(sel.first().map(|s| s.as_str()).filter(|_| sel.len() == 1));
             self.colar(dir, cx);
         } else if ctrl && k.key == "c" && !sel.is_empty() {

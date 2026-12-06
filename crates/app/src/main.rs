@@ -14,6 +14,7 @@ mod ativacao;
 mod atualizacao;
 mod avatar;
 mod avisos;
+mod colagem;
 mod configuracoes;
 mod ditado;
 mod editor_externo;

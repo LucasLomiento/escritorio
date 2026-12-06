@@ -651,15 +651,6 @@ pub fn aplicar_sugestao(texto: &str, inicio: usize, fim: usize, valor: &str) -> 
 }
 
 /// O tipo da imagem pelo nome do arquivo (as que o Claude aceita).
-/// O caminho como um shell o leria: entre aspas simples quando tem espaço ou caractere especial.
-pub(crate) fn citar_caminho(p: &str) -> String {
-    if !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || "/._-+@:,%=~".contains(c)) {
-        p.to_string()
-    } else {
-        format!("'{}'", p.replace('\'', "'\\''"))
-    }
-}
-
 pub(crate) fn tipo_de_imagem(p: &std::path::Path) -> Option<&'static str> {
     match p.extension()?.to_str()?.to_lowercase().as_str() {
         "png" => Some("image/png"),
@@ -1676,9 +1667,9 @@ impl Conversa {
         // caminho de uma imagem e a anexa sozinho)
         let alvo = if self.shell_atual.is_some() { self.shell_visto().map(|s| s.vista.clone()) } else { self.terminal_do_rodape(cx) };
         if let Some(v) = alvo {
-            let texto = caminhos.iter().map(|p| citar_caminho(&p.to_string_lossy())).collect::<Vec<_>>().join(" ");
+            let texto = terminal::colagem::texto_dos_caminhos(caminhos);
             v.update(cx, |v, cx| {
-                v.colar(&format!("{texto} "), cx);
+                v.colar(&texto, cx);
                 v.focar(window, cx);
             });
             return;
