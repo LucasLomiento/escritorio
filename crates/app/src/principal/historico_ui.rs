@@ -97,8 +97,15 @@ impl Principal {
             caminho: s.caminho.clone(),
             cwd: s.project.clone(),
         };
-        self.conversa_aberta = true;
-        self.conversa.update(cx, |c, cx| c.mostrar_sessao(sh, cx));
+        // só leitura: no painel de baixo, se é lá que as sessões abrem; senão na janela solta (a aba do editor é de um
+        // agente)
+        if crate::preferencias::Preferencias::global(cx).lugar() == Lugar::Embaixo {
+            self.painel_aberto = true;
+            self.painel.update(cx, |c, cx| c.mostrar_sessao(sh, cx));
+        } else {
+            self.solta_aberta = true;
+            self.solta.update(cx, |c, cx| c.mostrar_sessao(sh, cx));
+        }
         cx.notify();
     }
 

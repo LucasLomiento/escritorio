@@ -28,8 +28,9 @@ pub struct Preferencias {
     /// A preferência de antes do `lugar_conversa` (o terminal encaixado embaixo da IDE ou numa janela flutuante): vale
     /// enquanto o `lugar_conversa` estiver vazio e continua sendo gravada (uma versão antiga lê só ela).
     pub terminal_embaixo: bool,
-    /// Onde a conversa e os terminais ficam (`lugar_conversa::Lugar`): "editor" (uma aba na área dos editores), "embaixo"
-    /// (o painel embaixo da IDE) ou "janela" (solta por cima da IDE). Vazio: o que diz o `terminal_embaixo`.
+    /// Onde as sessões do Claude abrem (`lugar_conversa::Lugar`): "editor" (uma aba na área dos editores), "embaixo"
+    /// (uma aba do painel embaixo da IDE) ou "janela" (solta por cima da IDE). Vazio: o que diz o `terminal_embaixo`. Os
+    /// terminais comuns ficam sempre no painel.
     pub lugar_conversa: String,
     /// O shell do terminal comum: vazio = automático; senão a chave de `sessoes::shells` ("pwsh", "gitbash", o caminho
     /// no Linux…). Um que sumiu do computador volta ao automático.
@@ -91,7 +92,7 @@ impl Preferencias {
         crate::lugar_conversa::do_guardado(&self.lugar_conversa, self.terminal_embaixo)
     }
 
-    /// Muda o lugar da conversa (e a preferência de antes junto, para uma versão antiga abrir no lugar mais parecido).
+    /// Muda onde as sessões abrem (e a preferência de antes junto, para uma versão antiga abrir no lugar mais parecido).
     pub fn mudar_lugar(&mut self, l: crate::lugar_conversa::Lugar) {
         self.lugar_conversa = l.chave().to_string();
         self.terminal_embaixo = crate::lugar_conversa::terminal_embaixo(l);

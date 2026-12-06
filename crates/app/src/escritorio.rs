@@ -217,6 +217,21 @@ impl Escritorio {
         ent
     }
 
+    /// Um escritório fixo para os testes da interface (sem núcleo, sem sessões e sem ler nada do disco).
+    #[cfg(test)]
+    pub fn de_teste(snapshot: OfficeSnapshot, cx: &mut App) -> Entity<Escritorio> {
+        cx.new(|_| Escritorio {
+            snapshot,
+            agora: agora_ms(),
+            fonte: Fonte::Arquivo(PathBuf::new()),
+            detalhe_de: None,
+            historia: Vec::new(),
+            nativos: HashMap::new(),
+            feed: Vec::new(),
+            portinha: None,
+        })
+    }
+
     /// Uma ação no núcleo (importar, renomear...), numa thread de fundo: a tela muda no próximo ciclo.
     pub fn no_nucleo(&self, f: impl FnOnce(&mut nucleo::Escritorio) + Send + 'static) {
         if let Fonte::Nucleo(n, _, _) = &self.fonte {

@@ -31,9 +31,22 @@ pub fn depois_de_fechar(abas: &[Aba], fechada: &Aba, atual: Option<&Aba>) -> Opt
     restantes.get(i).or(restantes.last()).map(|a| (*a).clone())
 }
 
-/// Uma aba do painel sendo arrastada (para mudar a ordem).
-#[derive(Clone, Debug)]
-pub struct ArrastoAba(pub Aba);
+/// O id da aba no arrasto (`crate::ide::ArrastoAba`, o mesmo das abas do editor): a sessão do Claude é
+/// `conversa:<agente>`, como a aba dela no editor (arrastada para lá, vira uma); o terminal comum, `shell:<pty>`.
+pub fn id_de_arrasto(a: &Aba) -> String {
+    match a {
+        Aba::Claude(id) => crate::ide::id_da_conversa(id),
+        Aba::Shell(id) => format!("shell:{id}"),
+    }
+}
+
+/// A aba de volta pelo id do arrasto.
+pub fn aba_do_arrasto(id: &str) -> Option<Aba> {
+    if let Some(a) = crate::ide::agente_do_id(id) {
+        return Some(Aba::Claude(a.to_string()));
+    }
+    id.strip_prefix("shell:").filter(|a| !a.is_empty()).map(|a| Aba::Shell(a.to_string()))
+}
 
 /// Onde a aba arrastada cai: antes desta aba ou, `None`, no fim.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,6 +196,18 @@ mod testes {
         let visiveis = vec![c("a"), c("b")];
         assert!(mover(&mut v, &c("b"), &alvo_sobre(&visiveis, 0, false)));
         assert_eq!(v, vec![c("b"), c("a"), c("x")]);
+    }
+
+    #[test]
+    fn id_do_arrasto_ida_e_volta() {
+        for a in [c("ag1"), s("7")] {
+            assert_eq!(aba_do_arrasto(&id_de_arrasto(&a)), Some(a.clone()));
+        }
+        // a sessão no painel tem o mesmo id da aba dela no editor
+        assert_eq!(id_de_arrasto(&c("ag1")), crate::ide::id_da_conversa("ag1"));
+        assert_eq!(aba_do_arrasto("arquivo:a.rs"), None);
+        assert_eq!(aba_do_arrasto("conversa:"), None);
+        assert_eq!(aba_do_arrasto("conversa"), None);
     }
 
     #[test]

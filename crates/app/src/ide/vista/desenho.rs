@@ -496,6 +496,8 @@ impl Ide {
                 let (id_arrasto, nome_arrasto) = (a.id.clone(), nome.clone());
                 div()
                     .id(SharedString::from(format!("aba:{}:{g}", a.id)))
+                    // os testes de arrastar acham a aba por aqui (só nos testes)
+                    .debug_selector(|| format!("aba:{}:{g}", a.id))
                     .group(grupo.clone())
                     .relative()
                     .flex_none()
@@ -573,6 +575,7 @@ impl Ide {
             .child(
                 div()
                     .id(SharedString::from(format!("abas-fim:{g}")))
+                    .debug_selector(|| format!("abas-fim:{g}"))
                     .relative()
                     .flex_1()
                     .min_w(px(24.))
@@ -650,8 +653,8 @@ impl Ide {
         let arrastando = cx.has_active_drag() && origem.is_some();
         let camada = arrastando.then(|| {
             let origem = origem.unwrap_or(0);
-            // a conversa vinda do painel de baixo ou da janela solta: entra em qualquer grupo
-            let de_fora = origem == DE_FORA;
+            // a sessão vinda do painel de baixo ou da janela solta: entra em qualquer grupo
+            let de_fora = origem >= DE_PAINEL;
             let no_grupo = self.abas.iter().filter(|a| a.grupo == g).count();
             let alvo = self.alvo.filter(|a| a.antes.is_none());
             // com um grupo só, a metade da direita fica marcada (o grupo novo); no outro grupo (ou vinda de fora, neste),
@@ -687,6 +690,7 @@ impl Ide {
         let proporcao = (self.grupos > 1 && g == 0).then_some(self.proporcao);
         div()
             .id(SharedString::from(format!("ide-grupo:{g}")))
+            .debug_selector(|| format!("ide-grupo:{g}"))
             .when_some(proporcao, |d, p| d.flex_none().w(gpui::relative(p)))
             .when(proporcao.is_none(), |d| d.flex_1())
             .min_w_0()
@@ -1086,9 +1090,10 @@ impl Render for Ide {
                             .h_full()
                             .flex()
                             .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<ArrastoAba>, _, cx| {
-                                // a conversa arrastada do painel de baixo ou da janela solta: os grupos passam a recebê-la
+                                // a sessão arrastada do painel de baixo ou da janela solta: os grupos passam a recebê-la (o
+                                // terminal comum do painel não: ele fica lá)
                                 let a = ev.drag(cx);
-                                if a.grupo == DE_FORA && this.arrasto.as_ref().is_none_or(|(id, de)| *id != a.id || *de != a.grupo) {
+                                if a.de_fora() && a.agente().is_some() && this.arrasto.as_ref().is_none_or(|(id, de)| *id != a.id || *de != a.grupo) {
                                     this.arrasto = Some((a.id.clone(), a.grupo));
                                     cx.notify();
                                 }

@@ -1,54 +1,145 @@
-//! A conversa numa aba da área dos editores, como a extensão do Claude no VS Code: a principal diz se ela aparece
-//! (`mostrar_conversa`) e a IDE a põe no grupo e na posição onde estava (ou no grupo em foco), sempre uma só e nunca nos
-//! dois grupos. Arrastar a aba muda de lugar ou de grupo como as de arquivo; arrastada para a faixa "Painel de baixo",
-//! ela vai para o painel embaixo da IDE. A conversa arrastada do painel ou da janela solta (pelo ícone da barra dela)
-//! cai numa aba ou divide o editor. Fechar a aba fecha a conversa (a sessão continua).
+//! As sessões do Claude em abas da área dos editores, como a extensão do Claude no VS Code: cada sessão numa aba dela
+//! (`conversa:<agente>`, a conversa daquele agente e só dele), em qualquer grupo, quantas forem. A principal cria a
+//! conversa e diz onde ela entra (`abrir_conversa`); a IDE a põe no grupo e na posição pedidos (ou no grupo em foco) e
+//! lembra o lugar com as outras abas da sala (`lembrar.rs`). Arrastar a aba muda de lugar ou de grupo como as de
+//! arquivo; arrastada para o painel de baixo (ou, com ele fechado, para a faixa "Painel de baixo"), ela vai para lá.
+//! A aba do painel ou a janela solta (pelo ícone da barra) arrastada para cá vira uma aba ou divide o editor. Fechar a
+//! aba fecha a conversa (a sessão continua).
 
 use super::grupos::{self, Alvo, MAX_GRUPOS};
 use super::{Aba, ArrastoAba, Ide, Vista};
-use crate::lugar_conversa::Lugar;
+use crate::conversa::Conversa;
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
 use gpui::{div, px, AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Styled};
 use std::rc::Rc;
 
-/// O id da aba da conversa (as outras são "arquivo:…" e "diff:…").
-pub const ID_CONVERSA: &str = "conversa";
-/// O "grupo" da conversa arrastada de fora da IDE (o painel de baixo ou a janela solta).
+/// O começo do id da aba de uma conversa (as outras são "arquivo:…" e "diff:…").
+pub const PREFIXO: &str = "conversa:";
+/// O "grupo" da conversa arrastada da janela solta (pelo ícone da barra dela).
 pub const DE_FORA: usize = usize::MAX;
+/// O "grupo" de uma aba arrastada do painel de baixo (uma sessão do Claude ou um terminal comum).
+pub const DE_PAINEL: usize = usize::MAX - 1;
 
-/// O que a aba da conversa pede à principal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// O id da aba da conversa do agente.
+pub fn id_da_conversa(agente: &str) -> String {
+    format!("{PREFIXO}{agente}")
+}
+
+/// O agente de uma aba de conversa (pelo id dela).
+pub fn agente_do_id(id: &str) -> Option<&str> {
+    id.strip_prefix(PREFIXO).filter(|a| !a.is_empty())
+}
+
+/// O que as abas das conversas pedem à principal.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PedidoConversa {
-    /// Fechou a aba (Ctrl+W, o "×", o botão do meio): a conversa fecha; a sessão continua.
-    Fechar,
-    /// Ir para outro lugar (arrastada para a faixa do painel de baixo) ou vir para cá (arrastada de fora).
-    Lugar(Lugar),
+    /// A aba fechou (Ctrl+W, o "×", o botão do meio): a sessão continua.
+    Fechou(String),
+    /// Arrastada para a faixa "Painel de baixo": a sessão vai para o painel.
+    ParaOPainel(String),
+    /// A sessão arrastada do painel de baixo ou da janela solta caiu aqui: o grupo e a ordem no grupo
+    /// (`usize::MAX`: no fim).
+    Receber(String, (usize, usize)),
 }
 
 pub type AoConversa = Rc<dyn Fn(PedidoConversa, &mut App)>;
+/// Uma conversa pedida antes de as abas guardadas voltarem: o agente, a conversa e onde entra (grupo, ordem no grupo).
+pub(super) type Pendente = (String, Entity<Conversa>, Option<(usize, usize)>);
+/// Cria a conversa de um agente para uma aba guardada que volta (`None`: o agente não existe mais ou está em outro
+/// lugar, no painel de baixo ou numa janela).
+pub type NovaConversa = Rc<dyn Fn(String, &mut App) -> Option<Entity<Conversa>>>;
 
 impl ArrastoAba {
-    /// A conversa arrastada pela barra dela, do painel de baixo ou da janela solta.
-    pub fn conversa() -> ArrastoAba {
-        ArrastoAba { id: ID_CONVERSA.into(), grupo: DE_FORA }
+    /// A sessão do agente arrastada de fora da IDE (`de`: `DE_PAINEL` ou `DE_FORA`).
+    pub fn conversa(agente: &str, de: usize) -> ArrastoAba {
+        ArrastoAba { id: id_da_conversa(agente), grupo: de }
+    }
+
+    /// Vem de fora da área dos editores (o painel de baixo ou a janela solta)?
+    pub fn de_fora(&self) -> bool {
+        self.grupo == DE_FORA || self.grupo == DE_PAINEL
+    }
+
+    /// O agente, se é a aba de uma conversa.
+    pub fn agente(&self) -> Option<&str> {
+        agente_do_id(&self.id)
+    }
+}
+
+impl Aba {
+    /// O agente da aba da conversa (as de arquivo: `None`).
+    pub fn agente(&self) -> Option<&str> {
+        self.eh_conversa().then(|| agente_do_id(&self.id)).flatten()
     }
 }
 
 impl Ide {
-    /// A principal diz se a conversa aparece numa aba daqui (`None`: sai). Antes de as abas guardadas voltarem, só fica
-    /// anotado (ela entra no lugar guardado junto com as outras).
-    pub fn mostrar_conversa(&mut self, c: Option<Entity<crate::conversa::Conversa>>, cx: &mut Context<Self>) {
-        self.conversa = c;
-        if self.lembrar_pronto() {
-            self.sincronizar_conversa(cx);
+    /// Abre a conversa do agente numa aba: na posição pedida (grupo, ordem no grupo; a arrastada para cá) ou no fim
+    /// do grupo em foco, ativa e com o teclado nela. Já aberta, só vem para a frente. Antes de as abas guardadas
+    /// voltarem, fica esperando (entra no lugar guardado dela, se houver).
+    pub fn abrir_conversa(&mut self, agente: &str, c: Entity<Conversa>, pos: Option<(usize, usize)>, cx: &mut Context<Self>) {
+        if let Some(i) = self.indice_da_conversa(agente) {
+            self.ativar_aba(i, cx);
+            return;
         }
+        if !self.lembrar_pronto() {
+            self.conversas_pendentes.retain(|(a, _, _)| a != agente);
+            self.conversas_pendentes.push((agente.to_string(), c, pos));
+            cx.notify();
+            return;
+        }
+        self.inserir_conversa(agente, c, pos, cx);
         cx.notify();
     }
 
-    /// A conversa está (ou vai estar) numa aba daqui?
-    pub fn tem_conversa(&self) -> bool {
-        self.conversa.is_some()
+    fn indice_da_conversa(&self, agente: &str) -> Option<usize> {
+        let id = id_da_conversa(agente);
+        self.abas.iter().position(|a| a.eh_conversa() && a.id == id)
+    }
+
+    /// As conversas abertas (ou a caminho) em abas daqui: o agente e a conversa.
+    pub fn conversas(&self) -> Vec<(String, Entity<Conversa>)> {
+        let abertas = self.abas.iter().filter_map(|a| match (&a.vista, a.agente()) {
+            (Vista::Conversa(c), Some(ag)) => Some((ag.to_string(), c.clone())),
+            _ => None,
+        });
+        abertas.chain(self.conversas_pendentes.iter().map(|(a, c, _)| (a.clone(), c.clone()))).collect()
+    }
+
+    /// A conversa do agente, se ele tem uma aba aqui.
+    pub fn conversa_de(&self, agente: &str) -> Option<Entity<Conversa>> {
+        self.conversas().into_iter().find(|(a, _)| a == agente).map(|(_, c)| c)
+    }
+
+    /// A aba da conversa do agente é a que aparece no grupo dela?
+    pub fn conversa_a_vista(&self, agente: &str) -> bool {
+        self.indice_da_conversa(agente).is_some_and(|i| self.ativa_do(self.abas[i].grupo) == Some(i))
+    }
+
+    /// Mostra a aba da conversa do agente (atrás de um arquivo, vem para a frente) e põe o grupo dela em foco.
+    pub fn revelar_conversa(&mut self, agente: &str, cx: &mut Context<Self>) {
+        if let Some(i) = self.indice_da_conversa(agente) {
+            self.ativar_aba(i, cx);
+        }
+    }
+
+    /// Tira a aba da conversa do agente (ela foi para outro lugar). `false`: não estava aqui.
+    pub fn tirar_conversa(&mut self, agente: &str, cx: &mut Context<Self>) -> bool {
+        let antes = self.conversas_pendentes.len();
+        self.conversas_pendentes.retain(|(a, _, _)| a != agente);
+        let pendente = self.conversas_pendentes.len() != antes;
+        let Some(i) = self.indice_da_conversa(agente) else { return pendente };
+        self.tirar_aba(i);
+        cx.notify();
+        true
+    }
+
+    /// Para os testes: onde a aba arrastada cairia agora (o grupo e antes de qual aba) e se a faixa "Painel de baixo"
+    /// está acesa.
+    #[cfg(test)]
+    pub fn alvo_de_teste(&self) -> (Option<(usize, Option<usize>)>, bool) {
+        (self.alvo.map(|a| (a.grupo, a.antes)), self.alvo_embaixo)
     }
 
     /// Nada recebe a aba arrastada agora (o mouse está por cima da janela solta da conversa).
@@ -56,43 +147,16 @@ impl Ide {
         self.definir_alvo(None, cx);
     }
 
-    /// A aba da conversa é a que aparece no grupo dela?
-    pub fn conversa_a_vista(&self) -> bool {
-        self.abas.iter().position(|a| a.eh_conversa()).is_some_and(|i| self.ativa_do(self.abas[i].grupo) == Some(i))
-    }
-
-    /// Mostra a aba da conversa (abrir um agente com ela atrás de um arquivo) e põe o grupo dela em foco.
-    pub fn revelar_conversa(&mut self, cx: &mut Context<Self>) {
-        if let Some(i) = self.abas.iter().position(|a| a.eh_conversa()) {
-            self.ativar_aba(i, cx);
-        }
-    }
-
-    /// Põe ou tira a aba conforme o pedido da principal (e troca a entidade, se for outra).
-    pub(super) fn sincronizar_conversa(&mut self, cx: &mut Context<Self>) {
-        let i = self.abas.iter().position(|a| a.eh_conversa());
-        match (self.conversa.clone(), i) {
-            (Some(c), None) => self.inserir_conversa(c, cx),
-            (None, Some(_)) => self.tirar_conversa(),
-            (Some(c), Some(i)) => {
-                if !matches!(&self.abas[i].vista, Vista::Conversa(x) if x.entity_id() == c.entity_id()) {
-                    self.abas[i].vista = Vista::Conversa(c);
-                }
-            }
-            (None, None) => {}
-        }
-    }
-
-    /// A aba da conversa entra no lugar guardado (sem lugar, no fim do grupo em foco) e fica ativa.
-    fn inserir_conversa(&mut self, c: Entity<crate::conversa::Conversa>, cx: &mut Context<Self>) {
-        let (g, k) = self.pos_conversa.take().unwrap_or((self.grupo_foco, usize::MAX));
+    /// A aba da conversa entra na posição pedida (sem posição, no fim do grupo em foco) e fica ativa.
+    fn inserir_conversa(&mut self, agente: &str, c: Entity<Conversa>, pos: Option<(usize, usize)>, cx: &mut Context<Self>) {
+        let (g, k) = pos.unwrap_or((self.grupo_foco, usize::MAX));
         let (g, novo) = grupos::grupo_de_entrada(g, self.grupos, self.grupo_foco);
         if novo {
             self.grupos += 1;
             self.proporcao = grupos::PROPORCAO_PADRAO;
             self.ativas[g] = None;
         }
-        let mut aba = Aba::vazia(ID_CONVERSA.into(), String::new());
+        let mut aba = Aba::vazia(id_da_conversa(agente), String::new());
         aba.vista = Vista::Conversa(c.clone());
         aba.grupo = g;
         let pos = grupos::indice_para(&self.abas, g, k);
@@ -101,28 +165,60 @@ impl Ide {
         c.update(cx, |c, cx| c.pedir_foco(cx));
     }
 
-    /// Tira a aba da conversa, guardando o grupo e a posição dela (é ali que ela volta).
-    fn tirar_conversa(&mut self) {
-        let Some(i) = self.abas.iter().position(|a| a.eh_conversa()) else { return };
-        self.pos_conversa = Some((self.abas[i].grupo, grupos::posicao_no_grupo(&self.abas, i).unwrap_or(usize::MAX)));
-        self.tirar_aba(i);
+    /// Depois que as abas guardadas voltaram, as conversas que esperavam entram (no fim do grupo em foco ou onde foram
+    /// soltas); e a conversa que passou a acompanhar outro agente (Continuar e Assumir abrem uma sessão nova no
+    /// lugar da que acabou) muda o id da aba junto.
+    pub(super) fn sincronizar_conversas(&mut self, cx: &mut Context<Self>) {
+        if self.lembrar_pronto() {
+            for (a, c, pos) in std::mem::take(&mut self.conversas_pendentes) {
+                if self.indice_da_conversa(&a).is_none() {
+                    self.inserir_conversa(&a, c, pos, cx);
+                }
+            }
+        }
+        let mut repetidas = Vec::new();
+        for i in 0..self.abas.len() {
+            let Vista::Conversa(c) = &self.abas[i].vista else { continue };
+            let Some(agora) = c.read(cx).agente_id.clone() else { continue };
+            let id = id_da_conversa(&agora);
+            if self.abas[i].id == id {
+                continue;
+            }
+            if self.abas.iter().any(|a| a.id == id) {
+                // o agente novo já tem aba: esta sai
+                repetidas.push(self.abas[i].id.clone());
+                continue;
+            }
+            let velho = std::mem::replace(&mut self.abas[i].id, id.clone());
+            for x in self.ativas.iter_mut().filter(|x| x.as_deref() == Some(velho.as_str())) {
+                *x = Some(id.clone());
+            }
+        }
+        for id in repetidas {
+            if let Some(i) = self.abas.iter().position(|a| a.id == id) {
+                self.tirar_aba(i);
+            }
+        }
     }
 
-    /// Fechou a aba da conversa: sai daqui e a principal fecha a conversa (a sessão continua).
-    pub(super) fn fechar_conversa(&mut self, cx: &mut Context<Self>) {
-        self.tirar_conversa();
-        self.conversa = None;
-        self.pedir(PedidoConversa::Fechar, cx);
+    /// Fechou a aba da conversa: sai daqui e a principal fica sabendo (a sessão continua).
+    pub(super) fn fechar_conversa(&mut self, i: usize, cx: &mut Context<Self>) {
+        let agente = self.abas.get(i).and_then(|a| a.agente()).map(String::from);
+        self.tirar_aba(i);
+        if let Some(a) = agente {
+            self.pedir(PedidoConversa::Fechou(a), cx);
+        }
         cx.notify();
     }
 
-    /// A conversa arrastada de fora caiu no alvo: ela entra ali quando a principal a mandar para cá.
-    pub(super) fn receber_conversa(&mut self, alvo: Alvo, cx: &mut Context<Self>) {
+    /// A sessão arrastada do painel de baixo ou da janela solta caiu no alvo: entra ali quando a principal a mandar
+    /// para cá.
+    pub(super) fn receber_conversa(&mut self, agente: &str, alvo: Alvo, cx: &mut Context<Self>) {
         if alvo.grupo > self.grupos || alvo.grupo >= MAX_GRUPOS {
             return;
         }
-        self.pos_conversa = Some(grupos::posicao_do_alvo(&self.abas, alvo));
-        self.pedir(PedidoConversa::Lugar(Lugar::Editor), cx);
+        let pos = grupos::posicao_do_alvo(&self.abas, alvo);
+        self.pedir(PedidoConversa::Receber(agente.to_string(), pos), cx);
     }
 
     /// O pedido vai para a principal depois deste update (ela mexe nesta IDE de volta).
@@ -132,22 +228,22 @@ impl Ide {
         }
     }
 
-    /// Arrastando a conversa: de fora (o painel ou a janela solta) ou a própria aba daqui.
-    pub(super) fn arrastando_conversa(&self, cx: &App) -> Option<bool> {
-        let (id, de) = self.arrasto.as_ref()?;
-        (cx.has_active_drag() && id == ID_CONVERSA).then_some(*de == DE_FORA)
+    /// Arrastando a aba de uma conversa daqui (para a faixa "Painel de baixo")?
+    fn arrastando_conversa_daqui(&self, cx: &App) -> bool {
+        self.arrasto.as_ref().is_some_and(|(id, de)| cx.has_active_drag() && *de < MAX_GRUPOS && agente_do_id(id).is_some())
     }
 
-    /// A faixa "Painel de baixo" embaixo da área dos editores, enquanto a aba da conversa é arrastada: soltar ali leva
-    /// a conversa para o painel embaixo da IDE.
+    /// A faixa "Painel de baixo" embaixo da área dos editores, enquanto a aba de uma conversa é arrastada com o painel
+    /// fechado (aberto, é ele que recebe): soltar ali leva a sessão para o painel embaixo da IDE.
     pub(super) fn faixa_embaixo(&self, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.arrastando_conversa(cx) != Some(false) {
+        if self.painel_aberto || !self.arrastando_conversa_daqui(cx) {
             return None;
         }
         let acesa = self.alvo_embaixo;
         Some(
             div()
                 .id("ide-soltar-embaixo")
+                .debug_selector(|| "ide-soltar-embaixo".into())
                 .absolute()
                 .left_0()
                 .right_0()
@@ -176,11 +272,13 @@ impl Ide {
                         cx.notify();
                     }
                 }))
-                .on_drop(cx.listener(|this, _: &ArrastoAba, _, cx| {
+                .on_drop(cx.listener(|this, a: &ArrastoAba, _, cx| {
                     this.arrasto = None;
                     this.alvo = None;
                     this.alvo_embaixo = false;
-                    this.pedir(PedidoConversa::Lugar(Lugar::Embaixo), cx);
+                    if let Some(agente) = a.agente() {
+                        this.pedir(PedidoConversa::ParaOPainel(agente.to_string()), cx);
+                    }
                     cx.notify();
                 }))
                 .child(
@@ -195,10 +293,33 @@ impl Ide {
         )
     }
 
-    /// O título e o ícone da aba da conversa (o nome do agente ou do terminal; o ícone do Claude ou do terminal).
-    pub(super) fn aba_da_conversa(c: &Entity<crate::conversa::Conversa>, ativa: bool, t: &Tema, cx: &App) -> (AnyElement, String) {
+    /// O título e o ícone da aba da conversa (o nome do agente; o ícone do Claude ou do terminal).
+    pub(super) fn aba_da_conversa(c: &Entity<Conversa>, ativa: bool, t: &Tema, cx: &App) -> (AnyElement, String) {
         let (nome, terminal) = c.read(cx).titulo_da_aba();
         let icone = super::super::icones::icone(if terminal { "console" } else { "claude" }, 16., t.escuro).when(!ativa, |s| s.opacity(0.75));
         (icone.into_any_element(), nome)
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn id_da_aba_leva_o_agente() {
+        assert_eq!(id_da_conversa("ag1"), "conversa:ag1");
+        assert_eq!(agente_do_id("conversa:ag1"), Some("ag1"));
+        // a aba única da versão anterior não tinha agente
+        assert_eq!(agente_do_id("conversa"), None);
+        assert_eq!(agente_do_id("conversa:"), None);
+        assert_eq!(agente_do_id("arquivo:conversa:x"), None);
+        let a = ArrastoAba::conversa("ag1", DE_PAINEL);
+        assert!(a.de_fora());
+        assert_eq!(a.agente(), Some("ag1"));
+        // o terminal comum do painel não vira aba do editor
+        let s = ArrastoAba { id: "shell:7".into(), grupo: DE_PAINEL };
+        assert!(s.de_fora());
+        assert_eq!(s.agente(), None);
+        assert!(!ArrastoAba { id: "conversa:ag1".into(), grupo: 1 }.de_fora());
     }
 }

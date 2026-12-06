@@ -465,8 +465,8 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
         let opcoes: Vec<(&str, &str)> = Lugar::TODOS.iter().map(|l| (l.chave(), l.nome())).collect();
         v.push(Item::novo(
             C::Terminal,
-            tr!("Onde a conversa e o terminal abrem"),
-            tr!("Como no VS Code. Na aba do editor, a conversa fica numa aba ao lado dos arquivos, em qualquer grupo (sem sala aberta na IDE, no painel de baixo). No painel de baixo, embaixo do editor, com uma aba para cada terminal. Na janela solta, por cima da IDE. Também dá para arrastar: a aba para a faixa do painel de baixo, ou o ícone da barra da conversa para a área dos editores. Ctrl+` ou Ctrl+J abre e fecha."),
+            tr!("Onde as conversas do Claude abrem"),
+            tr!("Como no VS Code. Na aba do editor, cada sessão numa aba ao lado dos arquivos, em qualquer grupo (sem sala aberta na IDE, no painel de baixo). No painel de baixo, embaixo do editor, numa aba ao lado dos terminais. Na janela solta, por cima da IDE. Uma sessão já aberta em algum lugar volta para a frente ali; \"Mover para\", na barra da conversa, e o arrastar da aba levam só ela para outro lugar. Os terminais comuns ficam sempre no painel de baixo, que abre e fecha com Ctrl+` ou Ctrl+J."),
             escolhas(t, "lugar-conversa", &opcoes, p.lugar().chave(), |k, cx| {
                 if let Some(l) = Lugar::de_chave(k) {
                     Preferencias::mudar(cx, move |p| p.mudar_lugar(l));
