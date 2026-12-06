@@ -23,6 +23,7 @@ use gpui::{
 };
 
 use crate::caixas::{self, Canto, Peca};
+use crate::colagem::Colagem;
 use crate::cores::{Cores, com_alfa};
 use crate::metricas::{self, BARRA_ROLAGEM, Celula};
 use crate::motor::{Aviso, Motor};
@@ -105,6 +106,10 @@ struct Layout {
 /// Diz se um texto da tela é um caminho que existe.
 pub type ValidarCaminho = std::rc::Rc<dyn Fn(&str) -> bool>;
 
+/// Grava a imagem colada (Ctrl+V com um print e sem texto) num arquivo e devolve o caminho dele, que vai colado no
+/// terminal; None se não deu (o dono registra o erro). O dono escolhe a pasta.
+pub type GravarImagem = std::rc::Rc<dyn Fn(&gpui::Image, &mut App) -> Option<std::path::PathBuf>>;
+
 pub struct TerminalView {
     motor: Motor,
     cores: Cores,
@@ -131,6 +136,8 @@ pub struct TerminalView {
     link: Option<(usize, usize, usize, String, bool)>,
     /// Confere se um caminho escrito no terminal existe (o dono sabe a pasta da sessão); sem isso, só endereços.
     pub validar_caminho: Option<ValidarCaminho>,
+    /// Grava a imagem colada; sem isso, colar uma imagem sozinha não faz nada.
+    pub gravar_imagem: Option<GravarImagem>,
     /// Só a parte viva da tela do Claude Code (ver `claude.rs`), encostada embaixo; o resto da vista fica vazio (a
     /// conversa filtrada aparece ali). As linhas dela (refeitas a cada quadro) e a altura avisada ao dono.
     so_viva: bool,
@@ -175,6 +182,7 @@ impl TerminalView {
             marcado: None,
             link: None,
             validar_caminho: None,
+            gravar_imagem: None,
         }
     }
 
@@ -213,6 +221,24 @@ impl TerminalView {
         }
         let s = self.motor.colagem(texto);
         self.mandar_do_usuario(s, cx);
+    }
+
+    /// Cola o que a área de transferência tem (ver [`crate::colagem`]): arquivos copiados viram os caminhos, texto vai
+    /// como está e uma imagem sozinha é gravada pelo dono e vai o caminho. Falso se não colou nada.
+    pub fn colar_da_area(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(item) = cx.read_from_clipboard() else { return false };
+        let texto = match crate::colagem::o_que_colar(&item) {
+            Colagem::Caminhos(c) => crate::colagem::texto_dos_caminhos(&c),
+            Colagem::Texto(t) => t,
+            Colagem::Imagem(img) => {
+                let Some(gravar) = self.gravar_imagem.clone() else { return false };
+                let Some(p) = gravar(&img, cx) else { return false };
+                crate::colagem::texto_dos_caminhos(&[p])
+            }
+            Colagem::Nada => return false,
+        };
+        self.colar(&texto, cx);
+        true
     }
 
     pub fn definir_cores(&mut self, cores: Cores, cx: &mut Context<Self>) {
@@ -394,8 +420,9 @@ impl TerminalView {
                     }
                 }
                 Atalho::Colar => {
-                    if let Some(s) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        self.colar(&s, cx);
+                    // Ctrl+V (no Windows) sem nada que colar segue para o programa, como no VS Code
+                    if !self.colar_da_area(cx) && t.key == "v" && !m.shift {
+                        self.mandar_do_usuario("\x16".into(), cx);
                     }
                 }
                 Atalho::PaginaAcima => self.rolar(self.motor.linhas() as i32 - 1),

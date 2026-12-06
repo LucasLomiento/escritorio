@@ -1,6 +1,7 @@
 //! Teclas do GPUI para o que o terminal manda ao programa: a tabela do xterm.js 6 (`evaluateKeyboardEvent`, a que o
 //! app original usa) mais as teclas do foot.ini que o app original repete (`client/src/ui/ptypane.ts`): Shift+Enter e
-//! Alt+Shift+Enter em CSI-u, copiar com Ctrl+Shift+C / Ctrl+Insert e colar com Ctrl+Shift+V / Shift+Insert.
+//! Alt+Shift+Enter em CSI-u, copiar com Ctrl+Shift+C / Ctrl+Insert e colar com Ctrl+Shift+V / Shift+Insert (no
+//! Windows, também Ctrl+V).
 //!
 //! O texto comum (letras sem Ctrl nem Alt, acentos, a escrita do Mozc) não passa por aqui: vem pelo tratador de
 //! entrada do GPUI ([`gpui::EntityInputHandler`]), que também recebe a composição das teclas mortas e do IME.
@@ -36,6 +37,9 @@ pub fn atalho(t: &Keystroke) -> Option<Atalho> {
         "insert" if ctrl && !shift => Some(Atalho::Copiar),
         "copy" => Some(Atalho::Copiar),
         "v" if ctrl && shift && !alt => Some(Atalho::Colar),
+        // no Windows, Ctrl+V também cola (como no Terminal do Windows e no VS Code): o Claude Code de lá não usa o
+        // Ctrl+V (cola imagem com Alt+V), e o print colado vira um arquivo (ver `colagem.rs`)
+        "v" if cfg!(windows) && ctrl && !alt => Some(Atalho::Colar),
         "insert" if shift && !ctrl => Some(Atalho::Colar),
         "paste" => Some(Atalho::Colar),
         "pageup" if shift => Some(Atalho::PaginaAcima),
@@ -295,6 +299,7 @@ mod testes {
         assert_eq!(atalho(&tecla("v", "cs", None)), Some(Atalho::Colar));
         assert_eq!(atalho(&tecla("insert", "s", None)), Some(Atalho::Colar));
         assert_eq!(atalho(&tecla("paste", "", None)), Some(Atalho::Colar));
+        assert_eq!(atalho(&tecla("v", "c", None)), if cfg!(windows) { Some(Atalho::Colar) } else { None });
         // Ctrl+C sem Shift é o ^C do programa
         assert_eq!(atalho(&tecla("c", "c", None)), None);
         assert_eq!(seq("c", "cs"), None);

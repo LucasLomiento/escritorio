@@ -31,6 +31,8 @@ pub fn abrir(sessoes: sessoes::Sessoes, id: String, cwd: Option<String>, cx: &mu
             v.definir_cores(c, cx);
         })
         .detach();
+        // print colado (Ctrl+V com imagem e sem texto): vai para <dados>/colagens e o caminho é colado
+        v.gravar_imagem = Some(std::rc::Rc::new(|img: &gpui::Image, _: &mut App| crate::colagem::gravar_do_terminal(img)));
         // caminhos que o programa escreveu viram link se existirem (relativos à pasta da sessão)
         if let Some(p) = p2 {
             v.validar_caminho = Some(std::rc::Rc::new(move |texto: &str| crate::links_ui::caminho_valido(texto, &p).is_some()));

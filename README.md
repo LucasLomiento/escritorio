@@ -268,7 +268,10 @@ No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object
 (o `pwsh`, se tiver; senão o Windows PowerShell), ou o shell escolhido nas Configurações. Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os
 guardiões das sessões em `%TEMP%\escritorio-rs`. O app abre sem console; para ver as mensagens de diagnóstico, rode-o
 de um terminal depois de `$env:ESCRITORIO_RS_LOG = "warn"`. Copiar um arquivo na árvore da IDE (Ctrl+C ou Copiar
-arquivo) e colar no Explorador, no Slack ou num e-mail cola o próprio arquivo. Com a janela sem foco ou minimizada,
+arquivo) e colar no Explorador, no Slack ou num e-mail cola o próprio arquivo; o contrário também: arquivos copiados no
+Explorador e colados na árvore vão para a pasta, e um print vira `image.png`, como no VS Code. No terminal, o Ctrl+V
+cola como no VS Code: arquivos copiados viram os caminhos, e um print vira um arquivo em `colagens` (na pasta de dados),
+cujo caminho vai colado, e o Claude Code anexa a imagem. Com a janela sem foco ou minimizada,
 "precisa de você" e "concluiu" viram notificações do Windows (clicar traz a janela e mostra o agente, mesmo com o app
 já fechado: a notificação abre o endereço `escritorio-rs://agente/…`, e o programa aberto por ele entrega o clique ao
 app aberto, por um cano local, ou abre o app); o app se registra como "Escritório" em

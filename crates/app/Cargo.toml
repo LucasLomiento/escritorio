@@ -29,7 +29,8 @@ regex = "1"
 ignore = "0.4"
 globset = "0.4"
 unicode-normalization = "0.1"
-image = { version = "0.25", default-features = false }
+# o print colado vira PNG (o bitmap do Windows) e vai para um arquivo
+image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
 smallvec = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }

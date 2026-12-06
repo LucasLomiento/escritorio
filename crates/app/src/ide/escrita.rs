@@ -108,6 +108,58 @@ pub fn criar(raiz: &Path, rel: &str, pasta: bool) -> Result<String, String> {
     Ok(r)
 }
 
+/// Um arquivo novo com estes bytes (a imagem colada na árvore). O nome não pode existir.
+pub fn criar_com(raiz: &Path, rel: &str, bytes: &[u8]) -> Result<String, String> {
+    use std::io::Write;
+    let (r, alvo) = novo_local(raiz, rel)?;
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&alvo).and_then(|mut f| f.write_all(bytes)).map_err(|e| e.to_string())?;
+    Ok(r)
+}
+
+/// O primeiro nome livre na pasta `dir` da sala a partir de `nome`, como o VS Code: `image.png`, `image-1.png`…
+pub fn nome_livre_em(raiz: &Path, dir: &str, nome: &str) -> String {
+    let base = resolver_dentro(raiz, dir);
+    let (corpo, ext) = crate::colagem::corpo_e_extensao(nome);
+    crate::colagem::nome_livre(|n| base.as_ref().is_some_and(|b| b.join(n).symlink_metadata().is_ok()), corpo, ext)
+}
+
+/// Copia um arquivo ou uma pasta (de fora, como os copiados no Explorador, ou da própria sala) para dentro de `dir`,
+/// com um nome livre (`nome-1.ext` se já houver). Devolve o caminho novo, relativo à sala.
+pub fn copiar_para(raiz: &Path, origem: &Path, dir: &str) -> Result<String, String> {
+    let nome = origem.file_name().map(|n| n.to_string_lossy().to_string()).ok_or(tr!("caminho inválido"))?;
+    let meta = std::fs::metadata(origem).map_err(|e| trf!("não deu para ler {arquivo}: {e}", arquivo = origem.display(), e))?;
+    let livre = nome_livre_em(raiz, dir, &nome);
+    let (r, alvo) = novo_local(raiz, &if dir.is_empty() { livre } else { format!("{dir}/{livre}") })?;
+    if meta.is_dir() {
+        let dentro_dela = match (std::fs::canonicalize(origem), alvo.parent().map(std::fs::canonicalize)) {
+            (Ok(o), Some(Ok(p))) => p.starts_with(o),
+            _ => false,
+        };
+        if dentro_dela {
+            return Err(tr!("não dá para copiar uma pasta para dentro dela mesma").into());
+        }
+        copiar_pasta(origem, &alvo).map_err(|e| e.to_string())?;
+    } else {
+        std::fs::copy(origem, &alvo).map_err(|e| e.to_string())?;
+    }
+    Ok(r)
+}
+
+/// Copia a pasta com tudo dentro. Links para pastas ficam de fora (não dá volta); links para arquivos viram cópias.
+fn copiar_pasta(de: &Path, para: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(para)?;
+    for e in std::fs::read_dir(de)? {
+        let e = e?;
+        let (origem, destino) = (e.path(), para.join(e.file_name()));
+        if e.file_type()?.is_dir() {
+            copiar_pasta(&origem, &destino)?;
+        } else if origem.is_file() {
+            std::fs::copy(&origem, &destino)?;
+        }
+    }
+    Ok(())
+}
+
 /// O lugar de um item que já existe, sem seguir o próprio item (um link é renomeado ou apagado como link).
 fn local_de(raiz: &Path, rel: &str) -> Result<(String, PathBuf), String> {
     let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or(tr!("a pasta da sala não pode ser alterada"))?;
@@ -208,5 +260,29 @@ mod testes {
         assert!(matches!(salvar(&raiz, "d.txt", "tchau", Some(&v), false).unwrap(), Salvar::Mudou));
         assert!(matches!(salvar(&raiz, "d.txt", "tchau", None, true).unwrap(), Salvar::Ok { .. }));
         assert_eq!(std::fs::read_to_string(raiz.join("d.txt")).unwrap(), "tchau");
+    }
+
+    #[test]
+    fn colar_imagem_e_copiar_arquivos() {
+        let raiz = pasta_de_teste("colar");
+        assert_eq!(nome_livre_em(&raiz, "", "image.png"), "image.png");
+        assert_eq!(criar_com(&raiz, "fotos/image.png", b"png").unwrap(), "fotos/image.png");
+        assert_eq!(nome_livre_em(&raiz, "fotos", "image.png"), "image-1.png");
+        assert_eq!(criar_com(&raiz, "fotos/image-1.png", b"png").unwrap(), "fotos/image-1.png");
+        assert_eq!(nome_livre_em(&raiz, "fotos", "image.png"), "image-2.png");
+        assert!(criar_com(&raiz, "fotos/image.png", b"outro").is_err());
+        assert!(criar_com(&raiz, ".git/image.png", b"png").is_err());
+        // de fora da sala: um arquivo e uma pasta com subpasta
+        let fora = pasta_de_teste("colar-fora");
+        std::fs::write(fora.join("relatório final.pdf"), "pdf").unwrap();
+        std::fs::create_dir_all(fora.join("docs/sub")).unwrap();
+        std::fs::write(fora.join("docs/sub/a.txt"), "a").unwrap();
+        assert_eq!(copiar_para(&raiz, &fora.join("relatório final.pdf"), "fotos").unwrap(), "fotos/relatório final.pdf");
+        assert_eq!(copiar_para(&raiz, &fora.join("relatório final.pdf"), "fotos").unwrap(), "fotos/relatório final-1.pdf");
+        assert_eq!(copiar_para(&raiz, &fora.join("docs"), "").unwrap(), "docs");
+        assert_eq!(std::fs::read_to_string(raiz.join("docs/sub/a.txt")).unwrap(), "a");
+        // a pasta da sala para dentro dela mesma, não
+        assert!(copiar_para(&raiz, &raiz.join("docs"), "docs/sub").is_err());
+        assert!(copiar_para(&raiz, &fora.join("não existe.txt"), "").is_err());
     }
 }

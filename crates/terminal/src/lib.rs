@@ -23,6 +23,7 @@
 pub mod area_de_transferencia;
 pub mod caixas;
 pub mod claude;
+pub mod colagem;
 pub mod links;
 pub mod cores;
 pub mod metricas;
@@ -32,7 +33,8 @@ pub mod teclas;
 mod vista;
 
 pub use cores::Cores;
-pub use vista::{EventoTerminal, Fonte, TerminalView};
+pub use colagem::citar_caminho;
+pub use vista::{EventoTerminal, Fonte, GravarImagem, TerminalView};
 
 gpui::actions!(terminal, [TabNoTerminal, TabParaTrasNoTerminal]);
 
