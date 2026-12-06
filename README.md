@@ -75,6 +75,10 @@ digitar do Claude.
   (`/config`, `/resume`…) só existem no terminal.
 - O terminal comum abre o shell escolhido em Configurações > Terminal (no Windows: PowerShell 7, Windows PowerShell,
   Prompt de Comando, Git Bash ou WSL, os que houver).
+- **Onde a conversa fica**, como na extensão do VS Code: numa aba do editor da IDE (em qualquer grupo, ao lado dos
+  arquivos), no painel de baixo ou numa janela solta por cima da IDE. Troque pelo botão "Mover para" na barra dela ou
+  arrastando: o ícone da barra para a área dos editores vira aba (ou divide o editor), e a aba arrastada para a faixa
+  embaixo volta ao painel. A escolha e a posição da aba ficam guardadas (Configurações > Terminal).
 
 ### Uma IDE em cada sala, e o painel de cada agente
 

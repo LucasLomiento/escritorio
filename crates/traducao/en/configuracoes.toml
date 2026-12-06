@@ -52,8 +52,8 @@
 "Não achei o {editor} neste computador: instale ou escolha outro." = "Couldn't find {editor} on this computer: install it or choose another."
 
 # Terminal
-"Terminal encaixado embaixo da IDE" = "Terminal docked below the IDE"
-"Como no VS Code: um painel embaixo do editor, com uma aba para cada terminal. Desligado, o terminal abre numa janela flutuante por cima da IDE. Ctrl+` ou Ctrl+J abre e fecha." = "As in VS Code: a panel below the editor, with one tab per terminal. When off, the terminal opens in a floating window over the IDE. Ctrl+` or Ctrl+J toggles it."
+"Onde a conversa e o terminal abrem" = "Where the conversation and the terminal open"
+"Como no VS Code. Na aba do editor, a conversa fica numa aba ao lado dos arquivos, em qualquer grupo (sem sala aberta na IDE, no painel de baixo). No painel de baixo, embaixo do editor, com uma aba para cada terminal. Na janela solta, por cima da IDE. Também dá para arrastar: a aba para a faixa do painel de baixo, ou o ícone da barra da conversa para a área dos editores. Ctrl+` ou Ctrl+J abre e fecha." = "As in VS Code. In an editor tab, the conversation sits in a tab next to the files, in any group (with no room open in the IDE, in the bottom panel). In the bottom panel, below the editor, with one tab per terminal. In a floating window, over the IDE. You can also drag: the tab onto the bottom panel strip, or the icon on the conversation bar onto the editor area. Ctrl+` or Ctrl+J toggles it."
 "Shell do terminal" = "Terminal shell"
 "O programa que o terminal comum abre." = "The program a plain terminal opens."
 "Abre {programa}." = "Opens {programa}."

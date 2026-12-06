@@ -37,6 +37,7 @@ mod personagem;
 mod plugins;
 mod notificacoes;
 mod novo_agente;
+mod lugar_conversa;
 mod painel;
 mod preferencias;
 mod principal;

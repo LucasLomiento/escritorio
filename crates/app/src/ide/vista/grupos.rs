@@ -117,6 +117,48 @@ pub fn posicao_no_grupo<T: NoGrupo>(abas: &[T], i: usize) -> Option<usize> {
     Some(abas[..i].iter().filter(|a| a.grupo() == g).count())
 }
 
+/// Ctrl+Tab (`frente`) e Ctrl+Shift+Tab: a aba seguinte ou a anterior do mesmo grupo, dando a volta nas pontas. None:
+/// a aba é a única do grupo (ou não existe).
+pub fn vizinha_em_volta<T: NoGrupo>(abas: &[T], i: usize, frente: bool) -> Option<usize> {
+    let g = abas.get(i)?.grupo();
+    let do_grupo: Vec<usize> = abas.iter().enumerate().filter(|(_, a)| a.grupo() == g).map(|(j, _)| j).collect();
+    if do_grupo.len() < 2 {
+        return None;
+    }
+    let p = do_grupo.iter().position(|&j| j == i)?;
+    let n = do_grupo.len();
+    Some(do_grupo[if frente { (p + 1) % n } else { (p + n - 1) % n }])
+}
+
+/// A posição de uma aba que chega de fora (a conversa) no alvo do soltar: o grupo e a ordem dela no grupo (`usize::MAX`:
+/// no fim).
+pub fn posicao_do_alvo<T: NoGrupo>(abas: &[T], alvo: Alvo) -> (usize, usize) {
+    let k = alvo.antes.and_then(|j| posicao_no_grupo(abas, j).filter(|_| abas[j].grupo() == alvo.grupo)).unwrap_or(usize::MAX);
+    (alvo.grupo, k)
+}
+
+/// O grupo onde entra uma aba guardada para o grupo `g`: ele mesmo se existe; logo à direita (um grupo novo, `true`) se
+/// ainda cabe um; senão o grupo em foco.
+pub fn grupo_de_entrada(g: usize, grupos: usize, foco: usize) -> (usize, bool) {
+    if g < grupos {
+        (g, false)
+    } else if grupos < MAX_GRUPOS {
+        (grupos, true)
+    } else {
+        (foco.min(grupos.saturating_sub(1)), false)
+    }
+}
+
+/// Onde entra, na lista toda, uma aba que vai para a ordem `k` do grupo `g`: antes da k-ésima aba dele; passando do fim,
+/// logo depois da última dele; com o grupo vazio, no fim da lista.
+pub fn indice_para<T: NoGrupo>(abas: &[T], g: usize, k: usize) -> usize {
+    let do_grupo: Vec<usize> = abas.iter().enumerate().filter(|(_, a)| a.grupo() == g).map(|(j, _)| j).collect();
+    match do_grupo.get(k) {
+        Some(&j) => j,
+        None => do_grupo.last().map(|j| j + 1).unwrap_or(abas.len()),
+    }
+}
+
 /// A barra do grupo rola até a aba ativa só quando ela muda (a roda do mouse fica livre no resto do tempo).
 pub fn rolar_ate(ativa: Option<&str>, ultima: Option<&str>) -> bool {
     ativa.is_some() && ativa != ultima
@@ -232,6 +274,44 @@ mod testes {
         assert_eq!(proporcao_valida(Some(0.95)), 0.5);
         assert_eq!(proporcao_valida(Some(f32::NAN)), 0.5);
         assert_eq!(proporcao_valida(None), 0.5);
+    }
+
+    #[test]
+    fn ctrl_tab_da_a_volta_no_grupo() {
+        let v = vec![A("a", 0), A("x", 1), A("b", 0), A("c", 0)];
+        assert_eq!(vizinha_em_volta(&v, 0, true), Some(2));
+        assert_eq!(vizinha_em_volta(&v, 3, true), Some(0));
+        assert_eq!(vizinha_em_volta(&v, 0, false), Some(3));
+        assert_eq!(vizinha_em_volta(&v, 2, false), Some(0));
+        // sozinha no grupo: fica
+        assert_eq!(vizinha_em_volta(&v, 1, true), None);
+        assert_eq!(vizinha_em_volta(&v, 9, true), None);
+    }
+
+    #[test]
+    fn aba_de_fora_entra_no_lugar_guardado() {
+        let v = vec![A("a", 0), A("x", 1), A("b", 0), A("y", 1)];
+        // antes da segunda do grupo 0 ("b", índice 2 na lista)
+        assert_eq!(indice_para(&v, 0, 1), 2);
+        assert_eq!(indice_para(&v, 0, 0), 0);
+        // no fim do grupo 0: logo depois de "b"
+        assert_eq!(indice_para(&v, 0, usize::MAX), 3);
+        assert_eq!(indice_para(&v, 1, 1), 3);
+        assert_eq!(indice_para(&v, 1, 5), 4);
+        // grupo vazio: no fim
+        assert_eq!(indice_para(&v, 2, 0), 4);
+        assert_eq!(indice_para::<A>(&[], 0, 0), 0);
+        // o alvo do soltar vira (grupo, ordem no grupo)
+        assert_eq!(posicao_do_alvo(&v, Alvo { grupo: 0, antes: Some(2) }), (0, 1));
+        assert_eq!(posicao_do_alvo(&v, Alvo { grupo: 1, antes: Some(1) }), (1, 0));
+        assert_eq!(posicao_do_alvo(&v, Alvo { grupo: 1, antes: None }), (1, usize::MAX));
+        // um grupo novo à direita
+        assert_eq!(posicao_do_alvo(&v, Alvo { grupo: 2, antes: None }), (2, usize::MAX));
+        // o grupo: o mesmo, um novo à direita (se cabe) ou o em foco
+        assert_eq!(grupo_de_entrada(0, 1, 0), (0, false));
+        assert_eq!(grupo_de_entrada(1, 1, 0), (1, true));
+        assert_eq!(grupo_de_entrada(1, 2, 0), (1, false));
+        assert_eq!(grupo_de_entrada(5, 2, 1), (1, false));
     }
 
     #[test]
