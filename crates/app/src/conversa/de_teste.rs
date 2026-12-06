@@ -5,12 +5,20 @@ use super::*;
 impl Conversa {
     /// Um terminal comum (sem processo) nas abas do painel; à vista ou não.
     pub fn por_shell_de_teste(&mut self, id: &str, vista: Entity<TerminalView>, a_vista: bool, cx: &mut Context<Self>) {
-        self.shells.push(ShellAberto { id: id.into(), vista, nome: "teste".into(), cwd: String::new(), visto: false });
+        self.shells.push(ShellAberto { id: id.into(), vista, nome: "teste".into(), cwd: String::new(), visto: false, programa: None });
         self.abrir_aba(crate::painel::Aba::Shell(id.into()), cx);
         if a_vista {
             self.shell_atual = Some(id.into());
         }
         cx.notify();
+    }
+
+    /// A aba do editor de um terminal comum (sem processo), com a vista dada, na pasta `cwd`.
+    pub fn terminal_do_editor_de_teste(&mut self, id: &str, cwd: &str, vista: Entity<TerminalView>) {
+        self.lugar = Lugar::Editor;
+        self.so_terminal = true;
+        self.shells.push(ShellAberto { id: id.into(), vista, nome: crate::painel::nome_da_pasta(cwd), cwd: cwd.into(), visto: false, programa: None });
+        self.shell_atual = Some(id.into());
     }
 
     /// O shell à vista (`None`: a sessão do Claude).

@@ -14,6 +14,8 @@ const NOME_PROJETO_MAX: usize = 40;
 pub(super) enum AlvoNome {
     Sala { caminho: String },
     Conversa(String),
+    /// O terminal comum de uma aba do editor (o pty): o nome fica na aba (vazio volta ao da pasta).
+    Terminal(String),
 }
 
 pub(super) struct Renomear {
@@ -255,6 +257,14 @@ impl Principal {
         self.abrir_renomear(AlvoNome::Conversa(a.id.clone()), original, a.name.clone(), tm!("Renomear conversa"), dica.into(), x, y, window, cx);
     }
 
+    /// "Renomear…" no botão direito da aba do editor de um terminal comum: o mesmo campo flutuante, no ponto do clique.
+    pub(super) fn abrir_renomear_terminal(&mut self, pty: &str, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.ide.as_ref().and_then(|(_, i)| i.read(cx).conversa_do_terminal(pty)) else { return };
+        let original = c.read(cx).nome_dado(pty).unwrap_or_default();
+        let atual = c.read(cx).nome_do_terminal(pty, cx);
+        self.abrir_renomear(AlvoNome::Terminal(pty.to_string()), original, atual, tm!("Renomear terminal"), tr!("Enter salva · Esc cancela · vazio volta ao nome da pasta").into(), x, y, window, cx);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn abrir_renomear(&mut self, alvo: AlvoNome, original: String, valor: String, rotulo: &'static str, dica: String, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
         let max = if matches!(alvo, AlvoNome::Sala { .. }) { NOME_SALA_MAX } else { TITULO_MAX };
@@ -367,14 +377,24 @@ impl Principal {
         match &mut self.form {
             Some(Form::Renomear(r)) => {
                 let valor: String = r.campo.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" ");
+                // o terminal: o nome fica na aba, sem passar pelo escritório
+                if let AlvoNome::Terminal(pty) = &r.alvo {
+                    let (pty, nome) = (pty.clone(), crate::painel::nome_dado(&valor));
+                    if let Some(c) = self.ide.as_ref().and_then(|(_, i)| i.read(cx).conversa_do_terminal(&pty)) {
+                        c.update(cx, |c, cx| c.dar_nome(&pty, nome, cx));
+                    }
+                    self.form = None;
+                    cx.notify();
+                    return;
+                }
                 let (max, nome) = match &r.alvo {
                     AlvoNome::Sala { .. } => (NOME_SALA_MAX, valor.chars().take(NOME_SALA_MAX).collect::<String>()),
-                    AlvoNome::Conversa(_) => (TITULO_MAX, valor.chars().take(TITULO_MAX).collect::<String>()),
+                    AlvoNome::Conversa(_) | AlvoNome::Terminal(_) => (TITULO_MAX, valor.chars().take(TITULO_MAX).collect::<String>()),
                 };
                 let _ = max;
                 let atual = match &r.alvo {
                     AlvoNome::Conversa(id) => self.escritorio.read(cx).snapshot.agents.iter().find(|a| a.id == *id).map(|a| a.name.clone()).unwrap_or_default(),
-                    AlvoNome::Sala { .. } => r.original.clone(),
+                    AlvoNome::Sala { .. } | AlvoNome::Terminal(_) => r.original.clone(),
                 };
                 // sem mudança (ou o mesmo título automático): só fecha
                 if nome == r.original || (r.original.is_empty() && nome == atual) {
@@ -394,6 +414,7 @@ impl Principal {
                         let (id, n) = (id.clone(), nome.clone());
                         self.escritorio.read(cx).com_nucleo(cx, move |e| e.renomear(&id, &n))
                     }
+                    AlvoNome::Terminal(_) => return,
                 };
                 cx.spawn(async move |this, cx| {
                     let r = t.await.unwrap_or(Err(tr!("o Escritório não respondeu").into()));

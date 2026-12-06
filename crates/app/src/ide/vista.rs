@@ -10,6 +10,7 @@ mod cartao;
 mod conversa_aba;
 mod desenho;
 mod espelho;
+mod fechadas;
 mod grupos;
 mod lembrar;
 mod lsp;
@@ -20,7 +21,8 @@ mod snippet_ativo;
 #[cfg(test)]
 pub(crate) mod testes_arrasto;
 
-pub use conversa_aba::{agente_do_id, id_da_conversa, AoConversa, NovaConversa, PedidoConversa, DE_FORA, DE_PAINEL};
+pub use conversa_aba::{agente_do_id, id_da_conversa, id_do_terminal, terminal_do_id, AoConversa, NovaConversa, NovoTerminal, PedidoConversa, DE_FORA, DE_PAINEL};
+pub use fechadas::Fechada;
 pub use lsp::{iniciar as iniciar_linguagens, mudar_rigor_python, rigor_python_do_vscode, StatusLsp};
 use grupos::{Alvo, NoGrupo, MAX_GRUPOS};
 use provisoria::Destino;
@@ -255,6 +257,15 @@ pub struct Ide {
     pub painel_aberto: bool,
     /// Arrastando a aba da conversa, o mouse está sobre a faixa "Painel de baixo".
     alvo_embaixo: bool,
+    /// Cria a conversa da aba guardada de um terminal comum que volta (`None`: o shell não existe mais ou está no
+    /// painel de baixo).
+    pub novo_terminal: Option<NovoTerminal>,
+    /// As últimas abas fechadas, para "Reabrir aba fechada" (`fechadas.rs`; a última no fim) e o arquivo reaberto,
+    /// que entra no desenho seguinte (o editor precisa da janela).
+    fechadas: Vec<Fechada>,
+    reabrir_pendente: Option<Fechada>,
+    /// Quantas abas de terminal novo já esperaram o id do shell (o id provisório de cada uma).
+    terminais_novos: usize,
 }
 
 fn pai(c: &str) -> String {
@@ -431,6 +442,10 @@ impl Ide {
             nova_conversa: None,
             painel_aberto: false,
             alvo_embaixo: false,
+            novo_terminal: None,
+            fechadas: Vec::new(),
+            reabrir_pendente: None,
+            terminais_novos: 0,
         };
         ide.carregar_pasta("", cx);
         ide.lembrar_inicio(cx);
@@ -941,10 +956,10 @@ impl Ide {
     fn soltar_aba(&mut self, a: &ArrastoAba, window: &mut Window, cx: &mut Context<Self>) {
         self.arrasto = None;
         let alvo = self.alvo.take();
-        // a sessão vinda do painel de baixo ou da janela solta: vira uma aba ali (um terminal comum fica no painel)
+        // a sessão (ou o terminal comum) vinda do painel de baixo ou da janela solta: vira uma aba ali
         if a.de_fora() {
-            if let (Some(alvo), Some(agente)) = (alvo, a.agente()) {
-                self.receber_conversa(agente, alvo, cx);
+            if let Some(alvo) = alvo {
+                self.receber_de_fora(&a.id, alvo, cx);
             }
             cx.notify();
             return;
@@ -1179,6 +1194,9 @@ impl Ide {
             return;
         }
         let caminho = self.abas[i].diff.is_none().then(|| self.abas[i].caminho.clone());
+        // fica para "Reabrir aba fechada" (Ctrl+Shift+T)
+        let fechada = Fechada::da_aba(&self.abas, i, None);
+        self.guardar_fechada(fechada);
         self.tirar_aba(i);
         // fechou (sem salvar) a última aba do arquivo: o texto não salvo guardado sai junto
         if let Some(c) = caminho
@@ -1977,6 +1995,8 @@ impl Ide {
             self.alvo = None;
             self.alvo_embaixo = false;
         }
+        // o arquivo de "Reabrir aba fechada"
+        self.reabrir_o_pendente(window, cx);
         if let Some((p, ir)) = self.pendente.take() {
             self.painel = Painel::Arquivos;
             // links do terminal, F12, tarefas: abrem como o clique na árvore (na aba provisória)

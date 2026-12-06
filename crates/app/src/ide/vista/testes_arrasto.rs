@@ -54,6 +54,11 @@ pub(crate) fn pasta_com(arquivos: &[&str]) -> tempfile::TempDir {
 /// Uma IDE numa janela (com a raiz do gpui-kit em volta, como no app), com as abas lembradas em `memoria` e as
 /// conversas das abas guardadas criadas por `nova`.
 fn janela_com_ide_lembrando<'a>(cx: &'a mut TestAppContext, raiz: &std::path::Path, memoria: &std::path::Path, nova: Option<NovaConversa>) -> (Entity<Ide>, &'a mut VisualTestContext) {
+    janela_com_ide_e_terminais(cx, raiz, memoria, nova, None)
+}
+
+/// A mesma, com os terminais das abas guardadas criados por `novo`.
+fn janela_com_ide_e_terminais<'a>(cx: &'a mut TestAppContext, raiz: &std::path::Path, memoria: &std::path::Path, nova: Option<NovaConversa>, novo: Option<NovoTerminal>) -> (Entity<Ide>, &'a mut VisualTestContext) {
     let ide_fora: std::rc::Rc<std::cell::RefCell<Option<Entity<Ide>>>> = Default::default();
     let guarda = ide_fora.clone();
     let (raiz, memoria) = (raiz.to_path_buf(), memoria.to_path_buf());
@@ -62,6 +67,7 @@ fn janela_com_ide_lembrando<'a>(cx: &'a mut TestAppContext, raiz: &std::path::Pa
             let mut i = Ide::nova(raiz.clone(), "teste".into(), "teste".into(), cx);
             i.lembrar = lembrar::Lembrar::em(memoria.clone(), &raiz);
             i.nova_conversa = nova.clone();
+            i.novo_terminal = novo.clone();
             i
         });
         *guarda.borrow_mut() = Some(ide.clone());
@@ -115,6 +121,16 @@ fn conversa_de_teste(cx: &mut App, agente: &str) -> Entity<crate::conversa::Conv
         let mut c = crate::conversa::Conversa::nova();
         c.lugar = crate::lugar_conversa::Lugar::Editor;
         c.seguir(agente, cx);
+        c
+    })
+}
+
+/// A aba do editor de um terminal comum (sem processo) na pasta `/projeto`.
+fn terminal_de_teste(cx: &mut App, pty: &str) -> Entity<crate::conversa::Conversa> {
+    cx.new(|cx| {
+        let mut c = crate::conversa::Conversa::nova();
+        let vista = cx.new(|cx| terminal::TerminalView::new(cx, crate::terminal_ui::cores(crate::tema::Tema::global(cx))));
+        c.terminal_do_editor_de_teste(pty, "/projeto", vista);
         c
     })
 }
@@ -264,4 +280,46 @@ fn aba_unica_da_versao_anterior_nao_quebra_a_sala() {
     let ids: Vec<(String, usize)> = ide.read_with(vcx, |i, _| i.abas.iter().map(|a| (a.id.clone(), a.grupo)).collect());
     assert_eq!(ids, vec![("arquivo:a.txt".into(), 0)]);
     assert_eq!(ide.read_with(vcx, |i, _| i.grupos), 1);
+}
+
+#[test]
+fn abas_dos_terminais_voltam_com_a_sala_com_o_nome() {
+    let mut cx = TestAppContext::single();
+    preparar(&mut cx);
+    let pasta = pasta_com(&["a.txt"]);
+    let memoria = pasta.path().join("memoria.json");
+    {
+        let (ide, vcx) = janela_com_ide_lembrando(&mut cx, pasta.path(), &memoria, None);
+        abrir(&ide, vcx, "a.txt");
+        dividir(&ide, vcx);
+        let c = vcx.update(|_, cx| terminal_de_teste(cx, "p1"));
+        ide.update(vcx, |i, cx| i.abrir_terminal(c.clone(), None, cx));
+        c.update(vcx, |c, cx| c.dar_nome("p1", Some("servidor".into()), cx));
+        let c2 = vcx.update(|_, cx| terminal_de_teste(cx, "p2"));
+        ide.update(vcx, |i, cx| i.abrir_terminal(c2, Some((0, usize::MAX)), cx));
+        redesenhar(vcx);
+        assert_eq!(grupo_de(&ide, vcx, "shell:p1"), vec![1]);
+        assert_eq!(grupo_de(&ide, vcx, "shell:p2"), vec![0]);
+        ide.update(vcx, |i, cx| i.guardar_abas(cx));
+    }
+    let texto = std::fs::read_to_string(&memoria).unwrap();
+    assert!(texto.contains("\"terminal\": \"p1\"") && texto.contains("\"nome\": \"servidor\"") && texto.contains("\"terminal\": \"p2\""), "{texto}");
+    // a sala abre de novo: o p1 ainda existe e volta no lugar dele, com o nome; o p2 fechou (a principal não o cria)
+    let pedidos: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+    let p2 = pedidos.clone();
+    let novo: NovoTerminal = std::rc::Rc::new(move |pty, cx| {
+        p2.borrow_mut().push(pty.clone());
+        (pty == "p1").then(|| terminal_de_teste(cx, &pty))
+    });
+    let (ide, vcx) = janela_com_ide_e_terminais(&mut cx, pasta.path(), &memoria, None, Some(novo));
+    redesenhar(vcx);
+    let mut pedidos = pedidos.borrow().clone();
+    pedidos.sort();
+    assert_eq!(pedidos, vec!["p1".to_string(), "p2".to_string()]);
+    let ids: Vec<(String, usize)> = ide.read_with(vcx, |i, _| i.abas.iter().map(|a| (a.id.clone(), a.grupo)).collect());
+    // (o dividir copiou a a.txt para o grupo 1)
+    assert_eq!(ids, vec![("arquivo:a.txt".into(), 0), ("arquivo:a.txt".into(), 1), ("shell:p1".into(), 1)]);
+    let c = ide.read_with(vcx, |i, _| i.conversa_do_terminal("p1")).expect("o terminal voltou");
+    assert_eq!(c.read_with(vcx, |c, _| c.titulo_da_aba()), ("servidor".to_string(), true));
+    assert!(ide.read_with(vcx, |i, _| i.conversa_do_terminal("p2").is_none() && i.conversas().is_empty()));
 }

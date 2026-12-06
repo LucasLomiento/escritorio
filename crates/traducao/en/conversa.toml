@@ -233,3 +233,10 @@
 "Novo terminal com outro shell…" = "New terminal with another shell…"
 "Dividir terminal" = "Split Terminal"
 "Só o terminal ativo; os outros do grupo ficam" = "Only the active terminal; the others in the group stay"
+
+[conversa/terminal_editor.rs e ide/vista/fechadas.rs: o terminal comum no editor e reabrir a aba fechada]
+"Mover para o editor" = "Move into Editor Area"
+"Mover para o painel" = "Move into Panel"
+"Reabrir aba fechada" = "Reopen Closed Tab"
+"Encerra o shell" = "Ends the shell"
+"Abrindo o terminal…" = "Opening the terminal…"

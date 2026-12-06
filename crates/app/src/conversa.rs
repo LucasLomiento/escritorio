@@ -24,8 +24,11 @@ mod divisao;
 mod menu_abas;
 // "Rodar no terminal" do editor da IDE: o texto para o shell do painel
 mod rodar;
+// os terminais comuns em abas da área dos editores e as abas fechadas do painel
+mod terminal_editor;
 #[cfg(test)]
 mod de_teste;
+
 
 pub const RESULT_PREVIEW_LINES: usize = 6;
 pub const INPUT_PREVIEW_LINES: usize = 10;
@@ -460,9 +463,15 @@ pub type AoRenomearSessao = Rc<dyn Fn(String, f32, f32, &mut Window, &mut App)>;
 /// "Revelar no escritório" no menu da aba: o agente.
 pub type AoRevelar = Rc<dyn Fn(String, &mut App)>;
 
-/// A sessão de um agente arrastada de outro lugar (a aba do editor, a janela solta) caiu no painel: o agente e antes
+/// A sessão de um agente (ou o terminal comum de uma aba do editor) arrastada de outro lugar caiu no painel: qual e antes
 /// de qual aba ela entra (`None`: no fim).
-pub type AoReceber = Rc<dyn Fn(String, Option<crate::painel::Aba>, &mut App)>;
+pub type AoReceber = Rc<dyn Fn(crate::painel::Aba, Option<crate::painel::Aba>, &mut App)>;
+
+/// A área dos editores está aberta (o terminal comum pode ir para lá)?
+pub type EditorAberto = Rc<dyn Fn(&App) -> bool>;
+
+/// Um shell escolhido: o programa e os argumentos (`None`: o das Configurações).
+pub type Programa = Option<(std::path::PathBuf, Vec<String>)>;
 
 /// Um terminal comum aberto na janela: o pty, a vista e o nome da aba (a pasta).
 struct ShellAberto {
@@ -472,6 +481,8 @@ struct ShellAberto {
     cwd: String,
     /// Já apareceu vivo na lista dos terminais: daí em diante, sumir dela (ou sair) fecha a aba, como o `exit`.
     visto: bool,
+    /// O shell com que abriu (para reabrir igual; `None`: o das Configurações ou um de antes do app fechar).
+    programa: Programa,
 }
 
 pub struct Conversa {
@@ -625,6 +636,20 @@ pub struct Conversa {
     rolagem_faixa: gpui::ScrollHandle,
     faixa_rolada: Option<crate::painel::Aba>,
     largura_faixa: f32,
+    // ---- o terminal comum numa aba do editor e as abas fechadas (`conversa/terminal_editor.rs`)
+    /// É a aba do editor de um terminal comum: só o terminal, sem barra (as opções ficam no botão direito da aba).
+    pub so_terminal: bool,
+    /// O shell guardado na aba do editor, esperando aparecer vivo (os de antes do app fechar voltam assim).
+    shell_esperado: Option<String>,
+    /// Os terminais fechados no painel, para "Reabrir aba fechada" (o último no fim).
+    pub fechados: Vec<crate::painel::TerminalFechado>,
+    /// Fechando pelo `exit` (o shell saiu sozinho): não entra nos fechados.
+    sem_guardar_fechado: bool,
+    /// "Mover para o editor" e "Mover para o painel" do terminal comum (a principal faz), "Renomear…" na aba do editor
+    /// (o campo da principal) e se a área dos editores está aberta.
+    pub ao_mover_terminal: Option<AoMover>,
+    pub ao_renomear_terminal: Option<AoRenomearSessao>,
+    pub editor_aberto: Option<EditorAberto>,
     /// Nos testes, os terminais novos nascem sem processo (`teste-1`, `teste-2`…).
     #[cfg(test)]
     pub shells_de_teste: Option<u32>,
@@ -963,6 +988,13 @@ impl Conversa {
             rolagem_faixa: gpui::ScrollHandle::new(),
             faixa_rolada: None,
             largura_faixa: 0.,
+            so_terminal: false,
+            shell_esperado: None,
+            fechados: Vec::new(),
+            sem_guardar_fechado: false,
+            ao_mover_terminal: None,
+            ao_renomear_terminal: None,
+            editor_aberto: None,
             #[cfg(test)]
             shells_de_teste: None,
         }
@@ -1353,9 +1385,9 @@ impl Conversa {
             {
                 self.avisar_mudanca(cx);
             }
-        } else if let (Some(agente), Some(f)) = (a.agente(), self.ao_receber.clone()) {
-            let (agente, antes) = (agente.to_string(), alvo.and_then(|x| x.antes));
-            cx.defer(move |cx| f(agente, antes, cx));
+        } else if let (Some(aba), Some(f)) = (crate::painel::aba_do_arrasto(&a.id), self.ao_receber.clone()) {
+            let antes = alvo.and_then(|x| x.antes);
+            cx.defer(move |cx| f(aba, antes, cx));
         }
         cx.notify();
     }
@@ -1368,7 +1400,8 @@ impl Conversa {
 
     /// A aba arrastada cai aqui (a do painel ou uma sessão do Claude de outro lugar)?
     fn aceita(&self, a: &crate::ide::ArrastoAba) -> bool {
-        a.grupo == crate::ide::DE_PAINEL || (a.agente().is_some() && self.ao_receber.is_some())
+        // a sessão do Claude (do editor ou da janela solta) e o terminal comum de uma aba do editor
+        a.grupo == crate::ide::DE_PAINEL || (crate::painel::aba_do_arrasto(&a.id).is_some() && self.ao_receber.is_some())
     }
 
     /// A sessão do agente arrastada de outro lugar (ou "Mover para") entra no painel antes da aba `antes` (`None`: no
@@ -1434,7 +1467,7 @@ impl Conversa {
     /// transcript).
     pub fn titulo_da_aba(&self) -> (String, bool) {
         if let Some(s) = self.shell_visto() {
-            return (s.nome.clone(), true);
+            return (self.nomes_shell.get(&s.id).cloned().unwrap_or_else(|| s.nome.clone()), true);
         }
         if let Some(h) = &self.sessao_historico {
             return (h.titulo.clone(), false);
@@ -1649,16 +1682,17 @@ impl Conversa {
     /// Um terminal comum novo na pasta, numa aba do painel (ou, com `dividir`, ao lado daquele terminal, na aba dele), à
     /// vista e com o teclado nele.
     fn novo_shell_com(&mut self, cwd: String, conta: Option<String>, shell: Option<(std::path::PathBuf, Vec<String>)>, cx: &mut Context<Self>) {
-        self.novo_shell_em(cwd, conta, shell, None, cx);
+        self.novo_shell_em(cwd, conta, shell, None, None, cx);
     }
 
-    fn novo_shell_em(&mut self, cwd: String, conta: Option<String>, shell: Option<(std::path::PathBuf, Vec<String>)>, dividir: Option<String>, cx: &mut Context<Self>) {
+    /// `nome`: o nome dado à aba (o terminal reaberto volta com o dele).
+    fn novo_shell_em(&mut self, cwd: String, conta: Option<String>, shell: Programa, dividir: Option<String>, nome: Option<String>, cx: &mut Context<Self>) {
         #[cfg(test)]
         if let Some(n) = self.shells_de_teste.as_mut() {
             *n += 1;
             let id = format!("teste-{n}");
             let vista = cx.new(|cx| TerminalView::new(cx, crate::terminal_ui::cores(Tema::global(cx))));
-            self.por_shell(id, cwd, vista, dividir, cx);
+            self.por_shell(id, cwd, vista, shell, dividir, nome, cx);
             cx.notify();
             return;
         }
@@ -1668,14 +1702,14 @@ impl Conversa {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let s2 = s.clone();
+            let (s2, programa) = (s.clone(), shell.clone());
             let r = cx.background_executor().spawn(async move { s2.criar_shell_com(&cwd, conta.as_deref(), None, None, shell) }).await;
             let _ = this.update(cx, |c: &mut Conversa, cx| {
                 match r {
                     Ok(p) => {
                         c.msg = None;
                         let vista = crate::terminal_ui::abrir(s, p.id.clone(), Some(p.cwd.clone()), cx);
-                        c.por_shell(p.id, p.cwd, vista, dividir, cx);
+                        c.por_shell(p.id, p.cwd, vista, programa, dividir, nome, cx);
                     }
                     Err(e) => c.msg = Some((trf!("O terminal não abriu: {e}", e = e.mensagem), true)),
                 }
@@ -1687,13 +1721,19 @@ impl Conversa {
 
     /// O terminal novo aberto: na aba dele ou, com `dividir`, ao lado daquele (que continua aberto), à vista e com o
     /// teclado nele.
-    fn por_shell(&mut self, id: String, cwd: String, vista: Entity<TerminalView>, dividir: Option<String>, cx: &mut Context<Self>) {
-        self.shells.push(ShellAberto { id: id.clone(), vista, nome: crate::painel::nome_da_pasta(&cwd), cwd, visto: false });
+    #[allow(clippy::too_many_arguments)]
+    fn por_shell(&mut self, id: String, cwd: String, vista: Entity<TerminalView>, programa: Programa, dividir: Option<String>, nome: Option<String>, cx: &mut Context<Self>) {
+        self.shells.push(ShellAberto { id: id.clone(), vista, nome: crate::painel::nome_da_pasta(&cwd), cwd, visto: false, programa });
+        if let Some(n) = nome {
+            self.nomes_shell.insert(id.clone(), n);
+        }
         match dividir.filter(|a| self.encaixada() && self.shells.iter().any(|s| s.id == *a)) {
             Some(a) => {
                 crate::painel::dividir(&mut self.divisoes, &a, &id);
                 self.avisar_mudanca(cx);
             }
+            // a aba do editor é a do terminal (não entra nas abas do painel)
+            None if self.so_terminal => {}
             None => self.abrir_aba(crate::painel::Aba::Shell(id.clone()), cx),
         }
         self.shell_atual = Some(id);
@@ -1709,11 +1749,18 @@ impl Conversa {
         let Some(p) = esc.read(cx).snapshot.ptys.iter().find(|p| p.id == id && p.shell && p.exited_at.is_none()).cloned() else { return };
         let Some(s) = self.sessoes_do_app(cx) else { return };
         let vista = crate::terminal_ui::abrir(s, p.id.clone(), Some(p.cwd.clone()), cx);
-        self.shells.push(ShellAberto { id: p.id.clone(), vista, nome: crate::painel::nome_da_pasta(&p.cwd), cwd: p.cwd, visto: true });
+        self.shells.push(ShellAberto { id: p.id.clone(), vista, nome: crate::painel::nome_da_pasta(&p.cwd), cwd: p.cwd, visto: true, programa: None });
     }
 
     /// Encerra o shell (pelo id do pty, no guardião dele) e tira a vista e a aba.
     fn encerrar_shell(&mut self, id: &str, cx: &mut Context<Self>) {
+        // fechado no painel (não pelo `exit`): fica para "Reabrir aba fechada"
+        if self.encaixada()
+            && !self.sem_guardar_fechado
+            && let Some(f) = self.terminal_fechado(id, cx)
+        {
+            crate::painel::guardar_fechada(&mut self.fechados, f);
+        }
         self.tirar_do_grupo(id);
         self.shells.retain(|s| s.id != id);
         self.nomes_shell.remove(id);
@@ -1742,10 +1789,13 @@ impl Conversa {
                 None => {}
             }
         }
-        // o `exit` num terminal dividido fecha só ele
+        // o `exit` num terminal dividido fecha só ele (e não entra nos fechados: saiu sozinho)
+        self.sem_guardar_fechado = true;
         for id in sairam {
             self.fechar_terminal(&id, window, cx);
         }
+        self.sem_guardar_fechado = false;
+        self.esperar_o_shell_do_editor(&ptys, window, cx);
         let guardados: Vec<String> = crate::painel::todos_os_terminais(&self.painel, &self.divisoes).into_iter().filter(|id| !self.shells.iter().any(|s| s.id == *id)).collect();
         let mut mudou = false;
         for id in guardados {
@@ -4345,9 +4395,10 @@ impl Render for Conversa {
             .overflow_hidden()
             .text_color(c.texto)
             .text_size(px(13.))
-            .child(self.barra(&t, cx))
-            .when(!self.vazia(), |d| d.child(self.ferramentas(&t, claude.is_some(), cx)))
-            .when(!tela_do_claude, |d| d.children(self.barra_busca(&t, cx)))
+            // o terminal comum numa aba do editor: só o terminal, como no VS Code (as opções ficam no botão direito da aba)
+            .when(!self.so_terminal, |d| d.child(self.barra(&t, cx)))
+            .when(!self.vazia() && !self.so_terminal, |d| d.child(self.ferramentas(&t, claude.is_some(), cx)))
+            .when(!tela_do_claude && !self.so_terminal, |d| d.children(self.barra_busca(&t, cx)))
             .child(
                 div()
                     .flex_1()
@@ -4388,7 +4439,12 @@ impl Render for Conversa {
             // o terminal comum à vista (ou os divididos, lado a lado)
             .children(self.area_dos_shells(&t, &c, cx))
             .when(self.vazia(), |d| {
-                d.child(div().absolute().top(px(34.)).bottom_0().left_0().right_0().flex().items_center().justify_center().text_color(t.apagado).child(tr!("Nenhum terminal aberto. O + abre um terminal comum na pasta do projeto.")))
+                let texto: SharedString = match (&self.msg, self.so_terminal) {
+                    (Some((m, true)), true) => m.clone().into(),
+                    (_, true) => tr!("Abrindo o terminal…").into(),
+                    _ => tr!("Nenhum terminal aberto. O + abre um terminal comum na pasta do projeto.").into(),
+                };
+                d.child(div().absolute().top(px(if self.so_terminal { 0. } else { 34. })).bottom_0().left_0().right_0().flex().items_center().justify_center().text_color(t.apagado).child(texto))
             })
             .child(if self.shell_atual.is_some() || tela_do_claude || self.vazia() {
                 // com um terminal à vista, o rodapé da conversa sai (ele ocupa a janela toda)

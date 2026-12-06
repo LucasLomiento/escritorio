@@ -86,6 +86,8 @@
 "Mostrar os agentes" = "Show agents"
 "Recolher a sala" = "Collapse room"
 "Renomear sala" = "Rename room"
+"Renomear terminal" = "Rename terminal"
+"Enter salva · Esc cancela · vazio volta ao nome da pasta" = "Enter saves · Esc cancels · empty goes back to the folder name"
 "Novo projeto…" = "New project…"
 "Remover sala…" = "Remove room…"
 "{n} agente vivo nela: encerre ou demita antes de remover." = "{n} live agent in it: end or dismiss it before removing."
