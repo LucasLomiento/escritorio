@@ -142,6 +142,8 @@ pub struct Config {
     pub shell: Option<PathBuf>,
     /// Sessões novas, retomadas, copiadas e assumidas abrem nativas, a não ser que o pedido diga `Terminal`.
     pub nativo: bool,
+    /// O mesmo, perguntado a cada abertura (a preferência "Abrir sessões em"); sem ele, vale [`Config::nativo`].
+    pub nativo_padrao: Option<Fn0<bool>>,
     /// Variáveis a mais no ambiente das sessões (ex.: `ESCRITORIO_PORT` da portinha dos plugins deste app).
     pub env_extra: BTreeMap<String, String>,
     /// Argumentos a mais do `claude` nas sessões no terminal, pela pasta da sessão (ex.: o contexto das tarefas do
@@ -149,7 +151,8 @@ pub struct Config {
     pub args_claude: Option<ArgsClaude>,
     /// Remote Control do Claude Code nas sessões no terminal (`claude --remote-control <nome>`: dá para seguir a conversa
     /// pelo app Claude no celular ou em claude.ai/code; quem conecta é o Claude Code). Perguntado a cada abertura; o
-    /// pedido de uma sessão nova pode dizer o contrário ([`NovaSessao::controle_remoto`]). A conversa nativa (`-p`) não tem.
+    /// pedido de uma sessão nova pode dizer o contrário ([`NovaSessao::controle_remoto`]). Na conversa nativa, o mesmo
+    /// pelo pedido `remote_control` logo depois do initialize.
     pub controle_remoto: Option<Fn0<bool>>,
     /// O nome da sessão no Remote Control (sem ele, ou sem nome, o Claude Code inventa um).
     pub nome_remoto: Option<NomeRemoto>,
@@ -190,6 +193,7 @@ impl Config {
             env: None,
             shell: None,
             nativo: true,
+            nativo_padrao: None,
             env_extra: BTreeMap::new(),
             args_claude: None,
             controle_remoto: None,
@@ -532,7 +536,7 @@ impl Sessoes {
         match modo {
             Some(ModoSessao::Terminal) => false,
             Some(ModoSessao::Nativo) => true,
-            None => self.int.cfg.nativo,
+            None => self.int.cfg.nativo_padrao.as_ref().map_or(self.int.cfg.nativo, |f| f()),
         }
     }
 

@@ -61,8 +61,14 @@
 "Automático: o PowerShell 7, se houver; senão o Windows PowerShell ou o Prompt de Comando. Vale para os terminais abertos depois." = "Automatic: PowerShell 7 if installed; otherwise Windows PowerShell or Command Prompt. Applies to terminals opened afterwards."
 "Automático: o shell da variável SHELL (senão o bash). Vale para os terminais abertos depois." = "Automatic: the shell in the SHELL variable (otherwise bash). Applies to terminals opened afterwards."
 
+# Sessões
+"Abrir sessões em" = "Open sessions in"
+"Terminal (o Claude Code inteiro)" = "Terminal (the full Claude Code)"
+"Conversa (como a extensão do VS Code)" = "Conversation (like the VS Code extension)"
+"Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Escritório, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta." = "Where Claude sessions open. In the terminal, the full Claude Code, with its screen and all its commands. In the conversation, a chat drawn by Escritório, like the VS Code extension: message box, / commands, permission cards, mode, model and phone access. Applies to sessions opened afterwards; the \"Open in terminal\" / \"Open in conversation\" button switches an open session."
+
 # Celular, Avisos e Sons
-"Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Escritório. Vale para as sessões abertas depois, no terminal (o Novo agente também tem a opção)." = "Opens sessions with Claude Code's Remote Control, so you can continue the conversation in the Claude app on your phone or at claude.ai/code. Claude Code makes the connection, not Escritório. Applies to sessions opened afterwards, in the terminal (New agent has the option too)."
+"Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Escritório. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Celular liga e desliga)." = "Opens sessions with Claude Code's Remote Control, so you can continue the conversation in the Claude app on your phone or at claude.ai/code. Claude Code makes the connection, not Escritório. Applies to sessions opened afterwards, in the terminal and in the conversation (New agent has the option too; in the conversation, the Phone button turns it on and off)."
 "Notificações do sistema" = "System notifications"
 "Avisa quando alguém precisa de você ou conclui e a janela do Escritório está em segundo plano." = "Notifies you when someone needs you or finishes while the Escritório window is in the background."
 "Sons de aviso" = "Notification sounds"

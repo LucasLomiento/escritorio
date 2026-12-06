@@ -309,9 +309,11 @@ fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, po
     cfg.contas = Arc::new(contas_de);
     // um Escritório de teste (outra pasta de dados) tem guardiões só dele: não adota as sessões do de verdade
     cfg.pasta = sessoes::pasta_dos_guardioes_do_app(dados, &casa.join(".local").join("share").join("escritorio-rs"));
-    // decisão de 30/11/2026: as sessões abrem só no terminal (o Claude Code de verdade, a tela dele inteira); a conversa
-    // nativa não abre mais (as que já estavam rodando seguem até acabar, com "Abrir no terminal")
+    // decisão de 30/11/2026: as sessões abriam só no terminal (o Claude Code de verdade, a tela dele inteira). Desde
+    // 06/12/2026 a conversa nativa (como a extensão do VS Code) é uma opção das Configurações ("Abrir sessões em"), com
+    // o padrão no terminal; lida a cada sessão aberta. "Abrir no terminal" / "Abrir na conversa" trocam uma aberta.
     cfg.nativo = false;
+    cfg.nativo_padrao = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().sessoes_na_conversa()));
     // os plugins do Claude Code nas sessões daqui falam com a portinha desta janela (a porta que ela conseguiu abrir)
     if let Some(p) = porta_plugins {
         cfg.env_extra.insert("ESCRITORIO_PORT".into(), p.to_string());

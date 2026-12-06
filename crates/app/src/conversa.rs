@@ -2123,6 +2123,20 @@ impl Conversa {
                     .when(!self.encaixada && self.agente_id.is_some(), |d| d.child(botao("terminal", "Terminal").on_click(cx.listener(|this, _, _, cx| this.abrir_shell(cx)))))
                     .when(principal_claude, |d| d.child(botao("bifurcar", tr!("Bifurcar")).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("bifurcar", cx)))))
                     .when(principal_claude && parado, |d| d.child(botao("continuar", tr!("Continuar conversa")).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("continuar", cx)))))
+                    // o Claude num terminal daqui: a mesma conversa na conversa nativa (com ele parado entre turnos)
+                    .when(principal_claude && !parado && self.pty.as_ref().is_some_and(|p| !p.nativo && p.exited_at.is_none()), |d| {
+                        let trabalhando = self.agente.as_ref().is_some_and(|a| a.status == AgentStatus::Working);
+                        d.child(
+                            botao("abrir-conversa", tr!("Abrir na conversa"))
+                                .when(trabalhando, |d| d.opacity(0.5))
+                                .tooltip(crate::dica::dica(if trabalhando { tr!("Espere ele terminar o turno para trocar") } else { tr!("Continua esta conversa na conversa do Escritório, como a extensão do VS Code") }))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !trabalhando {
+                                        this.trocar_modo(sessoes::ModoSessao::Nativo, cx);
+                                    }
+                                })),
+                        )
+                    })
                     .when(principal_claude && !parado && !daqui, |d| {
                         d.child(botao("assumir", if confirma == Some("assumir") { tr!("Confirmar?") } else { tr!("Assumir daqui") }).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("assumir", cx))))
                     })
@@ -2711,7 +2725,7 @@ impl Conversa {
         )
     }
 
-    /// "Abrir no terminal" / "Abrir na conversa nativa": a mesma conversa no outro modo.
+    /// "Abrir no terminal" / "Abrir na conversa": a mesma conversa no outro modo.
     fn trocar_modo(&mut self, modo: sessoes::ModoSessao, cx: &mut Context<Self>) {
         let (Some(s), Some(p)) = (self.sessoes.clone(), self.pty.clone()) else { return };
         self.msg = Some((tr!("Trocando…").into(), false));

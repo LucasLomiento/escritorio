@@ -1,6 +1,6 @@
 //! As Configurações (port de `client/src/ui/settings.ts` e `settings-sound.ts`), no jeito das do VS Code: uma janela
 //! grande no meio, com a busca em cima, as categorias à esquerda (Barra de cima, Barra lateral, Aparência, Editor,
-//! Terminal, Celular, Avisos, Sons, Idioma, Servidores de linguagem, Atualizações (só no Windows) e Sobre) e, à direita,
+//! Sessões, Terminal, Celular, Avisos, Sons, Idioma, Servidores de linguagem, Atualizações (só no Windows) e Sobre) e, à direita,
 //! os itens da categoria escolhida: "Categoria: **Título**", a descrição e o controle. Com a busca preenchida, os itens
 //! que batem (no título, na descrição ou no nome da categoria) de todas as categorias, agrupados.
 
@@ -22,6 +22,7 @@ pub enum Categoria {
     BarraLateral,
     Aparencia,
     Editor,
+    Sessoes,
     Terminal,
     Celular,
     Avisos,
@@ -33,11 +34,12 @@ pub enum Categoria {
 }
 
 impl Categoria {
-    pub const TODAS: [Categoria; 12] = [
+    pub const TODAS: [Categoria; 13] = [
         Categoria::BarraDeCima,
         Categoria::BarraLateral,
         Categoria::Aparencia,
         Categoria::Editor,
+        Categoria::Sessoes,
         Categoria::Terminal,
         Categoria::Celular,
         Categoria::Avisos,
@@ -55,6 +57,7 @@ impl Categoria {
             Categoria::BarraLateral => tr!("Barra lateral"),
             Categoria::Aparencia => tr!("Aparência"),
             Categoria::Editor => tr!("Editor"),
+            Categoria::Sessoes => tr!("Sessões"),
             Categoria::Terminal => tr!("Terminal"),
             Categoria::Celular => tr!("Celular"),
             Categoria::Avisos => tr!("Avisos"),
@@ -444,6 +447,19 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
             .when(editor == crate::editor_externo::Editor::Outro, |d| d.child(div().max_w(px(420.)).child(Input::new(comando_editor))))
             .child(pequeno(t, dica_do_editor(editor, &p.editor_comando))),
     ));
+    {
+        let opcoes = [("terminal", tr!("Terminal (o Claude Code inteiro)")), ("conversa", tr!("Conversa (como a extensão do VS Code)"))];
+        let atual = if p.sessoes_na_conversa() { "conversa" } else { "terminal" };
+        v.push(Item::novo(
+            C::Sessoes,
+            tr!("Abrir sessões em"),
+            tr!("Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Escritório, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta."),
+            escolhas(t, "abrir-sessoes", &opcoes, atual, |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.abrir_sessoes = k)
+            }),
+        ));
+    }
     v.push(Item::sim_nao(
         C::Terminal,
         tr!("Terminal encaixado embaixo da IDE"),
@@ -473,7 +489,7 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
     v.push(Item::sim_nao(
         C::Celular,
         tr!("Acesso pelo celular (Remote Control)"),
-        tr!("Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Escritório. Vale para as sessões abertas depois, no terminal (o Novo agente também tem a opção)."),
+        tr!("Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Escritório. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Celular liga e desliga)."),
         p.controle_remoto,
         |_, cx| Preferencias::mudar(cx, |p| p.controle_remoto = !p.controle_remoto),
     ));
