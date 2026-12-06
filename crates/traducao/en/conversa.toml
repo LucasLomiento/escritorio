@@ -107,7 +107,7 @@
 "Anexar" = "Attach"
 "Acesso pelo celular (Remote Control)" = "Phone access (Remote Control)"
 "Continue a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code." = "Continue the conversation in the Claude app on your phone or at claude.ai/code. Claude Code handles the connection."
-"Abre o Claude Code num terminal do Escritório, na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos." = "Opens Claude Code in an Escritório terminal, in the chosen folder, with your prompt. Attachments go to ~/.local/share/escritorio-rs/anexos and the prompt includes their paths."
+"Abre o Claude Code no Escritório (no terminal ou na conversa, como escolhido nas Configurações), na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos." = "Opens Claude Code in Escritório (in the terminal or in the conversation, as chosen in Settings), in the chosen folder, with your prompt. Attachments go to ~/.local/share/escritorio-rs/anexos and the prompt includes their paths."
 "Começar" = "Start"
 
 [conversa]
