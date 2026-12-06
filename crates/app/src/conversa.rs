@@ -550,8 +550,11 @@ pub struct Conversa {
     pub endereco_hypr: Option<String>,
     /// Texto para colar na caixa assim que ela existir (a menção vinda da IDE).
     colar_pendente: Option<String>,
-    /// As sugestões abertas na caixa ("/" comandos, "@" arquivos).
+    /// As sugestões abertas na caixa ("/" comandos, "@" arquivos) e a rolagem delas (a escolhida fica à vista).
     sug: Option<Sugestoes>,
+    rolagem_sug: gpui::ScrollHandle,
+    /// Aviso embaixo da caixa (um comando que só existe no terminal), até a próxima mensagem.
+    aviso: Option<String>,
     /// Os arquivos da pasta da sessão para o "@" (pasta, quando leu, a lista) e se está lendo.
     arquivos_sessao: Option<(String, std::time::Instant, Rc<Vec<String>>)>,
     lendo_arquivos: bool,
@@ -598,14 +601,30 @@ pub struct Sugestoes {
     /// O trecho do gatilho (bytes) que a escolha substitui.
     pub inicio: usize,
     pub fim: usize,
-    /// (o que entra, o que aparece, o detalhe)
-    pub itens: Vec<(String, String, Option<String>)>,
+    pub itens: Vec<Sugestao>,
     pub i: usize,
+}
+
+/// Uma linha das sugestões.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sugestao {
+    /// O que entra na caixa.
+    pub valor: String,
+    /// O que aparece (o "/nome" ou o arquivo) e, ao lado, os argumentos esperados (apagados).
+    pub rotulo: String,
+    pub argumentos: Option<String>,
+    pub detalhe: Option<String>,
+    /// Um comando sem argumentos: o Enter já manda (o Tab só completa).
+    pub executa: bool,
+    /// Só existe no terminal do Claude Code.
+    pub so_terminal: bool,
 }
 
 const ARQUIVOS_MS: u64 = 60_000;
 const IMAGEM_MAX: usize = 7_864_320;
 const ANEXOS_MAX: usize = 8;
+/// Quantos comandos o menu de "/" mostra (rola).
+const COMANDOS_MAX: usize = 80;
 
 /// O que o cursor está digitando: um comando (só no começo da mensagem) ou um arquivo depois de "@".
 pub fn gatilho(texto: &str, cursor: usize) -> Option<(bool, usize, usize, String)> {
@@ -625,12 +644,94 @@ pub fn gatilho(texto: &str, cursor: usize) -> Option<(bool, usize, usize, String
     Some((false, at, cursor, termo.to_string()))
 }
 
-/// Comandos que casam: começo do nome primeiro, depois no meio; na ordem da sessão (até 8).
+/// Comandos que casam (no nome ou num apelido): começo do nome primeiro, depois apelido, depois no meio do nome ou na
+/// descrição; na ordem da sessão.
 pub fn filtrar_comandos(cmds: &[nucleo::tipos::NativoComando], termo: &str) -> Vec<nucleo::tipos::NativoComando> {
     let t = termo.to_lowercase();
-    let inicio = cmds.iter().filter(|c| c.name.to_lowercase().starts_with(&t));
-    let meio = cmds.iter().filter(|c| !t.is_empty() && !c.name.to_lowercase().starts_with(&t) && c.name.to_lowercase().contains(&t));
-    inicio.chain(meio).take(8).cloned().collect()
+    let nome = |c: &nucleo::tipos::NativoComando| c.name.to_lowercase();
+    let nivel = |c: &nucleo::tipos::NativoComando| -> Option<u8> {
+        if nome(c).starts_with(&t) {
+            Some(0)
+        } else if c.aliases.iter().any(|a| a.to_lowercase().starts_with(&t)) {
+            Some(1)
+        } else if t.is_empty() {
+            None
+        } else if nome(c).contains(&t) {
+            Some(2)
+        } else if t.chars().count() >= 3 && c.description.to_lowercase().contains(&t) {
+            Some(3)
+        } else {
+            None
+        }
+    };
+    let mut v: Vec<(u8, usize, &nucleo::tipos::NativoComando)> = cmds.iter().enumerate().filter_map(|(i, c)| nivel(c).map(|n| (n, i, c))).collect();
+    v.sort_by_key(|(n, i, _)| (*n, *i));
+    v.into_iter().take(COMANDOS_MAX).map(|(_, _, c)| c.clone()).collect()
+}
+
+/// As linhas do menu de "/" para o que foi digitado depois da barra.
+pub fn sugestoes_de_comandos(est: &NativoEstado, termo: &str) -> Vec<Sugestao> {
+    filtrar_comandos(&est.comandos, termo)
+        .into_iter()
+        .map(|c| {
+            let so_terminal = est.comandos_terminal.contains(&c.name);
+            let argumentos = c.argument_hint.clone().filter(|h| !h.trim().is_empty());
+            let apelidos = if c.aliases.is_empty() { String::new() } else { format!(" (/{})", c.aliases.join(", /")) };
+            let detalhe = format!("{}{apelidos}", c.description.lines().next().unwrap_or("").trim());
+            Sugestao {
+                valor: format!("/{}", c.name),
+                rotulo: format!("/{}", c.name),
+                executa: argumentos.is_none() && !so_terminal,
+                argumentos,
+                detalhe: (!detalhe.trim().is_empty()).then_some(detalhe),
+                so_terminal,
+            }
+        })
+        .collect()
+}
+
+/// Comandos do Claude Code que só existem na tela dele no terminal (não vêm na lista do modo SDK).
+const SO_NO_TERMINAL: [&str; 26] = [
+    "add-dir", "allowed-tools", "btw", "bug", "checkpoint", "continue", "copy", "exit", "export", "hooks", "ide", "install-github-app", "keybindings", "login", "logout", "memory",
+    "permissions", "plugin", "privacy-settings", "quit", "release-notes", "resume", "rewind", "statusline", "terminal-setup", "vim",
+];
+
+/// Um comando com "/" que o app trata em vez de mandar ao Claude (como a extensão do VS Code).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ComandoDoApp {
+    /// `/model` sem argumento: abre o seletor de modelo.
+    AbrirModelos,
+    /// `/model <nome>`: troca pelo canal (o seletor mostra na hora).
+    Modelo(String),
+    /// `/help`: abre o menu dos comandos.
+    Ajuda,
+    /// De tela cheia, só no terminal: avisa e oferece "Abrir no terminal".
+    SoNoTerminal(String),
+}
+
+/// O que fazer com a mensagem: `None` = mandar ao Claude como está (os comandos do modo SDK, as skills, os de plugins
+/// e o texto comum).
+pub fn comando_do_app(texto: &str, est: &NativoEstado) -> Option<ComandoDoApp> {
+    let t = texto.trim();
+    let resto = t.strip_prefix('/')?;
+    let (nome, args) = match resto.split_once(char::is_whitespace) {
+        Some((n, a)) => (n, a.trim()),
+        None => (resto, ""),
+    };
+    if nome.is_empty() || nome.contains('/') {
+        return None;
+    }
+    // o nome de verdade (um apelido vale como o comando)
+    let lista = est.comandos.iter().find(|c| c.name == nome || c.aliases.iter().any(|a| a == nome));
+    let canonico = lista.map(|c| c.name.as_str()).unwrap_or(nome);
+    match canonico {
+        "model" if args.is_empty() => Some(ComandoDoApp::AbrirModelos),
+        "model" => Some(ComandoDoApp::Modelo(args.to_string())),
+        "help" if lista.is_none() => Some(ComandoDoApp::Ajuda),
+        c if est.comandos_terminal.iter().any(|n| n == c) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
+        c if lista.is_none() && SO_NO_TERMINAL.contains(&c) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
+        _ => None,
+    }
 }
 
 /// Arquivos que casam com o termo (a busca aproximada da IDE), os melhores primeiro (até 8).
@@ -763,6 +864,8 @@ impl Conversa {
             endereco_hypr: None,
             colar_pendente: None,
             sug: None,
+            rolagem_sug: gpui::ScrollHandle::new(),
+            aviso: None,
             sessao_historico: None,
             arquivos_sessao: None,
             lendo_arquivos: false,
@@ -1466,15 +1569,51 @@ impl Conversa {
         if texto.trim().is_empty() && self.anexos.is_empty() {
             return;
         }
-        let imagens: Vec<sessoes::Imagem> = std::mem::take(&mut self.anexos).into_iter().map(|(i, _)| i).collect();
         self.sug = None;
-        caixa.update(cx, |c, cx| c.set_value("", window, cx));
-        self.historico.push(texto.clone());
-        if self.historico.len() > 100 {
-            self.historico.remove(0);
-        }
-        self.pos_historico = None;
         self.erro = None;
+        self.aviso = None;
+        // os comandos que o app trata (como a extensão do VS Code): não vão ao Claude
+        if self.anexos.is_empty()
+            && let Some(c) = comando_do_app(&texto, self.estado.as_ref().unwrap_or(&NativoEstado::default()))
+        {
+            self.guardar_no_historico(&texto);
+            match c {
+                ComandoDoApp::AbrirModelos => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    self.menu = Some("modelo");
+                }
+                ComandoDoApp::Modelo(m) => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    let fraca = cx.entity().downgrade();
+                    cx.spawn(async move |_, cx| {
+                        let r = cx.background_executor().spawn(async move { s.mudar_modelo(&id, &m) }).await;
+                        if let Err(e) = r {
+                            let _ = fraca.update(cx, |this: &mut Conversa, cx| {
+                                this.erro = Some(e.mensagem.clone());
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
+                }
+                ComandoDoApp::Ajuda => {
+                    caixa.update(cx, |c, cx| {
+                        c.set_value("/", window, cx);
+                        c.set_cursor_position(gpui_kit::component::input::Position::new(0, 1), window, cx);
+                    });
+                    self.atualizar_sugestoes(cx);
+                }
+                // fica na caixa: "Abrir no terminal" leva a conversa para lá, onde ele roda
+                ComandoDoApp::SoNoTerminal(nome) => {
+                    self.aviso = Some(trf!("/{nome} só existe no Claude Code do terminal: use \"Abrir no terminal\" para rodar.", nome));
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let imagens: Vec<sessoes::Imagem> = std::mem::take(&mut self.anexos).into_iter().map(|(i, _)| i).collect();
+        caixa.update(cx, |c, cx| c.set_value("", window, cx));
+        self.guardar_no_historico(&texto);
         let fraca = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let r = cx.background_executor().spawn(async move { s.nativo_enviar(&id, &texto, imagens) }).await;
@@ -1488,6 +1627,16 @@ impl Conversa {
         .detach();
     }
 
+    fn guardar_no_historico(&mut self, texto: &str) {
+        if self.historico.last().map(String::as_str) != Some(texto) {
+            self.historico.push(texto.to_string());
+        }
+        if self.historico.len() > 100 {
+            self.historico.remove(0);
+        }
+        self.pos_historico = None;
+    }
+
     /// Relê o gatilho na posição do cursor e monta as sugestões ("/" comandos da sessão, "@" arquivos da pasta).
     fn atualizar_sugestoes(&mut self, cx: &mut Context<Self>) {
         let Some(caixa) = self.caixa.clone() else { return };
@@ -1499,18 +1648,8 @@ impl Conversa {
             self.sug = None;
             return;
         };
-        let itens: Vec<(String, String, Option<String>)> = if comando {
-            let cmds = self.estado.as_ref().map(|e| e.comandos.clone()).unwrap_or_default();
-            filtrar_comandos(&cmds, &termo)
-                .into_iter()
-                .map(|c| {
-                    let det = match &c.argument_hint {
-                        Some(h) if !h.is_empty() => format!("{h} · {}", c.description),
-                        _ => c.description.clone(),
-                    };
-                    (format!("/{}", c.name), format!("/{}", c.name), (!det.is_empty()).then_some(det))
-                })
-                .collect()
+        let itens: Vec<Sugestao> = if comando {
+            sugestoes_de_comandos(self.estado.as_ref().unwrap_or(&NativoEstado::default()), &termo)
         } else {
             let Some(cwd) = self.cwd.clone() else {
                 self.sug = None;
@@ -1535,7 +1674,10 @@ impl Conversa {
                 self.sug = None;
                 return;
             };
-            filtrar_arquivos(&lista, &termo).into_iter().map(|f| (crate::ide::texto_da_mencao(&f, None), f, None)).collect()
+            filtrar_arquivos(&lista, &termo)
+                .into_iter()
+                .map(|f| Sugestao { valor: crate::ide::texto_da_mencao(&f, None), rotulo: f, argumentos: None, detalhe: None, executa: false, so_terminal: false })
+                .collect()
         };
         if itens.is_empty() {
             self.sug = None;
@@ -1545,10 +1687,18 @@ impl Conversa {
         self.sug = Some(Sugestoes { comando, inicio, fim, itens, i });
     }
 
-    fn escolher_sugestao(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Põe a sugestão na caixa; `mandar` (o Enter num comando sem argumentos) já envia, como no Claude Code.
+    fn escolher_sugestao(&mut self, i: usize, mandar: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(s), Some(caixa)) = (self.sug.take(), self.caixa.clone()) else { return };
-        let Some((valor, _, _)) = s.itens.get(i) else { return };
+        let Some(item) = s.itens.get(i) else { return };
         let texto = caixa.read(cx).value().to_string();
+        if mandar && item.executa && s.comando && texto[s.fim.min(texto.len())..].trim().is_empty() {
+            let valor = item.valor.clone();
+            caixa.update(cx, |c, cx| c.set_value(valor, window, cx));
+            self.enviar(window, cx);
+            return;
+        }
+        let valor = &item.valor;
         let (novo, cursor) = aplicar_sugestao(&texto, s.inicio, s.fim.min(texto.len()), valor);
         let antes = &novo[..cursor.min(novo.len())];
         let linha = antes.matches('\n').count() as u32;
@@ -1571,17 +1721,19 @@ impl Conversa {
             match k.key.as_str() {
                 "up" if !m.shift => {
                     sg.i = (sg.i + n - 1) % n;
+                    self.rolagem_sug.scroll_to_item(sg.i);
                     cx.notify();
                     return true;
                 }
                 "down" if !m.shift => {
                     sg.i = (sg.i + 1) % n;
+                    self.rolagem_sug.scroll_to_item(sg.i);
                     cx.notify();
                     return true;
                 }
                 "enter" | "tab" if !m.shift && !m.control => {
                     let i = sg.i;
-                    self.escolher_sugestao(i, window, cx);
+                    self.escolher_sugestao(i, k.key == "enter", window, cx);
                     return true;
                 }
                 "escape" => {
@@ -2433,6 +2585,7 @@ impl Conversa {
             .on_drop(cx.listener(|this, a: &crate::ide::ArrastoArquivo, window, cx| this.soltar(std::slice::from_ref(&a.caminho), window, cx)))
             .children(cartao)
             .children(self.erro.clone().or(est.erro.clone()).map(|e| div().px(px(16.)).pt(px(6.)).text_color(t.erro).child(e)))
+            .children(self.aviso.clone().map(|a| div().px(px(16.)).pt(px(6.)).text_color(t.st_esperando).child(a)))
             .children(fila.into_iter().map(|f| {
                 div().px(px(16.)).pt(px(4.)).flex().gap(px(8.)).text_color(c.dim).child("⏳").child(div().min_w_0().truncate().child(f))
             }))
@@ -2492,14 +2645,18 @@ impl Conversa {
                     .child(div().flex_none().w(px(10.)).text_color(t.destaque).child("❯"))
                     .child(div().flex_1().min_w_0().child(Textarea::new(&caixa).appearance(false).bordered(false).disabled(fim)))
                     .children(self.sug.as_ref().map(|sg| {
+                // o menu de "/" (como o da extensão do VS Code): o comando, os argumentos e a descrição; os que só
+                // existem no terminal, marcados. ↑ ↓ escolhem, Enter manda (ou completa, se pede argumentos), Tab completa
+                let rolagem = self.rolagem_sug.clone();
                 div()
                     .id("sugestoes")
                     .absolute()
                     .left(px(30.))
                     .right(px(16.))
                     .bottom(gpui::relative(1.))
-                    .max_h(px(260.))
+                    .max_h(px(320.))
                     .overflow_y_scroll()
+                    .track_scroll(&rolagem)
                     .p(px(4.))
                     .rounded(px(8.))
                     .border_1()
@@ -2507,24 +2664,29 @@ impl Conversa {
                     .bg(t.elevado)
                     .shadow_lg()
                     .font_family(SharedString::from(t.fontes.editor.clone()))
-                    .children(sg.itens.iter().enumerate().map(|(i, (_, rotulo, det))| {
+                    .children(sg.itens.iter().enumerate().map(|(i, it)| {
+                        let atual = i == sg.i;
                         div()
                             .id(SharedString::from(format!("sug:{i}")))
                             .flex()
                             .items_baseline()
-                            .gap(px(12.))
+                            .gap(px(10.))
                             .px(px(8.))
                             .py(px(4.))
                             .rounded(px(4.))
                             .text_color(t.texto)
-                            .when(i == sg.i, |d| d.bg(t.selecionado))
+                            .when(atual, |d| d.bg(t.selecionado))
                             .hover(|d| d.bg(t.hover))
                             .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                                this.escolher_sugestao(i, window, cx);
+                                this.escolher_sugestao(i, true, window, cx);
                                 cx.stop_propagation();
                             }))
-                            .child(div().flex_none().whitespace_nowrap().child(rotulo.clone()))
-                            .children(det.clone().map(|d| div().min_w_0().truncate().font_family(SharedString::from(t.fontes.ui.clone())).text_size(px(12.)).text_color(t.apagado).child(d)))
+                            .child(div().flex_none().whitespace_nowrap().when(it.so_terminal, |d| d.text_color(t.apagado)).child(it.rotulo.clone()))
+                            .children(it.argumentos.clone().map(|a| div().flex_none().max_w(px(220.)).truncate().text_size(px(12.)).text_color(t.fraco).child(a)))
+                            .children(it.detalhe.clone().map(|d| div().flex_1().min_w_0().truncate().font_family(SharedString::from(t.fontes.ui.clone())).text_size(px(12.)).text_color(t.apagado).child(d)))
+                            .when(it.so_terminal, |d| {
+                                d.child(div().flex_none().px(px(5.)).rounded(px(3.)).border_1().border_color(t.linha).font_family(SharedString::from(t.fontes.ui.clone())).text_size(px(11.)).text_color(t.apagado).child(tr!("no terminal")))
+                            })
                     }))
                     .into_any_element()
             })),
@@ -3382,6 +3544,53 @@ impl Render for Conversa {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    fn cmd(name: &str, hint: &str, aliases: &[&str]) -> nucleo::tipos::NativoComando {
+        nucleo::tipos::NativoComando { name: name.into(), description: format!("faz {name}"), argument_hint: Some(hint.into()), aliases: aliases.iter().map(|a| a.to_string()).collect() }
+    }
+
+    fn est_com_comandos() -> NativoEstado {
+        NativoEstado {
+            comandos: vec![cmd("clear", "[name]", &["reset", "new"]), cmd("compact", "<instruções>", &[]), cmd("context", "", &[]), cmd("model", "<model>", &[]), cmd("doctor", "", &[]), cmd("text-to-cad:cad", "", &[])],
+            comandos_terminal: vec!["doctor".into()],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn menu_de_barra_filtra_por_nome_apelido_e_meio() {
+        let e = est_com_comandos();
+        let nomes = |t: &str| sugestoes_de_comandos(&e, t).into_iter().map(|s| s.rotulo).collect::<Vec<_>>();
+        assert_eq!(nomes("").len(), 6);
+        assert_eq!(nomes("co"), ["/compact", "/context"]);
+        // o apelido acha o comando
+        assert_eq!(nomes("res"), ["/clear"]);
+        // no meio do nome (o comando de plugin)
+        assert_eq!(nomes("cad"), ["/text-to-cad:cad"]);
+        let s = sugestoes_de_comandos(&e, "c");
+        let compact = s.iter().find(|x| x.rotulo == "/compact").unwrap();
+        // pede argumentos: o Enter só completa
+        assert!(!compact.executa);
+        assert_eq!(compact.argumentos.as_deref(), Some("<instruções>"));
+        assert!(s.iter().find(|x| x.rotulo == "/context").unwrap().executa);
+        assert_eq!(s.iter().find(|x| x.rotulo == "/clear").unwrap().detalhe.as_deref(), Some("faz clear (/reset, /new)"));
+        let doctor = &sugestoes_de_comandos(&e, "doc")[0];
+        assert!(doctor.so_terminal && !doctor.executa);
+    }
+
+    #[test]
+    fn comandos_que_o_app_trata() {
+        let e = est_com_comandos();
+        assert_eq!(comando_do_app("/model", &e), Some(ComandoDoApp::AbrirModelos));
+        assert_eq!(comando_do_app("  /model  sonnet ", &e), Some(ComandoDoApp::Modelo("sonnet".into())));
+        assert_eq!(comando_do_app("/help", &e), Some(ComandoDoApp::Ajuda));
+        assert_eq!(comando_do_app("/doctor", &e), Some(ComandoDoApp::SoNoTerminal("doctor".into())));
+        assert_eq!(comando_do_app("/resume", &e), Some(ComandoDoApp::SoNoTerminal("resume".into())));
+        // os do modo SDK, as skills, os desconhecidos e o texto comum vão ao Claude
+        for t in ["/compact foco no app", "/context", "/reset", "/text-to-cad:cad", "/nao-existe", "oi", "/usr/bin/x roda"] {
+            assert_eq!(comando_do_app(t, &e), None, "{t}");
+        }
+    }
 
     fn agente(id: &str, sala: &str, status: &str, inicio: i64) -> AgentInfo {
         serde_json::from_value(serde_json::json!({

@@ -1,8 +1,8 @@
 //! Diário de uma sessão nativa no guardião (modo "tubo"): o que o app precisa para remontar o estado quando reconecta
 //! (reabriu com a sessão no meio de um turno). Port de `nativo/diario.ts`. Não é a conversa (essa está no transcript):
-//! é a mensagem de início, a resposta do initialize (comandos e modelos), o último modo, as linhas do turno em andamento
-//! (pedidos de permissão sem resposta entre elas) e as mensagens mandadas que o Claude ainda não leu. O app passa tudo
-//! pelo mesmo leitor das linhas novas ([`super::protocolo::Leitor`]), na ordem.
+//! é a mensagem de início, a resposta do initialize (comandos e modelos), a última lista de comandos, o último modo, as
+//! linhas do turno em andamento (pedidos de permissão sem resposta entre elas) e as mensagens mandadas que o Claude
+//! ainda não leu. O app passa tudo pelo mesmo leitor das linhas novas ([`super::protocolo::Leitor`]), na ordem.
 
 use serde_json::{Map, Value, json};
 
@@ -29,6 +29,8 @@ struct Pendente {
 pub struct Diario {
     inicio: Option<String>,
     resposta: Option<String>,
+    /// A última lista de comandos (`commands_changed`), que vale por cima da do initialize.
+    comandos: Option<String>,
     modo: Option<String>,
     turno: Vec<Linha>,
     tamanho: usize,
@@ -66,6 +68,10 @@ impl Diario {
         }
         if t == Some("control_response") && o.get("response").and_then(|r| r.get("request_id")).and_then(Value::as_str) == Some(ID_INICIO) {
             self.resposta = Some(linha.to_string());
+            return;
+        }
+        if t == Some("system") && subtipo == Some("commands_changed") {
+            self.comandos = Some(linha.to_string());
             return;
         }
         if t == Some("system") && subtipo == Some("status") {
@@ -137,6 +143,7 @@ impl Diario {
         let mut v = Vec::new();
         v.extend(self.inicio.iter().cloned());
         v.extend(self.resposta.iter().cloned());
+        v.extend(self.comandos.iter().cloned());
         v.extend(self.modo.iter().cloned());
         v.extend(self.turno.iter().map(|l| l.linha.clone()));
         v.extend(self.pendentes.iter().map(|p| p.linha.clone()));

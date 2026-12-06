@@ -186,3 +186,5 @@
 "detalhes" = "details"
 "Conversa anterior não carregada: só as últimas entradas." = "Earlier conversation not loaded: only the latest entries."
 "Nenhum terminal aberto. O + abre um terminal comum na pasta do projeto." = "No terminal open. + opens a regular terminal in the project folder."
+"no terminal" = "in terminal"
+"/{nome} só existe no Claude Code do terminal: use \"Abrir no terminal\" para rodar." = "/{nome} only exists in Claude Code in the terminal: use \"Open in terminal\" to run it."

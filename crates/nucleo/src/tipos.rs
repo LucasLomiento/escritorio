@@ -577,6 +577,9 @@ pub struct NativoComando {
     #[serde(default)]
     pub description: String,
     pub argument_hint: Option<String>,
+    /// Outros nomes do comando (`/reset` e `/new` para o `/clear`).
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -625,6 +628,9 @@ pub struct NativoEstado {
     pub modelos: Vec<NativoModelo>,
     #[serde(default)]
     pub comandos: Vec<NativoComando>,
+    /// Comandos da lista que só funcionam no terminal do Claude Code (`terminal_slash_commands` do init).
+    #[serde(default)]
+    pub comandos_terminal: Vec<String>,
     #[serde(default)]
     pub fila: Vec<NativoNaFila>,
     pub ao_vivo: Option<AoVivo>,

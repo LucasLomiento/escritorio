@@ -141,6 +141,7 @@ pub struct Leitor {
     pub modelo: Option<String>,
     pub modelos: Vec<NativoModelo>,
     pub comandos: Vec<NativoComando>,
+    pub comandos_terminal: Vec<String>,
     pub fila: Vec<NativoNaFila>,
     pub ao_vivo: Option<AoVivo>,
     /// (usados, janela).
@@ -176,6 +177,7 @@ impl Leitor {
             modelo: None,
             modelos: Vec::new(),
             comandos: Vec::new(),
+            comandos_terminal: Vec::new(),
             fila: Vec::new(),
             ao_vivo: None,
             contexto: None,
@@ -200,6 +202,7 @@ impl Leitor {
             modelo: self.modelo.clone().filter(|m| !m.is_empty()),
             modelos: self.modelos.clone(),
             comandos: self.comandos.clone(),
+            comandos_terminal: self.comandos_terminal.clone(),
             fila: self.fila.clone(),
             ao_vivo: self.ao_vivo.clone().filter(|a| !a.texto.is_empty() || a.pensando),
             contexto_usados: self.contexto.map(|c| c.0),
@@ -301,15 +304,18 @@ impl Leitor {
                 if let Some(modo) = texto(m.get("permissionMode")) {
                     self.modo = modo.to_string();
                 }
+                if let Some(fora) = m.get("terminal_slash_commands").and_then(Value::as_array) {
+                    self.comandos_terminal = fora.iter().filter_map(Value::as_str).map(str::to_string).collect();
+                }
                 if self.comandos.is_empty()
                     && let Some(cmds) = m.get("slash_commands").and_then(Value::as_array)
                 {
-                    let fora: Vec<&Value> = m.get("terminal_slash_commands").and_then(Value::as_array).map(|a| a.iter().collect()).unwrap_or_default();
+                    let fora = &self.comandos_terminal;
                     self.comandos = cmds
                         .iter()
-                        .filter(|c| !fora.contains(c))
                         .filter_map(Value::as_str)
-                        .map(|name| NativoComando { name: name.to_string(), description: String::new(), argument_hint: None })
+                        .filter(|c| !fora.iter().any(|f| f == c))
+                        .map(|name| NativoComando { name: name.to_string(), description: String::new(), argument_hint: None, aliases: Vec::new() })
                         .collect();
                 }
             }
@@ -329,6 +335,12 @@ impl Leitor {
                         self.fase = Some(traduzir(COMPACTANDO).into());
                     }
                     _ => {}
+                }
+            }
+            // a lista mudou no meio da sessão (skill nova, plugin recarregado): a do initialize, com descrições
+            Some("commands_changed") => {
+                if let Some(cmds) = m.get("commands").and_then(Value::as_array) {
+                    self.comandos = comandos_de(cmds);
                 }
             }
             Some("thinking_tokens") => {
@@ -418,6 +430,13 @@ impl Leitor {
                 Some("text") => {
                     let Some(t) = b.get("text").and_then(Value::as_str) else { continue };
                     if msg.get("model").and_then(Value::as_str) == Some("<synthetic>") {
+                        // a saída de um comando local (/context, /model): ele não volta como replay; o mandado com ele
+                        // trabalhando sai da fila aqui (o mandado parado sai no fim do turno)
+                        if m.contains_key("local_command_source")
+                            && let Some(k) = self.fila.iter().position(|f| f.texto.starts_with('/') && !self.abriram.contains(&f.id))
+                        {
+                            self.fila.remove(k);
+                        }
                         continue;
                     }
                     let id = texto(msg.get("id")).map(str::to_string).or_else(|| self.ao_vivo.as_ref().map(|a| a.id.clone())).unwrap_or_default();
@@ -559,18 +578,7 @@ impl Leitor {
             return;
         }
         if let Some(cmds) = corpo.get("commands").and_then(Value::as_array) {
-            self.comandos = cmds
-                .iter()
-                .filter_map(Value::as_object)
-                .filter_map(|c| {
-                    let name = texto(c.get("name"))?;
-                    Some(NativoComando {
-                        name: name.to_string(),
-                        description: corta(texto(c.get("description")).unwrap_or(""), 300),
-                        argument_hint: texto(c.get("argumentHint")).map(|h| corta(h, 120)),
-                    })
-                })
-                .collect();
+            self.comandos = comandos_de(cmds);
         }
         if let Some(models) = corpo.get("models").and_then(Value::as_array) {
             self.modelos = models
@@ -615,6 +623,22 @@ impl Leitor {
         self.pedidos.clear();
         self.encerrado = Some(code);
     }
+}
+
+/// A lista de comandos do initialize e do `commands_changed` (`{name, description, argumentHint, aliases}`).
+pub fn comandos_de(cmds: &[Value]) -> Vec<NativoComando> {
+    cmds.iter()
+        .filter_map(Value::as_object)
+        .filter_map(|c| {
+            let name = texto(c.get("name"))?;
+            Some(NativoComando {
+                name: name.to_string(),
+                description: corta(texto(c.get("description")).unwrap_or(""), 300),
+                argument_hint: texto(c.get("argumentHint")).map(|h| corta(h, 120)),
+                aliases: c.get("aliases").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
+            })
+        })
+        .collect()
 }
 
 /// Texto de um `message.content` (string ou blocos).
