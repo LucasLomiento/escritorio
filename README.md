@@ -61,6 +61,10 @@ digitar do Claude.
 - Caminhos de arquivo no terminal viram link: o clique abre o arquivo na IDE, já na linha.
 - Selecionar com o mouse e `Ctrl+C` copiam, mesmo com o Claude pedindo o mouse.
 - Arrastar um arquivo (da IDE ou do gerenciador de arquivos) para o terminal cola o caminho.
+- `Ctrl+F` busca no terminal, como no VS Code (também no histórico): a caixa no canto de cima mostra "N de M", com
+  maiúsculas e minúsculas e regex; `Enter` vai ao próximo (para cima, do mais recente ao mais antigo), `Shift+Enter` ao
+  anterior e `Esc` fecha. Como no VS Code, o `Ctrl+F` fica com a busca e não chega ao programa do terminal. Com um
+  filtro ligado na tela do Claude, o `Ctrl+F` busca na conversa filtrada.
 - Os terminais sobrevivem ao app fechar: abra de novo e eles voltam, com a tela.
 - **Acesso pelo celular:** com a opção ligada (nas Configurações, ou no Novo agente para uma sessão só), as sessões
   abrem com o Remote Control do Claude Code
@@ -92,6 +96,9 @@ digitar do Claude.
 - **IDE**: árvore com as cores do git (o que mudou, o que é novo, o que foi apagado), editor com realce de sintaxe,
   **Alterações** lado a lado, **Histórico** de commits, `Ctrl+P` para buscar arquivo, `Ctrl+F`, salvar, lixeira,
   prévia de Markdown e "abrir no editor" (Zed, VS Code, Cursor, Windsurf ou outro, nas Configurações). Mande um trecho do código para o terminal com `Ctrl+>`.
+  `Ctrl+Shift+Enter` (ou "Rodar no terminal" no menu do editor) roda a seleção, ou a linha do cursor, no terminal
+  comum do painel de baixo, como o "Run Selected Text in Active Terminal" do VS Code (abre o painel, e um terminal na
+  pasta do projeto se não houver; nunca vai para uma sessão do Claude).
 - **As cores do seu editor**: o app segue o tema de cores do VS Code (o do `settings.json`, com as suas
   personalizações, e a fonte, o tamanho, a altura da linha e as ligaduras do editor) ou o do Zed, na interface, no
   realce do código e nas 16 cores do terminal. Em Configurações > Aparência dá para escolher outro tema instalado no
@@ -198,6 +205,8 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 | `D` | Meu dia |
 | `[` `]` | Barra lateral, feed de atividade |
 | `Ctrl+P` / `Ctrl+F` | Buscar arquivo / buscar no arquivo |
+| `Ctrl+F` no terminal | Buscar no terminal (`Enter` próximo, `Shift+Enter` anterior, `Alt+C` maiúsculas, `Alt+R` regex, `Esc` fecha) |
+| `Ctrl+Shift+Enter` no editor | Rodar a seleção (ou a linha) no terminal do painel |
 | `?` | Ajuda |
 
 ## Privacidade
