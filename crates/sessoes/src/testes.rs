@@ -685,3 +685,14 @@ fn shell_escolhido_nas_configuracoes_com_os_argumentos_dele() {
     assert!(b.spec(0).args.is_empty());
     assert_ne!(b.spec(0).file, "/nao/existe/bash");
 }
+
+#[test]
+fn shell_pedido_pela_setinha_do_mais_vale_so_para_aquele_terminal() {
+    let b = banco(|c| c.escolha_de_shell = Some(Arc::new(|| Some((PathBuf::from("/nao/existe/bash"), vec!["-i".to_string()])))));
+    b.sessoes.criar_shell_com(&b.cwd(), None, None, None, Some((executavel(), vec!["-x".to_string()]))).unwrap();
+    assert_eq!((PathBuf::from(&b.spec(0).file), b.spec(0).args.clone()), (executavel(), vec!["-x".to_string()]));
+    // o pedido que não existe mais: o das Configurações (aqui também sumido: o automático)
+    let b = banco(|c| c.escolha_de_shell = Some(Arc::new(|| Some((executavel(), vec!["--login".to_string()])))));
+    b.sessoes.criar_shell_com(&b.cwd(), None, None, None, Some((PathBuf::from("/nao/existe/zsh"), Vec::new()))).unwrap();
+    assert_eq!(b.spec(0).args, vec!["--login".to_string()]);
+}

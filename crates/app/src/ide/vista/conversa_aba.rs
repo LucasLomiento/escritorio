@@ -9,6 +9,7 @@
 use super::grupos::{self, Alvo, MAX_GRUPOS};
 use super::{Aba, ArrastoAba, Ide, Vista};
 use crate::conversa::Conversa;
+use crate::menu::{Acao, Menu};
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
 use gpui::{div, px, AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Styled};
@@ -291,6 +292,73 @@ impl Ide {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Botão direito na aba da conversa: o menu da sessão (o mesmo da aba dela no painel: Mover para, a troca de modo,
+    /// Renomear sessão…, Bifurcar, Continuar ou Encerrar, Copiar id da sessão, Revelar no escritório) com Fechar aba (a
+    /// sessão continua) e Fechar as outras abas (as do grupo). `confirmando`: o segundo clique de "Encerrar sessão".
+    pub(super) fn menu_da_conversa(&mut self, id_aba: String, g: usize, x: f32, y: f32, confirmando: bool, cx: &mut Context<Self>) {
+        let Some(i) = self.abas.iter().position(|a| a.id == id_aba && a.grupo == g) else { return };
+        let (Vista::Conversa(c), Some(agente)) = (&self.abas[i].vista, self.abas[i].agente()) else { return };
+        let (c, agente) = (c.clone(), agente.to_string());
+        let outras = self.abas.iter().filter(|a| a.grupo == g).count() > 1;
+        let (estado, sessao) = c.read(cx).estado_da_sessao(&agente, outras, confirmando, cx);
+        let fraca = cx.entity().downgrade();
+        let fechar: Acao = {
+            let (f, id) = (fraca.clone(), id_aba.clone());
+            Rc::new(move |_, cx| {
+                let _ = f.update(cx, |ide: &mut Ide, cx| {
+                    if let Some(i) = ide.abas.iter().position(|a| a.id == id && a.grupo == g) {
+                        ide.fechar_conversa(i, cx);
+                    }
+                });
+            })
+        };
+        let fechar_outras: Acao = {
+            let (f, id) = (fraca.clone(), id_aba.clone());
+            Rc::new(move |_, cx| {
+                let _ = f.update(cx, |ide: &mut Ide, cx| ide.fechar_outras_do_grupo(&id, g, cx));
+            })
+        };
+        // o menu fecha depois do clique (`fechar_menu`, adiado): o de confirmar abre depois dele
+        let reabrir: Acao = Rc::new(move |_, cx| {
+            let (f, id) = (fraca.clone(), id_aba.clone());
+            cx.defer(move |cx| {
+                let _ = f.update(cx, |ide: &mut Ide, cx| ide.menu_da_conversa(id, g, x, y, true, cx));
+            });
+        });
+        let itens = Conversa::itens_da_sessao(c.downgrade(), &agente, sessao, x, y, crate::painel::opcoes_da_sessao(&estado), fechar, Some(fechar_outras), reabrir);
+        self.menu = Some(Menu::novo(x, y, itens));
+        cx.notify();
+    }
+
+    /// "Fechar as outras abas" na aba da conversa: as outras do grupo fecham (as conversas saem, as sessões continuam);
+    /// as de arquivo com alterações não salvas ficam, com um aviso.
+    pub(super) fn fechar_outras_do_grupo(&mut self, id: &str, g: usize, cx: &mut Context<Self>) {
+        let outras: Vec<String> = self.abas.iter().filter(|a| a.grupo == g && a.id != id).map(|a| a.id.clone()).collect();
+        let mut ficaram = 0;
+        for o in outras {
+            let Some(i) = self.abas.iter().position(|a| a.grupo == g && a.id == o) else { continue };
+            if self.abas[i].sujo {
+                ficaram += 1;
+                continue;
+            }
+            self.fechar_aba(i, false, 0., 0., cx);
+        }
+        if let Some(i) = self.abas.iter().position(|a| a.grupo == g && a.id == id) {
+            self.ativar_aba(i, cx);
+        }
+        if ficaram > 0 {
+            self.nota(trn!(ficaram, "{n} aba com alterações não salvas ficou aberta", "{n} abas com alterações não salvas ficaram abertas"));
+        }
+        cx.notify();
+    }
+
+    /// Para os testes: os textos do menu aberto (os separadores ficam de fora).
+    #[cfg(test)]
+    pub fn rotulos_do_menu(&self) -> Option<Vec<String>> {
+        let m = self.menu.as_ref()?;
+        Some(m.itens.iter().filter_map(|i| if let crate::menu::ItemMenu::Item { rotulo, .. } = i { Some(rotulo.clone()) } else { None }).collect())
     }
 
     /// O título e o ícone da aba da conversa (o nome do agente; o ícone do Claude ou do terminal).

@@ -449,9 +449,16 @@ impl Sessoes {
     /// Terminal comum, sem o Claude: o shell do sistema na pasta pedida, para rodar comandos. Mesmo guardião e mesmo
     /// limite dos terminais do Claude; o ambiente é o de uma sessão da conta (um `claude` rodado nele usa a mesma conta).
     pub fn criar_shell(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>) -> Result<PtyInfo, Erro> {
+        self.criar_shell_com(cwd, conta, cols, rows, None)
+    }
+
+    /// Como [`Sessoes::criar_shell`], com o shell pedido (o programa e os argumentos, de `shells::opcoes`; a setinha do
+    /// "+" do painel) no lugar do escolhido nas Configurações. `None`, ou um que não existe mais: o das Configurações.
+    pub fn criar_shell_com(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>, shell: Option<(PathBuf, Vec<String>)>) -> Result<PtyInfo, Erro> {
         let (plano, _vaga) = self.planejar(cwd, conta, cols, rows)?;
         let env = self.ambiente(&plano.conta);
-        let escolhido = self.int.cfg.escolha_de_shell.as_ref().and_then(|f| f()).filter(|(p, _)| p.is_absolute() && e_executavel(p));
+        let valido = |(p, _): &(PathBuf, Vec<String>)| p.is_absolute() && e_executavel(p);
+        let escolhido = shell.filter(valido).or_else(|| self.int.cfg.escolha_de_shell.as_ref().and_then(|f| f()).filter(valido));
         let (file, args) = match escolhido {
             Some(x) => x,
             None => (self.shell_bin(&env)?, Vec::new()),

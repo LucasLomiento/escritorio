@@ -47,6 +47,16 @@ pub(super) fn criar_conversa(lugar: Lugar, escritorio: Entity<Escritorio>, eu: g
         c.ao_outra_janela = Some(Rc::new(move |id, cx| {
             let _ = f.update(cx, |p: &mut Principal, cx| p.abrir_outra_janela(id, cx));
         }));
+        // o menu do botão direito na aba da sessão: "Renomear sessão…" (o campo da barra lateral) e "Revelar no
+        // escritório"
+        let f = eu.clone();
+        c.ao_renomear_sessao = Some(Rc::new(move |agente, x, y, window, cx| {
+            let _ = f.update(cx, |p: &mut Principal, cx| p.abrir_renomear_conversa(&agente, x, y, window, cx));
+        }));
+        let f = eu.clone();
+        c.ao_revelar = Some(Rc::new(move |agente, cx| {
+            let _ = f.update(cx, |p: &mut Principal, cx| p.revelar_agente(&agente, cx));
+        }));
         let f = eu.clone();
         c.ao_mudar_caixa = Some(Rc::new(move |cx| {
             let _ = f.update(cx, |p: &mut Principal, cx| p.guardar_caixas(cx));
@@ -387,7 +397,29 @@ impl Principal {
     fn guardar_caixas(&mut self, cx: &mut Context<Self>) {
         self.caixa_salva = self.solta.read(cx).solta;
         self.painel_salvo = self.painel.read(cx).painel.clone();
+        self.nomes_salvos = self.painel.read(cx).nomes_shell.clone();
         self.gravar_interface();
+    }
+
+    /// "Revelar no escritório" (o menu da aba da sessão): o agente fica selecionado na barra lateral (aberta, com a sala
+    /// e o projeto dele abertos) e o painel dele aparece à direita. A IDE não muda de sala.
+    pub(super) fn revelar_agente(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(a) = self.escritorio.read(cx).snapshot.agents.iter().find(|a| a.id == id).cloned() else { return };
+        self.recolhidas.remove(&a.room_id);
+        self.secoes_fechadas.remove(&format!("{}
+{}", a.room_id, a.project.as_deref().unwrap_or("")));
+        self.lateral_aberta = true;
+        self.selecionado = Some(a.id.clone());
+        self.gaveta = Some(a.id.clone());
+        self.gaveta_sala = None;
+        self.estado_gaveta = Default::default();
+        let id2 = a.id.clone();
+        self.escritorio.update(cx, |e, _| {
+            e.detalhe_de = Some(id2);
+            e.historia.clear();
+        });
+        self.gravar_interface();
+        cx.notify();
     }
 
     /// Botão da barra: leva a sessão para a janela separada (e as próximas também abrem lá).

@@ -106,8 +106,11 @@ pub fn render(m: &Menu, t: &Tema, largura: f32, altura: f32, fechar: impl Fn(&mu
             ItemMenu::Item { rotulo, atalho, desativado, dica: _, acao } => {
                 let (acao, f) = (acao.clone(), fechar.clone());
                 let des = *desativado;
+                let seletor = format!("menu:{rotulo}");
                 div()
                     .id(SharedString::from(format!("menu-item:{i}")))
+                    // os testes acham o item pelo texto
+                    .debug_selector(move || seletor)
                     .flex()
                     .items_center()
                     .justify_between()

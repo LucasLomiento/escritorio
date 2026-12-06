@@ -74,7 +74,13 @@ digitar do Claude.
   terminal" e "Abrir na conversa" trocam a mesma conversa de um jeito para o outro. Os comandos de tela cheia
   (`/config`, `/resume`…) só existem no terminal.
 - O terminal comum abre o shell escolhido em Configurações > Terminal (no Windows: PowerShell 7, Windows PowerShell,
-  Prompt de Comando, Git Bash ou WSL, os que houver).
+  Prompt de Comando, Git Bash ou WSL, os que houver). O "+" do painel de baixo abre um na pasta do projeto, e a setinha
+  ao lado dele, com outro desses shells.
+- **Botão direito nas abas**, como no VS Code. Na de um terminal comum: Renomear…, Limpar terminal, Copiar caminho da
+  pasta e Fechar, Fechar as outras, Fechar as da direita, Fechar todos os terminais. Na de uma sessão do Claude (no
+  painel ou no editor): Mover para, Abrir na conversa / Abrir no terminal, Renomear sessão…, Bifurcar, Continuar
+  conversa ou Encerrar sessão (com a confirmação), Copiar id da sessão, Revelar no escritório, Fechar aba (a sessão
+  continua) e Fechar as outras abas.
 - **Onde cada conversa fica**, como na extensão do VS Code: cada sessão do Claude numa aba do editor da IDE (várias,
   em qualquer grupo, ao lado dos arquivos), numa aba do painel de baixo (junto dos terminais comuns) ou numa janela
   solta por cima da IDE. Abrir um agente que já está aberto o traz para a frente onde ele está; os novos abrem onde

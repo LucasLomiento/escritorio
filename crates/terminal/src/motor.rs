@@ -173,6 +173,20 @@ impl Motor {
         self.celula_px = celula;
     }
 
+    /// "Limpar terminal", como o do VS Code (o `clear()` do xterm.js): o histórico e a tela somem, menos a linha do
+    /// cursor (o prompt), que sobe para o alto com o cursor onde estava. O programa não fica sabendo.
+    pub fn limpar_tela(&mut self) {
+        let linha = self.term.grid().cursor.point.line.0.max(0);
+        if linha > 0 {
+            // CSI n S: rola a tela n linhas para cima (o que sai vai para o histórico, apagado logo abaixo)
+            self.parser.advance(&mut self.term, format!("\x1b[{linha}S").as_bytes());
+            let col = self.term.grid().cursor.point.column.0;
+            self.parser.advance(&mut self.term, format!("\x1b[1;{}H", col + 1).as_bytes());
+        }
+        self.term.grid_mut().clear_history();
+        self.term.scroll_display(alacritty_terminal::grid::Scroll::Bottom);
+    }
+
     /// O texto colado como o xterm.js manda: quebras de linha viram CR e, se o programa pediu, vai entre colchetes
     /// (`CSI 200~` … `CSI 201~`).
     pub fn colagem(&self, texto: &str) -> String {
@@ -291,6 +305,28 @@ mod testes {
         assert_eq!((m.cols(), m.linhas()), (30, 8));
         assert_eq!(m.linha_visivel(0), "");
         assert_eq!(m.colagem("a"), "a");
+    }
+
+    #[test]
+    fn limpar_tela_deixa_so_a_linha_do_cursor_no_alto() {
+        let mut m = Motor::novo(20, 4);
+        let cores = Cores::default();
+        for i in 0..10 {
+            m.alimentar(format!("saida {i}\r\n").as_bytes(), &cores);
+        }
+        m.alimentar(b"PS C:\\> dir", &cores);
+        assert!(m.term.grid().history_size() > 0);
+        m.limpar_tela();
+        assert_eq!(m.term.grid().history_size(), 0);
+        assert_eq!((0..4).map(|i| m.linha_visivel(i)).collect::<Vec<_>>(), ["PS C:\\> dir", "", "", ""]);
+        // o cursor continua no fim do que foi digitado: o que vier depois segue na mesma linha
+        m.alimentar(b" /w", &cores);
+        assert_eq!(m.linha_visivel(0), "PS C:\\> dir /w");
+        // com o cursor já no alto, só o histórico sai
+        let mut m = Motor::novo(20, 4);
+        m.alimentar(b"$ ", &cores);
+        m.limpar_tela();
+        assert_eq!(m.linha_visivel(0), "$");
     }
 
     #[test]

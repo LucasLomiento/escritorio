@@ -1894,6 +1894,13 @@ impl Ide {
     /// terminal da aba da conversa, que mandaria um Tab): a aba seguinte e a anterior do grupo em foco.
     fn teclas_antes(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        // o menu aberto fecha com Esc mesmo com o teclado num terminal da IDE (a aba de uma conversa)
+        if self.menu.is_some() && k.key == "escape" {
+            self.menu = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift && (k.key == "\\" || k.key_char.as_deref() == Some("\\")) {
             self.dividir(window, cx);
             cx.stop_propagation();
