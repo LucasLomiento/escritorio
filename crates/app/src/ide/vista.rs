@@ -16,8 +16,10 @@ mod lsp;
 mod nao_salvos;
 mod provisoria;
 mod snippet_ativo;
+#[cfg(test)]
+pub(crate) mod testes_arrasto;
 
-pub use conversa_aba::{AoConversa, PedidoConversa, DE_FORA, ID_CONVERSA};
+pub use conversa_aba::{agente_do_id, id_da_conversa, AoConversa, NovaConversa, PedidoConversa, DE_FORA, DE_PAINEL};
 pub use lsp::{iniciar as iniciar_linguagens, mudar_rigor_python, rigor_python_do_vscode, StatusLsp};
 use grupos::{Alvo, NoGrupo, MAX_GRUPOS};
 use provisoria::Destino;
@@ -54,8 +56,8 @@ pub enum Vista {
     /// STL, 3MF e OBJ (`visor3d.rs`).
     Modelo3d(Entity<super::visor3d::Visor3d>),
     Aviso(String),
-    /// A conversa (o terminal do Claude, a conversa nativa ou um terminal comum) numa aba, como a extensão do Claude no
-    /// VS Code (`conversa_aba.rs`). Só uma, e nunca nos dois grupos ao mesmo tempo.
+    /// A sessão de um agente (o terminal do Claude ou a conversa nativa) numa aba, como a extensão do Claude no VS Code
+    /// (`conversa_aba.rs`). Uma aba por agente, nunca nos dois grupos ao mesmo tempo.
     Conversa(Entity<crate::conversa::Conversa>),
 }
 
@@ -238,11 +240,15 @@ pub struct Ide {
     largura_abas: [f32; MAX_GRUPOS],
     /// A largura do grupo da esquerda (fração da área), com o editor dividido.
     proporcao: f32,
-    /// A conversa que deve aparecer numa aba (a principal decide; `conversa_aba.rs`), onde ela volta a entrar (grupo e
-    /// posição no grupo) e o que a aba pede à principal (fechar, ir para outro lugar).
-    conversa: Option<Entity<crate::conversa::Conversa>>,
-    pos_conversa: Option<(usize, usize)>,
+    /// As conversas pedidas pela principal antes de as abas guardadas voltarem (o agente, a conversa e onde entra;
+    /// `conversa_aba.rs`), o que as abas delas pedem à principal (fechou, ir para o painel, vir para cá) e quem cria a
+    /// conversa de uma aba guardada que volta.
+    conversas_pendentes: Vec<conversa_aba::Pendente>,
     pub ao_conversa: Option<AoConversa>,
+    pub nova_conversa: Option<NovaConversa>,
+    /// O painel de baixo está aberto (é ele que recebe a aba da conversa arrastada; fechado, a faixa "Painel de
+    /// baixo" aparece).
+    pub painel_aberto: bool,
     /// Arrastando a aba da conversa, o mouse está sobre a faixa "Painel de baixo".
     alvo_embaixo: bool,
 }
@@ -415,9 +421,10 @@ impl Ide {
             rolada: Default::default(),
             largura_abas: Default::default(),
             proporcao: grupos::PROPORCAO_PADRAO,
-            conversa: None,
-            pos_conversa: None,
+            conversas_pendentes: Vec::new(),
             ao_conversa: None,
+            nova_conversa: None,
+            painel_aberto: false,
             alvo_embaixo: false,
         };
         ide.carregar_pasta("", cx);
@@ -929,10 +936,10 @@ impl Ide {
     fn soltar_aba(&mut self, a: &ArrastoAba, window: &mut Window, cx: &mut Context<Self>) {
         self.arrasto = None;
         let alvo = self.alvo.take();
-        // a conversa vinda do painel de baixo ou da janela solta: vira uma aba ali
-        if a.grupo == DE_FORA {
-            if let Some(alvo) = alvo {
-                self.receber_conversa(alvo, cx);
+        // a sessão vinda do painel de baixo ou da janela solta: vira uma aba ali (um terminal comum fica no painel)
+        if a.de_fora() {
+            if let (Some(alvo), Some(agente)) = (alvo, a.agente()) {
+                self.receber_conversa(agente, alvo, cx);
             }
             cx.notify();
             return;
@@ -1126,7 +1133,7 @@ impl Ide {
         }
         // a da conversa fecha a conversa (a sessão continua), como o "×" do painel
         if self.abas[i].eh_conversa() {
-            self.fechar_conversa(cx);
+            self.fechar_conversa(i, cx);
             return;
         }
         // o mesmo arquivo continua aberto no outro grupo (com o texto): fecha sem perguntar, como no VS Code
@@ -1564,8 +1571,14 @@ impl Ide {
     }
 
     fn mencionar(&mut self, caminho: &str, linhas: Option<(usize, usize)>, window: &mut Window, cx: &mut Context<Self>) {
-        let texto = texto_da_mencao(caminho, linhas);
-        let ok = self.ao_mencionar.clone().is_some_and(|f| f(format!("{texto} "), window, cx));
+        let texto = format!("{} ", texto_da_mencao(caminho, linhas));
+        // primeiro as sessões nas abas daqui (as à vista antes), depois as dos outros lugares (a principal)
+        let mut daqui = self.conversas();
+        daqui.sort_by_key(|(a, _)| !self.conversa_a_vista(a));
+        if daqui.into_iter().any(|(_, c)| c.update(cx, |c, cx| c.colar(texto.clone(), cx))) {
+            return;
+        }
+        let ok = self.ao_mencionar.clone().is_some_and(|f| f(texto, window, cx));
         if !ok {
             self.aviso(tr!("Nenhum terminal interativo aberto neste projeto: abra um com Nova sessão ou Continuar conversa.").into());
         }
@@ -1931,8 +1944,14 @@ impl Ide {
     fn antes_de_desenhar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // as abas guardadas deste projeto, no primeiro desenho
         self.lembrar_abas(window, cx);
-        // a aba da conversa aparece ou sai conforme a principal pediu
-        self.sincronizar_conversa(cx);
+        // as conversas pedidas pela principal entram; a que passou a outro agente muda o id da aba
+        self.sincronizar_conversas(cx);
+        // o arrasto acabou (soltou em outro lugar, no painel de baixo por exemplo): nada fica marcado
+        if !cx.has_active_drag() && (self.arrasto.is_some() || self.alvo.is_some() || self.alvo_embaixo) {
+            self.arrasto = None;
+            self.alvo = None;
+            self.alvo_embaixo = false;
+        }
         if let Some((p, ir)) = self.pendente.take() {
             self.painel = Painel::Arquivos;
             // links do terminal, F12, tarefas: abrem como o clique na árvore (na aba provisória)

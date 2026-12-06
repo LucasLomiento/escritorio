@@ -1,16 +1,17 @@
-//! Onde a conversa (o terminal do Claude, a conversa nativa e os terminais comuns) fica na janela, como a extensão do
-//! Claude no VS Code: uma aba na área dos editores da IDE, o painel embaixo da IDE ou uma janela solta por cima dela.
-//! Só a lógica: a escolha guardada nas preferências (com a de antes, `terminalEmbaixo`, valendo enquanto não houver a
-//! nova) e o lugar de fato (a aba do editor precisa da IDE aberta).
+//! Onde as sessões do Claude (o terminal do Claude ou a conversa nativa) abrem na janela, como a extensão do Claude
+//! no VS Code: uma aba na área dos editores da IDE, uma aba do painel embaixo da IDE ou uma janela solta por cima dela
+//! (os terminais comuns ficam sempre no painel). Só a lógica: a escolha guardada nas preferências (com a de antes,
+//! `terminalEmbaixo`, valendo enquanto não houver a nova) e o lugar de fato (a aba do editor precisa da IDE aberta).
+//! Onde cada sessão está fica com a principal (`principal/lugares.rs`).
 
-/// O lugar da conversa.
+/// O lugar de uma sessão.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lugar {
     /// Uma aba na área dos editores da IDE (em qualquer grupo).
     Editor,
-    /// O painel embaixo da IDE, com uma aba por terminal (como o painel de terminal do VS Code).
+    /// Uma aba do painel embaixo da IDE, junto dos terminais comuns (como o painel do VS Code).
     Embaixo,
-    /// Uma janela solta por cima da IDE (móvel, redimensionável e maximizável).
+    /// A janela solta por cima da IDE (móvel, redimensionável e maximizável; uma sessão por vez).
     Janela,
 }
 

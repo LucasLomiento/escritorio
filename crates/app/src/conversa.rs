@@ -441,6 +441,16 @@ pub type AoSeparar = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
 /// A caixa da conversa mudou.
 pub type AoMudarCaixa = Rc<dyn Fn(&mut App)>;
 
+/// Leva a sessão do agente para outro lugar (o "Mover para" da barra).
+pub type AoMover = Rc<dyn Fn(String, Lugar, &mut App)>;
+
+/// Abre um terminal comum (na pasta e na conta dadas) no painel de baixo.
+pub type AoTerminal = Rc<dyn Fn(String, Option<String>, &mut App)>;
+
+/// A sessão de um agente arrastada de outro lugar (a aba do editor, a janela solta) caiu no painel: o agente e antes
+/// de qual aba ela entra (`None`: no fim).
+pub type AoReceber = Rc<dyn Fn(String, Option<crate::painel::Aba>, &mut App)>;
+
 /// Um terminal comum aberto na janela: o pty, a vista e o nome da aba (a pasta).
 struct ShellAberto {
     id: String,
@@ -501,9 +511,11 @@ pub struct Conversa {
     pub lugar: Lugar,
     /// As abas do painel, na ordem em que abriram (as sessões do Claude e os shells; guardadas no `interface.json`).
     pub painel: Vec<crate::painel::Aba>,
-    /// Arrastando uma aba do painel: qual e onde ela cai se soltar agora.
+    /// Arrastando uma aba do painel: qual e onde ela cai se soltar agora; `recebendo`: a sessão arrastada de outro
+    /// lugar (a aba do editor, a janela solta) está por cima do painel (ele fica marcado).
     arrasto_painel: Option<crate::painel::Aba>,
     alvo_painel: Option<crate::painel::Alvo>,
+    recebendo: bool,
     /// A pasta (e a conta) do terminal novo do "+" e do Ctrl+`: o projeto aberto na IDE.
     pub pasta_nova: Option<PastaNova>,
     /// O próximo quadro põe o foco no terminal à vista (o shell novo, a aba escolhida, o painel reaberto).
@@ -569,6 +581,11 @@ pub struct Conversa {
     pub ao_outra_janela: Option<AbrirAgente>,
     /// A caixa mudou (devolvida ao lugar, maximizada): a principal guarda.
     pub ao_mudar_caixa: Option<AoMudarCaixa>,
+    /// "Mover para" (a aba do editor, o painel de baixo, a janela solta), o botão Terminal fora do painel (o terminal
+    /// comum abre no painel) e a sessão arrastada para o painel (`lugar_conversa.rs`; a principal faz).
+    pub ao_mover: Option<AoMover>,
+    pub ao_terminal: Option<AoTerminal>,
+    pub ao_receber: Option<AoReceber>,
 }
 
 /// Uma sessão do histórico aberta na janela: só leitura.
@@ -850,6 +867,7 @@ impl Conversa {
             painel: Vec::new(),
             arrasto_painel: None,
             alvo_painel: None,
+            recebendo: false,
             pasta_nova: None,
             focar_pendente: false,
             nasceu: std::time::Instant::now(),
@@ -887,6 +905,9 @@ impl Conversa {
             ao_separar: None,
             ao_outra_janela: None,
             ao_mudar_caixa: None,
+            ao_mover: None,
+            ao_terminal: None,
+            ao_receber: None,
         }
     }
 
@@ -1158,9 +1179,14 @@ impl Conversa {
                     Ok(_) => None,
                     Err(e) => Some((trf!("Não deu: {e}", e = e.mensagem), true)),
                 };
-                // a sessão nova (bifurcada, assumida ou retomada) passa a ser a conversa mostrada
+                // a sessão nova (bifurcada, assumida ou retomada) passa a ser a conversa mostrada; numa aba do editor, a
+                // assumida e a retomada ficam na mesma aba (é a mesma conversa), a bifurcada abre outra
                 if let Some(agente) = nova {
-                    c.abrir_agente(agente, cx);
+                    if c.lugar == Lugar::Editor && qual != "bifurcar" {
+                        c.seguir(agente, cx);
+                    } else {
+                        c.abrir_agente(agente, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -1171,6 +1197,11 @@ impl Conversa {
     /// O Claude no modo terminal (pty que não é nativo): a vista do terminal de verdade, criada uma vez por pty.
     fn terminal_do_rodape(&mut self, cx: &mut Context<Self>) -> Option<Entity<TerminalView>> {
         let p = self.pty.as_ref().filter(|p| !p.nativo && !p.shell && p.exited_at.is_none())?.clone();
+        if let Some((id, v)) = &self.term_rodape
+            && *id == p.id
+        {
+            return Some(v.clone());
+        }
         let s = self.sessoes.clone()?;
         if self.term_rodape.as_ref().is_none_or(|(id, _)| *id != p.id) {
             let vista = crate::terminal_ui::abrir(s, p.id.clone(), Some(p.cwd.clone()).filter(|c| !c.is_empty()).or_else(|| self.cwd.clone()), cx);
@@ -1184,6 +1215,12 @@ impl Conversa {
             self.term_rodape = Some((p.id.clone(), vista));
         }
         self.term_rodape.as_ref().map(|(_, v)| v.clone())
+    }
+
+    /// Os testes da interface põem um terminal (sem processo) no lugar do Claude.
+    #[cfg(test)]
+    pub fn por_terminal_de_teste(&mut self, id: String, vista: Entity<TerminalView>) {
+        self.term_rodape = Some((id, vista));
     }
 
     /// A tela do Claude (um terminal daqui, vivo) está à vista no lugar da conversa lida?
@@ -1241,15 +1278,79 @@ impl Conversa {
         }
     }
 
-    /// Soltou a aba do painel arrastada: muda a ordem (guardada no `interface.json`, como as abas).
-    fn soltar_aba_painel(&mut self, a: &crate::painel::ArrastoAba, cx: &mut Context<Self>) {
+    /// Soltou uma aba no painel: a dele muda de ordem (guardada no `interface.json`, como as abas); a sessão vinda de
+    /// outro lugar (a aba do editor, a janela solta) entra ali pela principal. O resto (uma aba de arquivo) não cai
+    /// aqui.
+    fn soltar_aba_painel(&mut self, a: &crate::ide::ArrastoAba, cx: &mut Context<Self>) {
         self.arrasto_painel = None;
-        if let Some(alvo) = self.alvo_painel.take()
-            && crate::painel::mover(&mut self.painel, &a.0, &alvo)
-        {
-            self.avisar_mudanca(cx);
+        self.recebendo = false;
+        let alvo = self.alvo_painel.take();
+        if a.grupo == crate::ide::DE_PAINEL {
+            if let (Some(alvo), Some(aba)) = (alvo, crate::painel::aba_do_arrasto(&a.id))
+                && crate::painel::mover(&mut self.painel, &aba, &alvo)
+            {
+                self.avisar_mudanca(cx);
+            }
+        } else if let (Some(agente), Some(f)) = (a.agente(), self.ao_receber.clone()) {
+            let (agente, antes) = (agente.to_string(), alvo.and_then(|x| x.antes));
+            cx.defer(move |cx| f(agente, antes, cx));
         }
         cx.notify();
+    }
+
+    /// Para os testes: o painel está marcado para receber a sessão arrastada de outro lugar?
+    #[cfg(test)]
+    pub fn recebendo(&self) -> bool {
+        self.recebendo
+    }
+
+    /// A aba arrastada cai aqui (a do painel ou uma sessão do Claude de outro lugar)?
+    fn aceita(&self, a: &crate::ide::ArrastoAba) -> bool {
+        a.grupo == crate::ide::DE_PAINEL || (a.agente().is_some() && self.ao_receber.is_some())
+    }
+
+    /// A sessão do agente arrastada de outro lugar (ou "Mover para") entra no painel antes da aba `antes` (`None`: no
+    /// fim; já estando nele, muda de lugar) e fica à vista.
+    pub fn receber(&mut self, id: String, antes: Option<crate::painel::Aba>, cx: &mut Context<Self>) {
+        let aba = crate::painel::Aba::Claude(id.clone());
+        if !self.painel.contains(&aba) {
+            self.painel.push(aba.clone());
+        }
+        crate::painel::mover(&mut self.painel, &aba, &crate::painel::Alvo { antes });
+        self.focar_pendente = true;
+        self.seguir(id, cx);
+        self.avisar_mudanca(cx);
+    }
+
+    /// Tira a aba da sessão do agente do painel (ela foi para outro lugar): se estava à vista, a vizinha aparece.
+    /// `false`: não estava no painel.
+    pub fn tirar_agente(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        use crate::painel::Aba;
+        let aba = Aba::Claude(id.to_string());
+        if !self.painel.contains(&aba) {
+            return false;
+        }
+        let visiveis = self.abas_visiveis(cx);
+        let atual = self.aba_ativa();
+        let proxima = crate::painel::depois_de_fechar(&visiveis, &aba, atual.as_ref());
+        self.painel.retain(|a| *a != aba);
+        if self.agente_id.as_deref() == Some(id) {
+            self.largar_agente();
+        }
+        if atual.as_ref() == Some(&aba) || atual.is_none() {
+            match proxima {
+                Some(Aba::Shell(s)) => {
+                    self.garantir_vista_do_shell(&s, cx);
+                    self.shell_atual = Some(s).filter(|s| self.shells.iter().any(|x| x.id == *s));
+                }
+                // a vizinha aparece aqui mesmo (sem passar pela principal: a seleção na barra lateral não muda)
+                Some(Aba::Claude(c)) => self.seguir(c, cx),
+                None => self.shell_atual = None,
+            }
+        }
+        self.avisar_mudanca(cx);
+        cx.notify();
+        true
     }
 
     fn avisar_mudanca(&self, cx: &mut Context<Self>) {
@@ -1261,22 +1362,6 @@ impl Conversa {
     /// Encaixada no painel embaixo da IDE (as abas são as do painel)?
     pub fn encaixada(&self) -> bool {
         self.lugar == Lugar::Embaixo
-    }
-
-    /// Muda de lugar (a aba do editor, o painel embaixo da IDE ou a janela flutuante): indo para o painel, o agente à
-    /// vista ganha aba nele. O teclado continua no terminal à vista.
-    pub fn mudar_lugar(&mut self, lugar: Lugar, cx: &mut Context<Self>) {
-        if self.lugar == lugar {
-            return;
-        }
-        self.lugar = lugar;
-        self.max = false;
-        self.pegada = None;
-        self.focar_pendente = true;
-        if let Some(id) = self.agente_id.clone().filter(|_| lugar == Lugar::Embaixo && self.sessao_historico.is_none()) {
-            self.abrir_aba(crate::painel::Aba::Claude(id), cx);
-        }
-        cx.notify();
     }
 
     /// O próximo desenho põe o teclado no terminal à vista (a aba do editor que acaba de ficar ativa).
@@ -1433,8 +1518,8 @@ impl Conversa {
         cx.notify();
     }
 
-    /// Para de acompanhar o agente (a aba dele saiu do painel): a sessão continua rodando.
-    fn largar_agente(&mut self) {
+    /// Para de acompanhar o agente (a aba dele saiu do painel, ele foi para outro lugar): a sessão continua rodando.
+    pub fn largar_agente(&mut self) {
         self.parar();
         self.agente_id = None;
         self.agente = None;
@@ -1457,7 +1542,20 @@ impl Conversa {
 
     /// Botão Terminal: o shell do sistema na pasta do agente, numa aba ao lado da conversa (com um já aberto, ele volta
     /// à vista).
+    /// Fora do painel (a aba do editor, a janela solta), o terminal comum abre no painel de baixo.
     fn abrir_shell(&mut self, cx: &mut Context<Self>) {
+        if !self.encaixada()
+            && let Some(f) = self.ao_terminal.clone()
+        {
+            let Some(cwd) = self.cwd.clone() else {
+                self.msg = Some((tr!("Sem a pasta do agente para abrir o terminal.").into(), true));
+                cx.notify();
+                return;
+            };
+            let conta = self.conta.clone();
+            cx.defer(move |cx| f(cwd, conta, cx));
+            return;
+        }
         if let Some(id) = self.shells.last().map(|s| s.id.clone()) {
             self.ativar(crate::painel::Aba::Shell(id), cx);
             return;
@@ -2077,8 +2175,9 @@ impl Conversa {
                 .child(svg().path(SharedString::from(format!("icons/{nome}.svg"))).size(px(14.)).text_color(t.fraco))
         };
         // as abas: no painel, as abertas nele (sessões do Claude de qualquer sala e shells, com "×" e o "+"); na janela
-        // flutuante, os terminais da sala e os shells (com um só terminal e sem shell, só o nome)
-        let com_abas = hist.is_none() && (self.encaixada() || self.abas.len() >= 2 || !self.shells.is_empty());
+        // flutuante, os terminais da sala e os shells (com um só terminal e sem shell, só o nome); na aba do editor, só
+        // o nome (a aba é daquele agente)
+        let com_abas = hist.is_none() && (self.encaixada() || (self.lugar != Lugar::Editor && (self.abas.len() >= 2 || !self.shells.is_empty())));
         let abas = com_abas.then(|| {
             use crate::painel::Aba;
             let atual = self.agente_id.clone();
@@ -2140,7 +2239,7 @@ impl Conversa {
                     .collect();
                 let numeros = crate::painel::numerar(nomes.iter().map(|n| n.as_str()));
                 // arrastando uma aba: ela fica apagada e uma risca marca onde cai
-                let arrastando = cx.has_active_drag() && self.arrasto_painel.is_some();
+                let arrastando = cx.has_active_drag() && (self.arrasto_painel.is_some() || self.recebendo);
                 let alvo = self.alvo_painel.clone().filter(|_| arrastando);
                 let marcador = || div().absolute().left_0().top(px(3.)).bottom(px(3.)).w(px(2.)).bg(t.foco);
                 let ultima = visiveis.last().cloned();
@@ -2185,29 +2284,33 @@ impl Conversa {
                         let arrastada = arrastando && self.arrasto_painel.as_ref() == Some(a);
                         let antes_dela = alvo.as_ref().is_some_and(|x| x.antes.as_ref() == Some(a));
                         let depois_dela = alvo.as_ref().is_some_and(|x| x.antes.is_none()) && ultima.as_ref() == Some(a);
+                        let seletor = format!("painel-aba:{}", crate::painel::id_de_arrasto(a));
                         el.relative()
+                            // os testes de arrastar acham a aba por aqui
+                            .debug_selector(move || seletor)
                             .when(arrastada, |d| d.opacity(0.5))
                             .when(antes_dela, |d| d.child(marcador()))
                             .when(depois_dela, |d| d.child(div().absolute().right_0().top(px(3.)).bottom(px(3.)).w(px(2.)).bg(t.foco)))
-                            // arrastar a aba muda a ordem
-                            .on_drag(crate::painel::ArrastoAba(qual.clone()), move |a, _, _, cx| {
-                                let aba = a.0.clone();
+                            // arrastar a aba muda a ordem; a de uma sessão do Claude, arrastada para a área dos editores,
+                            // vira uma aba lá (o mesmo valor do arrasto das abas do editor)
+                            .on_drag(crate::ide::ArrastoAba { id: crate::painel::id_de_arrasto(&qual), grupo: crate::ide::DE_PAINEL }, move |a, _, _, cx| {
+                                let aba = crate::painel::aba_do_arrasto(&a.id);
                                 let _ = fraca.update(cx, |c: &mut Conversa, cx| {
-                                    c.arrasto_painel = Some(aba);
+                                    c.arrasto_painel = aba;
                                     c.alvo_painel = None;
                                     cx.notify();
                                 });
                                 let nome = nome_arrasto.clone();
                                 cx.new(|_| crate::ide::FantasmaArquivo { nome })
                             })
-                            .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<crate::painel::ArrastoAba>, _, cx| {
-                                if ev.bounds.contains(&ev.event.position) {
+                            .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<crate::ide::ArrastoAba>, _, cx| {
+                                if ev.bounds.contains(&ev.event.position) && this.aceita(ev.drag(cx)) {
                                     let visiveis = this.abas_visiveis(cx);
                                     let direita = ev.event.position.x > ev.bounds.center().x;
                                     this.definir_alvo_painel(Some(crate::painel::alvo_sobre(&visiveis, k, direita)), cx);
                                 }
                             }))
-                            .on_drop(cx.listener(|this, a: &crate::painel::ArrastoAba, _, cx| this.soltar_aba_painel(a, cx)))
+                            .on_drop(cx.listener(|this, a: &crate::ide::ArrastoAba, _, cx| this.soltar_aba_painel(a, cx)))
                             .on_click(cx.listener(move |this, _, _, cx| this.ativar(qual.clone(), cx)))
                             .on_aux_click(Self::fechar_no_meio(q2, cx))
                             .into_any_element()
@@ -2215,7 +2318,7 @@ impl Conversa {
                     .collect();
                 faixa
                     // fora das abas, a aba arrastada não cai em lugar nenhum
-                    .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<crate::painel::ArrastoAba>, _, cx| this.definir_alvo_painel(None, cx)))
+                    .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<crate::ide::ArrastoAba>, _, cx| this.definir_alvo_painel(None, cx)))
                     .children(itens).child(
                     div()
                         .id("novo-shell")
@@ -2311,12 +2414,14 @@ impl Conversa {
             )
             .when(movel, |d| d.on_drag(Arrasto, |_, _, _, cx| cx.new(|_| Nada)))
             .child({
-                // o ícone e o "terminal": arrastados para a área dos editores, a conversa vira uma aba (num grupo ou
-                // dividindo, como no VS Code); na aba do editor, quem arrasta é a aba da IDE
-                let pegavel = fora.is_none() && self.lugar != Lugar::Editor;
+                // o ícone e o "terminal": arrastados para a área dos editores, a sessão à vista vira uma aba (num grupo
+                // ou dividindo, como no VS Code); na aba do editor, quem arrasta é a aba da IDE
+                let pegavel = fora.is_none() && self.lugar != Lugar::Editor && hist.is_none() && self.shell_atual.is_none();
+                let arrasto = self.agente_id.clone().filter(|_| pegavel).map(|a| crate::ide::ArrastoAba::conversa(&a, if self.encaixada() { crate::ide::DE_PAINEL } else { crate::ide::DE_FORA }));
                 let nome_arrasto = self.titulo_da_aba().0;
                 div()
                     .id("pegador")
+                    .debug_selector(|| "pegador".into())
                     .flex()
                     .flex_none()
                     .items_center()
@@ -2329,10 +2434,10 @@ impl Conversa {
                     } else {
                         "terminal"
                     }))
-                    .when(pegavel, |d| {
+                    .when_some(arrasto, |d, arrasto| {
                         d.cursor(gpui::CursorStyle::OpenHand)
                             .tooltip(crate::dica::dica(tr!("Arraste para a área dos editores para virar uma aba")))
-                            .on_drag(crate::ide::ArrastoAba::conversa(), move |_, _, _, cx| {
+                            .on_drag(arrasto, move |_, _, _, cx| {
                                 let nome = nome_arrasto.clone();
                                 cx.new(|_| crate::ide::FantasmaArquivo { nome })
                             })
@@ -2497,8 +2602,9 @@ impl Conversa {
                     }
                 })))
             })
-            // mover para a aba do editor, o painel embaixo da IDE ou a janela flutuante (fica gravado nas Configurações)
-            .when(fora.is_none(), |d| {
+            // a sessão à vista vai para a aba do editor, o painel embaixo da IDE ou a janela flutuante (as Configurações
+            // dizem onde as próximas abrem)
+            .when(fora.is_none() && self.ao_mover.is_some() && self.agente_id.is_some() && self.shell_atual.is_none() && hist.is_none(), |d| {
                 d.child(icone_btn("mover-lugar", self.lugar.icone()).tooltip(crate::dica::dica(tr!("Mover para: aba do editor, painel de baixo ou janela solta"))).on_click(cx.listener(|this, _, _, cx| {
                     this.menu = if this.menu == Some("lugar") { None } else { Some("lugar") };
                     cx.notify();
@@ -2560,8 +2666,9 @@ impl Conversa {
         )
     }
 
-    /// O menu "Mover para" da barra: a aba do editor, o painel embaixo da IDE ou a janela solta (o atual marcado). A
-    /// escolha fica gravada nas Configurações; a principal põe a conversa no lugar novo no próximo desenho.
+    /// O menu "Mover para" da barra: a aba do editor, o painel embaixo da IDE ou a janela solta (o atual marcado). Só a
+    /// sessão à vista muda de lugar (a principal a tira daqui e a põe lá); as próximas abrem onde as Configurações
+    /// dizem.
     fn menu_lugar(&self, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.menu != Some("lugar") || self.fora.is_some() {
             return None;
@@ -2601,7 +2708,9 @@ impl Conversa {
                         .hover(|d| d.bg(t.hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.menu = None;
-                            crate::preferencias::Preferencias::mudar(cx, |p| p.mudar_lugar(l));
+                            if let (Some(f), Some(id)) = (this.ao_mover.clone().filter(|_| l != this.lugar), this.agente_id.clone()) {
+                                cx.defer(move |cx| f(id, l, cx));
+                            }
                             cx.notify();
                         }))
                         .child(svg().path(SharedString::from(format!("icons/{}.svg", l.icone()))).size(px(14.)).text_color(t.fraco))
@@ -3812,6 +3921,13 @@ impl Render for Conversa {
         }
         self.escala = window.scale_factor();
         self.sincronizar_shells(window, cx);
+        // o arrasto acabou (soltou em outro lugar): nada fica marcado
+        if !cx.has_active_drag() {
+            self.arrasto_painel = None;
+            self.alvo_painel = None;
+            self.recebendo = false;
+        }
+        let recebendo = self.recebendo;
         let claude = self.terminal_do_rodape(cx);
         let tela_do_claude = claude.is_some() && self.shell_atual.is_none();
         // a aba escolhida (ou o painel reaberto) leva o teclado para o terminal à vista
@@ -3904,6 +4020,24 @@ impl Render for Conversa {
             // vista, o caminho vai colado; na conversa nativa, imagem vira anexo e o resto @caminho
             .on_drop(cx.listener(|this, p: &gpui::ExternalPaths, window, cx| this.soltar(p.paths(), window, cx)))
             .on_drop(cx.listener(|this, a: &crate::ide::ArrastoArquivo, window, cx| this.soltar(std::slice::from_ref(&a.caminho), window, cx)))
+            // o painel de baixo recebe a sessão arrastada de outro lugar (a aba do editor, a janela solta): ela fica
+            // marcada por cima dele e, solta, entra no fim das abas (ou antes da aba onde caiu)
+            .when(self.fora.is_none() && self.encaixada(), |d| {
+                d.on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::ide::ArrastoAba>, _, cx| {
+                    let a = ev.drag(cx);
+                    let vem = a.grupo != crate::ide::DE_PAINEL && this.aceita(a) && ev.bounds.contains(&ev.event.position);
+                    if this.recebendo != vem {
+                        this.recebendo = vem;
+                        cx.notify();
+                    }
+                }))
+                .on_drop(cx.listener(|this, a: &crate::ide::ArrastoAba, _, cx| this.soltar_aba_painel(a, cx)))
+            })
+            // os testes de arrastar acham o painel (e a conversa em cada lugar) por aqui
+            .debug_selector({
+                let lugar = self.lugar.chave();
+                move || format!("conversa:{lugar}")
+            })
             .relative()
             .size_full()
             .flex()
@@ -3994,6 +4128,33 @@ impl Render for Conversa {
             })
             .children(self.menu_sino(&t, cx))
             .children(self.menu_lugar(&t, cx))
+            .when(recebendo, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border_2()
+                        .border_color(t.foco.opacity(0.8))
+                        .bg(t.foco.opacity(0.12))
+                        .text_size(px(t.fontes.ui_tamanho))
+                        .text_color(t.texto)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .px(px(12.))
+                                .py(px(6.))
+                                .rounded(px(6.))
+                                .bg(t.elevado.opacity(0.95))
+                                .child(svg().path("icons/panel-bottom.svg").size(px(16.)).text_color(t.foco))
+                                .child(tr!("Soltar aqui para levar ao painel de baixo")),
+                        ),
+                )
+            })
     }
 }
 
