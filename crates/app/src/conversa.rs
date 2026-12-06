@@ -548,6 +548,8 @@ pub struct Conversa {
     busca_aberta: bool,
     ocorrencias: Vec<usize>,
     ocorrencia: usize,
+    /// O termo da última busca: o Enter no campo também avisa "mudou" com o mesmo texto, e aí a busca não recomeça.
+    termo_buscado: String,
     _sub_busca: Option<Subscription>,
     /// O menu aberto no rodapé nativo ("modo" ou "modelo").
     menu: Option<&'static str>,
@@ -903,6 +905,7 @@ impl Conversa {
             busca_aberta: false,
             ocorrencias: Vec::new(),
             ocorrencia: 0,
+            termo_buscado: String::new(),
             _sub_busca: None,
             menu: None,
             msg: None,
@@ -3261,6 +3264,7 @@ impl Conversa {
     }
 
     fn rebuscar(&mut self, termo: &str) {
+        self.termo_buscado = termo.to_string();
         let q = modelo::normalize_search(termo);
         self.ocorrencias.clear();
         if !q.is_empty() {
@@ -3292,8 +3296,10 @@ impl Conversa {
             self._sub_busca = Some(cx.subscribe_in(&campo, window, |this: &mut Conversa, campo, ev: &InputEvent, _, cx| match ev {
                 InputEvent::Change => {
                     let termo = campo.read(cx).value().to_string();
-                    this.rebuscar(&termo);
-                    cx.notify();
+                    if termo != this.termo_buscado {
+                        this.rebuscar(&termo);
+                        cx.notify();
+                    }
                 }
                 InputEvent::PressEnter { shift, .. } => this.ir(if *shift { -1 } else { 1 }, cx),
                 _ => {}
