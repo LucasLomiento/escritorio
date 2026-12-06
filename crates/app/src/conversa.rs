@@ -1613,13 +1613,7 @@ impl Conversa {
                     caixa.update(cx, |c, cx| c.set_value("", window, cx));
                     self.alternar_remoto(cx);
                 }
-                ComandoDoApp::Ajuda => {
-                    caixa.update(cx, |c, cx| {
-                        c.set_value("/", window, cx);
-                        c.set_cursor_position(gpui_kit::component::input::Position::new(0, 1), window, cx);
-                    });
-                    self.atualizar_sugestoes(cx);
-                }
+                ComandoDoApp::Ajuda => self.abrir_comandos(window, cx),
                 // fica na caixa: "Abrir no terminal" leva a conversa para lá, onde ele roda
                 ComandoDoApp::SoNoTerminal(nome) => {
                     self.aviso = Some(trf!("/{nome} só existe no Claude Code do terminal: use \"Abrir no terminal\" para rodar.", nome));
@@ -1886,6 +1880,33 @@ impl Conversa {
                     c.focus(window, cx);
                 });
             }
+    }
+
+    /// O botão de anexar: escolher arquivos (imagens viram anexos; o resto, @caminho).
+    fn escolher_anexos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("Anexar").into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(caminhos))) = escolha.await else { return };
+            let _ = this.update_in(cx, |c: &mut Conversa, window, cx| {
+                c.soltar(&caminhos, window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// O botão "/" (e o /help): a caixa começa com "/" e o menu de comandos abre.
+    fn abrir_comandos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(caixa) = self.caixa.clone() else { return };
+        let texto = caixa.read(cx).value().to_string();
+        let novo = if texto.starts_with('/') { texto } else { format!("/{texto}") };
+        caixa.update(cx, |c, cx| {
+            c.set_value(novo, window, cx);
+            c.set_cursor_position(gpui_kit::component::input::Position::new(0, 1), window, cx);
+            c.focus(window, cx);
+        });
+        self.atualizar_sugestoes(cx);
+        cx.notify();
     }
 
     fn acao(&self, cx: &mut Context<Self>, f: impl FnOnce(&sessoes::Sessoes, &str) -> Result<(), sessoes::Erro> + Send + 'static) {
@@ -2256,7 +2277,13 @@ impl Conversa {
             )
             .when(movel, |d| d.on_drag(Arrasto, |_, _, _, cx| cx.new(|_| Nada)))
             .child(svg().path("icons/square-terminal.svg").size(px(16.)).text_color(t.destaque))
-            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(if hist.is_some() { tr!("histórico") } else { "terminal" }))
+            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(if hist.is_some() {
+                tr!("histórico")
+            } else if self.nativa().is_some() {
+                tr!("conversa")
+            } else {
+                "terminal"
+            }))
             .child(
                 div()
                     .flex()
@@ -2688,20 +2715,29 @@ impl Conversa {
                         )
                 })))
             })
+            // a caixa (como a da extensão): o texto em cima; embaixo anexar, "/", o modo, o modelo, o contexto e o celular
+            .child(
+                div()
+                    .mx(px(12.))
+                    .mt(px(6.))
+                    .mb(px(10.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(t.linha_forte)
+                    .bg(t.el_fundo)
+                    .flex()
+                    .flex_col()
             .child(
                 div()
                     .relative()
                     .flex()
                     .items_start()
-                    .gap(px(8.))
-                    .mt(px(6.))
                     .pt(px(8.))
-                    .px(px(16.))
-                    .pb(px(6.))
-                    .border_t_1()
-                    .border_color(Hsla { a: 0.28, ..c.dim })
-                    .font_family(SharedString::from(t.fontes.editor.clone()))
-                    .line_height(px(20.15))
+                    .px(px(12.))
+                    .pb(px(4.))
+                    .font_family(SharedString::from(t.fontes.ui.clone()))
+                    .text_size(px(13.5))
+                    .line_height(px(LINHA_NATIVA))
                     .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _window, _cx| {
                         let k = &e.keystroke;
                         let m = &k.modifiers;
@@ -2709,7 +2745,6 @@ impl Conversa {
                             this.rajada.tecla(crate::escritorio::agora_ms());
                         }
                     }))
-                    .child(div().flex_none().w(px(10.)).text_color(t.destaque).child("❯"))
                     .child(div().flex_1().min_w_0().child(Textarea::new(&caixa).appearance(false).bordered(false).disabled(fim)))
                     .children(self.sug.as_ref().map(|sg| {
                 // o menu de "/" (como o da extensão do VS Code): o comando, os argumentos e a descrição; os que só
@@ -2718,8 +2753,8 @@ impl Conversa {
                 div()
                     .id("sugestoes")
                     .absolute()
-                    .left(px(30.))
-                    .right(px(16.))
+                    .left(px(-1.))
+                    .right(px(-1.))
                     .bottom(gpui::relative(1.))
                     .max_h(px(320.))
                     .overflow_y_scroll()
@@ -2765,12 +2800,35 @@ impl Conversa {
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.))
-                    .pl(px(30.))
-                    .pr(px(12.))
-                    .pb(px(10.))
+                    .pl(px(6.))
+                    .pr(px(6.))
+                    .pb(px(6.))
                     .font_family(SharedString::from(t.fontes.ui.clone()))
                     .text_size(px(12.))
                     .text_color(t.apagado)
+                    // anexar: imagens viram anexos; os outros arquivos, @caminho (como soltar na caixa)
+                    .child(
+                        div()
+                            .id("nat-anexar")
+                            .flex()
+                            .items_center()
+                            .px(px(5.))
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .hover(|d| d.bg(t.hover))
+                            .tooltip(crate::dica::dica(tr!("Anexar arquivo ou imagem")))
+                            .on_click(cx.listener(|this, _, window, cx| this.escolher_anexos(window, cx)))
+                            .child(svg().path("icons/paperclip.svg").size(px(14.)).text_color(t.apagado)),
+                    )
+                    // "/": abre o menu de comandos
+                    .when(!fim, |d| {
+                        d.child(
+                            chip("nat-barra", "/".into(), t.apagado)
+                                .font_family(SharedString::from(t.fontes.editor.clone()))
+                                .tooltip(crate::dica::dica(tr!("Comandos (/)")))
+                                .on_click(cx.listener(|this, _, window, cx| this.abrir_comandos(window, cx))),
+                        )
+                    })
                     .child(chip("nat-modo", nu::rotulo_modo(&modo), cor_modo).on_click(cx.listener(|this, _, _, cx| {
                         this.menu = if this.menu == Some("modo") { None } else { Some("modo") };
                         cx.notify();
@@ -2806,6 +2864,7 @@ impl Conversa {
                         d.child(chip("nat-parar", tr!("Parar").into(), t.st_esperando).on_click(cx.listener(|this, _, _, cx| this.acao(cx, |s, id| s.interromper(id)))))
                     })
                     .child(chip("nat-enviar", tr!("Enviar").into(), t.destaque).on_click(cx.listener(|this, _, window, cx| this.enviar(window, cx)))),
+            ),
             )
             .children(self.menu.map(|qual| self.menu_rodape(qual, &est, t, cx)))
             .into_any_element()
@@ -2821,8 +2880,8 @@ impl Conversa {
         };
         div()
             .absolute()
-            .bottom(px(34.))
-            .left(px(26.))
+            .bottom(px(44.))
+            .left(px(14.))
             .w(px(320.))
             .p(px(4.))
             .rounded(px(8.))
@@ -3072,7 +3131,7 @@ impl Conversa {
             .pb(px(2.))
             .text_size(px(12.5))
             .text_color(c.dim)
-            .child(div().text_color(cor_glifo).child(glifo))
+            .child(mono_sistema(div()).text_color(cor_glifo).child(glifo))
             .child(div().min_w_0().truncate().child(texto))
     }
 }
@@ -3236,9 +3295,218 @@ fn bloco_resultado(r: &TerminalEntry, aberto: bool, chave: String, c: &CoresTerm
         .into_any_element()
 }
 
-/// Uma linha da conversa.
-fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t: &Tema, conversa: &WeakEntity<Conversa>, realce: u8) -> AnyElement {
-    let corpo: AnyElement = match it {
+/// A altura de uma linha de texto na conversa nativa (o ponto alinha com a primeira).
+const LINHA_NATIVA: f32 = 21.;
+
+/// O marcador da conversa nativa: um ponto pequeno na altura da primeira linha.
+fn ponto(cor: Hsla) -> gpui::Div {
+    div().flex_none().w(px(12.)).h(px(LINHA_NATIVA)).flex().items_center().child(div().size(px(7.)).rounded_full().bg(cor))
+}
+
+fn linha_nativa(marca_el: impl IntoElement, corpo: impl IntoElement) -> gpui::Div {
+    div().flex().gap(px(8.)).child(marca_el).child(div().flex_1().min_w_0().flex().flex_col().child(corpo))
+}
+
+/// Abre ou fecha uma parte recolhível (a chave em `abertos` inverte o padrão dela).
+fn alternar(conversa: &WeakEntity<Conversa>, chave: String, ix: usize) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    let conversa = conversa.clone();
+    move |_, _, cx| {
+        let chave = chave.clone();
+        let _ = conversa.update(cx, |this, cx| {
+            if !this.abertos.remove(&chave) {
+                this.abertos.insert(chave);
+            }
+            this.lista.remeasure_items(ix..ix + 1);
+            cx.notify();
+        });
+    }
+}
+
+fn seta(aberto: bool, cor: Hsla) -> impl IntoElement {
+    svg().path(if aberto { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).flex_none().size(px(12.)).text_color(cor)
+}
+
+/// Entrada e saída de ferramenta na conversa nativa: monoespaçadas e um pouco menores que o texto.
+fn mono_nativo(t: &Tema) -> gpui::Div {
+    div().font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.5)).line_height(px(19.))
+}
+
+/// O que a linha de uma ferramenta fechada diz do resultado: quantas linhas voltaram, ou que deu erro.
+pub fn resumo_do_resultado(r: Option<&TerminalEntry>) -> Option<(String, bool)> {
+    match r? {
+        TerminalEntry::Result { error: true, .. } => Some((tr!("erro").to_string(), true)),
+        TerminalEntry::Result { text, .. } => {
+            let n = text.trim_end().lines().count();
+            (n > 0).then(|| (trn!(n, "{n} linha", "{n} linhas"), false))
+        }
+        _ => None,
+    }
+}
+
+/// Os argumentos do título sem os parênteses de fora: "Read(a.txt)" -> "a.txt".
+pub fn args_sem_parenteses(args: &str) -> &str {
+    args.strip_prefix('(').and_then(|a| a.strip_suffix(')')).unwrap_or(args)
+}
+
+/// Uma ferramenta abre sozinha quando mostra o que importa: a edição (o diff), as perguntas, o plano ou um erro.
+pub fn ferramenta_aberta_por_padrao(tool: &TerminalEntry, result: Option<&TerminalEntry>) -> bool {
+    let TerminalEntry::Tool { input, input_kind, perguntas, tool: nome, .. } = tool else { return false };
+    *input_kind == Some(InputKind::Diff)
+        || !perguntas.is_empty()
+        || (nome == "ExitPlanMode" && input.as_deref().is_some_and(|i| !i.trim().is_empty()))
+        || matches!(result, Some(TerminalEntry::Result { error: true, .. }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn caixa_resultado(r: &TerminalEntry, aberto: bool, chave: String, c: &CoresTerm, t: &Tema, conversa: &WeakEntity<Conversa>, ix: usize) -> AnyElement {
+    let TerminalEntry::Result { text, error, truncated, .. } = r else { return div().into_any_element() };
+    let texto = text.trim_end();
+    let corpo: AnyElement = if texto.is_empty() {
+        div().text_color(c.dim).child(if *error { tr!("(erro sem mensagem)") } else { tr!("(sem saída)") }).into_any_element()
+    } else {
+        recolhivel(texto, RESULT_PREVIEW_LINES, aberto, chave, if *error { c.erro } else { c.resultado }, c, conversa, ix)
+    };
+    mono_nativo(t)
+        .mt(px(4.))
+        .px(px(9.))
+        .py(px(5.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(if *error { Hsla { a: 0.4, ..c.erro } } else { c.linha })
+        .flex()
+        .flex_col()
+        .child(corpo)
+        .when(*truncated, |d| d.child(div().text_color(c.dim).child(tr!("(resultado cortado)"))))
+        .into_any_element()
+}
+
+/// Uma linha da conversa nativa, no jeito da extensão do VS Code: o prompt numa caixa, a resposta em texto corrido, cada
+/// ferramenta numa linha (nome e alvo) que abre mostrando a entrada e a saída, a edição aberta com o diff colorido e o
+/// pensamento recolhido.
+fn corpo_nativo(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t: &Tema, conversa: &WeakEntity<Conversa>) -> AnyElement {
+    match it {
+        Item::Entrada { key, entry } => match entry {
+            TerminalEntry::User { text, .. } => div()
+                .px(px(12.))
+                .py(px(7.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t.linha_forte)
+                .bg(t.el_fundo)
+                .child(recolhivel(text, PROMPT_PREVIEW_LINES, abertos.contains(key), key.clone(), c.usuario, c, conversa, ix))
+                .into_any_element(),
+            TerminalEntry::Assistant { text, .. } => linha_nativa(ponto(c.usuario), markdown::render_com(text, &c.md, &ctx_links())).into_any_element(),
+            TerminalEntry::Thinking { text, .. } => {
+                let aberto = abertos.contains(key);
+                linha_nativa(
+                    ponto(Hsla { a: 0.6, ..c.pensando }),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("pensa:{key}")))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_color(c.dim)
+                                .italic()
+                                .hover(|d| d.text_color(c.texto))
+                                .child(tr!("Pensamento"))
+                                .child(seta(aberto, c.dim))
+                                .on_click(alternar(conversa, key.clone(), ix)),
+                        )
+                        .when(aberto, |d| d.child(div().mt(px(2.)).pl(px(10.)).border_l_2().border_color(c.linha).text_color(c.dim).italic().child(text.clone().unwrap_or_default().trim().to_string()))),
+                )
+                .into_any_element()
+            }
+            TerminalEntry::System { text, detail, level, .. } => {
+                let cor_s = match level {
+                    Some(SystemLevel::Error) => c.erro,
+                    Some(SystemLevel::Warn) => t.st_esperando,
+                    _ => c.dim,
+                };
+                let aberto = abertos.contains(key);
+                let tem_detalhe = detail.as_deref().is_some_and(|d| !d.trim().is_empty());
+                linha_nativa(
+                    ponto(Hsla { a: 0.5, ..cor_s }),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .text_color(cor_s)
+                        .child(text.clone())
+                        .when(tem_detalhe, |d| {
+                            d.child(div().id(SharedString::from(format!("det:{key}"))).flex().items_center().gap(px(4.)).text_color(c.dim).hover(|d| d.text_color(c.texto)).child(tr!("detalhes")).child(seta(aberto, c.dim)).on_click(alternar(conversa, key.clone(), ix)))
+                        })
+                        // a saída de um comando local (/context, /usage…) vem em Markdown, com tabelas
+                        .when(aberto && tem_detalhe, |d| d.child(div().mt(px(4.)).text_color(c.texto).child(markdown::render_com(detail.as_deref().unwrap_or("").trim(), &c.md, &ctx_links())))),
+                )
+                .into_any_element()
+            }
+            _ => div().into_any_element(),
+        },
+        Item::Ferramenta { key, tool, result } => {
+            let TerminalEntry::Tool { title, input, input_kind, perguntas, tool: nome_ferramenta, .. } = tool else { return div().into_any_element() };
+            let (nome, args) = split_tool_title(title);
+            let erro = matches!(result, Some(TerminalEntry::Result { error: true, .. }));
+            let cor_ponto = match result {
+                None => c.dim,
+                Some(_) if erro => c.erro,
+                Some(_) => c.ok,
+            };
+            let chave = format!("{key}:abre");
+            let aberto = ferramenta_aberta_por_padrao(tool, result.as_ref()) != abertos.contains(&chave);
+            let respostas = result.as_ref().and_then(|r| match r {
+                TerminalEntry::Result { text, error: false, .. } if !perguntas.is_empty() => Some(respostas_do_resultado(text)).filter(|m| !m.is_empty()),
+                _ => None,
+            });
+            let resumo = if aberto { None } else { resumo_do_resultado(result.as_ref()) };
+            let cabeca = div()
+                .id(SharedString::from(format!("abre:{key}")))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .mx(px(-4.))
+                .px(px(4.))
+                .rounded(px(4.))
+                .hover(|d| d.bg(t.hover))
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(c.forte).child(nome))
+                .when(!args.is_empty(), |d| d.child(mono_nativo(t).min_w_0().truncate().text_color(c.args).child(args_sem_parenteses(&args).to_string())))
+                .children(resumo.map(|(r, e)| div().flex_none().text_size(px(12.)).text_color(if e { c.erro } else { c.dim }).child(r)))
+                .child(div().flex_1())
+                .child(seta(aberto, c.dim))
+                .on_click(alternar(conversa, chave, ix));
+            let mut col = div().flex().flex_col().child(cabeca);
+            if aberto {
+                let entrada: Option<AnyElement> = if !perguntas.is_empty() {
+                    Some(perguntas_bloco(perguntas, respostas.as_ref(), c, t))
+                } else if nome_ferramenta == "ExitPlanMode" && input.as_deref().is_some_and(|i| !i.trim().is_empty()) {
+                    Some(div().mt(px(4.)).child(markdown::render_com(input.as_deref().unwrap_or("").trim_end(), &c.md, &ctx_links())).into_any_element())
+                } else if input.as_deref().is_some_and(|i| !i.trim().is_empty()) {
+                    Some(mono_nativo(t).child(caixa_entrada(input.clone().unwrap_or_default().trim_end().to_string(), *input_kind, abertos.contains(&format!("{key}:in")), format!("{key}:in"), c, conversa, ix)).into_any_element())
+                } else {
+                    None
+                };
+                col = col.children(entrada);
+                // a saída de uma edição que deu certo só repete o caminho: fica de fora
+                let edicao_ok = *input_kind == Some(InputKind::Diff) && !erro;
+                if let Some(r) = result
+                    && respostas.is_none()
+                    && !edicao_ok
+                {
+                    col = col.child(caixa_resultado(r, abertos.contains(&format!("{key}:out")), format!("{key}:out"), c, t, conversa, ix));
+                }
+            }
+            linha_nativa(ponto(cor_ponto), col).into_any_element()
+        }
+        Item::Avulso { key, result } => linha_nativa(ponto(c.dim), caixa_resultado(result, abertos.contains(key), key.clone(), c, t, conversa, ix)).into_any_element(),
+    }
+}
+
+/// Uma linha da conversa (`nativa`: no jeito da extensão do VS Code; senão, como a tela do Claude Code).
+#[allow(clippy::too_many_arguments)]
+fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t: &Tema, conversa: &WeakEntity<Conversa>, realce: u8, nativa: bool) -> AnyElement {
+    let corpo: AnyElement = if nativa { corpo_nativo(it, ix, abertos, c, t, conversa) } else { match it {
         Item::Entrada { key, entry } => match entry {
             TerminalEntry::User { text, .. } => div()
                 .mx(px(-8.))
@@ -3357,7 +3625,7 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
             linha(marca(DOT, cor_ponto), col).into_any_element()
         }
         Item::Avulso { key, result } => linha(marca("", c.dim), bloco_resultado(result, abertos.contains(key), key.clone(), c, conversa, ix)).into_any_element(),
-    };
+    } };
     // o que o botão de copiar leva: o prompt, a resposta, o comando (ou a entrada da ferramenta) ou o resultado
     let copiar: Option<String> = match it {
         Item::Entrada { entry: TerminalEntry::User { text, .. } | TerminalEntry::Assistant { text, .. }, .. } => Some(text.clone()),
@@ -3476,20 +3744,25 @@ impl Render for Conversa {
         let nota = self.truncado;
         let fraco = t.fraco;
         let ctx: markdown::CtxLinks = self.cwd.clone().map(|c| Rc::new(std::path::PathBuf::from(c)));
+        // a conversa nativa no jeito da extensão do VS Code (texto corrido; código e ferramentas em monoespaçada)
+        let nativa = self.nativa().is_some();
+        let fonte_codigo = nativa.then(|| SharedString::from(t.fontes.editor.clone()));
         self.ligar_copia_da_selecao(cx);
         let lista = list(self.lista.clone(), move |ix, _window, _cx| {
             CTX_LINKS.with(|c| *c.borrow_mut() = ctx.clone());
             let montar = || match itens.get(ix) {
                 Some(it) => {
                     let realce = if busca_atual == Some(ix) { 2 } else if com_ocorrencia.contains(&ix) { 1 } else { 0 };
-                    render_item(it, ix, &abertos, &c, &tema, &fraca, realce)
+                    render_item(it, ix, &abertos, &c, &tema, &fraca, realce, nativa)
                 }
                 // a resposta chegando, no fim
                 None => match &ao_vivo {
+                    Some(txt) if nativa => div().pt(px(12.)).child(linha_nativa(ponto(cor_ponto), markdown::render_com(txt, &cores_md, &ctx_links()))).into_any_element(),
                     Some(txt) => div().pt(px(12.)).child(linha(marca(DOT, cor_ponto), markdown::render_com(txt, &cores_md, &ctx_links()))).into_any_element(),
                     None => div().into_any_element(),
                 },
             };
+            let montar = || markdown::com_fonte_de_codigo(fonte_codigo.clone(), montar);
             // os textos de cada linha entram na seleção na ordem de leitura (folga de 10 mil trechos por linha)
             let item = crate::selecao::com(ix as u64 * 10_000, montar);
             if ix == 0 && nota {
@@ -3556,8 +3829,8 @@ impl Render for Conversa {
                     .pt(px(14.))
                     .px(px(16.))
                     .pb(px(18.))
-                    .font_family(SharedString::from(t.fontes.editor.clone()))
-                    .line_height(px(20.15))
+                    .when(nativa, |d| d.font_family(SharedString::from(t.fontes.ui.clone())).text_size(px(13.5)).line_height(px(LINHA_NATIVA)))
+                    .when(!nativa, |d| d.font_family(SharedString::from(t.fontes.editor.clone())).line_height(px(20.15)))
                     .children(lista_no_fluxo.map(|l| div().flex_1().min_h_0().child(l))),
             )
             // o Claude num terminal daqui: a tela dele ocupa a janela (é a interface inteira do Claude Code)
@@ -3595,7 +3868,7 @@ impl Render for Conversa {
                 div().into_any_element()
             } else if self.nativa().is_some() {
                 let pe = self.pe_nativo(&t, &c, window, cx);
-                div().flex().flex_col().bg(gpui::rgba(0xffffff05)).child(mono_sistema(div()).child(self.status_nativo(&t, &c))).child(pe).into_any_element()
+                div().flex().flex_col().bg(gpui::rgba(0xffffff05)).child(div().font_family(SharedString::from(t.fontes.ui.clone())).child(self.status_nativo(&t, &c))).child(pe).into_any_element()
             } else if let Some(h) = &self.sessao_historico {
                 let texto = texto_encerrada(h.fim.max(0), crate::escritorio::agora_ms());
                 mono_sistema(div())
@@ -3739,6 +4012,30 @@ mod testes {
     }
     fn asst(id: &str) -> TerminalEntry {
         TerminalEntry::Assistant { id: id.into(), at: 0, text: "x".into() }
+    }
+
+    #[test]
+    fn ferramenta_na_conversa_nativa_numa_linha_e_a_edicao_aberta() {
+        // fechada: o nome, o alvo sem parênteses e quantas linhas voltaram (ou o erro)
+        assert_eq!(args_sem_parenteses("(nota.txt)"), "nota.txt");
+        assert_eq!(args_sem_parenteses("x (y)"), "x (y)");
+        let tres = TerminalEntry::Result { id: "r".into(), at: 0, tool_use_id: "a".into(), text: "1
+2
+3
+".into(), error: false, truncated: false };
+        assert_eq!(resumo_do_resultado(Some(&tres)), Some(("3 linhas".to_string(), false)));
+        let erro = TerminalEntry::Result { id: "r".into(), at: 0, tool_use_id: "a".into(), text: "não achou".into(), error: true, truncated: false };
+        assert_eq!(resumo_do_resultado(Some(&erro)), Some(("erro".to_string(), true)));
+        assert_eq!(resumo_do_resultado(Some(&TerminalEntry::Result { id: "r".into(), at: 0, tool_use_id: "a".into(), text: " ".into(), error: false, truncated: false })), None);
+        assert_eq!(resumo_do_resultado(None), None);
+        // abre sozinha: a edição (diff), o erro, as perguntas e o plano; o resto fica numa linha
+        assert!(!ferramenta_aberta_por_padrao(&tool("a"), Some(&res("a"))));
+        assert!(ferramenta_aberta_por_padrao(&tool("a"), Some(&erro)));
+        let edit = TerminalEntry::Tool { id: "e".into(), at: 0, tool: "Edit".into(), title: "Edit(a.rs)".into(), input: Some("-a
++b".into()), input_kind: Some(InputKind::Diff), perguntas: vec![] };
+        assert!(ferramenta_aberta_por_padrao(&edit, None));
+        let plano = TerminalEntry::Tool { id: "p".into(), at: 0, tool: "ExitPlanMode".into(), title: "ExitPlanMode".into(), input: Some("# Plano".into()), input_kind: None, perguntas: vec![] };
+        assert!(ferramenta_aberta_por_padrao(&plano, None));
     }
 
     #[test]

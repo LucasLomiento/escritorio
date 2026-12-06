@@ -1,6 +1,7 @@
 //! Diário de uma sessão nativa no guardião (modo "tubo"): o que o app precisa para remontar o estado quando reconecta
 //! (reabriu com a sessão no meio de um turno). Port de `nativo/diario.ts`. Não é a conversa (essa está no transcript):
-//! é a mensagem de início, a resposta do initialize (comandos e modelos), a última lista de comandos, o último modo, as
+//! é a mensagem de início, a resposta do initialize (comandos e modelos), a última lista de comandos, o último modo, o
+//! uso do contexto do último turno, as
 //! linhas do turno em andamento (pedidos de permissão sem resposta entre elas) e as mensagens mandadas que o Claude
 //! ainda não leu. O app passa tudo pelo mesmo leitor das linhas novas ([`super::protocolo::Leitor`]), na ordem.
 
@@ -34,6 +35,8 @@ pub struct Diario {
     /// A última resposta a um pedido do Remote Control (ligar ou desligar) e o último estado da ponte.
     remoto: Option<String>,
     ponte: Option<String>,
+    /// O fim do último turno, só com o uso (o quanto do contexto ele ocupa).
+    uso: Option<String>,
     modo: Option<String>,
     turno: Vec<Linha>,
     tamanho: usize,
@@ -114,6 +117,9 @@ impl Diario {
             }
         }
         if t == Some("result") {
+            if let Some(usage) = o.get("usage").filter(|u| u.is_object()) {
+                self.uso = Some(json!({"type": "result", "subtype": "success", "usage": usage, "modelUsage": o.get("modelUsage").cloned().unwrap_or(Value::Null)}).to_string());
+            }
             self.pendentes.retain(|p| !p.abriu);
             self.ocupado = !self.pendentes.is_empty();
             self.turno.clear();
@@ -162,6 +168,7 @@ impl Diario {
         v.extend(self.modo.iter().cloned());
         v.extend(self.remoto.iter().cloned());
         v.extend(self.ponte.iter().cloned());
+        v.extend(self.uso.iter().cloned());
         v.extend(self.turno.iter().map(|l| l.linha.clone()));
         v.extend(self.pendentes.iter().map(|p| p.linha.clone()));
         v

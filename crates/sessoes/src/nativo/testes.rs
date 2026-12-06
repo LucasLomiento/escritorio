@@ -317,10 +317,12 @@ fn diario_guarda_inicio_modo_turno_e_o_que_nao_foi_lido() {
     d.saida(&result(json!({})));
     assert_eq!(d.linhas().iter().filter(|x| x.contains("escritorio_in")).count(), 0);
     let linhas = d.linhas();
-    assert_eq!(linhas.len(), 3);
+    assert_eq!(linhas.len(), 4);
     assert_eq!(linhas[0], init());
     assert_eq!(linhas[1], inicio());
     assert!(linhas[2].contains("\"plan\""));
+    // o fim do último turno fica só com o uso do contexto
+    assert!(linhas[3].contains("\"usage\"") && !linhas[3].contains(SID));
 }
 
 #[test]
@@ -328,7 +330,7 @@ fn diario_comando_local_que_abriu_o_turno_sai_no_fim_dele() {
     let mut d = Diario::novo();
     d.entrada(&j(mensagem_do_usuario("/context", &[])));
     d.saida(&result(json!({"num_turns": 0})));
-    assert!(d.linhas().is_empty());
+    assert!(!d.linhas().iter().any(|x| x.contains("escritorio_in")));
 }
 
 /// A saída de um comando local como o Claude Code 2.1.332 manda (sem replay da mensagem).
@@ -412,6 +414,22 @@ fn diario_guarda_a_lista_nova_de_comandos_depois_do_fim_do_turno() {
         l.linha(&x);
     }
     assert_eq!(l.estado().comandos.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["nova"]);
+}
+
+#[test]
+fn diario_guarda_o_contexto_do_ultimo_turno_sem_o_erro() {
+    let mut d = Diario::novo();
+    d.saida(&init());
+    d.saida(&inicio());
+    d.saida(&result(json!({"is_error": true, "subtype": "error_during_execution", "result": "falhou"})));
+    let mut l = leitor();
+    for x in d.linhas() {
+        l.linha(&x);
+    }
+    let e = l.estado();
+    assert_eq!(e.contexto_usados, Some(30658));
+    assert_eq!(e.contexto_janela, Some(1_000_000));
+    assert!(e.erro.is_none() && !e.ocupado, "{e:?}");
 }
 
 #[test]

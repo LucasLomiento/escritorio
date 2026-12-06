@@ -7,6 +7,19 @@ use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
 
+thread_local! {
+    /// A fonte dos blocos de código quando o texto em volta não é monoespaçado (a conversa nativa); None: herda.
+    static FONTE_CODIGO: std::cell::RefCell<Option<SharedString>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Monta `f` com os blocos de código nesta fonte (e volta ao normal no fim).
+pub fn com_fonte_de_codigo<R>(fonte: Option<SharedString>, f: impl FnOnce() -> R) -> R {
+    let antes = FONTE_CODIGO.with(|c| c.replace(fonte));
+    let r = f();
+    FONTE_CODIGO.with(|c| *c.borrow_mut() = antes);
+    r
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum MdInline {
     Text(String),
@@ -619,6 +632,7 @@ pub fn render_com(src: &str, cores: &CoresMd, ctx: &CtxLinks) -> AnyElement {
                 .pt(px(if lang.is_empty() { 7. } else { 18. }))
                 .text_color(cores.bloco_texto)
                 .when_some_lang(lang, cores.apagado)
+                .when_some_fonte(FONTE_CODIGO.with(|c| c.borrow().clone()))
                 .child(div().whitespace_nowrap().child(texto_com_links(&text, ctx)))
                 .into_any_element(),
             MdBlock::List { items, .. } => div()
@@ -656,6 +670,7 @@ pub fn render_com(src: &str, cores: &CoresMd, ctx: &CtxLinks) -> AnyElement {
 
 trait ComLinguagem {
     fn when_some_lang(self, lang: String, cor: Hsla) -> Self;
+    fn when_some_fonte(self, fonte: Option<SharedString>) -> Self;
 }
 
 impl ComLinguagem for gpui::Div {
@@ -664,6 +679,13 @@ impl ComLinguagem for gpui::Div {
             return self;
         }
         self.child(div().absolute().top(px(3.)).right(px(8.)).text_size(px(10.5)).text_color(cor).child(SharedString::from(lang)))
+    }
+
+    fn when_some_fonte(self, fonte: Option<SharedString>) -> Self {
+        match fonte {
+            Some(f) => self.font_family(f).text_size(px(12.5)),
+            None => self,
+        }
     }
 }
 
