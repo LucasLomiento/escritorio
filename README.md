@@ -91,7 +91,14 @@ digitar do Claude.
   terminal ativo. As abas de terminal ficam lembradas com a sala enquanto o shell existir. `Ctrl+Shift+T` reabre a
   última aba fechada do editor (o arquivo no mesmo lugar, a conversa do agente, ou um terminal novo na mesma pasta,
   com o mesmo nome e o mesmo shell); com o teclado num terminal do painel, o último terminal fechado ali.
-- **Botão direito nas abas**, como no VS Code. Na de um terminal comum: Renomear…, Dividir terminal, Limpar terminal,
+- **Terminais que voltam**, como o "persistent sessions" do VS Code: fechar o app deixa os shells rodando, e eles
+  voltam com a tela ao reabrir. O que não existir mais (o computador reiniciou, o shell caiu com o app fechado) volta
+  como um terminal novo no mesmo lugar (a aba do painel, o grupo dividido, a aba do editor), na pasta em que abriu, com
+  o nome, o shell, a cor e o ícone, e uma linha discreta "Sessão restaurada" em cima; as últimas linhas do de antes
+  aparecem em cinza acima do prompt. Desligue em Configurações > Terminal > "Restaurar terminais ao abrir o app".
+- **Cor e ícone por aba**: "Mudar cor…" e "Mudar ícone…" no botão direito da aba de um terminal comum (no painel ou no
+  editor) pintam o ícone e uma risca na aba; ficam guardados com o nome.
+- **Botão direito nas abas**, como no VS Code. Na de um terminal comum: Renomear…, Mudar cor…, Mudar ícone…, Dividir terminal, Limpar terminal,
   Copiar caminho da pasta, Mover para o editor e Fechar (numa aba dividida, também Fechar o grupo), Fechar as outras, Fechar as da direita, Fechar todos os terminais. Na de uma sessão do Claude (no
   painel ou no editor): Mover para, Abrir na conversa / Abrir no terminal, Renomear sessão…, Bifurcar, Continuar
   conversa ou Encerrar sessão (com a confirmação), Copiar id da sessão, Revelar no escritório, Fechar aba (a sessão
