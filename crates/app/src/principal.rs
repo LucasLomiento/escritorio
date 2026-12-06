@@ -6,6 +6,7 @@ pub(crate) mod atualizacao_ui;
 mod testes_arrasto;
 #[cfg(test)]
 mod testes_menu_abas;
+#[cfg(test)]
 mod testes_busca;
 mod avisos_ui;
 mod fechar_ui;
