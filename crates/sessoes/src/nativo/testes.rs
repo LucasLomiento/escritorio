@@ -109,8 +109,8 @@ fn inicio_sessao_modelo_comandos_e_initialize() {
     assert_eq!(
         l.comandos,
         vec![
-            NativoComando { name: "compact".into(), description: "Compacta a conversa".into(), argument_hint: Some("<instruções>".into()) },
-            NativoComando { name: "review".into(), description: "Revisa".into(), argument_hint: None },
+            NativoComando { name: "compact".into(), description: "Compacta a conversa".into(), argument_hint: Some("<instruções>".into()), aliases: Vec::new() },
+            NativoComando { name: "review".into(), description: "Revisa".into(), argument_hint: None, aliases: Vec::new() },
         ]
     );
     assert_eq!(l.modelos.iter().map(|m| m.value.as_str()).collect::<Vec<_>>(), ["default", "haiku"]);
@@ -317,10 +317,12 @@ fn diario_guarda_inicio_modo_turno_e_o_que_nao_foi_lido() {
     d.saida(&result(json!({})));
     assert_eq!(d.linhas().iter().filter(|x| x.contains("escritorio_in")).count(), 0);
     let linhas = d.linhas();
-    assert_eq!(linhas.len(), 3);
+    assert_eq!(linhas.len(), 4);
     assert_eq!(linhas[0], init());
     assert_eq!(linhas[1], inicio());
     assert!(linhas[2].contains("\"plan\""));
+    // o fim do último turno fica só com o uso do contexto
+    assert!(linhas[3].contains("\"usage\"") && !linhas[3].contains(SID));
 }
 
 #[test]
@@ -328,5 +330,178 @@ fn diario_comando_local_que_abriu_o_turno_sai_no_fim_dele() {
     let mut d = Diario::novo();
     d.entrada(&j(mensagem_do_usuario("/context", &[])));
     d.saida(&result(json!({"num_turns": 0})));
-    assert!(d.linhas().is_empty());
+    assert!(!d.linhas().iter().any(|x| x.contains("escritorio_in")));
+}
+
+/// A saída de um comando local como o Claude Code 2.1.332 manda (sem replay da mensagem).
+fn saida_local(texto: &str) -> String {
+    j(json!({"type": "assistant", "parent_tool_use_id": null, "session_id": SID, "uuid": "c0be929e-f03d-4f38-89ce-7ebfc57811db",
+        "local_command_source": format!("<local-command-stdout>{texto}</local-command-stdout>"),
+        "message": {"id": "f07eef36-7c45-4396-b684-8f06c1b2501a", "model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": texto}]}}))
+}
+
+#[test]
+fn comandos_do_initialize_com_apelidos_e_a_lista_nova_no_meio_da_sessao() {
+    let mut l = leitor();
+    l.linha(&init());
+    // os de tela cheia do terminal ficam marcados (e fora da lista provisória do init)
+    assert_eq!(l.estado().comandos_terminal, ["doctor"]);
+    l.linha(&j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": ID_INICIO, "response": {
+        "commands": [
+            {"name": "clear", "description": "Start a new session with empty context", "argumentHint": "[name]", "aliases": ["reset", "new"], "builtin": true},
+            {"name": "context", "description": "Show current context usage", "argumentHint": "", "builtin": true}
+        ]}}})));
+    let e = l.estado();
+    assert_eq!(e.comandos[0].aliases, ["reset", "new"]);
+    assert_eq!(e.comandos[0].argument_hint.as_deref(), Some("[name]"));
+    assert!(e.comandos[1].aliases.is_empty());
+    // uma skill nova: a lista inteira vem de novo
+    l.linha(&j(json!({"type": "system", "subtype": "commands_changed", "session_id": SID, "commands": [
+        {"name": "clear", "description": "Start a new session with empty context", "argumentHint": "[name]", "aliases": ["reset", "new"]},
+        {"name": "minha-skill", "description": "Faz algo (project)", "argumentHint": ""}
+    ]})));
+    assert_eq!(l.estado().comandos.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["clear", "minha-skill"]);
+    assert_eq!(l.estado().comandos[1].description, "Faz algo (project)");
+    // o init de cada turno não troca a lista boa pela provisória
+    l.linha(&init());
+    assert_eq!(l.estado().comandos.len(), 2);
+}
+
+#[test]
+fn comando_local_mandado_com_ele_trabalhando_sai_da_fila_na_saida_dele() {
+    let mut l = leitor();
+    l.linha(&init());
+    l.enviada("escreva um poema", 0);
+    l.linha(&replay("escreva um poema"));
+    // com ele trabalhando: o /context fica na fila (o Claude roda depois do turno, sem replay)
+    l.enviada("/context", 0);
+    assert_eq!(l.estado().fila.len(), 1);
+    l.linha(&result(json!({})));
+    // sobrou na fila: vira o próximo turno
+    assert!(l.estado().ocupado);
+    l.linha(&init());
+    l.linha(&saida_local("## Context Usage"));
+    assert!(l.estado().fila.is_empty());
+    // a saída do comando não é resposta ao vivo (a conversa mostra pelo transcript)
+    assert!(l.estado().ao_vivo.is_none());
+    l.linha(&result(json!({"num_turns": 0})));
+    assert!(!l.estado().ocupado);
+}
+
+#[test]
+fn clear_troca_o_id_da_sessao() {
+    let mut l = leitor();
+    l.linha(&init());
+    l.enviada("/clear", 0);
+    l.linha(&j(json!({"type": "conversation_reset", "new_conversation_id": "88684254-5b26-445e-a495-8659fbabe514", "trigger": "clear", "session_id": SID})));
+    let novo = "f07aaf7b-c896-45dc-90f4-67ce284bc15c";
+    l.linha(&j(json!({"type": "system", "subtype": "session_title_changed", "title": "x", "session_id": novo})));
+    l.linha(&j(json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "session_id": novo})));
+    assert_eq!(l.session_id.as_deref(), Some(novo));
+    assert!(l.estado().fila.is_empty());
+    assert!(!l.estado().ocupado);
+}
+
+#[test]
+fn diario_guarda_a_lista_nova_de_comandos_depois_do_fim_do_turno() {
+    let mut d = Diario::novo();
+    d.saida(&init());
+    d.saida(&inicio());
+    d.saida(&j(json!({"type": "system", "subtype": "commands_changed", "session_id": SID, "commands": [{"name": "nova", "description": "Nova"}]})));
+    d.saida(&result(json!({})));
+    let mut l = leitor();
+    for x in d.linhas() {
+        l.linha(&x);
+    }
+    assert_eq!(l.estado().comandos.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["nova"]);
+}
+
+#[test]
+fn diario_guarda_o_contexto_do_ultimo_turno_sem_o_erro() {
+    let mut d = Diario::novo();
+    d.saida(&init());
+    d.saida(&inicio());
+    d.saida(&result(json!({"is_error": true, "subtype": "error_during_execution", "result": "falhou"})));
+    let mut l = leitor();
+    for x in d.linhas() {
+        l.linha(&x);
+    }
+    let e = l.estado();
+    assert_eq!(e.contexto_usados, Some(30658));
+    assert_eq!(e.contexto_janela, Some(1_000_000));
+    assert!(e.erro.is_none() && !e.ocupado, "{e:?}");
+}
+
+#[test]
+fn pedido_do_remote_control_ligar_com_nome_e_desligar() {
+    assert_eq!(pedido_remoto("escritorio-remoto-on-3", true, Some(" Loja ")), json!({"type": "control_request", "request_id": "escritorio-remoto-on-3", "request": {"subtype": "remote_control", "enabled": true, "name": "Loja"}}));
+    assert_eq!(pedido_remoto("escritorio-remoto-on-4", true, Some("  ")), json!({"type": "control_request", "request_id": "escritorio-remoto-on-4", "request": {"subtype": "remote_control", "enabled": true}}));
+    // desligar não leva nome
+    assert_eq!(pedido_remoto("escritorio-remoto-off-5", false, Some("Loja"))["request"], json!({"subtype": "remote_control", "enabled": false}));
+}
+
+/// A resposta do Claude Code 2.1.332 ao `remote_control` ligado.
+fn remoto_ligado(id: &str) -> String {
+    j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": {
+        "session_url": "https://claude.ai/code/session_01TesteFalso000000000000", "connect_url": "https://claude.ai/code?environment=",
+        "environment_id": "", "bridge_epoch": 1, "bridge_session_id": "cse_01TesteFalso000000000000"}}}))
+}
+
+#[test]
+fn remote_control_conectando_ligado_com_o_link_queda_e_desligado() {
+    let mut l = leitor();
+    l.linha(&j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": ID_INICIO, "response": {"commands": [], "remote_control_available": true}}})));
+    assert!(l.estado().remoto_disponivel);
+    l.remoto_pedido(true);
+    assert_eq!(l.estado().remoto, Some(nucleo::tipos::NativoRemoto { conectando: true, url: None, erro: None }));
+    l.linha(&j(json!({"type": "system", "subtype": "bridge_state", "state": "ready", "session_id": SID})));
+    assert!(l.estado().remoto.unwrap().conectando);
+    l.linha(&remoto_ligado("escritorio-remoto-on-2"));
+    let r = l.estado().remoto.unwrap();
+    assert!(!r.conectando);
+    assert_eq!(r.url.as_deref(), Some("https://claude.ai/code/session_01TesteFalso000000000000"));
+    l.linha(&j(json!({"type": "system", "subtype": "bridge_state", "state": "connected", "bridge_epoch": 1, "session_id": SID})));
+    assert!(l.estado().remoto.unwrap().url.is_some());
+    // a queda de uma conexão anterior (outra época) não derruba esta
+    l.linha(&j(json!({"type": "system", "subtype": "bridge_state", "state": "failed", "bridge_epoch": 0, "session_id": SID})));
+    assert!(l.estado().remoto.unwrap().url.is_some());
+    // a desta, sim: fica o erro (não é erro do turno)
+    l.linha(&j(json!({"type": "system", "subtype": "bridge_state", "state": "failed", "bridge_epoch": 1, "session_id": SID})));
+    let r = l.estado().remoto.unwrap();
+    assert!(r.url.is_none() && r.erro.is_some());
+    assert!(l.estado().erro.is_none());
+    // desligar: some na hora, e a resposta confirma
+    l.remoto_pedido(false);
+    assert!(l.estado().remoto.is_none());
+    l.linha(&j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": "escritorio-remoto-off-3"}})));
+    assert!(l.estado().remoto.is_none());
+    // o Claude recusou ligar: o erro vai no Remote Control, não na conversa
+    l.remoto_pedido(true);
+    l.linha(&j(json!({"type": "control_response", "response": {"subtype": "error", "request_id": "escritorio-remoto-on-4", "error": "Remote Control is not available for this account"}})));
+    assert_eq!(l.estado().remoto.unwrap().erro.as_deref(), Some("Remote Control is not available for this account"));
+    assert!(l.estado().erro.is_none());
+    // o processo saiu
+    l.saiu(0);
+    assert!(l.estado().remoto.is_none());
+}
+
+#[test]
+fn diario_guarda_o_remote_control_ligado_e_o_desligado() {
+    let mut d = Diario::novo();
+    d.saida(&init());
+    d.saida(&inicio());
+    d.saida(&remoto_ligado("escritorio-remoto-on-1"));
+    d.saida(&j(json!({"type": "system", "subtype": "bridge_state", "state": "connected", "bridge_epoch": 1, "session_id": SID})));
+    d.saida(&result(json!({})));
+    let mut l = leitor();
+    for x in d.linhas() {
+        l.linha(&x);
+    }
+    assert!(l.estado().remoto.is_some_and(|r| r.url.is_some()));
+    d.saida(&j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": "escritorio-remoto-off-2"}})));
+    let mut l = leitor();
+    for x in d.linhas() {
+        l.linha(&x);
+    }
+    assert!(l.estado().remoto.is_none());
 }

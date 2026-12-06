@@ -17,7 +17,7 @@
 use std::collections::{HashMap, HashSet};
 
 use nucleo::atividade::describe_tool;
-use nucleo::tipos::{AoVivo, Ms, NativoComando, NativoEstado, NativoModelo, NativoNaFila};
+use nucleo::tipos::{AoVivo, Ms, NativoComando, NativoEstado, NativoModelo, NativoNaFila, NativoRemoto};
 use serde_json::{Map, Value, json};
 use traducao::traduzir;
 
@@ -44,6 +44,20 @@ pub const VAR_NATIVO: &str = "ESCRITORIO_NATIVO";
 
 /// Id do pedido `initialize` (a resposta traz comandos, modelos e o modo).
 pub const ID_INICIO: &str = "escritorio-inicio";
+
+/// Começo dos ids dos pedidos `remote_control` (ligar e desligar): a resposta é lida pelo id, também a que vem do diário
+/// do guardião depois de o app reabrir.
+pub const ID_REMOTO_LIGAR: &str = "escritorio-remoto-on-";
+pub const ID_REMOTO_DESLIGAR: &str = "escritorio-remoto-off-";
+
+/// O pedido do Remote Control: liga (com o nome da sessão em claude.ai/code) ou desliga. Quem conecta é o Claude Code.
+pub fn pedido_remoto(id: &str, ligar: bool, nome: Option<&str>) -> Value {
+    let mut r = json!({"subtype": "remote_control", "enabled": ligar});
+    if let Some(n) = nome.map(js::trim).filter(|n| ligar && !n.is_empty()) {
+        r["name"] = Value::String(corta(n, 60));
+    }
+    pedido_de_controle(id, r)
+}
 
 pub fn args_nativos(resume: Option<&str>, fork: bool, nome: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = ARGS_NATIVO.iter().map(|s| s.to_string()).collect();
@@ -141,12 +155,17 @@ pub struct Leitor {
     pub modelo: Option<String>,
     pub modelos: Vec<NativoModelo>,
     pub comandos: Vec<NativoComando>,
+    pub comandos_terminal: Vec<String>,
     pub fila: Vec<NativoNaFila>,
     pub ao_vivo: Option<AoVivo>,
     /// (usados, janela).
     pub contexto: Option<(u64, Option<u64>)>,
     pub erro: Option<String>,
     pub encerrado: Option<i32>,
+    pub remoto: Option<NativoRemoto>,
+    pub remoto_disponivel: bool,
+    /// A `bridge_epoch` da conexão ligada (uma queda de uma conexão anterior não derruba a atual).
+    epoca_remoto: Option<u64>,
     /// Pedidos de permissão sem resposta, por request_id.
     pub pedidos: HashMap<String, PedidoNativo>,
     /// Ferramentas em andamento (tool_use sem resultado ainda), na ordem, para a fase.
@@ -176,11 +195,15 @@ impl Leitor {
             modelo: None,
             modelos: Vec::new(),
             comandos: Vec::new(),
+            comandos_terminal: Vec::new(),
             fila: Vec::new(),
             ao_vivo: None,
             contexto: None,
             erro: None,
             encerrado: None,
+            remoto: None,
+            remoto_disponivel: false,
+            epoca_remoto: None,
             pedidos: HashMap::new(),
             ferramentas: Vec::new(),
             seq_fila: 0,
@@ -200,12 +223,15 @@ impl Leitor {
             modelo: self.modelo.clone().filter(|m| !m.is_empty()),
             modelos: self.modelos.clone(),
             comandos: self.comandos.clone(),
+            comandos_terminal: self.comandos_terminal.clone(),
             fila: self.fila.clone(),
             ao_vivo: self.ao_vivo.clone().filter(|a| !a.texto.is_empty() || a.pensando),
             contexto_usados: self.contexto.map(|c| c.0),
             contexto_janela: self.contexto.and_then(|c| c.1),
             erro: self.erro.clone().filter(|e| !e.is_empty()),
             encerrado: self.encerrado,
+            remoto: self.remoto.clone(),
+            remoto_disponivel: self.remoto_disponivel,
         }
     }
 
@@ -301,15 +327,18 @@ impl Leitor {
                 if let Some(modo) = texto(m.get("permissionMode")) {
                     self.modo = modo.to_string();
                 }
+                if let Some(fora) = m.get("terminal_slash_commands").and_then(Value::as_array) {
+                    self.comandos_terminal = fora.iter().filter_map(Value::as_str).map(str::to_string).collect();
+                }
                 if self.comandos.is_empty()
                     && let Some(cmds) = m.get("slash_commands").and_then(Value::as_array)
                 {
-                    let fora: Vec<&Value> = m.get("terminal_slash_commands").and_then(Value::as_array).map(|a| a.iter().collect()).unwrap_or_default();
+                    let fora = &self.comandos_terminal;
                     self.comandos = cmds
                         .iter()
-                        .filter(|c| !fora.contains(c))
                         .filter_map(Value::as_str)
-                        .map(|name| NativoComando { name: name.to_string(), description: String::new(), argument_hint: None })
+                        .filter(|c| !fora.iter().any(|f| f == c))
+                        .map(|name| NativoComando { name: name.to_string(), description: String::new(), argument_hint: None, aliases: Vec::new() })
                         .collect();
                 }
             }
@@ -327,6 +356,27 @@ impl Leitor {
                     Some("compacting") => {
                         self.comecar(None);
                         self.fase = Some(traduzir(COMPACTANDO).into());
+                    }
+                    _ => {}
+                }
+            }
+            // a lista mudou no meio da sessão (skill nova, plugin recarregado): a do initialize, com descrições
+            Some("commands_changed") => {
+                if let Some(cmds) = m.get("commands").and_then(Value::as_array) {
+                    self.comandos = comandos_de(cmds);
+                }
+            }
+            // a ponte do Remote Control: caiu (ou a organização desligou) a conexão ligada agora
+            Some("bridge_state") => {
+                let epoca = numero(m.get("bridge_epoch")).map(|n| n.max(0.0) as u64);
+                let desta = epoca.is_none() || self.epoca_remoto.is_none() || epoca == self.epoca_remoto;
+                let ligado = self.remoto.as_ref().is_some_and(|r| r.url.is_some());
+                match m.get("state").and_then(Value::as_str) {
+                    Some("failed") if ligado && desta => {
+                        self.remoto = Some(NativoRemoto { conectando: false, url: None, erro: Some(tr!("a conexão com claude.ai/code caiu").into()) });
+                    }
+                    Some("policy_disabled") if desta => {
+                        self.remoto = Some(NativoRemoto { conectando: false, url: None, erro: Some(tr!("o Remote Control foi desligado pela organização").into()) });
                     }
                     _ => {}
                 }
@@ -418,6 +468,13 @@ impl Leitor {
                 Some("text") => {
                     let Some(t) = b.get("text").and_then(Value::as_str) else { continue };
                     if msg.get("model").and_then(Value::as_str) == Some("<synthetic>") {
+                        // a saída de um comando local (/context, /model): ele não volta como replay; o mandado com ele
+                        // trabalhando sai da fila aqui (o mandado parado sai no fim do turno)
+                        if m.contains_key("local_command_source")
+                            && let Some(k) = self.fila.iter().position(|f| f.texto.starts_with('/') && !self.abriram.contains(&f.id))
+                        {
+                            self.fila.remove(k);
+                        }
                         continue;
                     }
                     let id = texto(msg.get("id")).map(str::to_string).or_else(|| self.ao_vivo.as_ref().map(|a| a.id.clone())).unwrap_or_default();
@@ -545,9 +602,48 @@ impl Leitor {
         vec![Efeito::Pedido(Box::new(pedido))]
     }
 
+    /// O Escritório pediu para ligar (conectando até a resposta) ou desligar o Remote Control.
+    pub fn remoto_pedido(&mut self, ligar: bool) {
+        self.remoto = ligar.then_some(NativoRemoto { conectando: true, url: None, erro: None });
+        if !ligar {
+            self.epoca_remoto = None;
+        }
+    }
+
+    /// A resposta a um pedido `remote_control`: ligado traz o link da sessão; desligado não traz nada.
+    fn resposta_remoto(&mut self, ligar: bool, r: &Map<String, Value>) {
+        if !ligar {
+            // desligar sempre desliga (um erro aqui é o Claude dizendo que já estava desligado)
+            self.remoto = None;
+            self.epoca_remoto = None;
+            return;
+        }
+        if r.get("subtype").and_then(Value::as_str) == Some("error") {
+            let e = texto(r.get("error")).map(|e| corta(e, 300)).unwrap_or_else(|| tr!("o Claude Code não ligou o Remote Control").into());
+            self.remoto = Some(NativoRemoto { conectando: false, url: None, erro: Some(e) });
+            return;
+        }
+        let corpo = objeto(r.get("response"));
+        match corpo.and_then(|c| texto(c.get("session_url"))) {
+            Some(url) => {
+                self.remoto = Some(NativoRemoto { conectando: false, url: Some(url.to_string()), erro: None });
+                self.epoca_remoto = numero(corpo.and_then(|c| c.get("bridge_epoch"))).map(|n| n.max(0.0) as u64);
+            }
+            None => self.remoto = Some(NativoRemoto { conectando: false, url: None, erro: Some(tr!("o Claude Code não devolveu o link da sessão").into()) }),
+        }
+    }
+
     /// Respostas às perguntas do Escritório: o initialize traz comandos, modelos e o modo.
     fn resposta(&mut self, r: &Map<String, Value>) {
         let id = texto(r.get("request_id"));
+        if let Some(i) = id {
+            if i.starts_with(ID_REMOTO_LIGAR) {
+                return self.resposta_remoto(true, r);
+            }
+            if i.starts_with(ID_REMOTO_DESLIGAR) {
+                return self.resposta_remoto(false, r);
+            }
+        }
         if r.get("subtype").and_then(Value::as_str) == Some("error") {
             if id != Some(ID_INICIO) {
                 self.erro = Some(texto(r.get("error")).map(|e| corta(e, 600)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into()));
@@ -559,18 +655,7 @@ impl Leitor {
             return;
         }
         if let Some(cmds) = corpo.get("commands").and_then(Value::as_array) {
-            self.comandos = cmds
-                .iter()
-                .filter_map(Value::as_object)
-                .filter_map(|c| {
-                    let name = texto(c.get("name"))?;
-                    Some(NativoComando {
-                        name: name.to_string(),
-                        description: corta(texto(c.get("description")).unwrap_or(""), 300),
-                        argument_hint: texto(c.get("argumentHint")).map(|h| corta(h, 120)),
-                    })
-                })
-                .collect();
+            self.comandos = comandos_de(cmds);
         }
         if let Some(models) = corpo.get("models").and_then(Value::as_array) {
             self.modelos = models
@@ -588,6 +673,9 @@ impl Leitor {
         }
         if let Some(modo) = texto(corpo.get("current_permission_mode")) {
             self.modo = modo.to_string();
+        }
+        if let Some(Value::Bool(d)) = corpo.get("remote_control_available") {
+            self.remoto_disponivel = *d;
         }
     }
 
@@ -613,8 +701,25 @@ impl Leitor {
         self.terminar();
         self.fila.clear();
         self.pedidos.clear();
+        self.remoto = None;
         self.encerrado = Some(code);
     }
+}
+
+/// A lista de comandos do initialize e do `commands_changed` (`{name, description, argumentHint, aliases}`).
+pub fn comandos_de(cmds: &[Value]) -> Vec<NativoComando> {
+    cmds.iter()
+        .filter_map(Value::as_object)
+        .filter_map(|c| {
+            let name = texto(c.get("name"))?;
+            Some(NativoComando {
+                name: name.to_string(),
+                description: corta(texto(c.get("description")).unwrap_or(""), 300),
+                argument_hint: texto(c.get("argumentHint")).map(|h| corta(h, 120)),
+                aliases: c.get("aliases").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
+            })
+        })
+        .collect()
 }
 
 /// Texto de um `message.content` (string ou blocos).

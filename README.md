@@ -66,6 +66,13 @@ digitar do Claude.
   abrem com o Remote Control do Claude Code
   (`--remote-control`, com o nome do agente ou da sala) e a conversa continua pelo app Claude no celular ou em
   claude.ai/code. Quem conecta é o Claude Code, na sua conta; o Escritório só passa a opção.
+- **Conversa, como a extensão do VS Code (opcional):** em Configurações > Sessões, "Abrir sessões em: Conversa" abre
+  as sessões novas numa conversa do próprio app, ligada ao mesmo Claude Code pelo modo SDK: o prompt numa caixa, cada
+  ferramenta numa linha que abre com a entrada e a saída, as edições com o diff colorido, e embaixo da caixa anexar,
+  o menu de comandos com "/" (os que o Claude Code informa, com a descrição; `/model` abre o seletor), o modo, o
+  modelo, o quanto do contexto está ocupado e o botão Celular (o Remote Control, com o link da sessão). "Abrir no
+  terminal" e "Abrir na conversa" trocam a mesma conversa de um jeito para o outro. Os comandos de tela cheia
+  (`/config`, `/resume`…) só existem no terminal.
 - O terminal comum abre o shell escolhido em Configurações > Terminal (no Windows: PowerShell 7, Windows PowerShell,
   Prompt de Comando, Git Bash ou WSL, os que houver).
 

@@ -1,12 +1,13 @@
 //! Diário de uma sessão nativa no guardião (modo "tubo"): o que o app precisa para remontar o estado quando reconecta
 //! (reabriu com a sessão no meio de um turno). Port de `nativo/diario.ts`. Não é a conversa (essa está no transcript):
-//! é a mensagem de início, a resposta do initialize (comandos e modelos), o último modo, as linhas do turno em andamento
-//! (pedidos de permissão sem resposta entre elas) e as mensagens mandadas que o Claude ainda não leu. O app passa tudo
-//! pelo mesmo leitor das linhas novas ([`super::protocolo::Leitor`]), na ordem.
+//! é a mensagem de início, a resposta do initialize (comandos e modelos), a última lista de comandos, o último modo, o
+//! uso do contexto do último turno, as
+//! linhas do turno em andamento (pedidos de permissão sem resposta entre elas) e as mensagens mandadas que o Claude
+//! ainda não leu. O app passa tudo pelo mesmo leitor das linhas novas ([`super::protocolo::Leitor`]), na ordem.
 
 use serde_json::{Map, Value, json};
 
-use super::protocolo::{ID_INICIO, texto_de};
+use super::protocolo::{ID_INICIO, ID_REMOTO_DESLIGAR, ID_REMOTO_LIGAR, texto_de};
 
 /// Linhas guardadas do turno (sem os pedaços ao vivo); acima disso, as mais antigas saem (pedidos ficam).
 const TURNO_MAX: usize = 4_000;
@@ -29,6 +30,13 @@ struct Pendente {
 pub struct Diario {
     inicio: Option<String>,
     resposta: Option<String>,
+    /// A última lista de comandos (`commands_changed`), que vale por cima da do initialize.
+    comandos: Option<String>,
+    /// A última resposta a um pedido do Remote Control (ligar ou desligar) e o último estado da ponte.
+    remoto: Option<String>,
+    ponte: Option<String>,
+    /// O fim do último turno, só com o uso (o quanto do contexto ele ocupa).
+    uso: Option<String>,
     modo: Option<String>,
     turno: Vec<Linha>,
     tamanho: usize,
@@ -68,6 +76,22 @@ impl Diario {
             self.resposta = Some(linha.to_string());
             return;
         }
+        if t == Some("control_response") {
+            let id = o.get("response").and_then(|r| r.get("request_id")).and_then(Value::as_str).unwrap_or("");
+            if id.starts_with(ID_REMOTO_LIGAR) || id.starts_with(ID_REMOTO_DESLIGAR) {
+                self.remoto = Some(linha.to_string());
+                self.ponte = None;
+                return;
+            }
+        }
+        if t == Some("system") && subtipo == Some("bridge_state") {
+            self.ponte = Some(linha.to_string());
+            return;
+        }
+        if t == Some("system") && subtipo == Some("commands_changed") {
+            self.comandos = Some(linha.to_string());
+            return;
+        }
         if t == Some("system") && subtipo == Some("status") {
             if o.get("permissionMode").is_some_and(Value::is_string) {
                 self.modo = Some(linha.to_string());
@@ -93,6 +117,9 @@ impl Diario {
             }
         }
         if t == Some("result") {
+            if let Some(usage) = o.get("usage").filter(|u| u.is_object()) {
+                self.uso = Some(json!({"type": "result", "subtype": "success", "usage": usage, "modelUsage": o.get("modelUsage").cloned().unwrap_or(Value::Null)}).to_string());
+            }
             self.pendentes.retain(|p| !p.abriu);
             self.ocupado = !self.pendentes.is_empty();
             self.turno.clear();
@@ -137,7 +164,11 @@ impl Diario {
         let mut v = Vec::new();
         v.extend(self.inicio.iter().cloned());
         v.extend(self.resposta.iter().cloned());
+        v.extend(self.comandos.iter().cloned());
         v.extend(self.modo.iter().cloned());
+        v.extend(self.remoto.iter().cloned());
+        v.extend(self.ponte.iter().cloned());
+        v.extend(self.uso.iter().cloned());
         v.extend(self.turno.iter().map(|l| l.linha.clone()));
         v.extend(self.pendentes.iter().map(|p| p.linha.clone()));
         v

@@ -577,6 +577,9 @@ pub struct NativoComando {
     #[serde(default)]
     pub description: String,
     pub argument_hint: Option<String>,
+    /// Outros nomes do comando (`/reset` e `/new` para o `/clear`).
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -610,6 +613,19 @@ pub struct AoVivo {
     pub uuid: Option<String>,
 }
 
+/// O Remote Control de uma sessão nativa (o acesso pelo celular ou por claude.ai/code).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativoRemoto {
+    /// Pedido e sem resposta ainda (o Claude Code está conectando).
+    #[serde(default)]
+    pub conectando: bool,
+    /// O link da sessão em claude.ai/code (ligado).
+    pub url: Option<String>,
+    /// Não ligou, ou a conexão caiu.
+    pub erro: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativoEstado {
@@ -625,6 +641,9 @@ pub struct NativoEstado {
     pub modelos: Vec<NativoModelo>,
     #[serde(default)]
     pub comandos: Vec<NativoComando>,
+    /// Comandos da lista que só funcionam no terminal do Claude Code (`terminal_slash_commands` do init).
+    #[serde(default)]
+    pub comandos_terminal: Vec<String>,
     #[serde(default)]
     pub fila: Vec<NativoNaFila>,
     pub ao_vivo: Option<AoVivo>,
@@ -632,6 +651,11 @@ pub struct NativoEstado {
     pub contexto_janela: Option<u64>,
     pub erro: Option<String>,
     pub encerrado: Option<i32>,
+    /// Remote Control ligado, ligando ou com erro (`None` = desligado).
+    pub remoto: Option<NativoRemoto>,
+    /// O Claude Code diz que dá para ligar o Remote Control nesta conta (`remote_control_available`).
+    #[serde(default)]
+    pub remoto_disponivel: bool,
 }
 
 fn look_padrao() -> char {

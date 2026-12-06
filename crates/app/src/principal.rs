@@ -1602,7 +1602,7 @@ impl Principal {
                     if continuar {
                         s.continuar_ultima(&caminho, conta.as_deref(), sessoes::Abrir::default())
                     } else {
-                        s.criar_terminal(sessoes::NovaSessao { cwd: caminho.clone(), conta, prompt, ..Default::default() })
+                        s.criar(sessoes::NovaSessao { cwd: caminho.clone(), conta, prompt, ..Default::default() })
                     }
                 })
                 .await;
@@ -1671,7 +1671,7 @@ impl Principal {
                         (p, true) => p,
                         (p, false) => Some(crate::novo_agente::pedido_com_anexos(p.as_deref().unwrap_or(""), &caminhos)),
                     };
-                    s.criar_terminal(sessoes::NovaSessao { cwd: pasta, prompt: pedido, controle_remoto, ..Default::default() }).map_err(|e| trf!("Não abriu: {erro}", erro = e.mensagem))
+                    s.criar(sessoes::NovaSessao { cwd: pasta, prompt: pedido, controle_remoto, ..Default::default() }).map_err(|e| trf!("Não abriu: {erro}", erro = e.mensagem))
                 })
                 .await;
             let _ = this.update(cx, |p: &mut Principal, cx| {

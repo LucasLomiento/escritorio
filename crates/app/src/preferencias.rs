@@ -33,6 +33,9 @@ pub struct Preferencias {
     /// Sessões abertas com o Remote Control do Claude Code (`--remote-control`): a conversa continua pelo app Claude no
     /// celular ou em claude.ai/code. O padrão do Novo agente, do Continuar conversa e de retomar.
     pub controle_remoto: bool,
+    /// Onde as sessões do Claude abrem: "terminal" (o padrão: o Claude Code inteiro, a tela dele) ou "conversa" (a
+    /// conversa nativa, desenhada pelo app, como a extensão do VS Code). Vale para as sessões abertas depois.
+    pub abrir_sessoes: String,
     /// Só no Windows: a pasta onde procurar instaladores novos (`Escritorio-<versão>-setup.exe`, ver `atualizacao`);
     /// vazia = desligado. O app não procura versões na internet.
     pub pasta_atualizacoes: String,
@@ -48,7 +51,7 @@ pub struct Preferencias {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, shell: String::new(), controle_remoto: false, pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, shell: String::new(), controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new() }
     }
 }
 
@@ -72,6 +75,11 @@ impl Preferencias {
         if std::fs::write(&tmp, serde_json::to_vec_pretty(self).unwrap_or_default()).is_ok() {
             let _ = std::fs::rename(&tmp, &arq);
         }
+    }
+
+    /// As sessões novas abrem na conversa nativa (e não no terminal)?
+    pub fn sessoes_na_conversa(&self) -> bool {
+        self.abrir_sessoes == "conversa"
     }
 
     pub fn global(cx: &App) -> &Preferencias {

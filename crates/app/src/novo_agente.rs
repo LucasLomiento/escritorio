@@ -487,7 +487,7 @@ impl NovoAgente {
                 div()
                     .text_size(px(12.))
                     .text_color(t.apagado)
-                    .child(tr!("Abre o Claude Code num terminal do Escritório, na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos.")),
+                    .child(tr!("Abre o Claude Code no Escritório (no terminal ou na conversa, como escolhido nas Configurações), na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos.")),
             )
             .children(self.status.clone().map(|(s, erro)| div().text_size(px(12.)).text_color(if erro { t.erro } else { t.apagado }).child(s)))
             .child(
