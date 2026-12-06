@@ -103,6 +103,7 @@ fn conversa_nativa_com_o_claude_code_de_verdade() {
     assert!(esperar(60_000, || s.estado(&info.id).is_ok_and(|e| !e.comandos.is_empty() && !e.modelos.is_empty())), "{:?}", s.estado(&info.id));
     let e = s.estado(&info.id).unwrap();
     assert!(e.comandos.iter().any(|c| c.name == "compact" && !c.description.is_empty()), "{:?}", e.comandos);
+    assert!(e.remoto_disponivel, "o Claude Code diz que o Remote Control não está disponível");
     s.mudar_modelo(&info.id, "haiku").unwrap();
 
     // mensagem e resposta em streaming
@@ -134,6 +135,14 @@ fn conversa_nativa_com_o_claude_code_de_verdade() {
     s.interromper(&info.id).unwrap();
     assert!(parado(&s, &info.id, 20_000), "{:?}", s.estado(&info.id));
     assert!(amb.transcripts().contains("[Request interrupted by user]"));
+
+    // Remote Control: liga, mostra o link e desliga (só com ESCRITORIO_CLAUDE_REAL_RC=1)
+    if std::env::var("ESCRITORIO_CLAUDE_REAL_RC").as_deref() == Ok("1") {
+        s.controle_remoto(&info.id, true).unwrap();
+        assert!(esperar(60_000, || s.estado(&info.id).is_ok_and(|e| e.remoto.as_ref().is_some_and(|r| r.url.is_some()))), "{:?}", s.estado(&info.id).map(|e| e.remoto));
+        s.controle_remoto(&info.id, false).unwrap();
+        assert!(esperar(30_000, || s.estado(&info.id).is_ok_and(|e| e.remoto.is_none())), "{:?}", s.estado(&info.id).map(|e| e.remoto));
+    }
 
     // retomar: a mesma conversa no terminal e de volta na conversa nativa (`--resume`)
     let t = s.trocar_modo(&info.id, Abrir { modo: Some(ModoSessao::Terminal), ..Default::default() }).unwrap();

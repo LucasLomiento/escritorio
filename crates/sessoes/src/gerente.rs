@@ -688,6 +688,9 @@ impl Sessoes {
     fn abrir_nativa(&self, plano: Plano, p: Abertura) -> Result<PtyInfo, Erro> {
         let mut env = self.ambiente(&plano.conta);
         env.insert(VAR_NATIVO.into(), "1".into());
+        // o Remote Control da preferência (ou do pedido), como no terminal: pedido logo depois do initialize
+        let remoto = p.remoto.unwrap_or_else(|| self.int.cfg.controle_remoto.as_ref().is_some_and(|f| f()));
+        let nome_remoto = if remoto { p.nome.clone().or_else(|| self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&plano.cwd, p.agente.as_deref()))) } else { None };
         let args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref());
         let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: Some(MODO_TUBO.into()) };
         let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;
@@ -697,6 +700,9 @@ impl Sessoes {
             let mut g = trava(&pty);
             if let Some(n) = g.nativa.as_mut() {
                 n.iniciar();
+                if remoto {
+                    let _ = n.controle_remoto(true, nome_remoto.as_deref());
+                }
                 if let Some(prompt) = p.prompt.as_deref().filter(|x| !js::trim(x).is_empty()) {
                     let _ = n.enviar(prompt, Vec::new());
                 }
@@ -926,6 +932,18 @@ impl Sessoes {
 
     pub fn mudar_modelo(&self, id: &str, modelo: &str) -> Result<(), Erro> {
         self.com_nativa(id, |n| n.mudar_modelo(modelo))
+    }
+
+    /// Liga ou desliga o Remote Control de uma sessão nativa (o pedido `remote_control`; quem conecta é o Claude Code).
+    /// Ligando, o nome da sessão em claude.ai/code é o do agente (ou o da sala), como no terminal.
+    pub fn controle_remoto(&self, id: &str, ligar: bool) -> Result<(), Erro> {
+        let (cwd, agente) = {
+            let p = self.achar(id)?;
+            let p = trava(&p);
+            (p.info.cwd.clone(), p.info.agent_id.clone())
+        };
+        let nome = if ligar { self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&cwd, Some(&agente))) } else { None };
+        self.com_nativa(id, |n| n.controle_remoto(ligar, nome.as_deref()))
     }
 
     /// Troca a sessão de modo, continuando a mesma conversa: da nativa para o Claude Code de verdade num terminal (para o

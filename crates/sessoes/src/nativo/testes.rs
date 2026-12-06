@@ -413,3 +413,77 @@ fn diario_guarda_a_lista_nova_de_comandos_depois_do_fim_do_turno() {
     }
     assert_eq!(l.estado().comandos.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["nova"]);
 }
+
+#[test]
+fn pedido_do_remote_control_ligar_com_nome_e_desligar() {
+    assert_eq!(pedido_remoto("escritorio-remoto-on-3", true, Some(" Loja ")), json!({"type": "control_request", "request_id": "escritorio-remoto-on-3", "request": {"subtype": "remote_control", "enabled": true, "name": "Loja"}}));
+    assert_eq!(pedido_remoto("escritorio-remoto-on-4", true, Some("  ")), json!({"type": "control_request", "request_id": "escritorio-remoto-on-4", "request": {"subtype": "remote_control", "enabled": true}}));
+    // desligar não leva nome
+    assert_eq!(pedido_remoto("escritorio-remoto-off-5", false, Some("Loja"))["request"], json!({"subtype": "remote_control", "enabled": false}));
+}
+
+/// A resposta do Claude Code 2.1.332 ao `remote_control` ligado.
+fn remoto_ligado(id: &str) -> String {
+    j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": {
+        "session_url": "https://claude.ai/code/session_01TesteFalso000000000000", "connect_url": "https://claude.ai/code?environment=",
+        "environment_id": "", "bridge_epoch": 1, "bridge_session_id": "cse_01TesteFalso000000000000"}}}))
+}
+
+#[test]
+fn remote_control_conectando_ligado_com_o_link_queda_e_desligado() {
+    let mut l = leitor();
+    l.linha(&j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": ID_INICIO, "response": {"commands": [], "remote_control_available": true}}})));
+    assert!(l.estado().remoto_disponivel);
+    l.remoto_pedido(true);
+    assert_eq!(l.estado().remoto, Some(nucleo::tipos::NativoRemoto { conectando: true, url: None, erro: None }));
+    l.linha(&j(json!({"type": "system", "subtype": "bridge_state", "state": "ready", "session_id": SID})));
+    assert!(l.estado().remoto.unwrap().conectando);
+    l.linha(&remoto_ligado("escritorio-remoto-on-2"));
+    let r = l.estado().remoto.unwrap();
+    assert!(!r.conectando);
+    assert_eq!(r.url.as_deref(), Some("https://claude.ai/code/session_01TesteFalso000000000000"));
+    l.linha(&j(json!({"type": "system", "subtype": "bridge_state", "state": "connected", "bridge_epoch": 1, "session_id": SID})));
+    assert!(l.estado().remoto.unwrap().url.is_some());
+    // a queda de uma conexão anterior (outra época) não derruba esta
+    l.linha(&j(json!({"type": "system", "subtype": "bridge_state", "state": "failed", "bridge_epoch": 0, "session_id": SID})));
+    assert!(l.estado().remoto.unwrap().url.is_some());
+    // a desta, sim: fica o erro (não é erro do turno)
+    l.linha(&j(json!({"type": "system", "subtype": "bridge_state", "state": "failed", "bridge_epoch": 1, "session_id": SID})));
+    let r = l.estado().remoto.unwrap();
+    assert!(r.url.is_none() && r.erro.is_some());
+    assert!(l.estado().erro.is_none());
+    // desligar: some na hora, e a resposta confirma
+    l.remoto_pedido(false);
+    assert!(l.estado().remoto.is_none());
+    l.linha(&j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": "escritorio-remoto-off-3"}})));
+    assert!(l.estado().remoto.is_none());
+    // o Claude recusou ligar: o erro vai no Remote Control, não na conversa
+    l.remoto_pedido(true);
+    l.linha(&j(json!({"type": "control_response", "response": {"subtype": "error", "request_id": "escritorio-remoto-on-4", "error": "Remote Control is not available for this account"}})));
+    assert_eq!(l.estado().remoto.unwrap().erro.as_deref(), Some("Remote Control is not available for this account"));
+    assert!(l.estado().erro.is_none());
+    // o processo saiu
+    l.saiu(0);
+    assert!(l.estado().remoto.is_none());
+}
+
+#[test]
+fn diario_guarda_o_remote_control_ligado_e_o_desligado() {
+    let mut d = Diario::novo();
+    d.saida(&init());
+    d.saida(&inicio());
+    d.saida(&remoto_ligado("escritorio-remoto-on-1"));
+    d.saida(&j(json!({"type": "system", "subtype": "bridge_state", "state": "connected", "bridge_epoch": 1, "session_id": SID})));
+    d.saida(&result(json!({})));
+    let mut l = leitor();
+    for x in d.linhas() {
+        l.linha(&x);
+    }
+    assert!(l.estado().remoto.is_some_and(|r| r.url.is_some()));
+    d.saida(&j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": "escritorio-remoto-off-2"}})));
+    let mut l = leitor();
+    for x in d.linhas() {
+        l.linha(&x);
+    }
+    assert!(l.estado().remoto.is_none());
+}

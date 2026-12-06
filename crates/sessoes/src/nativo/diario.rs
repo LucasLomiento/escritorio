@@ -6,7 +6,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::protocolo::{ID_INICIO, texto_de};
+use super::protocolo::{ID_INICIO, ID_REMOTO_DESLIGAR, ID_REMOTO_LIGAR, texto_de};
 
 /// Linhas guardadas do turno (sem os pedaços ao vivo); acima disso, as mais antigas saem (pedidos ficam).
 const TURNO_MAX: usize = 4_000;
@@ -31,6 +31,9 @@ pub struct Diario {
     resposta: Option<String>,
     /// A última lista de comandos (`commands_changed`), que vale por cima da do initialize.
     comandos: Option<String>,
+    /// A última resposta a um pedido do Remote Control (ligar ou desligar) e o último estado da ponte.
+    remoto: Option<String>,
+    ponte: Option<String>,
     modo: Option<String>,
     turno: Vec<Linha>,
     tamanho: usize,
@@ -68,6 +71,18 @@ impl Diario {
         }
         if t == Some("control_response") && o.get("response").and_then(|r| r.get("request_id")).and_then(Value::as_str) == Some(ID_INICIO) {
             self.resposta = Some(linha.to_string());
+            return;
+        }
+        if t == Some("control_response") {
+            let id = o.get("response").and_then(|r| r.get("request_id")).and_then(Value::as_str).unwrap_or("");
+            if id.starts_with(ID_REMOTO_LIGAR) || id.starts_with(ID_REMOTO_DESLIGAR) {
+                self.remoto = Some(linha.to_string());
+                self.ponte = None;
+                return;
+            }
+        }
+        if t == Some("system") && subtipo == Some("bridge_state") {
+            self.ponte = Some(linha.to_string());
             return;
         }
         if t == Some("system") && subtipo == Some("commands_changed") {
@@ -145,6 +160,8 @@ impl Diario {
         v.extend(self.resposta.iter().cloned());
         v.extend(self.comandos.iter().cloned());
         v.extend(self.modo.iter().cloned());
+        v.extend(self.remoto.iter().cloned());
+        v.extend(self.ponte.iter().cloned());
         v.extend(self.turno.iter().map(|l| l.linha.clone()));
         v.extend(self.pendentes.iter().map(|p| p.linha.clone()));
         v

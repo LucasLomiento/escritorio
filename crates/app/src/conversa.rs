@@ -671,7 +671,17 @@ pub fn filtrar_comandos(cmds: &[nucleo::tipos::NativoComando], termo: &str) -> V
 
 /// As linhas do menu de "/" para o que foi digitado depois da barra.
 pub fn sugestoes_de_comandos(est: &NativoEstado, termo: &str) -> Vec<Sugestao> {
-    filtrar_comandos(&est.comandos, termo)
+    // os que o app trata e o Claude não lista no modo SDK (como a extensão do VS Code)
+    let mut cmds = est.comandos.clone();
+    if est.remoto_disponivel && !cmds.iter().any(|c| c.name == "remote-control") {
+        cmds.push(nucleo::tipos::NativoComando {
+            name: "remote-control".into(),
+            description: tr!("Liga e desliga o acesso pelo celular (app Claude ou claude.ai/code)").into(),
+            argument_hint: None,
+            aliases: vec!["rc".into()],
+        });
+    }
+    filtrar_comandos(&cmds, termo)
         .into_iter()
         .map(|c| {
             let so_terminal = est.comandos_terminal.contains(&c.name);
@@ -705,6 +715,8 @@ pub enum ComandoDoApp {
     Modelo(String),
     /// `/help`: abre o menu dos comandos.
     Ajuda,
+    /// `/remote-control`: liga ou desliga o acesso pelo celular.
+    Remoto,
     /// De tela cheia, só no terminal: avisa e oferece "Abrir no terminal".
     SoNoTerminal(String),
 }
@@ -728,6 +740,7 @@ pub fn comando_do_app(texto: &str, est: &NativoEstado) -> Option<ComandoDoApp> {
         "model" if args.is_empty() => Some(ComandoDoApp::AbrirModelos),
         "model" => Some(ComandoDoApp::Modelo(args.to_string())),
         "help" if lista.is_none() => Some(ComandoDoApp::Ajuda),
+        "remote-control" | "rc" if lista.is_none() => Some(ComandoDoApp::Remoto),
         c if est.comandos_terminal.iter().any(|n| n == c) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
         c if lista.is_none() && SO_NO_TERMINAL.contains(&c) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
         _ => None,
@@ -1596,6 +1609,10 @@ impl Conversa {
                     })
                     .detach();
                 }
+                ComandoDoApp::Remoto => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    self.alternar_remoto(cx);
+                }
                 ComandoDoApp::Ajuda => {
                     caixa.update(cx, |c, cx| {
                         c.set_value("/", window, cx);
@@ -1617,6 +1634,23 @@ impl Conversa {
         let fraca = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let r = cx.background_executor().spawn(async move { s.nativo_enviar(&id, &texto, imagens) }).await;
+            if let Err(e) = r {
+                let _ = fraca.update(cx, |this: &mut Conversa, cx| {
+                    this.erro = Some(e.mensagem.clone());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Liga ou desliga o Remote Control desta sessão (com erro, tenta de novo).
+    fn alternar_remoto(&mut self, cx: &mut Context<Self>) {
+        let ligar = self.estado.as_ref().and_then(|e| e.remoto.as_ref()).is_none_or(|r| r.erro.is_some());
+        let Some((id, s)) = self.nativa() else { return };
+        let fraca = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let r = cx.background_executor().spawn(async move { s.controle_remoto(&id, ligar) }).await;
             if let Err(e) = r {
                 let _ = fraca.update(cx, |this: &mut Conversa, cx| {
                     this.erro = Some(e.mensagem.clone());
@@ -2586,6 +2620,39 @@ impl Conversa {
             .children(cartao)
             .children(self.erro.clone().or(est.erro.clone()).map(|e| div().px(px(16.)).pt(px(6.)).text_color(t.erro).child(e)))
             .children(self.aviso.clone().map(|a| div().px(px(16.)).pt(px(6.)).text_color(t.st_esperando).child(a)))
+            // ligado: o link da sessão (o app não abre o navegador; copiar leva o link)
+            .children(est.remoto.clone().filter(|_| !fim).and_then(|r| match (r.url, r.erro) {
+                (Some(url), _) => {
+                    let u2 = url.clone();
+                    Some(
+                        div()
+                            .px(px(16.))
+                            .pt(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.))
+                            .text_color(c.dim)
+                            .child(div().flex_none().text_color(t.st_trabalhando).child("●"))
+                            .child(div().flex_none().child(tr!("Continue no app Claude do celular ou em")))
+                            .child(div().min_w_0().truncate().text_color(c.texto).child(url))
+                            .child(
+                                div()
+                                    .id("copiar-remoto")
+                                    .flex_none()
+                                    .px(px(4.))
+                                    .rounded(px(4.))
+                                    .hover(|d| d.bg(t.hover))
+                                    .tooltip(crate::dica::dica(tr!("Copiar o link")))
+                                    .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(u2.clone())))
+                                    .child(svg().path("icons/copy.svg").size(px(12.)).text_color(c.dim)),
+                            )
+                            .into_any_element(),
+                    )
+                }
+                (None, Some(e)) => Some(div().px(px(16.)).pt(px(6.)).text_size(px(12.)).text_color(t.erro).child(trf!("Remote Control: {e}", e)).into_any_element()),
+                _ => None,
+            }))
             .children(fila.into_iter().map(|f| {
                 div().px(px(16.)).pt(px(4.)).flex().gap(px(8.)).text_color(c.dim).child("⏳").child(div().min_w_0().truncate().child(f))
             }))
@@ -2715,6 +2782,16 @@ impl Conversa {
                         })))
                     })
                     .children(pct.map(|p| div().text_color(if p >= 80 { t.st_esperando } else { t.apagado }).child(trf!("{p}% do contexto", p))))
+                    // o Remote Control (como a pílula da extensão): desligado, conectando, ligado ou com erro
+                    .when(!fim && (est.remoto_disponivel || est.remoto.is_some()), |d| {
+                        let (rotulo, cor_r, dica) = match &est.remoto {
+                            None => (tr!("Celular"), t.apagado, tr!("Liga o acesso pelo celular: continue esta conversa no app Claude ou em claude.ai/code (/remote-control)")),
+                            Some(r) if r.conectando => (tr!("Celular: conectando…"), t.destaque, tr!("O Claude Code está conectando com claude.ai/code")),
+                            Some(r) if r.url.is_some() => (tr!("Celular ligado"), t.st_trabalhando, tr!("Remote Control ligado: clique para desligar")),
+                            Some(_) => (tr!("Celular: erro"), t.erro, tr!("O Remote Control não ligou: clique para tentar de novo")),
+                        };
+                        d.child(chip("nat-remoto", rotulo.into(), cor_r).tooltip(crate::dica::dica(dica)).on_click(cx.listener(|this, _, _, cx| this.alternar_remoto(cx))))
+                    })
                     .when(!fim, |d| d.child(div().opacity(0.75).child(if ocupado { tr!("Enter põe na fila · Esc interrompe") } else { tr!("Enter envia · Shift+Enter quebra a linha") })))
                     .child(div().flex_1())
                     // continua a mesma conversa no Claude Code de verdade (para /config, /usage e o que só existe lá)
@@ -3562,6 +3639,10 @@ mod testes {
         let e = est_com_comandos();
         let nomes = |t: &str| sugestoes_de_comandos(&e, t).into_iter().map(|s| s.rotulo).collect::<Vec<_>>();
         assert_eq!(nomes("").len(), 6);
+        // o /remote-control entra quando o Claude Code diz que dá para ligar
+        let com_rc = NativoEstado { remoto_disponivel: true, ..est_com_comandos() };
+        assert_eq!(sugestoes_de_comandos(&com_rc, "rem").into_iter().map(|s| s.rotulo).collect::<Vec<_>>(), ["/remote-control"]);
+        assert!(sugestoes_de_comandos(&com_rc, "rem")[0].executa);
         assert_eq!(nomes("co"), ["/compact", "/context"]);
         // o apelido acha o comando
         assert_eq!(nomes("res"), ["/clear"]);
@@ -3584,6 +3665,8 @@ mod testes {
         assert_eq!(comando_do_app("/model", &e), Some(ComandoDoApp::AbrirModelos));
         assert_eq!(comando_do_app("  /model  sonnet ", &e), Some(ComandoDoApp::Modelo("sonnet".into())));
         assert_eq!(comando_do_app("/help", &e), Some(ComandoDoApp::Ajuda));
+        assert_eq!(comando_do_app("/remote-control", &e), Some(ComandoDoApp::Remoto));
+        assert_eq!(comando_do_app("/rc", &e), Some(ComandoDoApp::Remoto));
         assert_eq!(comando_do_app("/doctor", &e), Some(ComandoDoApp::SoNoTerminal("doctor".into())));
         assert_eq!(comando_do_app("/resume", &e), Some(ComandoDoApp::SoNoTerminal("resume".into())));
         // os do modo SDK, as skills, os desconhecidos e o texto comum vão ao Claude

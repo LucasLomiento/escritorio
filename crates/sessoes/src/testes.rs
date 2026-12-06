@@ -618,7 +618,7 @@ fn sessao_daqui_que_ja_acabou_nao_vira_sessao_de_fora() {
 }
 
 #[test]
-fn remote_control_so_no_terminal_com_o_nome_da_sala_ou_do_agente_e_o_pedido_da_sessao_nova_ganha() {
+fn remote_control_com_o_nome_da_sala_ou_do_agente_e_o_pedido_da_sessao_nova_ganha() {
     let padrao = Arc::new(AtomicBool::new(false));
     let p2 = padrao.clone();
     let b = banco(move |c| {
@@ -647,9 +647,21 @@ fn remote_control_so_no_terminal_com_o_nome_da_sala_ou_do_agente_e_o_pedido_da_s
     assert_eq!(b.spec(4).args, ["--remote-control=Ana (acc:1)"]);
     b.sessoes.criar(NovaSessao { controle_remoto: Some(false), ..nova(&b) }).unwrap();
     assert!(b.spec(5).args.is_empty());
-    // a conversa nativa (`-p`, stream-json) não tem Remote Control
-    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), controle_remoto: Some(true), ..nova(&b) }).unwrap();
+    // a conversa nativa (`-p`, stream-json): sem o argumento, pelo pedido `remote_control` logo depois do initialize
+    let n = b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), controle_remoto: Some(true), ..nova(&b) }).unwrap();
     assert!(!b.spec(6).args.iter().any(|a| a.starts_with("--remote-control")));
+    let msgs = b.proc(6).msgs();
+    assert_eq!(msgs[0]["request"]["subtype"], "initialize");
+    assert_eq!(msgs[1]["request"], json!({"subtype": "remote_control", "enabled": true, "name": "Loja"}));
+    assert!(b.sessoes.estado(&n.id).unwrap().remoto.is_some_and(|r| r.conectando));
+    // desligar pelo botão da conversa
+    b.sessoes.controle_remoto(&n.id, false).unwrap();
+    assert_eq!(b.proc(6).msgs()[2]["request"], json!({"subtype": "remote_control", "enabled": false}));
+    assert!(b.sessoes.estado(&n.id).unwrap().remoto.is_none());
+    // desligado na sessão nova: nenhum pedido
+    padrao.store(false, Ordering::SeqCst);
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), ..nova(&b) }).unwrap();
+    assert!(!b.proc(7).msgs().iter().any(|m| m["request"]["subtype"] == "remote_control"));
 }
 
 #[test]
