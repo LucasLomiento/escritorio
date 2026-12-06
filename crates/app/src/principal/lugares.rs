@@ -233,6 +233,15 @@ impl Principal {
         cx.notify();
     }
 
+    /// "Rodar no terminal" do editor da IDE: o texto vai para o terminal comum ativo do painel de baixo (nunca para uma
+    /// sessão do Claude), que abre se estiver fechado; sem terminal comum, abre um na pasta do projeto. Roda dentro da
+    /// IDE: ela não é tocada aqui.
+    pub(super) fn rodar_no_painel(&mut self, texto: String, cx: &mut Context<Self>) {
+        self.painel_aberto = true;
+        self.painel.update(cx, |c, cx| c.rodar_no_shell(texto, cx));
+        cx.notify();
+    }
+
     /// O que as abas das conversas na IDE pedem: fechou (a sessão continua), ir para o painel (arrastada para a faixa
     /// "Painel de baixo") ou vir para a área dos editores (arrastada do painel ou da janela solta).
     pub(super) fn pedido_da_aba(&mut self, pedido: crate::ide::PedidoConversa, cx: &mut Context<Self>) {

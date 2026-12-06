@@ -8,6 +8,8 @@ mod testes_arrasto;
 mod testes_menu_abas;
 #[cfg(test)]
 mod testes_dividir;
+#[cfg(test)]
+mod testes_busca;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
@@ -1370,6 +1372,9 @@ impl Principal {
         let (fraca, sala_id) = (self.eu.clone(), sala.id.clone());
         ide.update(cx, |i, _| {
             i.ao_mencionar = Some(std::rc::Rc::new(move |texto, _, cx| fraca.update(cx, |p, cx| p.mencionar_na_sala(&sala_id, texto, cx)).unwrap_or(false)));
+            // "Rodar no terminal": o texto vai para o terminal comum do painel de baixo
+            let fraca = self.eu.clone();
+            i.ao_rodar = Some(std::rc::Rc::new(move |texto, _, cx| fraca.update(cx, |p, cx| p.rodar_no_painel(texto, cx)).is_ok()));
             // as abas das sessões (guardadas, fechadas, arrastadas)
             self.ligar_ide_as_conversas(i);
         });

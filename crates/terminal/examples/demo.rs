@@ -8,6 +8,7 @@
 //! Variáveis (para fotos e testes sem ninguém na frente):
 //! - `DEMO_SELECIONAR=1`: simula um arrasto do mouse (seleção) e deixa o mouse em cima (barra de rolagem à vista);
 //! - `DEMO_TECLAS=1`: simula algumas teclas (Shift+Enter, Ctrl+C, seta, Alt+B) e imprime o que o terminal mandou;
+//! - `DEMO_BUSCA=texto`: abre a busca (Ctrl+F) já procurando o texto;
 //! - `DEMO_SEGUNDOS=N`: fecha sozinho depois de N segundos.
 
 use std::borrow::Cow;
@@ -96,7 +97,10 @@ fn main() {
     let selecionar = std::env::var_os("DEMO_SELECIONAR").is_some();
     let teclas = std::env::var_os("DEMO_TECLAS").is_some();
     let segundos: Option<u64> = std::env::var("DEMO_SEGUNDOS").ok().and_then(|s| s.parse().ok());
+    let busca = std::env::var("DEMO_BUSCA").ok();
     gpui_platform::application().run(move |cx| {
+        // o tema dos componentes (o campo da busca, Ctrl+F)
+        gpui_kit::init(cx);
         if let Err(e) = cx.text_system().add_fonts(LILEX.iter().map(|b| Cow::Borrowed(*b)).collect()) {
             eprintln!("demo: a Lilex não carregou: {e}");
         }
@@ -120,6 +124,10 @@ fn main() {
                     }
                     if teclas {
                         let _ = cx.update(simular_teclas);
+                    }
+                    if let Some(b) = busca.clone() {
+                        let t = t.clone();
+                        let _ = cx.update(move |window, cx| t.update(cx, |t, cx| t.buscar(&b, window, cx)));
                     }
                     if let Some(s) = segundos {
                         cx.background_executor().timer(Duration::from_secs(s)).await;

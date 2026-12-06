@@ -22,6 +22,10 @@ use std::rc::Rc;
 
 mod divisao;
 mod menu_abas;
+// "Rodar no terminal" do editor da IDE: o texto para o shell do painel
+mod rodar;
+#[cfg(test)]
+mod de_teste;
 
 pub const RESULT_PREVIEW_LINES: usize = 6;
 pub const INPUT_PREVIEW_LINES: usize = 10;
@@ -545,6 +549,8 @@ pub struct Conversa {
     busca_aberta: bool,
     ocorrencias: Vec<usize>,
     ocorrencia: usize,
+    /// O termo da última busca: o Enter no campo também avisa "mudou" com o mesmo texto, e aí a busca não recomeça.
+    termo_buscado: String,
     _sub_busca: Option<Subscription>,
     /// O menu aberto no rodapé nativo ("modo" ou "modelo").
     menu: Option<&'static str>,
@@ -915,6 +921,7 @@ impl Conversa {
             busca_aberta: false,
             ocorrencias: Vec::new(),
             ocorrencia: 0,
+            termo_buscado: String::new(),
             _sub_busca: None,
             menu: None,
             msg: None,
@@ -3396,6 +3403,7 @@ impl Conversa {
     }
 
     fn rebuscar(&mut self, termo: &str) {
+        self.termo_buscado = termo.to_string();
         let q = modelo::normalize_search(termo);
         self.ocorrencias.clear();
         if !q.is_empty() {
@@ -3427,8 +3435,10 @@ impl Conversa {
             self._sub_busca = Some(cx.subscribe_in(&campo, window, |this: &mut Conversa, campo, ev: &InputEvent, _, cx| match ev {
                 InputEvent::Change => {
                     let termo = campo.read(cx).value().to_string();
-                    this.rebuscar(&termo);
-                    cx.notify();
+                    if termo != this.termo_buscado {
+                        this.rebuscar(&termo);
+                        cx.notify();
+                    }
                 }
                 InputEvent::PressEnter { shift, .. } => this.ir(if *shift { -1 } else { 1 }, cx),
                 _ => {}
@@ -4261,6 +4271,8 @@ impl Render for Conversa {
         } else {
             (None, None)
         };
+        // a busca da conversa filtrada vai junto com ela, por cima do Claude
+        let barra_sobre = if altura_viva.is_some() { self.barra_busca(&t, cx) } else { None };
         div()
             // Esc no campo de renomear a aba: desiste (antes de o campo ver a tecla)
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
@@ -4271,11 +4283,25 @@ impl Render for Conversa {
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
-                if k.modifiers.control && k.key == "f" && !this.claude_na_tela() && this.shell_atual.is_none() {
-                    this.abrir_busca(window, cx);
+                if k.modifiers.control && !k.modifiers.shift && k.key == "f" {
+                    // o terminal à vista (um shell, a tela inteira do Claude em "Tudo") tem a busca dele: com o foco nele,
+                    // ele mesmo a abre e a tecla nem chega aqui. A conversa lida, ou a filtrada por cima do Claude, busca aqui
+                    let terminal = match &this.shell_atual {
+                        Some(_) => this.shell_visto().map(|s| s.vista.clone()),
+                        None if this.claude_na_tela() && this.filtro == Filtro::Tudo => this.term_rodape.as_ref().map(|(_, v)| v.clone()),
+                        None => None,
+                    };
+                    match terminal {
+                        Some(v) => v.update(cx, |v, cx| v.abrir_busca(window, cx)),
+                        None if this.shell_atual.is_none() => this.abrir_busca(window, cx),
+                        None => return,
+                    }
                     cx.stop_propagation();
                 } else if k.key == "escape" && this.busca_aberta {
                     this.fechar_busca(cx);
+                    if this.claude_na_tela() {
+                        this.focar_claude(window, cx);
+                    }
                     cx.stop_propagation();
                 }
             }))
@@ -4356,6 +4382,7 @@ impl Render for Conversa {
                     .pb(px(6.))
                     .font_family(SharedString::from(t.fontes.editor.clone()))
                     .line_height(px(20.15))
+                    .children(barra_sobre.map(|b| div().mx(px(-16.)).mt(px(-14.)).mb(px(8.)).child(b)))
                     .child(div().flex_1().min_h_0().child(l))
             }))
             // o terminal comum à vista (ou os divididos, lado a lado)

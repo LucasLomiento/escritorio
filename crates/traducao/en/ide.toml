@@ -211,6 +211,11 @@
 "Não salvo (aqui)" = "Unsaved (here)"
 "O texto daqui é igual ao do disco." = "The text here is the same as on disk."
 
+[ide/vista/rodar.rs]
+"Rodar no terminal" = "Run in terminal"
+"Selecione um trecho ou ponha o cursor numa linha com texto para rodar no terminal." = "Select some text or put the cursor on a line with text to run it in the terminal."
+"Não deu para abrir o terminal do painel." = "Couldn't open the panel's terminal."
+
 [ide/git.rs]
 "no disco" = "on disk"
 
