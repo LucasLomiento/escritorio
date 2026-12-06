@@ -8,7 +8,7 @@
 use super::grupos;
 use super::{Aba, Ide, Vista};
 use crate::menu::{ItemMenu, Menu};
-use crate::painel::TerminalFechado;
+use crate::painel::TerminalGuardado;
 use gpui::{Context, Window};
 
 /// Uma aba fechada do editor. `grupo` e `posicao`: onde ela estava (a ordem entre as abas do grupo).
@@ -19,12 +19,12 @@ pub enum Fechada {
     /// A conversa de um agente (a sessão continuou rodando).
     Conversa { agente: String, grupo: usize, posicao: usize },
     /// Um terminal comum (encerrado ao fechar).
-    Terminal { terminal: TerminalFechado, grupo: usize, posicao: usize },
+    Terminal { terminal: TerminalGuardado, grupo: usize, posicao: usize },
 }
 
 impl Fechada {
     /// O que guardar da aba `i` ao fechá-la (`None`: não volta, como a "Comparar" do texto não salvo).
-    pub fn da_aba(abas: &[Aba], i: usize, terminal: Option<TerminalFechado>) -> Option<Fechada> {
+    pub fn da_aba(abas: &[Aba], i: usize, terminal: Option<TerminalGuardado>) -> Option<Fechada> {
         let a = abas.get(i)?;
         let (grupo, posicao) = (a.grupo, grupos::posicao_no_grupo(abas, i).unwrap_or(0));
         // pelo id: "conversa:<agente>" e "shell:<pty>" (as de arquivo começam com "arquivo:" ou "diff:")
@@ -209,7 +209,7 @@ mod testes {
         let abas = vec![arquivo("a.rs", 0), conversa, terminal];
         assert_eq!(Fechada::da_aba(&abas, 1, None), Some(Fechada::Conversa { agente: "ag1".into(), grupo: 1, posicao: 0 }));
         // o terminal: a pasta, a conta, o nome dado e o shell (para abrir um novo igual)
-        let t = TerminalFechado { cwd: "/projeto".into(), conta: Some("acc".into()), nome: Some("servidor".into()), shell: Some(("/bin/bash".into(), vec!["-l".into()])) };
+        let t = TerminalGuardado { cwd: "/projeto".into(), conta: Some("acc".into()), nome: Some("servidor".into()), shell: Some(("/bin/bash".into(), vec!["-l".into()])), ..Default::default() };
         assert_eq!(Fechada::da_aba(&abas, 2, Some(t.clone())), Some(Fechada::Terminal { terminal: t, grupo: 1, posicao: 1 }));
         // sem a pasta (o guardado que nem voltou), não há o que reabrir
         assert_eq!(Fechada::da_aba(&abas, 2, None), None);

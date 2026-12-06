@@ -35,6 +35,10 @@ pub struct Preferencias {
     /// O shell do terminal comum: vazio = automático; senão a chave de `sessoes::shells` ("pwsh", "gitbash", o caminho
     /// no Linux…). Um que sumiu do computador volta ao automático.
     pub shell: String,
+    /// Os terminais comuns guardados com as abas (no painel e no editor) cujo shell não existe mais ao reabrir o app
+    /// (reiniciou o computador, o guardião caiu) voltam como terminais novos, na mesma pasta, com o mesmo nome, shell,
+    /// cor e ícone, no mesmo lugar (o "persistent sessions" do VS Code). Desligado, essas abas saem.
+    pub restaurar_terminais: bool,
     /// Sessões abertas com o Remote Control do Claude Code (`--remote-control`): a conversa continua pelo app Claude no
     /// celular ou em claude.ai/code. O padrão do Novo agente, do Continuar conversa e de retomar.
     pub controle_remoto: bool,
@@ -56,7 +60,7 @@ pub struct Preferencias {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new() }
     }
 }
 
@@ -153,5 +157,16 @@ mod testes {
         // uma chave que esta versão não conhece não estraga as outras preferências
         let futura: Preferencias = serde_json::from_str(r#"{"lugarConversa": "lateral", "terminalEmbaixo": true, "volume": 10}"#).unwrap();
         assert_eq!((futura.lugar(), futura.volume), (Lugar::Embaixo, 10));
+    }
+
+    #[test]
+    fn restaurar_terminais_ligado_por_padrao_e_nas_preferencias_antigas() {
+        assert!(Preferencias::default().restaurar_terminais);
+        // as de uma versão anterior não têm a chave: fica ligado
+        let antigas: Preferencias = serde_json::from_str(r#"{"shell": "pwsh"}"#).unwrap();
+        assert!(antigas.restaurar_terminais);
+        let desligado: Preferencias = serde_json::from_str(r#"{"restaurarTerminais": false}"#).unwrap();
+        assert!(!desligado.restaurar_terminais);
+        assert_eq!(serde_json::to_value(&desligado).unwrap()["restaurarTerminais"], false);
     }
 }

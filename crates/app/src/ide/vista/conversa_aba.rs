@@ -72,9 +72,9 @@ pub type AoConversa = Rc<dyn Fn(PedidoConversa, &mut App)>;
 /// Uma conversa (ou um terminal) pedida antes de as abas guardadas voltarem: o id da aba, a conversa e onde entra
 /// (grupo, ordem no grupo).
 pub(super) type Pendente = (String, Entity<Conversa>, Option<(usize, usize)>);
-/// Cria a conversa da aba guardada de um terminal comum que volta (o pty; `None`: o shell não existe mais ou está no
-/// painel de baixo).
-pub type NovoTerminal = Rc<dyn Fn(String, &mut App) -> Option<Entity<Conversa>>>;
+/// Cria a conversa da aba guardada de um terminal comum que volta (o pty e o que se guardou dele; `None`: está no painel
+/// de baixo, ou não existe mais e "Restaurar terminais ao abrir o app" está desligado).
+pub type NovoTerminal = Rc<dyn Fn(String, crate::painel::TerminalGuardado, &mut App) -> Option<Entity<Conversa>>>;
 /// Cria a conversa de um agente para uma aba guardada que volta (`None`: o agente não existe mais ou está em outro
 /// lugar, no painel de baixo ou numa janela).
 pub type NovaConversa = Rc<dyn Fn(String, &mut App) -> Option<Entity<Conversa>>>;
@@ -522,7 +522,21 @@ impl Ide {
         });
         let com_tela = c.read(cx).com_tela();
         let opcoes = crate::painel::opcoes_do_terminal_no_editor(com_tela, outras, reabrir.is_some());
-        let itens = Conversa::itens_do_terminal_no_editor(c.downgrade(), &pty, x, y, opcoes, fechar, Some(fechar_outras), reabrir, cx);
+        // "Mudar cor…" e "Mudar ícone…": o menu das cores / dos ícones no mesmo ponto (depois do fechar do clique, que
+        // também é adiado)
+        let outro_menu: crate::conversa::AbrirMenu = {
+            let f = fraca.clone();
+            Rc::new(move |itens, _, cx| {
+                let f = f.clone();
+                cx.defer(move |cx| {
+                    let _ = f.update(cx, |ide: &mut Ide, cx| {
+                        ide.menu = Some(Menu::novo(x, y, itens));
+                        cx.notify();
+                    });
+                });
+            })
+        };
+        let itens = Conversa::itens_do_terminal_no_editor(c.downgrade(), &pty, x, y, opcoes, fechar, Some(fechar_outras), reabrir, outro_menu, cx);
         self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();
     }
@@ -558,10 +572,18 @@ impl Ide {
 
     /// O título e o ícone da aba da conversa (o nome do agente; o ícone do Claude ou do terminal). A de um terminal
     /// comum: o nome dado em "Renomear…" ou o da pasta.
-    pub(super) fn aba_da_conversa(c: &Entity<Conversa>, ativa: bool, t: &Tema, cx: &App) -> (AnyElement, String) {
-        let (nome, terminal) = c.read(cx).titulo_da_aba();
-        let icone = super::super::icones::icone(if terminal { "console" } else { "claude" }, 16., t.escuro).when(!ativa, |s| s.opacity(0.75));
-        (icone.into_any_element(), nome)
+    /// A de um terminal com cor ou ícone dados ("Mudar cor…", "Mudar ícone…"): o ícone na cor e a cor da risca embaixo.
+    pub(super) fn aba_da_conversa(c: &Entity<Conversa>, ativa: bool, t: &Tema, cx: &App) -> (AnyElement, String, Option<gpui::Hsla>) {
+        let conversa = c.read(cx);
+        let (nome, terminal) = conversa.titulo_da_aba();
+        let pty = conversa.terminal_do_editor().filter(|_| conversa.so_terminal);
+        let marcado = pty.as_deref().and_then(|p| conversa.icone_da_marca(p, 15., t));
+        let risca = pty.as_deref().and_then(|p| conversa.cor_da_aba(p, t));
+        let icone = match marcado {
+            Some(i) => div().flex_none().when(!ativa, |d| d.opacity(0.85)).child(i).into_any_element(),
+            None => super::super::icones::icone(if terminal { "console" } else { "claude" }, 16., t.escuro).when(!ativa, |s| s.opacity(0.75)).into_any_element(),
+        };
+        (icone, nome, risca)
     }
 }
 

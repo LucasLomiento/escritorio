@@ -29,6 +29,8 @@ fn janela(cx: &mut TestAppContext, snap: OfficeSnapshot) -> (Entity<Principal>, 
             c.painel.clear();
             c.divisoes.clear();
             c.nomes_shell.clear();
+            c.marcas_shell.clear();
+            c.guardados.clear();
         });
         p.terminal_separado = false;
         p.selecionado = primeiro;

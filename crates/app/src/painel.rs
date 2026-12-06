@@ -90,15 +90,205 @@ pub fn terminais(visiveis: &[Aba]) -> Vec<Aba> {
     visiveis.iter().filter(|a| matches!(a, Aba::Shell(_))).cloned().collect()
 }
 
-/// Um terminal comum fechado, para "Reabrir aba fechada" (Ctrl+Shift+T): o shell foi encerrado ao fechar, então volta
-/// um terminal novo na mesma pasta, com a mesma conta, o mesmo nome dado e o mesmo shell (`None`: o das
-/// Configurações, ou um de antes do app fechar, que não se sabe).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TerminalFechado {
+/// O que fica de um terminal comum para abrir outro igual: o reaberto com "Reabrir aba fechada" (Ctrl+Shift+T; o shell
+/// foi encerrado ao fechar) e o guardado com as abas (no `interface.json` e no `ide-abas.json`) que volta novo quando o
+/// shell dele não existe mais ao reabrir o app (reiniciou o computador, o guardião caiu), como o "persistent sessions"
+/// do VS Code. A pasta é a de abertura, a conta, o nome dado, o shell com que abriu (o programa e os argumentos;
+/// `None`: o das Configurações) e a cor e o ícone da aba.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TerminalGuardado {
     pub cwd: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub conta: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub nome: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "ou_nada")]
     pub shell: Option<(std::path::PathBuf, Vec<String>)>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "ou_nada")]
+    pub cor: Option<CorTerminal>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "ou_nada")]
+    pub icone: Option<IconeTerminal>,
+}
+
+impl TerminalGuardado {
+    /// A cor e o ícone da aba.
+    pub fn marca(&self) -> Marca {
+        Marca { cor: self.cor, icone: self.icone }
+    }
+}
+
+/// Um valor que esta versão não entende (uma cor de uma versão mais nova, um shell escrito de outro jeito) vira `None`,
+/// sem estragar o resto do que foi guardado.
+pub fn ou_nada<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
+}
+
+/// A cor de uma aba de terminal ("Change Color" do VS Code): uma das cores ANSI do tema do terminal. Pinta o ícone e
+/// uma risca embaixo da aba, no painel e no editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CorTerminal {
+    Vermelho,
+    Verde,
+    Amarelo,
+    Azul,
+    Roxo,
+    Ciano,
+}
+
+impl CorTerminal {
+    pub const TODAS: [CorTerminal; 6] = [CorTerminal::Vermelho, CorTerminal::Verde, CorTerminal::Amarelo, CorTerminal::Azul, CorTerminal::Roxo, CorTerminal::Ciano];
+
+    /// O nome no menu, em português (`traducao::traduzir` ao mostrar).
+    pub fn nome(self) -> &'static str {
+        match self {
+            CorTerminal::Vermelho => tm!("Vermelho"),
+            CorTerminal::Verde => tm!("Verde"),
+            CorTerminal::Amarelo => tm!("Amarelo"),
+            CorTerminal::Azul => tm!("Azul"),
+            CorTerminal::Roxo => tm!("Roxo"),
+            CorTerminal::Ciano => tm!("Ciano"),
+        }
+    }
+
+    /// A cor ANSI do tema do terminal (1 vermelho … 6 ciano, como o `terminal.ansiRed`… do VS Code).
+    pub fn indice_ansi(self) -> usize {
+        match self {
+            CorTerminal::Vermelho => 1,
+            CorTerminal::Verde => 2,
+            CorTerminal::Amarelo => 3,
+            CorTerminal::Azul => 4,
+            CorTerminal::Roxo => 5,
+            CorTerminal::Ciano => 6,
+        }
+    }
+}
+
+/// O ícone de uma aba de terminal ("Change Icon" do VS Code): os do Lucide que vêm com o gpui-kit (`icons/<nome>.svg`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IconeTerminal {
+    Terminal,
+    Servidor,
+    Rodar,
+    Teste,
+    Build,
+    Banco,
+    Globo,
+    Bug,
+}
+
+impl IconeTerminal {
+    pub const TODOS: [IconeTerminal; 8] = [
+        IconeTerminal::Terminal,
+        IconeTerminal::Servidor,
+        IconeTerminal::Rodar,
+        IconeTerminal::Teste,
+        IconeTerminal::Build,
+        IconeTerminal::Banco,
+        IconeTerminal::Globo,
+        IconeTerminal::Bug,
+    ];
+
+    /// O nome no menu, em português (`traducao::traduzir` ao mostrar).
+    pub fn nome(self) -> &'static str {
+        match self {
+            IconeTerminal::Terminal => tm!("Terminal"),
+            IconeTerminal::Servidor => tm!("Servidor"),
+            IconeTerminal::Rodar => tm!("Rodar"),
+            IconeTerminal::Teste => tm!("Teste"),
+            IconeTerminal::Build => tm!("Build"),
+            IconeTerminal::Banco => tm!("Banco de dados"),
+            IconeTerminal::Globo => tm!("Globo"),
+            IconeTerminal::Bug => tm!("Bug"),
+        }
+    }
+
+    /// O arquivo do ícone (os do gpui-kit: `gpui_kit::assets::AllAssets`).
+    pub fn svg(self) -> &'static str {
+        match self {
+            IconeTerminal::Terminal => "icons/square-terminal.svg",
+            IconeTerminal::Servidor => "icons/server.svg",
+            IconeTerminal::Rodar => "icons/play.svg",
+            IconeTerminal::Teste => "icons/flask-conical.svg",
+            IconeTerminal::Build => "icons/hammer.svg",
+            IconeTerminal::Banco => "icons/database.svg",
+            IconeTerminal::Globo => "icons/globe.svg",
+            IconeTerminal::Bug => "icons/bug.svg",
+        }
+    }
+}
+
+/// A cor e o ícone dados a uma aba de terminal (os dois `None`: os de sempre).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Marca {
+    pub cor: Option<CorTerminal>,
+    pub icone: Option<IconeTerminal>,
+}
+
+impl Marca {
+    pub fn vazia(&self) -> bool {
+        self.cor.is_none() && self.icone.is_none()
+    }
+}
+
+/// O que fazer com um terminal guardado (nas abas do painel ou do editor) que ainda não tem a tela aqui.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decisao {
+    /// A lista dos terminais ainda não está completa (o app acabou de abrir e procura os guardiões): esperar.
+    Esperar,
+    /// O shell existe (o guardião segurou): volta o mesmo, com a tela.
+    Volta,
+    /// O shell não existe mais: volta um terminal novo, igual (a pasta, o nome, o shell, a cor, o ícone e o lugar).
+    Novo,
+    /// O shell não existe mais e "Restaurar terminais ao abrir o app" está desligado: a aba sai.
+    Sai,
+}
+
+/// O terminal guardado que ainda não tem a tela: `existe` (vivo na lista dos terminais), `pronta` (a lista já tem os
+/// guardiões achados ao abrir o app) e `restaurar` (a preferência).
+pub fn decidir(existe: bool, pronta: bool, restaurar: bool) -> Decisao {
+    match (existe, pronta, restaurar) {
+        (true, _, _) => Decisao::Volta,
+        (false, false, _) => Decisao::Esperar,
+        (false, true, true) => Decisao::Novo,
+        (false, true, false) => Decisao::Sai,
+    }
+}
+
+/// O terminal novo (`novo`) toma o lugar do guardado que não voltou (`velho`): a mesma aba (a posição) ou o mesmo lugar
+/// no grupo dividido (com a largura e, se era ele, o ativo).
+pub fn trocar_terminal(abas: &mut [Aba], divs: &mut [Divisao], velho: &str, novo: &str) {
+    trocar_aba(abas, &Aba::Shell(velho.to_string()), Aba::Shell(novo.to_string()));
+    for d in divs.iter_mut() {
+        for t in d.terminais.iter_mut().filter(|t| *t == velho) {
+            *t = novo.to_string();
+        }
+        if d.ativo == velho {
+            d.ativo = novo.to_string();
+        }
+    }
+}
+
+/// O que se guarda de cada terminal do painel, lido do `interface.json`: o `terminais` (desde esta versão) e, das
+/// versões anteriores, só o nome (`nomesTerminais`). Só os das abas (`ids`); sem nada guardado, um vazio (a pasta fica
+/// para quem restaura: a do projeto).
+pub fn guardados_do_painel(
+    terminais: &std::collections::HashMap<String, TerminalGuardado>,
+    nomes: &std::collections::HashMap<String, String>,
+    ids: &[String],
+) -> std::collections::HashMap<String, TerminalGuardado> {
+    ids.iter()
+        .map(|id| {
+            let mut g = terminais.get(id).cloned().unwrap_or_default();
+            if g.nome.is_none() {
+                g.nome = nomes.get(id).cloned();
+            }
+            (id.clone(), g)
+        })
+        .collect()
 }
 
 /// Quantas abas fechadas ficam guardadas para reabrir (as mais antigas saem).
@@ -131,6 +321,10 @@ pub enum Opcao {
     Sep,
     // ---- a aba de um terminal comum
     Renomear,
+    /// "Mudar cor…" e "Mudar ícone…" (o "Change Color" e o "Change Icon" do VS Code): abrem o menu das cores / dos
+    /// ícones no lugar deste.
+    MudarCor,
+    MudarIcone,
     /// Dividir o terminal (outro lado a lado, na mesma pasta).
     Dividir,
     Limpar,
@@ -181,11 +375,11 @@ pub struct TerminalNaFaixa {
     pub reabrir: bool,
 }
 
-/// O menu da aba de um terminal comum: Renomear…, Dividir, Limpar terminal, Copiar caminho da pasta e os de fechar
+/// O menu da aba de um terminal comum: Renomear…, Mudar cor…, Mudar ícone…, Dividir, Limpar terminal, Copiar caminho da pasta e os de fechar
 /// (só os que fecham alguma coisa). Numa aba dividida, valem para o terminal ativo dela.
 pub fn opcoes_do_terminal(t: TerminalNaFaixa) -> Vec<Opcao> {
     use Opcao::*;
-    let mut v = vec![Renomear, Sep];
+    let mut v = vec![Renomear, MudarCor, MudarIcone, Sep];
     if t.com_tela {
         v.extend([Dividir, Limpar]);
     }
@@ -210,12 +404,12 @@ pub fn opcoes_do_terminal(t: TerminalNaFaixa) -> Vec<Opcao> {
     sem_sobras(v)
 }
 
-/// O menu da aba de um terminal comum na área dos editores: Renomear…, Limpar terminal, Copiar caminho da pasta, Mover
+/// O menu da aba de um terminal comum na área dos editores: Renomear…, Mudar cor…, Mudar ícone…, Limpar terminal, Copiar caminho da pasta, Mover
 /// para o painel, Fechar (encerra o shell), Fechar as outras abas (as do grupo) e Reabrir aba fechada. Sem dividir: no
 /// editor, cada terminal fica numa aba (como no VS Code).
 pub fn opcoes_do_terminal_no_editor(com_tela: bool, outras: bool, reabrir: bool) -> Vec<Opcao> {
     use Opcao::*;
-    let mut v = vec![Renomear, Sep];
+    let mut v = vec![Renomear, MudarCor, MudarIcone, Sep];
     if com_tela {
         v.push(Limpar);
     }
@@ -634,18 +828,18 @@ mod testes {
     fn menu_do_terminal_so_com_o_que_fecha_alguma_coisa() {
         use Opcao::*;
         let sozinho = opcoes_do_terminal(TerminalNaFaixa { outras: false, a_direita: false, com_tela: true, dividido: false, ..Default::default() });
-        assert_eq!(sozinho, vec![Renomear, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharTerminais]);
+        assert_eq!(sozinho, vec![Renomear, MudarCor, MudarIcone, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharTerminais]);
         let no_meio = opcoes_do_terminal(TerminalNaFaixa { outras: true, a_direita: true, com_tela: true, dividido: false, ..Default::default() });
-        assert_eq!(no_meio, vec![Renomear, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharOutras, FecharDireita, FecharTerminais]);
+        assert_eq!(no_meio, vec![Renomear, MudarCor, MudarIcone, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharOutras, FecharDireita, FecharTerminais]);
         // o guardado que ainda não voltou (sem a tela): limpar e dividir ficam de fora
         let ultimo = opcoes_do_terminal(TerminalNaFaixa { outras: true, a_direita: false, com_tela: false, dividido: false, ..Default::default() });
-        assert_eq!(ultimo, vec![Renomear, Sep, CopiarPasta, Sep, Fechar, FecharOutras, FecharTerminais]);
+        assert_eq!(ultimo, vec![Renomear, MudarCor, MudarIcone, Sep, CopiarPasta, Sep, Fechar, FecharOutras, FecharTerminais]);
         // a aba dividida: fechar o ativo ou o grupo todo
         let grupo = opcoes_do_terminal(TerminalNaFaixa { outras: false, a_direita: false, com_tela: true, dividido: true, ..Default::default() });
-        assert_eq!(grupo, vec![Renomear, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharGrupo, FecharTerminais]);
+        assert_eq!(grupo, vec![Renomear, MudarCor, MudarIcone, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharGrupo, FecharTerminais]);
         // com a área dos editores aberta, "Mover para o editor"; com uma fechada, "Reabrir aba fechada"
         let tudo = opcoes_do_terminal(TerminalNaFaixa { outras: false, a_direita: false, com_tela: true, dividido: false, editor: true, reabrir: true });
-        assert_eq!(tudo, vec![Renomear, Sep, Dividir, Limpar, CopiarPasta, Sep, MoverParaEditor, Sep, Fechar, FecharTerminais, Sep, Reabrir]);
+        assert_eq!(tudo, vec![Renomear, MudarCor, MudarIcone, Sep, Dividir, Limpar, CopiarPasta, Sep, MoverParaEditor, Sep, Fechar, FecharTerminais, Sep, Reabrir]);
         // o guardado que ainda não voltou não vai para o editor
         let sem_tela = opcoes_do_terminal(TerminalNaFaixa { com_tela: false, editor: true, ..Default::default() });
         assert!(!sem_tela.contains(&MoverParaEditor));
@@ -654,10 +848,10 @@ mod testes {
     #[test]
     fn menu_do_terminal_no_editor() {
         use Opcao::*;
-        assert_eq!(opcoes_do_terminal_no_editor(true, false, false), vec![Renomear, Sep, Limpar, CopiarPasta, Sep, MoverParaPainel, Sep, Fechar]);
-        assert_eq!(opcoes_do_terminal_no_editor(true, true, true), vec![Renomear, Sep, Limpar, CopiarPasta, Sep, MoverParaPainel, Sep, Fechar, FecharOutrasAbas, Sep, Reabrir]);
+        assert_eq!(opcoes_do_terminal_no_editor(true, false, false), vec![Renomear, MudarCor, MudarIcone, Sep, Limpar, CopiarPasta, Sep, MoverParaPainel, Sep, Fechar]);
+        assert_eq!(opcoes_do_terminal_no_editor(true, true, true), vec![Renomear, MudarCor, MudarIcone, Sep, Limpar, CopiarPasta, Sep, MoverParaPainel, Sep, Fechar, FecharOutrasAbas, Sep, Reabrir]);
         // esperando o shell guardado voltar: nem limpar, nem mover
-        assert_eq!(opcoes_do_terminal_no_editor(false, false, false), vec![Renomear, Sep, CopiarPasta, Sep, Fechar]);
+        assert_eq!(opcoes_do_terminal_no_editor(false, false, false), vec![Renomear, MudarCor, MudarIcone, Sep, CopiarPasta, Sep, Fechar]);
     }
 
     #[test]
@@ -836,5 +1030,86 @@ mod testes {
         let j = serde_json::to_string(&v).unwrap();
         assert_eq!(j, r#"[{"tipo":"claude","id":"x"},{"tipo":"shell","id":"7"}]"#);
         assert_eq!(serde_json::from_str::<Vec<Aba>>(&j).unwrap(), v);
+    }
+
+    #[test]
+    fn o_que_se_guarda_de_um_terminal() {
+        let g = TerminalGuardado {
+            cwd: "/projeto".into(),
+            conta: Some("acc".into()),
+            nome: Some("servidor".into()),
+            shell: Some(("/usr/bin/zsh".into(), vec!["-l".into()])),
+            cor: Some(CorTerminal::Verde),
+            icone: Some(IconeTerminal::Servidor),
+        };
+        let j = serde_json::to_value(&g).unwrap();
+        assert_eq!(j, serde_json::json!({ "cwd": "/projeto", "conta": "acc", "nome": "servidor", "shell": ["/usr/bin/zsh", ["-l"]], "cor": "verde", "icone": "servidor" }));
+        assert_eq!(serde_json::from_value::<TerminalGuardado>(j).unwrap(), g);
+        assert_eq!(g.marca(), Marca { cor: Some(CorTerminal::Verde), icone: Some(IconeTerminal::Servidor) });
+        // sem nada além da pasta, só a pasta é escrita
+        let so_pasta = TerminalGuardado { cwd: "/p".into(), ..Default::default() };
+        assert_eq!(serde_json::to_string(&so_pasta).unwrap(), r#"{"cwd":"/p"}"#);
+        // o que esta versão não entende (uma cor nova, um shell escrito de outro jeito) vira nada, o resto fica
+        let futuro: TerminalGuardado = serde_json::from_str(r#"{"cwd":"/p","nome":"x","cor":"laranja","icone":42,"shell":"zsh","outra":1}"#).unwrap();
+        assert_eq!(futuro, TerminalGuardado { cwd: "/p".into(), nome: Some("x".into()), ..Default::default() });
+        // todas as cores e ícones vão e voltam pelo nome
+        for c in CorTerminal::TODAS {
+            assert_eq!(serde_json::from_value::<CorTerminal>(serde_json::to_value(c).unwrap()).unwrap(), c);
+        }
+        for i in IconeTerminal::TODOS {
+            assert_eq!(serde_json::from_value::<IconeTerminal>(serde_json::to_value(i).unwrap()).unwrap(), i);
+            assert!(i.svg().starts_with("icons/") && i.svg().ends_with(".svg"));
+        }
+    }
+
+    #[test]
+    fn terminal_guardado_volta_igual_volta_novo_ou_sai() {
+        use Decisao::*;
+        // o shell existe: volta o mesmo (com a tela), com ou sem a preferência
+        assert_eq!(decidir(true, false, true), Volta);
+        assert_eq!(decidir(true, true, false), Volta);
+        // a lista dos terminais ainda não veio (o app procura os guardiões): espera
+        assert_eq!(decidir(false, false, true), Esperar);
+        assert_eq!(decidir(false, false, false), Esperar);
+        // não existe mais: um novo igual; com "Restaurar terminais ao abrir o app" desligado, a aba sai
+        assert_eq!(decidir(false, true, true), Novo);
+        assert_eq!(decidir(false, true, false), Sai);
+    }
+
+    #[test]
+    fn terminal_novo_toma_o_lugar_do_que_nao_voltou() {
+        // a aba sozinha: no mesmo lugar
+        let mut abas = vec![c("a"), s("1"), s("2")];
+        let mut divs = Vec::new();
+        trocar_terminal(&mut abas, &mut divs, "1", "9");
+        assert_eq!(abas, vec![c("a"), s("9"), s("2")]);
+        // no grupo dividido: a aba (era o primeiro), a posição, a largura e o ativo
+        let mut abas = vec![s("1"), s("4")];
+        let mut divs = vec![Divisao { terminais: vec!["1".into(), "2".into(), "3".into()], larguras: vec![0.5, 0.3, 0.2], ativo: "1".into() }];
+        trocar_terminal(&mut abas, &mut divs, "1", "8");
+        trocar_terminal(&mut abas, &mut divs, "3", "9");
+        assert_eq!(abas, vec![s("8"), s("4")]);
+        assert_eq!(divs, vec![Divisao { terminais: vec!["8".into(), "2".into(), "9".into()], larguras: vec![0.5, 0.3, 0.2], ativo: "8".into() }]);
+        // um que não está em lugar nenhum: nada muda
+        trocar_terminal(&mut abas, &mut divs, "x", "y");
+        assert_eq!(abas, vec![s("8"), s("4")]);
+    }
+
+    #[test]
+    fn migracao_dos_terminais_guardados_da_versao_anterior() {
+        use std::collections::HashMap;
+        // a versão anterior guardava só os nomes (nomesTerminais); esta guarda tudo (terminais)
+        let nomes: HashMap<String, String> = [("1".to_string(), "servidor".to_string()), ("velho".to_string(), "x".to_string())].into();
+        let novo = TerminalGuardado { cwd: "/p".into(), cor: Some(CorTerminal::Azul), ..Default::default() };
+        let terminais: HashMap<String, TerminalGuardado> = [("2".to_string(), novo.clone())].into();
+        let ids = vec!["1".to_string(), "2".to_string(), "3".to_string()];
+        let g = guardados_do_painel(&terminais, &nomes, &ids);
+        assert_eq!(g.len(), 3, "um por aba, o de fora das abas não");
+        assert_eq!(g["1"], TerminalGuardado { nome: Some("servidor".into()), ..Default::default() });
+        assert_eq!(g["2"], novo);
+        assert_eq!(g["3"], TerminalGuardado::default());
+        // o nome dos dois lados: vale o do guardado
+        let terminais: HashMap<String, TerminalGuardado> = [("1".to_string(), TerminalGuardado { nome: Some("novo".into()), ..Default::default() })].into();
+        assert_eq!(guardados_do_painel(&terminais, &nomes, &ids)["1"].nome.as_deref(), Some("novo"));
     }
 }

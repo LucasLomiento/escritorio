@@ -111,3 +111,7 @@
 
 # Sobre
 "Uso pessoal: roda só neste computador e não fala com nenhum serviço de fora." = "Personal use: runs only on this computer and doesn't talk to any outside service."
+
+# Terminal: restaurar os terminais
+"Restaurar terminais ao abrir o app" = "Restore terminals when the app opens"
+"Como o \"persistent sessions\" do VS Code. Fechar o app deixa os terminais rodando e eles voltam com a tela. Quando um terminal guardado não existe mais (o computador reiniciou, o processo caiu), ele volta como um terminal novo, na mesma pasta, com o mesmo nome, shell, cor e ícone, no mesmo lugar do painel ou do editor, com a linha \"Sessão restaurada\" em cima. Desligado, essas abas saem." = "Like VS Code's \"persistent sessions\". Closing the app leaves the terminals running and they come back with their screen. When a saved terminal no longer exists (the computer restarted, the process crashed), it comes back as a new terminal, in the same folder, with the same name, shell, color and icon, in the same place in the panel or the editor, with a \"Session restored\" line on top. Off, those tabs are removed."

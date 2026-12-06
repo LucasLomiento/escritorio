@@ -696,3 +696,18 @@ fn shell_pedido_pela_setinha_do_mais_vale_so_para_aquele_terminal() {
     b.sessoes.criar_shell_com(&b.cwd(), None, None, None, Some((PathBuf::from("/nao/existe/zsh"), Vec::new()))).unwrap();
     assert_eq!(b.spec(0).args, vec!["--login".to_string()]);
 }
+
+#[test]
+fn shell_novo_diz_com_que_programa_abriu_para_reabrir_igual() {
+    // o das Configurações, com os argumentos
+    let b = banco(|c| c.escolha_de_shell = Some(Arc::new(|| Some((executavel(), vec!["--login".to_string()])))));
+    let (_, programa) = b.sessoes.criar_shell_dizendo(&b.cwd(), None, None, None, None).unwrap();
+    assert_eq!(programa, (executavel(), vec!["--login".to_string()]));
+    // o pedido (a setinha do "+") ganha
+    let (_, programa) = b.sessoes.criar_shell_dizendo(&b.cwd(), None, None, None, Some((executavel(), vec!["-x".to_string()]))).unwrap();
+    assert_eq!(programa, (executavel(), vec!["-x".to_string()]));
+    // o automático: o mesmo programa que o guardião recebeu
+    let b = banco(|_| {});
+    let (_, (arq, args)) = b.sessoes.criar_shell_dizendo(&b.cwd(), None, None, None, None).unwrap();
+    assert_eq!((arq.to_string_lossy().into_owned(), args), (b.spec(0).file.clone(), Vec::new()));
+}

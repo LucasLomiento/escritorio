@@ -308,6 +308,11 @@ impl TerminalView {
         self.motor.linha_visivel(i)
     }
 
+    /// As últimas `n` linhas de texto (o histórico e a tela, sem as cores e sem as em branco do fim).
+    pub fn ultimas_linhas(&self, n: usize) -> Vec<String> {
+        self.motor.ultimas_linhas(n)
+    }
+
     /// A tela visível tem algum texto (o shell já escreveu o prompt)?
     pub fn tem_texto(&self) -> bool {
         (0..self.motor.linhas() as usize).any(|i| !self.motor.linha_visivel(i).is_empty())
