@@ -201,6 +201,8 @@
 "Não deu para aplicar “{acao}”: {e}" = "Couldn't apply “{acao}”: {e}"
 
 [ide/vista/conversa_aba.rs]
+"{n} aba com alterações não salvas ficou aberta" = "{n} tab with unsaved changes was left open"
+"{n} abas com alterações não salvas ficaram abertas" = "{n} tabs with unsaved changes were left open"
 "Soltar aqui para levar ao painel de baixo" = "Drop here to move it to the bottom panel"
 
 [ide/vista/nao_salvos.rs]

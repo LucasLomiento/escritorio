@@ -4,6 +4,8 @@
 pub(crate) mod atualizacao_ui;
 #[cfg(test)]
 mod testes_arrasto;
+#[cfg(test)]
+mod testes_menu_abas;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
@@ -96,6 +98,8 @@ struct Interface {
     /// O terminal encaixado embaixo: a altura e as abas abertas nele.
     altura_painel: Option<f32>,
     painel: Vec<crate::painel::Aba>,
+    /// Os nomes dados às abas dos terminais comuns ("Renomear…"), pelo id do pty.
+    nomes_terminais: std::collections::HashMap<String, String>,
 }
 
 pub struct Principal {
@@ -140,6 +144,7 @@ pub struct Principal {
     pegada_painel: Option<(f32, f32)>,
     altura_central: f32,
     painel_salvo: Vec<crate::painel::Aba>,
+    nomes_salvos: std::collections::HashMap<String, String>,
     /// O painel do agente à direita (id do agente) e o estado dele.
     gaveta: Option<String>,
     estado_gaveta: crate::gaveta::EstadoGaveta,
@@ -209,7 +214,11 @@ impl Principal {
         let interface = Self::ler_interface();
         let fraca = cx.entity().downgrade();
         let painel = lugares::criar_conversa(Lugar::Embaixo, escritorio.clone(), fraca.clone(), cx);
-        painel.update(cx, |c, _| c.painel = interface.painel.clone());
+        painel.update(cx, |c, _| {
+            c.painel = interface.painel.clone();
+            // só os das abas guardadas (o de um terminal que fechou com o app fechado sai)
+            c.nomes_shell = interface.nomes_terminais.iter().filter(|(id, _)| c.painel.contains(&crate::painel::Aba::Shell(id.to_string()))).map(|(k, v)| (k.clone(), v.clone())).collect();
+        });
         let solta = lugares::criar_conversa(Lugar::Janela, escritorio.clone(), fraca.clone(), cx);
         solta.update(cx, |c, _| c.solta = interface.caixa_terminal);
         // Ctrl+` (ou Ctrl+J) abre e fecha o painel de baixo, com o foco em qualquer lugar da janela (no editor, na árvore ou
@@ -284,6 +293,7 @@ impl Principal {
             pegada_painel: None,
             altura_central: 800.,
             painel_salvo: interface.painel.clone(),
+            nomes_salvos: interface.nomes_terminais.clone(),
             projeto_ativo: None,
             personagem: None,
             meu_dia: None,
@@ -1040,6 +1050,7 @@ impl Principal {
             "caixaTerminal": self.caixa_salva,
             "alturaPainel": self.altura_painel,
             "painel": self.painel_salvo,
+            "nomesTerminais": self.nomes_salvos,
         });
         let arq = nucleo::Config::padrao().dados.join("interface.json");
         if let Some(d) = arq.parent() {
@@ -1063,6 +1074,7 @@ impl Principal {
             caixa_terminal: v.get("caixaTerminal").and_then(|x| serde_json::from_value(x.clone()).ok()),
             altura_painel: v.get("alturaPainel").and_then(|x| x.as_f64()).map(|x| x as f32),
             painel: v.get("painel").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
+            nomes_terminais: v.get("nomesTerminais").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
         }
     }
 

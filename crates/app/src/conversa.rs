@@ -20,6 +20,8 @@ use nucleo::tipos::{AgentInfo, AgentStatus, InputKind, NativoEstado, PerguntaDaC
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod menu_abas;
+
 pub const RESULT_PREVIEW_LINES: usize = 6;
 pub const INPUT_PREVIEW_LINES: usize = 10;
 pub const PROMPT_PREVIEW_LINES: usize = 24;
@@ -447,6 +449,12 @@ pub type AoMover = Rc<dyn Fn(String, Lugar, &mut App)>;
 /// Abre um terminal comum (na pasta e na conta dadas) no painel de baixo.
 pub type AoTerminal = Rc<dyn Fn(String, Option<String>, &mut App)>;
 
+/// "Renomear sessão…" no menu da aba: o agente e onde abrir o campo (px da janela).
+pub type AoRenomearSessao = Rc<dyn Fn(String, f32, f32, &mut Window, &mut App)>;
+
+/// "Revelar no escritório" no menu da aba: o agente.
+pub type AoRevelar = Rc<dyn Fn(String, &mut App)>;
+
 /// A sessão de um agente arrastada de outro lugar (a aba do editor, a janela solta) caiu no painel: o agente e antes
 /// de qual aba ela entra (`None`: no fim).
 pub type AoReceber = Rc<dyn Fn(String, Option<crate::painel::Aba>, &mut App)>;
@@ -586,6 +594,18 @@ pub struct Conversa {
     pub ao_mover: Option<AoMover>,
     pub ao_terminal: Option<AoTerminal>,
     pub ao_receber: Option<AoReceber>,
+    // ---- o botão direito nas abas (`conversa/menu_abas.rs`)
+    /// O menu aberto (do botão direito numa aba ou da setinha do "+") e o foco dele (o Esc fecha).
+    menu_aba: Option<(crate::menu::Menu, gpui::FocusHandle)>,
+    /// O foco do menu que acabou de fechar: se o teclado ainda estiver nele, volta ao terminal à vista.
+    foco_do_menu: Option<gpui::FocusHandle>,
+    /// Os nomes dados às abas dos terminais comuns ("Renomear…"), pelo id do pty; guardados com as abas do painel.
+    pub nomes_shell: HashMap<String, String>,
+    /// A aba do terminal sendo renomeada: o id do pty e o campo.
+    renomeando: Option<(String, Entity<gpui_kit::component::input::InputState>, Subscription)>,
+    /// "Renomear sessão…" e "Revelar no escritório" do menu da aba de uma sessão (a principal faz).
+    pub ao_renomear_sessao: Option<AoRenomearSessao>,
+    pub ao_revelar: Option<AoRevelar>,
 }
 
 /// Uma sessão do histórico aberta na janela: só leitura.
@@ -908,6 +928,12 @@ impl Conversa {
             ao_mover: None,
             ao_terminal: None,
             ao_receber: None,
+            menu_aba: None,
+            foco_do_menu: None,
+            nomes_shell: HashMap::new(),
+            renomeando: None,
+            ao_renomear_sessao: None,
+            ao_revelar: None,
         }
     }
 
@@ -1116,11 +1142,7 @@ impl Conversa {
     /// Uma ação de sessão sobre este agente (Bifurcar, Assumir, Encerrar, Continuar), numa thread de fundo; as que abrem
     /// uma sessão nova levam a janela até ela.
     fn acao_do_agente(&mut self, qual: &'static str, cx: &mut Context<Self>) {
-        let (Some(s), Some(a)) = (self.sessoes.clone(), self.agente.clone()) else {
-            self.msg = Some((tr!("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).").into(), true));
-            cx.notify();
-            return;
-        };
+        let Some(a) = self.agente.clone() else { return };
         // Assumir e Encerrar pedem um segundo clique
         if matches!(qual, "assumir" | "encerrar") {
             let ok = self.confirmar.is_some_and(|(q, ate)| q == qual && std::time::Instant::now() < ate);
@@ -1130,6 +1152,16 @@ impl Conversa {
                 return;
             }
         }
+        self.acao_em(qual, a.id, cx);
+    }
+
+    /// A ação de sessão sobre o agente `id` (o da barra ou o de uma aba, pelo menu dela), já confirmada.
+    fn acao_em(&mut self, qual: &'static str, id: String, cx: &mut Context<Self>) {
+        let Some(s) = self.sessoes_do_app(cx) else {
+            self.msg = Some((tr!("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).").into(), true));
+            cx.notify();
+            return;
+        };
         self.confirmar = None;
         self.msg = Some((
             match qual {
@@ -1142,7 +1174,6 @@ impl Conversa {
             false,
         ));
         cx.notify();
-        let id = a.id.clone();
         let nucleo = self.escritorio.as_ref().and_then(|e| match &e.read(cx).fonte {
             Fonte::Nucleo(n, _, _) => Some(n.clone()),
             _ => None,
@@ -1572,14 +1603,24 @@ impl Conversa {
     /// "+" do painel e Ctrl+` sem terminal nenhum: um shell novo na pasta do projeto aberto na IDE (sem projeto, na
     /// pasta pessoal). Não precisa de agente.
     pub fn novo_shell_no_projeto(&mut self, cx: &mut Context<Self>) {
+        self.novo_shell_no_projeto_com(None, cx);
+    }
+
+    /// O mesmo, com o shell escolhido na setinha do "+" (o programa e os argumentos; `None`: o das Configurações).
+    fn novo_shell_no_projeto_com(&mut self, shell: Option<(std::path::PathBuf, Vec<String>)>, cx: &mut Context<Self>) {
         let (cwd, conta) = match self.pasta_nova.clone() {
             Some(f) => f(cx),
             None => (nucleo::caminhos::casa(), None),
         };
-        self.novo_shell(cwd, conta, cx);
+        self.novo_shell_com(cwd, conta, shell, cx);
     }
 
     pub fn novo_shell(&mut self, cwd: String, conta: Option<String>, cx: &mut Context<Self>) {
+        self.novo_shell_com(cwd, conta, None, cx);
+    }
+
+    /// Um terminal comum novo na pasta, numa aba do painel, à vista e com o teclado nele.
+    fn novo_shell_com(&mut self, cwd: String, conta: Option<String>, shell: Option<(std::path::PathBuf, Vec<String>)>, cx: &mut Context<Self>) {
         let Some(s) = self.sessoes_do_app(cx) else {
             self.msg = Some((tr!("O terminal só abre com o app lendo o ~/.claude (sem os modos de desenvolvimento).").into(), true));
             cx.notify();
@@ -1587,7 +1628,7 @@ impl Conversa {
         };
         cx.spawn(async move |this, cx| {
             let s2 = s.clone();
-            let r = cx.background_executor().spawn(async move { s2.criar_shell(&cwd, conta.as_deref(), None, None) }).await;
+            let r = cx.background_executor().spawn(async move { s2.criar_shell_com(&cwd, conta.as_deref(), None, None, shell) }).await;
             let _ = this.update(cx, |c: &mut Conversa, cx| {
                 match r {
                     Ok(p) => {
@@ -1621,6 +1662,7 @@ impl Conversa {
     /// Encerra o shell (pelo id do pty, no guardião dele) e tira a vista e a aba.
     fn encerrar_shell(&mut self, id: &str, cx: &mut Context<Self>) {
         self.shells.retain(|s| s.id != id);
+        self.nomes_shell.remove(id);
         self.painel.retain(|a| *a != crate::painel::Aba::Shell(id.to_string()));
         if self.shell_atual.as_deref() == Some(id) {
             self.shell_atual = None;
@@ -1656,6 +1698,7 @@ impl Conversa {
                 self.garantir_vista_do_shell(&id, cx);
             } else if self.nasceu.elapsed() > std::time::Duration::from_secs(20) {
                 self.painel.retain(|a| *a != Aba::Shell(id.clone()));
+                self.nomes_shell.remove(&id);
                 mudou = true;
             }
         }
@@ -2224,7 +2267,7 @@ impl Conversa {
                         this.fechar_aba(qual.clone(), window, cx);
                     }))
             };
-            let faixa = div().flex().items_center().gap(px(2.)).min_w_0().flex_shrink(1.).overflow_hidden();
+            let faixa = div().debug_selector(|| "painel-faixa".into()).flex().items_center().gap(px(2.)).min_w_0().flex_shrink(1.).overflow_hidden();
             if self.encaixada() {
                 let visiveis = self.abas_visiveis(cx);
                 let (salas, agentes) = self.escritorio.as_ref().map(|e| (e.read(cx).snapshot.rooms.clone(), e.read(cx).snapshot.agents.clone())).unwrap_or_default();
@@ -2234,7 +2277,7 @@ impl Conversa {
                     .map(|a| match a {
                         // a sessão recém-aberta ainda sem transcript não tem nome
                         Aba::Claude(id) => agentes.iter().find(|x| x.id == *id).or(self.agente.as_ref().filter(|x| x.id == *id)).map(|x| x.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Claude".into()),
-                        Aba::Shell(id) => self.shells.iter().find(|s| s.id == *id).map(|s| s.nome.clone()).unwrap_or_else(|| "terminal".into()),
+                        Aba::Shell(id) => self.nome_do_shell(id, cx),
                     })
                     .collect();
                 let numeros = crate::painel::numerar(nomes.iter().map(|n| n.as_str()));
@@ -2275,7 +2318,15 @@ impl Conversa {
                             Aba::Shell(id) => aba(SharedString::from(format!("aba-shell:{id}")), ativa)
                                 .tooltip(crate::dica::dica(self.shells.iter().find(|s| s.id == *id).map(|s| s.cwd.clone()).unwrap_or_default()))
                                 .child(div().flex_none().text_color(t.st_shell).child("›_"))
-                                .child(div().min_w_0().truncate().child(nome))
+                                // "Renomear…": o nome vira um campo (Enter guarda, Esc desiste)
+                                .child(match self.campo_do_nome(id) {
+                                    Some(campo) => div()
+                                        .debug_selector(|| "painel-renomear".into())
+                                        .w(px(130.))
+                                        .child(gpui_kit::component::input::Input::new(&campo).appearance(false).bordered(false))
+                                        .into_any_element(),
+                                    None => div().min_w_0().truncate().child(nome).into_any_element(),
+                                })
                                 .when_some(numero, |d, n| d.child(div().flex_none().text_size(px(11.5)).text_color(t.apagado).child(n.to_string())))
                                 .child(fechar(SharedString::from(format!("fechar-shell:{id}")), qual.clone(), tr!("Fechar o terminal (encerra o shell)"), cx)),
                         };
@@ -2285,6 +2336,7 @@ impl Conversa {
                         let antes_dela = alvo.as_ref().is_some_and(|x| x.antes.as_ref() == Some(a));
                         let depois_dela = alvo.as_ref().is_some_and(|x| x.antes.is_none()) && ultima.as_ref() == Some(a);
                         let seletor = format!("painel-aba:{}", crate::painel::id_de_arrasto(a));
+                        let q3 = qual.clone();
                         el.relative()
                             // os testes de arrastar acham a aba por aqui
                             .debug_selector(move || seletor)
@@ -2311,29 +2363,80 @@ impl Conversa {
                                 }
                             }))
                             .on_drop(cx.listener(|this, a: &crate::ide::ArrastoAba, _, cx| this.soltar_aba_painel(a, cx)))
-                            .on_click(cx.listener(move |this, _, _, cx| this.ativar(qual.clone(), cx)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                // o clique no campo de renomear fica com ele (não leva o teclado ao terminal)
+                                if !matches!(&qual, Aba::Shell(id) if this.campo_do_nome(id).is_some()) {
+                                    this.ativar(qual.clone(), cx);
+                                }
+                            }))
                             .on_aux_click(Self::fechar_no_meio(q2, cx))
+                            // botão direito: as opções daquela aba (`conversa/menu_abas.rs`)
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
+                                    match &q3 {
+                                        Aba::Shell(id) => this.menu_do_shell(id.clone(), x, y, window, cx),
+                                        Aba::Claude(id) => this.menu_da_sessao(id.clone(), x, y, false, window, cx),
+                                    }
+                                }),
+                            )
                             .into_any_element()
                     })
                     .collect();
-                faixa
-                    // fora das abas, a aba arrastada não cai em lugar nenhum
-                    .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<crate::ide::ArrastoAba>, _, cx| this.definir_alvo_painel(None, cx)))
-                    .children(itens).child(
+                // o "+" (um terminal comum com o shell das Configurações) e a setinha (os shells deste computador) ficam
+                // fora da faixa das abas, que corta o que não cabe: com muitas abas, ou com a barra cheia de botões de uma
+                // sessão do Claude, as abas encolhem e eles continuam à vista, logo à direita delas
+                let botao_novo = |id: &'static str| {
                     div()
-                        .id("novo-shell")
+                        .id(id)
+                        .debug_selector(move || format!("painel-{id}"))
                         .flex_none()
-                        .size(px(22.))
+                        .h(px(24.))
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded(px(5.))
-                        .hover(|d| d.bg(t.hover))
-                        .tooltip(crate::dica::dica(tr!("Novo terminal na pasta do projeto aberto na IDE")))
+                        .text_color(t.apagado)
+                        .hover(|d| d.bg(t.hover).text_color(t.texto))
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|this, _, _, cx| this.novo_shell_no_projeto(cx)))
-                        .child(svg().path("icons/plus.svg").size(px(14.)).text_color(t.fraco)),
-                )
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .child(
+                        faixa
+                            // fora das abas, a aba arrastada não cai em lugar nenhum
+                            .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<crate::ide::ArrastoAba>, _, cx| this.definir_alvo_painel(None, cx)))
+                            .children(itens),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .child(
+                                botao_novo("novo-shell")
+                                    .w(px(24.))
+                                    .tooltip(crate::dica::dica(tr!("Novo terminal na pasta do projeto aberto na IDE")))
+                                    .on_click(cx.listener(|this, _, _, cx| this.novo_shell_no_projeto(cx)))
+                                    .child(svg().path("icons/plus.svg").size(px(15.)).text_color(t.apagado)),
+                            )
+                            .child(
+                                botao_novo("escolher-shell")
+                                    .w(px(16.))
+                                    .tooltip(crate::dica::dica(tr!("Novo terminal com outro shell…")))
+                                    .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+                                        let p = e.position();
+                                        this.menu_dos_shells(f32::from(p.x) - 8., f32::from(p.y) + 12., window, cx);
+                                    }))
+                                    .child(svg().path("icons/chevron-down.svg").size(px(12.)).text_color(t.apagado)),
+                            ),
+                    )
             } else {
                 let no_shell = self.shell_atual.clone();
                 faixa
@@ -2378,10 +2481,12 @@ impl Conversa {
         let movel = fora.is_none() && !max && self.lugar == Lugar::Janela;
         let alca = div()
             .id("alca")
+            .debug_selector(|| "alca".into())
             .flex()
             .flex_1()
-            // estreita (a aba num grupo dividido): a alça fica com o ícone e o começo do nome; os botões é que cortam
-            .min_w(px(110.))
+            // estreita (a aba num grupo dividido): a alça fica com o ícone e o começo do nome; os botões é que cortam. No
+            // painel, cabe também o "+" com a setinha
+            .min_w(px(if self.encaixada() { 180. } else { 110. }))
             .overflow_hidden()
             .h_full()
             .items_center()
@@ -3238,11 +3343,16 @@ impl Conversa {
 
     /// "Abrir no terminal" / "Abrir na conversa": a mesma conversa no outro modo.
     fn trocar_modo(&mut self, modo: sessoes::ModoSessao, cx: &mut Context<Self>) {
-        let (Some(s), Some(p)) = (self.sessoes.clone(), self.pty.clone()) else { return };
+        let Some(p) = self.pty.clone() else { return };
+        self.trocar_modo_do_pty(p.id, modo, cx);
+    }
+
+    /// A troca de modo da sessão no terminal `id` (o da barra ou o de uma aba, pelo menu dela).
+    fn trocar_modo_do_pty(&mut self, id: String, modo: sessoes::ModoSessao, cx: &mut Context<Self>) {
+        let Some(s) = self.sessoes_do_app(cx) else { return };
         self.msg = Some((tr!("Trocando…").into(), false));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let id = p.id.clone();
             let r = cx.background_executor().spawn(async move { s.trocar_modo(&id, sessoes::Abrir { modo: Some(modo), ..Default::default() }) }).await;
             let nova = r.as_ref().ok().map(|p| p.agent_id.clone());
             let _ = this.update(cx, |c: &mut Conversa, cx| {
@@ -3930,6 +4040,12 @@ impl Render for Conversa {
         let recebendo = self.recebendo;
         let claude = self.terminal_do_rodape(cx);
         let tela_do_claude = claude.is_some() && self.shell_atual.is_none();
+        // o menu da aba fechou com o teclado nele (Esc, clique fora): volta ao terminal
+        if let Some(f) = self.foco_do_menu.take()
+            && f.is_focused(window)
+        {
+            self.focar_pendente = true;
+        }
         // a aba escolhida (ou o painel reaberto) leva o teclado para o terminal à vista
         if std::mem::take(&mut self.focar_pendente) {
             let alvo = if self.shell_atual.is_some() { self.shell_visto().map(|s| s.vista.clone()) } else { claude.clone() };
@@ -4006,6 +4122,13 @@ impl Render for Conversa {
             (None, None)
         };
         div()
+            // Esc no campo de renomear a aba: desiste (antes de o campo ver a tecla)
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if this.renomeando.is_some() && e.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.cancelar_nome(cx);
+                }
+            }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
                 if k.modifiers.control && k.key == "f" && !this.claude_na_tela() && this.shell_atual.is_none() {
@@ -4128,6 +4251,7 @@ impl Render for Conversa {
             })
             .children(self.menu_sino(&t, cx))
             .children(self.menu_lugar(&t, cx))
+            .children(self.render_menu_aba(window, cx))
             .when(recebendo, |d| {
                 d.child(
                     div()

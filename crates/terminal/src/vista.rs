@@ -214,6 +214,15 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// "Limpar terminal" (o menu da aba): o histórico e a tela somem, menos a linha do prompt (ver
+    /// [`crate::motor::Motor::limpar_tela`]).
+    pub fn limpar_tela(&mut self, cx: &mut Context<Self>) {
+        self.motor.limpar_tela();
+        self.selecionando = false;
+        self.marcado = None;
+        cx.notify();
+    }
+
     /// Cola como se fosse colado no terminal (entre colchetes quando o programa pediu).
     pub fn colar(&mut self, texto: &str, cx: &mut Context<Self>) {
         if texto.is_empty() {

@@ -527,6 +527,17 @@ impl Ide {
                             this.fechar_aba(i, false, f32::from(p.x), f32::from(p.y) + 14., cx);
                         }
                     }))
+                    // botão direito na aba de uma sessão do Claude: as opções da sessão e da aba
+                    .when(a.agente().is_some(), |d| {
+                        let id = a.id.clone();
+                        d.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.menu_da_conversa(id.clone(), g, f32::from(ev.position.x), f32::from(ev.position.y), false, cx);
+                            }),
+                        )
+                    })
                     // arrastar muda a ordem ou leva a aba para o outro grupo
                     .on_drag(ArrastoAba { id: id_arrasto, grupo: g }, move |a, _, _, cx| {
                         let id = a.id.clone();

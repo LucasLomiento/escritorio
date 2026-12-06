@@ -32,7 +32,7 @@ pub(crate) fn snapshot(raiz: &std::path::Path, agentes: &[&str]) -> OfficeSnapsh
 
 /// A janela principal com o escritório dado, a IDE da sala aberta e as sessões abrindo em `lugar` (as abas do
 /// painel guardadas por outro teste não entram).
-fn janela(cx: &mut TestAppContext, snap: OfficeSnapshot, lugar: Lugar) -> (Entity<Principal>, &mut VisualTestContext) {
+pub(super) fn janela(cx: &mut TestAppContext, snap: OfficeSnapshot, lugar: Lugar) -> (Entity<Principal>, &mut VisualTestContext) {
     preparar(cx);
     cx.update(|cx| crate::preferencias::Preferencias::mudar(cx, |p| p.mudar_lugar(lugar)));
     let fora: std::rc::Rc<std::cell::RefCell<Option<Entity<Principal>>>> = Default::default();
@@ -56,20 +56,20 @@ fn janela(cx: &mut TestAppContext, snap: OfficeSnapshot, lugar: Lugar) -> (Entit
     (p, vcx)
 }
 
-fn ide_de(p: &Entity<Principal>, vcx: &mut VisualTestContext) -> Entity<crate::ide::Ide> {
+pub(super) fn ide_de(p: &Entity<Principal>, vcx: &mut VisualTestContext) -> Entity<crate::ide::Ide> {
     p.read_with(vcx, |p, _| p.ide.as_ref().map(|(_, i)| i.clone())).expect("a IDE da sala aberta")
 }
 
-fn abrir_agente(p: &Entity<Principal>, vcx: &mut VisualTestContext, id: &str, lugar: Option<Lugar>) {
+pub(super) fn abrir_agente(p: &Entity<Principal>, vcx: &mut VisualTestContext, id: &str, lugar: Option<Lugar>) {
     p.update(vcx, |p, cx| p.abrir_agente(id.into(), lugar, cx));
     redesenhar(vcx);
 }
 
-fn onde(p: &Entity<Principal>, vcx: &mut VisualTestContext, id: &str) -> Option<Lugar> {
+pub(super) fn onde(p: &Entity<Principal>, vcx: &mut VisualTestContext, id: &str) -> Option<Lugar> {
     p.read_with(vcx, |p, cx| p.onde_esta(id, cx))
 }
 
-fn abas_do_painel(p: &Entity<Principal>, vcx: &mut VisualTestContext) -> Vec<Aba> {
+pub(super) fn abas_do_painel(p: &Entity<Principal>, vcx: &mut VisualTestContext) -> Vec<Aba> {
     p.read_with(vcx, |p, cx| p.painel.read(cx).painel.clone())
 }
 
@@ -77,7 +77,7 @@ fn abas_do_painel(p: &Entity<Principal>, vcx: &mut VisualTestContext) -> Vec<Aba
 const MOUSE_E_TEXTO: &[u8] = b"\x1b[?1000h\x1b[?1002h\x1b[?1006hClaude Code\r\n> ";
 
 /// A tela do Claude (um terminal com texto e o mouse pedido pelo programa, como o Claude Code faz) na conversa.
-fn por_terminal(c: &Entity<crate::conversa::Conversa>, vcx: &mut VisualTestContext, pty: &str) {
+pub(super) fn por_terminal(c: &Entity<crate::conversa::Conversa>, vcx: &mut VisualTestContext, pty: &str) {
     let pty = pty.to_string();
     vcx.update(|_, cx| {
         let t = cx.new(|cx| {
