@@ -95,14 +95,18 @@ impl Conversa {
         self.shells.iter().find(|s| s.id == id).map(|s| s.cwd.clone()).or_else(|| self.pty_do_shell(id, cx).map(|p| p.cwd))
     }
 
-    /// Botão direito na aba de um terminal comum do painel.
-    pub(super) fn menu_do_shell(&mut self, id: String, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
+    /// Botão direito na aba de um terminal comum do painel (`cabeca`: o id da aba). Numa aba dividida, Renomear…,
+    /// Dividir, Limpar, Copiar e Fechar valem para o terminal ativo dela.
+    pub(super) fn menu_do_shell(&mut self, cabeca: String, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
         let visiveis = self.abas_visiveis(cx);
-        let qual = Aba::Shell(id.clone());
+        let qual = Aba::Shell(cabeca.clone());
+        let grupo = painel::grupo_de(&self.divisoes, &cabeca).filter(|g| g.cabeca() == cabeca);
+        let id = grupo.map(|g| g.ativo().to_string()).unwrap_or_else(|| cabeca.clone());
         let na_faixa = TerminalNaFaixa {
             outras: !painel::outras(&visiveis, &qual).is_empty(),
             a_direita: !painel::a_direita(&visiveis, &qual).is_empty(),
             com_tela: self.shells.iter().any(|s| s.id == id),
+            dividido: grupo.is_some(),
         };
         let este = cx.entity().downgrade();
         let com = |f: fn(&mut Conversa, &str, &mut Window, &mut Context<Conversa>)| {
@@ -115,6 +119,12 @@ impl Conversa {
             .into_iter()
             .map(|o| match o {
                 Opcao::Renomear => ItemMenu::novo(tr!("Renomear…"), com(|c, id, w, cx| c.comecar_a_renomear(id.to_string(), w, cx))),
+                // o ativo da aba (dividida, o marcado) ganha outro ao lado
+                Opcao::Dividir => ItemMenu::novo(tr!("Dividir terminal"), com(|c, id, _, cx| {
+                    c.mostrar_aba_de_shell(id, cx);
+                    c.dividir(cx);
+                }))
+                .atalho("Ctrl+Shift+5"),
                 Opcao::Limpar => ItemMenu::novo(tr!("Limpar terminal"), com(|c, id, _, cx| c.limpar_shell(id, cx))),
                 Opcao::CopiarPasta => ItemMenu::novo(tr!("Copiar caminho da pasta"), com(|c, id, _, cx| {
                     if let Some(p) = c.pasta_do_shell(id, cx) {
@@ -122,7 +132,13 @@ impl Conversa {
                     }
                 }))
                 .dica(self.pasta_do_shell(&id, cx)),
-                Opcao::Fechar => ItemMenu::novo(tr!("Fechar"), com(|c, id, w, cx| c.fechar_aba(Aba::Shell(id.to_string()), w, cx))),
+                Opcao::Fechar => ItemMenu::novo(tr!("Fechar"), com(|c, id, w, cx| c.fechar_terminal(id, w, cx))).dica(na_faixa.dividido.then(|| tr!("Só o terminal ativo; os outros do grupo ficam").to_string())),
+                Opcao::FecharGrupo => {
+                    let (este, qual) = (este.clone(), qual.clone());
+                    ItemMenu::novo(tr!("Fechar o grupo"), move |w, cx| {
+                        let _ = este.update(cx, |c: &mut Conversa, cx| c.fechar_aba(qual.clone(), w, cx));
+                    })
+                }
                 Opcao::FecharOutras => ItemMenu::novo(tr!("Fechar as outras"), com(|c, id, w, cx| {
                     let qual = Aba::Shell(id.to_string());
                     let fechar = painel::outras(&c.abas_visiveis(cx), &qual);
@@ -210,7 +226,7 @@ impl Conversa {
         for a in &fechar {
             self.painel.retain(|x| x != a);
             match a {
-                Aba::Shell(id) => self.encerrar_shell(id, cx),
+                Aba::Shell(id) => self.encerrar_aba_de_shell(id, cx),
                 Aba::Claude(id) if self.agente_id.as_deref() == Some(id.as_str()) => self.largar_agente(),
                 Aba::Claude(_) => {}
             }

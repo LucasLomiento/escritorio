@@ -6,6 +6,8 @@ pub(crate) mod atualizacao_ui;
 mod testes_arrasto;
 #[cfg(test)]
 mod testes_menu_abas;
+#[cfg(test)]
+mod testes_dividir;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
@@ -100,6 +102,8 @@ struct Interface {
     painel: Vec<crate::painel::Aba>,
     /// Os nomes dados às abas dos terminais comuns ("Renomear…"), pelo id do pty.
     nomes_terminais: std::collections::HashMap<String, String>,
+    /// Os terminais divididos lado a lado nas abas do painel.
+    divisoes: Vec<crate::painel::Divisao>,
 }
 
 pub struct Principal {
@@ -145,6 +149,7 @@ pub struct Principal {
     altura_central: f32,
     painel_salvo: Vec<crate::painel::Aba>,
     nomes_salvos: std::collections::HashMap<String, String>,
+    divisoes_salvas: Vec<crate::painel::Divisao>,
     /// O painel do agente à direita (id do agente) e o estado dele.
     gaveta: Option<String>,
     estado_gaveta: crate::gaveta::EstadoGaveta,
@@ -216,8 +221,10 @@ impl Principal {
         let painel = lugares::criar_conversa(Lugar::Embaixo, escritorio.clone(), fraca.clone(), cx);
         painel.update(cx, |c, _| {
             c.painel = interface.painel.clone();
+            c.divisoes = crate::painel::divisoes_validas(&interface.divisoes, &c.painel);
             // só os das abas guardadas (o de um terminal que fechou com o app fechado sai)
-            c.nomes_shell = interface.nomes_terminais.iter().filter(|(id, _)| c.painel.contains(&crate::painel::Aba::Shell(id.to_string()))).map(|(k, v)| (k.clone(), v.clone())).collect();
+            let terminais = crate::painel::todos_os_terminais(&c.painel, &c.divisoes);
+            c.nomes_shell = interface.nomes_terminais.iter().filter(|(id, _)| terminais.contains(id)).map(|(k, v)| (k.clone(), v.clone())).collect();
         });
         let solta = lugares::criar_conversa(Lugar::Janela, escritorio.clone(), fraca.clone(), cx);
         solta.update(cx, |c, _| c.solta = interface.caixa_terminal);
@@ -229,7 +236,17 @@ impl Principal {
             let m = &k.modifiers;
             // Ctrl+` e Ctrl+J, os dois do VS Code (no ABNT2 a tecla do ` chega como ')
             let tecla = matches!(k.key.as_str(), "`" | "'") || (k.key.eq_ignore_ascii_case("j") && !m.shift);
-            if !m.control || m.alt || m.platform || !tecla || window.window_handle() != janela {
+            if !m.control || m.alt || m.platform || window.window_handle() != janela {
+                return;
+            }
+            // Ctrl+Shift+5 (o do VS Code) com o teclado num terminal comum do painel: divide (senão a tecla segue)
+            if m.shift && matches!(k.key.as_str(), "5" | "%") {
+                if fraca.update(cx, |p: &mut Principal, cx| p.dividir_terminal(window, cx)).unwrap_or(false) {
+                    cx.stop_propagation();
+                }
+                return;
+            }
+            if !tecla {
                 return;
             }
             let _ = fraca.update(cx, |p: &mut Principal, cx| p.alternar_painel(window, cx));
@@ -294,6 +311,7 @@ impl Principal {
             altura_central: 800.,
             painel_salvo: interface.painel.clone(),
             nomes_salvos: interface.nomes_terminais.clone(),
+            divisoes_salvas: interface.divisoes.clone(),
             projeto_ativo: None,
             personagem: None,
             meu_dia: None,
@@ -1051,6 +1069,7 @@ impl Principal {
             "alturaPainel": self.altura_painel,
             "painel": self.painel_salvo,
             "nomesTerminais": self.nomes_salvos,
+            "divisoesPainel": self.divisoes_salvas,
         });
         let arq = nucleo::Config::padrao().dados.join("interface.json");
         if let Some(d) = arq.parent() {
@@ -1075,6 +1094,7 @@ impl Principal {
             altura_painel: v.get("alturaPainel").and_then(|x| x.as_f64()).map(|x| x as f32),
             painel: v.get("painel").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
             nomes_terminais: v.get("nomesTerminais").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
+            divisoes: v.get("divisoesPainel").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
         }
     }
 

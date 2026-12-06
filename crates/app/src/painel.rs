@@ -108,9 +108,13 @@ pub enum Opcao {
     Sep,
     // ---- a aba de um terminal comum
     Renomear,
+    /// Dividir o terminal (outro lado a lado, na mesma pasta).
+    Dividir,
     Limpar,
     CopiarPasta,
     Fechar,
+    /// Fecha todos os terminais do grupo (a aba dividida).
+    FecharGrupo,
     FecharOutras,
     FecharDireita,
     FecharTerminais,
@@ -137,19 +141,24 @@ pub struct TerminalNaFaixa {
     /// Há outras abas (de qualquer tipo) / alguma à direita dela.
     pub outras: bool,
     pub a_direita: bool,
-    /// Ele está vivo aqui (com a tela: dá para limpar).
+    /// Ele está vivo aqui (com a tela: dá para limpar e dividir).
     pub com_tela: bool,
+    /// A aba é um grupo de terminais divididos (o "Fechar" fecha o ativo; "Fechar o grupo", todos).
+    pub dividido: bool,
 }
 
-/// O menu da aba de um terminal comum: Renomear…, Limpar terminal, Copiar caminho da pasta e os de fechar (só os que
-/// fecham alguma coisa).
+/// O menu da aba de um terminal comum: Renomear…, Dividir, Limpar terminal, Copiar caminho da pasta e os de fechar
+/// (só os que fecham alguma coisa). Numa aba dividida, valem para o terminal ativo dela.
 pub fn opcoes_do_terminal(t: TerminalNaFaixa) -> Vec<Opcao> {
     use Opcao::*;
     let mut v = vec![Renomear, Sep];
     if t.com_tela {
-        v.push(Limpar);
+        v.extend([Dividir, Limpar]);
     }
     v.extend([CopiarPasta, Sep, Fechar]);
+    if t.dividido {
+        v.push(FecharGrupo);
+    }
     if t.outras {
         v.push(FecharOutras);
     }
@@ -246,6 +255,160 @@ fn sem_sobras(v: Vec<Opcao>) -> Vec<Opcao> {
         out.pop();
     }
     out
+}
+
+// ------------------------------------------------------------ terminais divididos lado a lado
+
+/// Terminais comuns divididos lado a lado numa aba do painel (o "Split Terminal" do VS Code): os ptys da esquerda para
+/// a direita, a fração da largura de cada um (somam 1) e o ativo (o último clicado; o teclado vai para ele). A aba é a
+/// do primeiro (`Aba::Shell(terminais[0])`); com um só, o grupo deixa de existir e a aba volta a ser a de um terminal.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Divisao {
+    pub terminais: Vec<String>,
+    pub larguras: Vec<f32>,
+    #[serde(default)]
+    pub ativo: String,
+}
+
+impl Divisao {
+    /// O terminal que dá nome (e id) à aba.
+    pub fn cabeca(&self) -> &str {
+        &self.terminais[0]
+    }
+
+    /// O ativo do grupo (o primeiro, se o guardado não está mais nele).
+    pub fn ativo(&self) -> &str {
+        if self.terminais.contains(&self.ativo) { &self.ativo } else { self.cabeca() }
+    }
+}
+
+/// O valor do arrasto da divisória entre dois terminais divididos (onde começou fica na conversa).
+#[derive(Clone, Copy, Debug)]
+pub struct ArrastoDivisoria;
+
+/// A largura da divisória entre dois terminais (a faixa que pega o mouse; a linha no meio tem 1 px).
+pub const LARGURA_DIVISORIA: f32 = 7.;
+/// O mínimo de cada terminal dividido, ao arrastar a divisória.
+pub const LARGURA_MIN_TERMINAL: f32 = 80.;
+
+/// O grupo em que o terminal está.
+pub fn grupo_de<'a>(divs: &'a [Divisao], id: &str) -> Option<&'a Divisao> {
+    divs.iter().find(|d| d.terminais.iter().any(|t| t == id))
+}
+
+/// A aba do terminal: a do grupo dele (o primeiro) ou ele mesmo.
+pub fn cabeca_de(divs: &[Divisao], id: &str) -> String {
+    grupo_de(divs, id).map(|d| d.cabeca().to_string()).unwrap_or_else(|| id.to_string())
+}
+
+/// Os terminais da aba de `cabeca`, da esquerda para a direita (só ele, fora de um grupo).
+pub fn terminais_da_aba(divs: &[Divisao], cabeca: &str) -> Vec<String> {
+    match divs.iter().find(|d| d.cabeca() == cabeca) {
+        Some(d) => d.terminais.clone(),
+        None => vec![cabeca.to_string()],
+    }
+}
+
+/// Todos os terminais comuns das abas (os divididos também), na ordem das abas.
+pub fn todos_os_terminais(abas: &[Aba], divs: &[Divisao]) -> Vec<String> {
+    abas.iter().filter_map(|a| if let Aba::Shell(id) = a { Some(terminais_da_aba(divs, id)) } else { None }).flatten().collect()
+}
+
+/// "Dividir": o terminal `novo` entra logo à direita do `ativo`, com metade da largura dele (como no VS Code), e fica
+/// ativo. Fora de um grupo, os dois formam um, meio a meio.
+pub fn dividir(divs: &mut Vec<Divisao>, ativo: &str, novo: &str) {
+    match divs.iter_mut().find(|d| d.terminais.iter().any(|t| t == ativo)) {
+        Some(d) => {
+            let i = d.terminais.iter().position(|t| t == ativo).unwrap_or(0);
+            let metade = d.larguras.get(i).copied().unwrap_or(0.5) / 2.;
+            if let Some(l) = d.larguras.get_mut(i) {
+                *l = metade;
+            }
+            d.terminais.insert(i + 1, novo.to_string());
+            d.larguras.insert((i + 1).min(d.larguras.len()), metade);
+            d.larguras = normalizar(&d.larguras, d.terminais.len());
+            d.ativo = novo.to_string();
+        }
+        None => divs.push(Divisao { terminais: vec![ativo.to_string(), novo.to_string()], larguras: vec![0.5, 0.5], ativo: novo.to_string() }),
+    }
+}
+
+/// O que fica de um grupo depois de tirar um dos terminais dele.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Saida {
+    /// Saiu o primeiro: a aba passa a ser deste.
+    pub nova_cabeca: Option<String>,
+    /// O que fica ativo no lugar dele (o da esquerda; na ponta, o da direita).
+    pub vizinho: String,
+}
+
+/// Tira o terminal do grupo dele: a largura vai para o vizinho; com um só sobrando, o grupo some. `None`: não estava
+/// num grupo.
+pub fn tirar(divs: &mut Vec<Divisao>, id: &str) -> Option<Saida> {
+    let g = divs.iter().position(|d| d.terminais.iter().any(|t| t == id))?;
+    let d = &mut divs[g];
+    let i = d.terminais.iter().position(|t| t == id)?;
+    d.terminais.remove(i);
+    let l = if i < d.larguras.len() { d.larguras.remove(i) } else { 0. };
+    let v = i.saturating_sub(1);
+    if let Some(x) = d.larguras.get_mut(v) {
+        *x += l;
+    }
+    d.larguras = normalizar(&d.larguras, d.terminais.len());
+    let vizinho = d.terminais.get(v).cloned().unwrap_or_default();
+    if d.ativo == id {
+        d.ativo = vizinho.clone();
+    }
+    let nova_cabeca = (i == 0).then(|| d.terminais.first().cloned()).flatten();
+    if d.terminais.len() < 2 {
+        divs.remove(g);
+    }
+    Some(Saida { nova_cabeca, vizinho })
+}
+
+/// A aba `de` passa a ser `para`, no mesmo lugar (o primeiro terminal do grupo fechou).
+pub fn trocar_aba(abas: &mut [Aba], de: &Aba, para: Aba) {
+    if let Some(a) = abas.iter_mut().find(|a| *a == de) {
+        *a = para;
+    }
+}
+
+/// As larguras arrumadas: uma por terminal, nenhuma vazia, somando 1 (as do arquivo podem vir erradas).
+pub fn normalizar(larguras: &[f32], n: usize) -> Vec<f32> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut v: Vec<f32> = (0..n).map(|i| larguras.get(i).copied().filter(|l| l.is_finite() && *l > 0.).unwrap_or(1. / n as f32)).collect();
+    let soma: f32 = v.iter().sum();
+    v.iter_mut().for_each(|l| *l /= soma);
+    v
+}
+
+/// As larguras depois de arrastar a divisória `i` (entre o terminal `i` e o `i + 1`) por `dx` px, numa área de
+/// `total` px para os terminais: só os dois vizinhos mudam, e nenhum fica com menos de `LARGURA_MIN_TERMINAL` (ou da
+/// metade dos dois, numa área estreita).
+pub fn arrastar_divisoria(larguras: &[f32], i: usize, dx: f32, total: f32) -> Vec<f32> {
+    let mut l = larguras.to_vec();
+    if i + 1 >= l.len() || total <= 0. || !dx.is_finite() {
+        return l;
+    }
+    let par = l[i] + l[i + 1];
+    let min = (LARGURA_MIN_TERMINAL / total).min(par / 2.);
+    let esq = (l[i] + dx / total).clamp(min, par - min);
+    l[i] = esq;
+    l[i + 1] = par - esq;
+    l
+}
+
+/// Os grupos guardados que ainda valem com as abas: os de uma aba de terminal aberta, sem terminal repetido, com as
+/// larguras arrumadas.
+pub fn divisoes_validas(divs: &[Divisao], abas: &[Aba]) -> Vec<Divisao> {
+    let mut vistos = std::collections::HashSet::new();
+    divs.iter()
+        .filter(|d| d.terminais.len() >= 2 && abas.contains(&Aba::Shell(d.terminais[0].clone())))
+        .filter(|d| d.terminais.iter().all(|t| vistos.insert(t.clone())))
+        .map(|d| Divisao { larguras: normalizar(&d.larguras, d.terminais.len()), ..d.clone() })
+        .collect()
 }
 
 /// O valor do arrasto da borda de cima do painel (a altura no começo fica na principal).
@@ -406,13 +569,105 @@ mod testes {
     #[test]
     fn menu_do_terminal_so_com_o_que_fecha_alguma_coisa() {
         use Opcao::*;
-        let sozinho = opcoes_do_terminal(TerminalNaFaixa { outras: false, a_direita: false, com_tela: true });
-        assert_eq!(sozinho, vec![Renomear, Sep, Limpar, CopiarPasta, Sep, Fechar, FecharTerminais]);
-        let no_meio = opcoes_do_terminal(TerminalNaFaixa { outras: true, a_direita: true, com_tela: true });
-        assert_eq!(no_meio, vec![Renomear, Sep, Limpar, CopiarPasta, Sep, Fechar, FecharOutras, FecharDireita, FecharTerminais]);
-        // o guardado que ainda não voltou (sem a tela): limpar fica de fora
-        let ultimo = opcoes_do_terminal(TerminalNaFaixa { outras: true, a_direita: false, com_tela: false });
+        let sozinho = opcoes_do_terminal(TerminalNaFaixa { outras: false, a_direita: false, com_tela: true, dividido: false });
+        assert_eq!(sozinho, vec![Renomear, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharTerminais]);
+        let no_meio = opcoes_do_terminal(TerminalNaFaixa { outras: true, a_direita: true, com_tela: true, dividido: false });
+        assert_eq!(no_meio, vec![Renomear, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharOutras, FecharDireita, FecharTerminais]);
+        // o guardado que ainda não voltou (sem a tela): limpar e dividir ficam de fora
+        let ultimo = opcoes_do_terminal(TerminalNaFaixa { outras: true, a_direita: false, com_tela: false, dividido: false });
         assert_eq!(ultimo, vec![Renomear, Sep, CopiarPasta, Sep, Fechar, FecharOutras, FecharTerminais]);
+        // a aba dividida: fechar o ativo ou o grupo todo
+        let grupo = opcoes_do_terminal(TerminalNaFaixa { outras: false, a_direita: false, com_tela: true, dividido: true });
+        assert_eq!(grupo, vec![Renomear, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharGrupo, FecharTerminais]);
+    }
+
+    fn soma(l: &[f32]) -> f32 {
+        l.iter().sum()
+    }
+
+    #[test]
+    fn dividir_poe_o_novo_ao_lado_do_ativo_com_metade_da_largura() {
+        let mut d = Vec::new();
+        dividir(&mut d, "1", "2");
+        assert_eq!(d, vec![Divisao { terminais: vec!["1".into(), "2".into()], larguras: vec![0.5, 0.5], ativo: "2".into() }]);
+        // dividir o primeiro de novo: o novo fica entre os dois, com metade do primeiro
+        dividir(&mut d, "1", "3");
+        assert_eq!(d[0].terminais, vec!["1", "3", "2"]);
+        assert_eq!(d[0].larguras, vec![0.25, 0.25, 0.5]);
+        assert_eq!(d[0].ativo(), "3");
+        assert!((soma(&d[0].larguras) - 1.).abs() < 1e-6);
+        // outro terminal fora do grupo forma outro grupo
+        dividir(&mut d, "9", "10");
+        assert_eq!(d.len(), 2);
+        assert_eq!(cabeca_de(&d, "2"), "1");
+        assert_eq!(cabeca_de(&d, "10"), "9");
+        assert_eq!(cabeca_de(&d, "7"), "7");
+        assert_eq!(terminais_da_aba(&d, "1"), vec!["1", "3", "2"]);
+        assert_eq!(terminais_da_aba(&d, "7"), vec!["7"]);
+        let abas = vec![c("a"), s("1"), s("7"), s("9")];
+        assert_eq!(todos_os_terminais(&abas, &d), vec!["1", "3", "2", "7", "9", "10"]);
+    }
+
+    #[test]
+    fn fechar_um_do_grupo_deixa_os_outros_e_o_ultimo_desfaz_o_grupo() {
+        let mut d = Vec::new();
+        dividir(&mut d, "1", "2");
+        dividir(&mut d, "2", "3");
+        assert_eq!(d[0].larguras, vec![0.5, 0.25, 0.25]);
+        // o do meio, ativo: a largura e o ativo vão para o da esquerda
+        d[0].ativo = "2".into();
+        assert_eq!(tirar(&mut d, "2"), Some(Saida { nova_cabeca: None, vizinho: "1".into() }));
+        assert_eq!(d[0].terminais, vec!["1", "3"]);
+        assert_eq!(d[0].larguras, vec![0.75, 0.25]);
+        assert_eq!(d[0].ativo(), "1");
+        // o primeiro: a aba passa a ser do vizinho da direita; sobrou um, o grupo some
+        assert_eq!(tirar(&mut d, "1"), Some(Saida { nova_cabeca: Some("3".into()), vizinho: "3".into() }));
+        assert!(d.is_empty());
+        // fora de um grupo
+        assert_eq!(tirar(&mut d, "3"), None);
+        // a aba muda de dono no mesmo lugar
+        let mut abas = vec![c("a"), s("1"), c("b")];
+        trocar_aba(&mut abas, &s("1"), s("3"));
+        assert_eq!(abas, vec![c("a"), s("3"), c("b")]);
+    }
+
+    #[test]
+    fn divisoria_muda_so_os_vizinhos_e_respeita_o_minimo() {
+        let l = vec![0.5, 0.25, 0.25];
+        // 100 px para a direita numa área de 1000: o primeiro ganha 0,1 do segundo
+        let v = arrastar_divisoria(&l, 0, 100., 1000.);
+        assert!((v[0] - 0.6).abs() < 1e-6 && (v[1] - 0.15).abs() < 1e-6 && v[2] == 0.25);
+        // longe demais: para no mínimo de 80 px do segundo
+        let v = arrastar_divisoria(&l, 0, 900., 1000.);
+        assert!((v[1] - 0.08).abs() < 1e-6 && (v[0] - 0.67).abs() < 1e-6);
+        let v = arrastar_divisoria(&l, 1, -900., 1000.);
+        assert!((v[1] - 0.08).abs() < 1e-6 && (v[2] - 0.42).abs() < 1e-6 && v[0] == 0.5);
+        // área estreita: meio a meio entre os dois, no máximo
+        let v = arrastar_divisoria(&[0.5, 0.5], 0, 500., 100.);
+        assert_eq!(v, vec![0.5, 0.5]);
+        // divisória que não existe, área vazia: nada muda
+        assert_eq!(arrastar_divisoria(&l, 2, 10., 1000.), l);
+        assert_eq!(arrastar_divisoria(&l, 0, 10., 0.), l);
+        assert!((soma(&arrastar_divisoria(&l, 1, 37., 640.)) - 1.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn grupos_guardados_so_com_a_aba_aberta_e_larguras_arrumadas() {
+        let abas = vec![s("1"), c("a")];
+        let d = vec![
+            Divisao { terminais: vec!["1".into(), "2".into()], larguras: vec![3., 1.], ativo: "2".into() },
+            // a aba fechou
+            Divisao { terminais: vec!["5".into(), "6".into()], larguras: vec![0.5, 0.5], ativo: String::new() },
+            // um só: não é grupo
+            Divisao { terminais: vec!["1".into()], larguras: vec![1.], ativo: String::new() },
+        ];
+        let v = divisoes_validas(&d, &abas);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].larguras, vec![0.75, 0.25]);
+        assert_eq!(normalizar(&[], 2), vec![0.5, 0.5]);
+        assert_eq!(normalizar(&[f32::NAN, -1.], 2), vec![0.5, 0.5]);
+        let j = serde_json::to_string(&v[0]).unwrap();
+        assert_eq!(serde_json::from_str::<Divisao>(&j).unwrap(), v[0]);
     }
 
     fn sessao() -> EstadoSessao {

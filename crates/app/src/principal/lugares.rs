@@ -398,7 +398,17 @@ impl Principal {
         self.caixa_salva = self.solta.read(cx).solta;
         self.painel_salvo = self.painel.read(cx).painel.clone();
         self.nomes_salvos = self.painel.read(cx).nomes_shell.clone();
+        self.divisoes_salvas = self.painel.read(cx).divisoes.clone();
         self.gravar_interface();
+    }
+
+    /// Ctrl+Shift+5: com o teclado num terminal comum do painel, outro ao lado dele. `false`: a tecla não é daqui.
+    pub(super) fn dividir_terminal(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let painel = self.painel.read(cx);
+        if !self.painel_aberto || painel.shell_para_dividir().is_none() || !painel.terminal_em_foco(window, cx) {
+            return false;
+        }
+        self.painel.update(cx, |c, cx| c.dividir(cx))
     }
 
     /// "Revelar no escritório" (o menu da aba da sessão): o agente fica selecionado na barra lateral (aberta, com a sala
