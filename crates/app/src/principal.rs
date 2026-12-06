@@ -10,11 +10,14 @@ mod testes_menu_abas;
 mod testes_dividir;
 #[cfg(test)]
 mod testes_busca;
+#[cfg(test)]
+mod testes_terminal_editor;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
 mod lugares;
 mod menus;
+mod terminais;
 mod uso_ui;
 mod mensagem_ui;
 mod meu_dia_ui;
@@ -239,6 +242,13 @@ impl Principal {
             // Ctrl+` e Ctrl+J, os dois do VS Code (no ABNT2 a tecla do ` chega como ')
             let tecla = matches!(k.key.as_str(), "`" | "'") || (k.key.eq_ignore_ascii_case("j") && !m.shift);
             if !m.control || m.alt || m.platform || window.window_handle() != janela {
+                return;
+            }
+            // Ctrl+Shift+T (o do VS Code): reabre a última aba fechada (do painel, com o teclado num terminal dele; senão
+            // do editor), de qualquer foco: a tecla não chega ao programa
+            if m.shift && k.key.eq_ignore_ascii_case("t") {
+                let _ = fraca.update(cx, |p: &mut Principal, cx| p.reabrir_aba_fechada(window, cx));
+                cx.stop_propagation();
                 return;
             }
             // Ctrl+Shift+5 (o do VS Code) com o teclado num terminal comum do painel: divide (senão a tecla segue)

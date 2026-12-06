@@ -90,7 +90,9 @@ impl Conversa {
         let pty = self.escritorio.as_ref().and_then(|e| e.read(cx).snapshot.ptys.iter().find(|p| p.id == id).cloned());
         let cwd = pty.as_ref().map(|p| p.cwd.clone()).filter(|c| !c.is_empty()).or_else(|| self.shells.iter().find(|s| s.id == id).map(|s| s.cwd.clone())).unwrap_or_else(nucleo::caminhos::casa);
         let conta = pty.map(|p| p.account).filter(|a| !a.is_empty());
-        self.novo_shell_em(cwd, conta, None, Some(id), cx);
+        // com o mesmo shell do ativo (o escolhido na setinha do "+")
+        let programa = self.shells.iter().find(|s| s.id == id).and_then(|s| s.programa.clone());
+        self.novo_shell_em(cwd, conta, programa, Some(id), None, cx);
         true
     }
 
@@ -133,7 +135,9 @@ impl Conversa {
     /// entre eles e o ativo marcado.
     pub(super) fn area_dos_shells(&self, t: &Tema, c: &CoresTerm, cx: &mut Context<Self>) -> Option<AnyElement> {
         let atual = self.shell_atual.clone()?;
-        let caixa = div().absolute().top(px(73.)).bottom_0().left_0().right_0().pt(px(10.)).pr(px(MARGEM_DIR)).pb(px(6.)).pl(px(MARGEM_ESQ)).rounded_b(px(8.)).bg(c.fundo);
+        // na aba do editor, o terminal ocupa a aba toda (sem a barra nem a faixa da pasta)
+        let topo = if self.so_terminal { 0. } else { 73. };
+        let caixa = div().absolute().top(px(topo)).bottom_0().left_0().right_0().pt(px(10.)).pr(px(MARGEM_DIR)).pb(px(6.)).pl(px(MARGEM_ESQ)).rounded_b(px(8.)).bg(c.fundo);
         let Some(g) = painel::grupo_de(&self.divisoes, &atual).filter(|_| self.encaixada()) else {
             return self.shell_visto().map(|s| caixa.child(s.vista.clone()).into_any_element());
         };

@@ -66,9 +66,20 @@ pub(super) fn criar_conversa(lugar: Lugar, escritorio: Entity<Escritorio>, eu: g
             let f = eu.clone();
             c.pasta_nova = Some(Rc::new(move |cx| f.upgrade().map(|p| p.read(cx).pasta_do_projeto(cx)).unwrap_or_else(|| (nucleo::caminhos::casa(), None))));
             let f = eu.clone();
-            c.ao_receber = Some(Rc::new(move |agente, antes, cx| {
-                let _ = f.update(cx, |p: &mut Principal, cx| p.receber_no_painel(agente, antes, cx));
+            c.ao_receber = Some(Rc::new(move |aba, antes, cx| {
+                let _ = f.update(cx, |p: &mut Principal, cx| match aba {
+                    Aba::Claude(agente) => p.receber_no_painel(agente, antes, cx),
+                    // o terminal comum de uma aba do editor arrastado para cá
+                    Aba::Shell(pty) => p.terminal_para_o_painel(pty, antes, cx),
+                });
             }));
+            // "Mover para o editor" no botão direito da aba de um terminal comum (só com a área dos editores aberta)
+            let f = eu.clone();
+            c.ao_mover_terminal = Some(Rc::new(move |pty, l, cx| {
+                let _ = f.update(cx, |p: &mut Principal, cx| p.mover_terminal(pty, l, cx));
+            }));
+            let f = eu.clone();
+            c.editor_aberto = Some(Rc::new(move |cx| f.upgrade().is_some_and(|p| p.read(cx).ide.is_some())));
         } else {
             // fora do painel, o botão Terminal abre o terminal comum no painel
             let f = eu;
@@ -76,6 +87,35 @@ pub(super) fn criar_conversa(lugar: Lugar, escritorio: Entity<Escritorio>, eu: g
                 let _ = f.update(cx, |p: &mut Principal, cx| p.terminal_no_painel(cwd, conta, cx));
             }));
         }
+        c
+    })
+}
+
+/// A conversa da aba do editor de um terminal comum (`Conversa::so_terminal`): só o terminal, sem barra. O `exit` (ou o
+/// guardado que não voltou) tira a aba; "Mover para o painel" e "Renomear…" do botão direito da aba vêm para a
+/// principal.
+pub(super) fn criar_terminal_do_editor(escritorio: Entity<Escritorio>, eu: gpui::WeakEntity<Principal>, cx: &mut gpui::App) -> Entity<Conversa> {
+    cx.new(|cx| {
+        let mut c = Conversa::nova();
+        c.ligar_escritorio(escritorio, cx);
+        c.lugar = Lugar::Editor;
+        c.so_terminal = true;
+        let esta = cx.weak_entity();
+        let f = eu.clone();
+        c.ao_fechar = Some(Box::new(move |_, cx| {
+            let (f, esta) = (f.clone(), esta.clone());
+            cx.defer(move |cx| {
+                let _ = f.update(cx, |p: &mut Principal, cx| p.terminal_do_editor_saiu(esta, cx));
+            });
+        }));
+        let f = eu.clone();
+        c.ao_mover_terminal = Some(Rc::new(move |pty, l, cx| {
+            let _ = f.update(cx, |p: &mut Principal, cx| p.mover_terminal(pty, l, cx));
+        }));
+        let f = eu;
+        c.ao_renomear_terminal = Some(Rc::new(move |pty, x, y, window, cx| {
+            let _ = f.update(cx, |p: &mut Principal, cx| p.abrir_renomear_terminal(&pty, x, y, window, cx));
+        }));
         c
     })
 }
@@ -151,7 +191,7 @@ impl Principal {
     /// Põe a sessão do agente no lugar: numa aba do editor (da IDE aberta; sem ela, a da sala do agente; `pos`: o
     /// grupo e a ordem onde foi solta), no painel de baixo ou na janela solta. Sem IDE nem sala, a aba do editor fica
     /// no painel.
-    fn colocar(&mut self, id: String, lugar: Lugar, pos: Option<(usize, usize)>, cx: &mut Context<Self>) {
+    pub(super) fn colocar(&mut self, id: String, lugar: Lugar, pos: Option<(usize, usize)>, cx: &mut Context<Self>) {
         if lugar == Lugar::Editor && self.ide.is_none() {
             self.selecionado = Some(id.clone());
             self.abrir_ide_do_selecionado(cx);
@@ -182,7 +222,7 @@ impl Principal {
 
     /// Tira a sessão do agente de onde estiver (a aba do editor, o painel, a janela solta). O painel que fica sem
     /// aba nenhuma fecha.
-    fn tirar(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn tirar(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some((_, ide)) = self.ide.clone() {
             ide.update(cx, |i, cx| i.tirar_conversa(id, cx));
         }
@@ -249,6 +289,9 @@ impl Principal {
         match pedido {
             P::Fechou(_) => {}
             P::ParaOPainel(id) => self.receber_no_painel(id, None, cx),
+            P::TerminalParaOPainel(pty) => self.terminal_para_o_painel(pty, None, cx),
+            P::ReceberTerminal(pty, pos) => self.terminal_para_o_editor(pty, Some(pos), cx),
+            P::Reabrir => self.reabrir_no_editor(cx),
             P::Receber(id, pos) => {
                 // na IDE aberta, onde foi solta (mesmo um agente de outra sala)
                 self.tirar(&id, cx);
@@ -266,8 +309,9 @@ impl Principal {
             Lugar::Embaixo => self.fechar_painel(cx),
             Lugar::Janela => self.fechar_solta(cx),
             Lugar::Editor => {
+                // como o "×" da aba (fica para "Reabrir aba fechada")
                 if let (Some(id), Some((_, ide))) = (agente, self.ide.clone()) {
-                    ide.update(cx, |i, cx| i.tirar_conversa(&id, cx));
+                    ide.update(cx, |i, cx| i.fechar_aba_da_conversa(&id, cx));
                 }
             }
         }
@@ -347,6 +391,8 @@ impl Principal {
         let f = self.eu.clone();
         ide.nova_conversa = Some(Rc::new(move |id, cx| f.update(cx, |p: &mut Principal, cx| p.conversa_para_o_editor(id, cx)).ok().flatten()));
         let f = self.eu.clone();
+        ide.novo_terminal = Some(Rc::new(move |pty, cx| f.update(cx, |p: &mut Principal, cx| p.terminal_guardado_para_o_editor(pty, cx)).ok().flatten()));
+        let f = self.eu.clone();
         ide.ao_conversa = Some(Rc::new(move |pedido, cx| {
             let _ = f.update(cx, |p: &mut Principal, cx| p.pedido_da_aba(pedido, cx));
         }));
@@ -398,7 +444,7 @@ impl Principal {
 
     /// Algum terminal de uma conversa daqui (o painel, a janela solta, as abas do editor) está com o foco?
     pub(super) fn terminal_em_foco(&self, window: &Window, cx: &gpui::App) -> bool {
-        let no_editor = self.ide.as_ref().is_some_and(|(_, i)| i.read(cx).conversas().iter().any(|(_, c)| c.read(cx).terminal_em_foco(window, cx)));
+        let no_editor = self.ide.as_ref().is_some_and(|(_, i)| i.read(cx).vistas_de_sessao().iter().any(|c| c.read(cx).terminal_em_foco(window, cx)));
         no_editor || self.painel.read(cx).terminal_em_foco(window, cx) || self.solta.read(cx).terminal_em_foco(window, cx)
     }
 

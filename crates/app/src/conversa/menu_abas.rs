@@ -11,7 +11,7 @@ use gpui::{anchored, deferred, point};
 
 impl Conversa {
     /// Abre o menu no ponto (px da janela), com o teclado nele (o Esc fecha). Outro menu aberto sai.
-    fn abrir_menu_aba(&mut self, x: f32, y: f32, itens: Vec<ItemMenu>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn abrir_menu_aba(&mut self, x: f32, y: f32, itens: Vec<ItemMenu>, window: &mut Window, cx: &mut Context<Self>) {
         if itens.is_empty() {
             return;
         }
@@ -86,12 +86,12 @@ impl Conversa {
     }
 
     /// O terminal na lista do escritório (o guardado de antes do app fechar, que ainda não ganhou a vista).
-    fn pty_do_shell(&self, id: &str, cx: &App) -> Option<PtyInfo> {
+    pub(super) fn pty_do_shell(&self, id: &str, cx: &App) -> Option<PtyInfo> {
         self.escritorio.as_ref()?.read(cx).snapshot.ptys.iter().find(|p| p.id == id && p.shell).cloned()
     }
 
     /// A pasta do terminal.
-    fn pasta_do_shell(&self, id: &str, cx: &App) -> Option<String> {
+    pub(super) fn pasta_do_shell(&self, id: &str, cx: &App) -> Option<String> {
         self.shells.iter().find(|s| s.id == id).map(|s| s.cwd.clone()).or_else(|| self.pty_do_shell(id, cx).map(|p| p.cwd))
     }
 
@@ -107,6 +107,8 @@ impl Conversa {
             a_direita: !painel::a_direita(&visiveis, &qual).is_empty(),
             com_tela: self.shells.iter().any(|s| s.id == id),
             dividido: grupo.is_some(),
+            editor: self.ao_mover_terminal.is_some() && self.editor_aberto.as_ref().is_some_and(|f| f(cx)),
+            reabrir: !self.fechados.is_empty(),
         };
         let este = cx.entity().downgrade();
         let com = |f: fn(&mut Conversa, &str, &mut Window, &mut Context<Conversa>)| {
@@ -153,6 +155,18 @@ impl Conversa {
                     let fechar = painel::terminais(&c.abas_visiveis(cx));
                     c.fechar_varias(fechar, None, w, cx);
                 })),
+                // o terminal (na aba dividida, o ativo) vai para uma aba da área dos editores, pela principal
+                Opcao::MoverParaEditor => ItemMenu::novo(tr!("Mover para o editor"), com(|c, id, _, cx| {
+                    if let Some(f) = c.ao_mover_terminal.clone() {
+                        let id = id.to_string();
+                        cx.defer(move |cx| f(id, crate::lugar_conversa::Lugar::Editor, cx));
+                    }
+                }))
+                .dica(na_faixa.dividido.then(|| tr!("Só o terminal ativo; os outros do grupo ficam").to_string())),
+                Opcao::Reabrir => ItemMenu::novo(tr!("Reabrir aba fechada"), com(|c, _, _, cx| {
+                    c.reabrir_fechado(cx);
+                }))
+                .atalho("Ctrl+Shift+T"),
                 _ => ItemMenu::Sep,
             })
             .collect();
@@ -160,7 +174,7 @@ impl Conversa {
     }
 
     /// "Limpar terminal": o histórico e a tela do shell somem, menos a linha do prompt (como no VS Code).
-    fn limpar_shell(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn limpar_shell(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(s) = self.shells.iter().find(|s| s.id == id) {
             s.vista.update(cx, |v, cx| v.limpar_tela(cx));
         }
@@ -402,7 +416,19 @@ impl Conversa {
                 let _ = este.update(cx, |c: &mut Conversa, cx| c.menu_da_sessao(agente.clone(), x, y, true, w, cx));
             })
         };
-        let itens = Self::itens_da_sessao(este, &agente, sessao, x, y, painel::opcoes_da_sessao(&estado), fechar, Some(fechar_outras), reabrir);
+        let mut itens = Self::itens_da_sessao(este.clone(), &agente, sessao, x, y, painel::opcoes_da_sessao(&estado), fechar, Some(fechar_outras), reabrir);
+        // o último terminal fechado no painel volta (Ctrl+Shift+T)
+        if !self.fechados.is_empty() {
+            itens.push(ItemMenu::Sep);
+            itens.push(
+                ItemMenu::novo(tr!("Reabrir aba fechada"), move |_, cx| {
+                    let _ = este.update(cx, |c: &mut Conversa, cx| {
+                        c.reabrir_fechado(cx);
+                    });
+                })
+                .atalho("Ctrl+Shift+T"),
+            );
+        }
         self.abrir_menu_aba(x, y, itens, window, cx);
     }
 

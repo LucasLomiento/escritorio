@@ -90,6 +90,29 @@ pub fn terminais(visiveis: &[Aba]) -> Vec<Aba> {
     visiveis.iter().filter(|a| matches!(a, Aba::Shell(_))).cloned().collect()
 }
 
+/// Um terminal comum fechado, para "Reabrir aba fechada" (Ctrl+Shift+T): o shell foi encerrado ao fechar, então volta
+/// um terminal novo na mesma pasta, com a mesma conta, o mesmo nome dado e o mesmo shell (`None`: o das
+/// Configurações, ou um de antes do app fechar, que não se sabe).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TerminalFechado {
+    pub cwd: String,
+    pub conta: Option<String>,
+    pub nome: Option<String>,
+    pub shell: Option<(std::path::PathBuf, Vec<String>)>,
+}
+
+/// Quantas abas fechadas ficam guardadas para reabrir (as mais antigas saem).
+pub const MAX_FECHADAS: usize = 20;
+
+/// Guarda a aba fechada no topo da pilha (a próxima a reabrir), com no máximo `MAX_FECHADAS`.
+pub fn guardar_fechada<T>(pilha: &mut Vec<T>, fechada: T) {
+    pilha.push(fechada);
+    let n = pilha.len();
+    if n > MAX_FECHADAS {
+        pilha.drain(..n - MAX_FECHADAS);
+    }
+}
+
 /// O tamanho máximo do nome dado a uma aba de terminal.
 pub const NOME_MAX: usize = 60;
 
@@ -118,6 +141,13 @@ pub enum Opcao {
     FecharOutras,
     FecharDireita,
     FecharTerminais,
+    /// O terminal comum vai para uma aba da área dos editores ("Move Terminal into Editor Area" do VS Code).
+    MoverParaEditor,
+    /// O terminal comum da aba do editor volta para o painel de baixo.
+    MoverParaPainel,
+    /// "Reabrir aba fechada" (Ctrl+Shift+T): a última fechada ali (no editor, o arquivo, a conversa ou o terminal; no
+    /// painel, o terminal).
+    Reabrir,
     // ---- a aba de uma sessão do Claude
     MoverPara(Lugar),
     /// A sessão no terminal daqui vai para a conversa (só com o Claude parado entre turnos: `esperar` o desliga).
@@ -145,6 +175,10 @@ pub struct TerminalNaFaixa {
     pub com_tela: bool,
     /// A aba é um grupo de terminais divididos (o "Fechar" fecha o ativo; "Fechar o grupo", todos).
     pub dividido: bool,
+    /// A área dos editores está aberta (o terminal pode ir para uma aba dela).
+    pub editor: bool,
+    /// Há aba fechada para reabrir.
+    pub reabrir: bool,
 }
 
 /// O menu da aba de um terminal comum: Renomear…, Dividir, Limpar terminal, Copiar caminho da pasta e os de fechar
@@ -155,7 +189,11 @@ pub fn opcoes_do_terminal(t: TerminalNaFaixa) -> Vec<Opcao> {
     if t.com_tela {
         v.extend([Dividir, Limpar]);
     }
-    v.extend([CopiarPasta, Sep, Fechar]);
+    v.push(CopiarPasta);
+    if t.editor && t.com_tela {
+        v.extend([Sep, MoverParaEditor]);
+    }
+    v.extend([Sep, Fechar]);
     if t.dividido {
         v.push(FecharGrupo);
     }
@@ -166,6 +204,32 @@ pub fn opcoes_do_terminal(t: TerminalNaFaixa) -> Vec<Opcao> {
         v.push(FecharDireita);
     }
     v.push(FecharTerminais);
+    if t.reabrir {
+        v.extend([Sep, Reabrir]);
+    }
+    sem_sobras(v)
+}
+
+/// O menu da aba de um terminal comum na área dos editores: Renomear…, Limpar terminal, Copiar caminho da pasta, Mover
+/// para o painel, Fechar (encerra o shell), Fechar as outras abas (as do grupo) e Reabrir aba fechada. Sem dividir: no
+/// editor, cada terminal fica numa aba (como no VS Code).
+pub fn opcoes_do_terminal_no_editor(com_tela: bool, outras: bool, reabrir: bool) -> Vec<Opcao> {
+    use Opcao::*;
+    let mut v = vec![Renomear, Sep];
+    if com_tela {
+        v.push(Limpar);
+    }
+    v.extend([CopiarPasta, Sep]);
+    if com_tela {
+        v.extend([MoverParaPainel, Sep]);
+    }
+    v.push(Fechar);
+    if outras {
+        v.push(FecharOutrasAbas);
+    }
+    if reabrir {
+        v.extend([Sep, Reabrir]);
+    }
     sem_sobras(v)
 }
 
@@ -569,16 +633,44 @@ mod testes {
     #[test]
     fn menu_do_terminal_so_com_o_que_fecha_alguma_coisa() {
         use Opcao::*;
-        let sozinho = opcoes_do_terminal(TerminalNaFaixa { outras: false, a_direita: false, com_tela: true, dividido: false });
+        let sozinho = opcoes_do_terminal(TerminalNaFaixa { outras: false, a_direita: false, com_tela: true, dividido: false, ..Default::default() });
         assert_eq!(sozinho, vec![Renomear, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharTerminais]);
-        let no_meio = opcoes_do_terminal(TerminalNaFaixa { outras: true, a_direita: true, com_tela: true, dividido: false });
+        let no_meio = opcoes_do_terminal(TerminalNaFaixa { outras: true, a_direita: true, com_tela: true, dividido: false, ..Default::default() });
         assert_eq!(no_meio, vec![Renomear, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharOutras, FecharDireita, FecharTerminais]);
         // o guardado que ainda não voltou (sem a tela): limpar e dividir ficam de fora
-        let ultimo = opcoes_do_terminal(TerminalNaFaixa { outras: true, a_direita: false, com_tela: false, dividido: false });
+        let ultimo = opcoes_do_terminal(TerminalNaFaixa { outras: true, a_direita: false, com_tela: false, dividido: false, ..Default::default() });
         assert_eq!(ultimo, vec![Renomear, Sep, CopiarPasta, Sep, Fechar, FecharOutras, FecharTerminais]);
         // a aba dividida: fechar o ativo ou o grupo todo
-        let grupo = opcoes_do_terminal(TerminalNaFaixa { outras: false, a_direita: false, com_tela: true, dividido: true });
+        let grupo = opcoes_do_terminal(TerminalNaFaixa { outras: false, a_direita: false, com_tela: true, dividido: true, ..Default::default() });
         assert_eq!(grupo, vec![Renomear, Sep, Dividir, Limpar, CopiarPasta, Sep, Fechar, FecharGrupo, FecharTerminais]);
+        // com a área dos editores aberta, "Mover para o editor"; com uma fechada, "Reabrir aba fechada"
+        let tudo = opcoes_do_terminal(TerminalNaFaixa { outras: false, a_direita: false, com_tela: true, dividido: false, editor: true, reabrir: true });
+        assert_eq!(tudo, vec![Renomear, Sep, Dividir, Limpar, CopiarPasta, Sep, MoverParaEditor, Sep, Fechar, FecharTerminais, Sep, Reabrir]);
+        // o guardado que ainda não voltou não vai para o editor
+        let sem_tela = opcoes_do_terminal(TerminalNaFaixa { com_tela: false, editor: true, ..Default::default() });
+        assert!(!sem_tela.contains(&MoverParaEditor));
+    }
+
+    #[test]
+    fn menu_do_terminal_no_editor() {
+        use Opcao::*;
+        assert_eq!(opcoes_do_terminal_no_editor(true, false, false), vec![Renomear, Sep, Limpar, CopiarPasta, Sep, MoverParaPainel, Sep, Fechar]);
+        assert_eq!(opcoes_do_terminal_no_editor(true, true, true), vec![Renomear, Sep, Limpar, CopiarPasta, Sep, MoverParaPainel, Sep, Fechar, FecharOutrasAbas, Sep, Reabrir]);
+        // esperando o shell guardado voltar: nem limpar, nem mover
+        assert_eq!(opcoes_do_terminal_no_editor(false, false, false), vec![Renomear, Sep, CopiarPasta, Sep, Fechar]);
+    }
+
+    #[test]
+    fn pilha_das_fechadas_guarda_as_ultimas_vinte() {
+        let mut p: Vec<usize> = Vec::new();
+        for i in 0..(MAX_FECHADAS + 5) {
+            guardar_fechada(&mut p, i);
+        }
+        assert_eq!(p.len(), MAX_FECHADAS);
+        // as mais antigas saíram; a última fechada é a primeira a voltar
+        assert_eq!(p.first(), Some(&5));
+        assert_eq!(p.pop(), Some(MAX_FECHADAS + 4));
+        assert_eq!(p.pop(), Some(MAX_FECHADAS + 3));
     }
 
     fn soma(l: &[f32]) -> f32 {

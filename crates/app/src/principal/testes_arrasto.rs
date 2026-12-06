@@ -46,7 +46,12 @@ pub(super) fn janela(cx: &mut TestAppContext, snap: OfficeSnapshot, lugar: Lugar
     });
     let p = fora.borrow().clone().unwrap();
     p.update(vcx, |p, cx| {
-        p.painel.update(cx, |c, _| c.painel.clear());
+        // o interface.json da pasta de dados é de todos os testes (rodam juntos): nada do painel guardado vale aqui
+        p.painel.update(cx, |c, _| {
+            c.painel.clear();
+            c.divisoes.clear();
+            c.nomes_shell.clear();
+        });
         p.terminal_separado = false;
         p.selecionado = primeiro;
         p.abrir_ide_do_selecionado(cx);

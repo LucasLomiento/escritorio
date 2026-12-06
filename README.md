@@ -85,11 +85,17 @@ digitar do Claude.
   arrasta; o clique num deles o faz ativo; fechar um deixa os outros. O botão da setinha na barra do painel (ou o
   clique duplo na barra) maximiza o painel por cima do editor e volta à altura de antes. Com muitas abas, a faixa do
   painel rola com a roda do mouse, com a aba ativa à vista.
+- **Terminal no editor**, como o "Move Terminal into Editor Area" do VS Code: arraste a aba de um terminal comum do
+  painel para a área dos editores (ou "Mover para o editor" no botão direito) e ele vira uma aba ao lado dos arquivos,
+  com o histórico e o processo; "Mover para o painel" (ou arrastar de volta) o devolve. Num grupo dividido, vai só o
+  terminal ativo. As abas de terminal ficam lembradas com a sala enquanto o shell existir. `Ctrl+Shift+T` reabre a
+  última aba fechada do editor (o arquivo no mesmo lugar, a conversa do agente, ou um terminal novo na mesma pasta,
+  com o mesmo nome e o mesmo shell); com o teclado num terminal do painel, o último terminal fechado ali.
 - **Botão direito nas abas**, como no VS Code. Na de um terminal comum: Renomear…, Dividir terminal, Limpar terminal,
-  Copiar caminho da pasta e Fechar (numa aba dividida, também Fechar o grupo), Fechar as outras, Fechar as da direita, Fechar todos os terminais. Na de uma sessão do Claude (no
+  Copiar caminho da pasta, Mover para o editor e Fechar (numa aba dividida, também Fechar o grupo), Fechar as outras, Fechar as da direita, Fechar todos os terminais. Na de uma sessão do Claude (no
   painel ou no editor): Mover para, Abrir na conversa / Abrir no terminal, Renomear sessão…, Bifurcar, Continuar
   conversa ou Encerrar sessão (com a confirmação), Copiar id da sessão, Revelar no escritório, Fechar aba (a sessão
-  continua) e Fechar as outras abas.
+  continua) e Fechar as outras abas. Em todas, "Reabrir aba fechada" quando há uma.
 - **Onde cada conversa fica**, como na extensão do VS Code: cada sessão do Claude numa aba do editor da IDE (várias,
   em qualquer grupo, ao lado dos arquivos), numa aba do painel de baixo (junto dos terminais comuns) ou numa janela
   solta por cima da IDE. Abrir um agente que já está aberto o traz para a frente onde ele está; os novos abrem onde
@@ -218,6 +224,8 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 | `Ctrl+P` / `Ctrl+F` | Buscar arquivo / buscar no arquivo |
 | `Ctrl+F` no terminal | Buscar no terminal (`Enter` próximo, `Shift+Enter` anterior, `Alt+C` maiúsculas, `Alt+R` regex, `Esc` fecha) |
 | `Ctrl+Shift+Enter` no editor | Rodar a seleção (ou a linha) no terminal do painel |
+| `Ctrl+Shift+T` | Reabrir a última aba fechada (no painel, o último terminal fechado ali) |
+| `Ctrl+W` | Fechar a aba do editor (com o foco fora do terminal; a de um terminal encerra o shell) |
 | `?` | Ajuda |
 
 ## Privacidade

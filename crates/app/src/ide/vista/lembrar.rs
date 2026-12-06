@@ -42,11 +42,20 @@ pub struct AbaGuardada {
     pub conversa: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agente: Option<String>,
+    /// É a aba de um terminal comum (o id do pty; sem caminho): volta enquanto o shell ainda existir e não estiver no
+    /// painel de baixo, com o nome dado em "Renomear…".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nome: Option<String>,
 }
 
 impl AbaGuardada {
-    /// O id da aba na IDE ("arquivo:caminho", "diff:ref:caminho" ou "conversa:agente").
+    /// O id da aba na IDE ("arquivo:caminho", "diff:ref:caminho", "conversa:agente" ou "shell:pty").
     pub fn id(&self) -> String {
+        if let Some(t) = &self.terminal {
+            return super::id_do_terminal(t);
+        }
         if self.conversa {
             return super::id_da_conversa(self.agente.as_deref().unwrap_or_default());
         }
@@ -135,6 +144,19 @@ pub fn agentes_guardados(r: &Registro) -> Vec<String> {
             && !v.iter().any(|x| x == ag)
         {
             v.push(ag.to_string());
+        }
+    }
+    v
+}
+
+/// Os terminais das abas de terminal guardadas, na ordem, e o nome dado a cada um.
+pub fn terminais_guardados(r: &Registro) -> Vec<(String, Option<String>)> {
+    let mut v: Vec<(String, Option<String>)> = Vec::new();
+    for a in &r.abas {
+        if let Some(t) = a.terminal.as_deref().filter(|t| !t.is_empty())
+            && !v.iter().any(|(x, _)| x == t)
+        {
+            v.push((t.to_string(), a.nome.clone()));
         }
     }
     v
@@ -312,19 +334,38 @@ impl Ide {
         // uma nova (a principal cria; o agente que sumiu ou está no painel de baixo ou numa janela não volta, e o
         // grupo que só tinha ele fecha)
         let mut conversas: HashMap<String, gpui::Entity<crate::conversa::Conversa>> = HashMap::new();
-        // as pedidas (abrir o agente) ficam à frente no grupo delas
-        let mut pedidas = Vec::new();
+        // as pedidas (abrir o agente, levar o terminal para o editor) ficam à frente no grupo delas
+        let mut pedidas: Vec<String> = Vec::new();
         for ag in agentes_guardados(&r) {
-            let pedida = self.conversas_pendentes.iter().position(|(a, _, _)| *a == ag).map(|i| self.conversas_pendentes.remove(i).1);
+            let id = super::id_da_conversa(&ag);
+            let pedida = self.conversas_pendentes.iter().position(|(a, _, _)| *a == id).map(|i| self.conversas_pendentes.remove(i).1);
             if pedida.is_some() {
-                pedidas.push(ag.clone());
+                pedidas.push(id.clone());
             }
             let c = pedida.or_else(|| self.nova_conversa.clone().and_then(|f| f(ag.clone(), cx)));
             if let Some(c) = c {
                 conversas.insert(ag, c);
             }
         }
+        // os terminais comuns voltam enquanto o shell existir (a principal cria a aba esperando por ele), com o nome
+        // dado; o que já está no painel de baixo não volta
+        let mut terminais: HashMap<String, gpui::Entity<crate::conversa::Conversa>> = HashMap::new();
+        for (t, nome) in terminais_guardados(&r) {
+            let id = super::id_do_terminal(&t);
+            let pedida = self.conversas_pendentes.iter().position(|(a, _, _)| *a == id).map(|i| self.conversas_pendentes.remove(i).1);
+            if pedida.is_some() {
+                pedidas.push(id.clone());
+            }
+            let c = pedida.or_else(|| self.novo_terminal.clone().and_then(|f| f(t.clone(), cx)));
+            if let Some(c) = c {
+                if let Some(n) = nome {
+                    c.update(cx, |c, cx| c.dar_nome(&t, Some(n), cx));
+                }
+                terminais.insert(t, c);
+            }
+        }
         let r = filtrar(r, |a| match (&a.diff, super::resolver_aba(&raiz, &a.caminho)) {
+            _ if a.terminal.is_some() => a.terminal.as_ref().is_some_and(|t| terminais.contains_key(t)),
             _ if a.conversa => a.agente.as_ref().is_some_and(|ag| conversas.contains_key(ag)),
             // a aba "Comparar" (o disco x o não salvo) não volta (o grupo que só tinha ela fecha)
             (Some(r), _) if r == super::nao_salvos::COMPARAR => false,
@@ -346,6 +387,15 @@ impl Ide {
                     continue;
                 }
                 contadas += 1;
+            }
+            if let Some(t) = &g.terminal {
+                if let Some(c) = terminais.remove(t) {
+                    let mut aba = Aba::vazia(g.id(), String::new());
+                    aba.vista = Vista::Conversa(c);
+                    aba.grupo = g.grupo;
+                    abas.push(aba);
+                }
+                continue;
             }
             if g.conversa {
                 if let Some(c) = g.agente.as_ref().and_then(|ag| conversas.remove(ag)) {
@@ -423,8 +473,8 @@ impl Ide {
         }
         self.grupo_foco = r.grupo_foco.min(self.grupos - 1);
         self.proporcao = super::grupos::proporcao_valida(r.proporcao);
-        for ag in pedidas {
-            if let Some(i) = self.abas.iter().position(|a| a.agente() == Some(ag.as_str())) {
+        for id in pedidas {
+            if let Some(i) = self.abas.iter().position(|a| a.eh_conversa() && a.id == id) {
                 self.ativar_aba(i, cx);
             }
         }
@@ -444,9 +494,17 @@ impl Ide {
         let abas = self
             .abas
             .iter()
+            .filter(|a| match (&a.vista, a.terminal()) {
+                // o terminal novo que ainda não abriu (o id provisório) não tem o que guardar
+                (Vista::Conversa(c), Some(_)) => c.read(cx).terminal_do_editor().is_some(),
+                _ => true,
+            })
             .map(|a| {
                 if let Some(ag) = a.agente() {
                     return AbaGuardada { grupo: a.grupo, conversa: true, agente: Some(ag.to_string()), ..Default::default() };
+                }
+                if let (Some(t), Vista::Conversa(c)) = (a.terminal(), &a.vista) {
+                    return AbaGuardada { grupo: a.grupo, terminal: Some(t.to_string()), nome: c.read(cx).nome_dado(t), ..Default::default() };
                 }
                 let (diff, orig) = match &a.diff {
                     Some((r, o)) => (Some(r.clone().unwrap_or_default()), o.clone()),
@@ -632,6 +690,29 @@ mod testes {
         let sem = filtrar(r.clone(), |a| a.agente.as_deref() != Some("ag2"));
         assert_eq!((sem.abas.len(), sem.grupos), (2, 1));
         assert_eq!(sem.ativas, vec![Some("conversa:ag1".into())]);
+    }
+
+    #[test]
+    fn abas_dos_terminais_guardam_o_pty_o_nome_e_o_lugar() {
+        let terminal = |t: &str, nome: Option<&str>, g| AbaGuardada { grupo: g, terminal: Some(t.into()), nome: nome.map(String::from), ..Default::default() };
+        let mut r = reg("/x", 1);
+        r.abas = vec![aba("a.rs", 0), terminal("p1", Some("servidor"), 0), terminal("p2", None, 1)];
+        r.grupos = 2;
+        r.ativas = vec![Some("shell:p1".into()), Some("shell:p2".into())];
+        // vai e volta do arquivo (sem as chaves nas abas comuns)
+        let texto = escrever_em(vec![r.clone()]);
+        assert_eq!(texto.matches("\"terminal\"").count(), 2);
+        assert_eq!(texto.matches("\"nome\"").count(), 1);
+        assert!(!texto.contains("\"conversa\""));
+        assert_eq!(ler_de(&texto), vec![r.clone()]);
+        assert_eq!(r.abas[1].id(), "shell:p1");
+        assert_eq!(terminais_guardados(&r), vec![("p1".to_string(), Some("servidor".to_string())), ("p2".to_string(), None)]);
+        // nenhum agente aqui
+        assert!(agentes_guardados(&r).is_empty());
+        // o p2 não existe mais (o shell fechou com o app fechado): não volta, e o grupo que só tinha ele fecha
+        let sem = filtrar(r.clone(), |a| a.terminal.as_deref() != Some("p2"));
+        assert_eq!((sem.abas.len(), sem.grupos), (2, 1));
+        assert_eq!(sem.ativas, vec![Some("shell:p1".into())]);
     }
 
     #[test]

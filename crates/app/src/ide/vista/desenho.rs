@@ -527,16 +527,14 @@ impl Ide {
                             this.fechar_aba(i, false, f32::from(p.x), f32::from(p.y) + 14., cx);
                         }
                     }))
-                    // botão direito na aba de uma sessão do Claude: as opções da sessão e da aba
-                    .when(a.agente().is_some(), |d| {
+                    // botão direito: na aba de uma sessão do Claude, as opções da sessão e da aba; na de um terminal comum, as
+                    // do terminal; na de um arquivo, fechar e reabrir
+                    .on_mouse_down(MouseButton::Right, {
                         let id = a.id.clone();
-                        d.on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.menu_da_conversa(id.clone(), g, f32::from(ev.position.x), f32::from(ev.position.y), false, cx);
-                            }),
-                        )
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.menu_da_aba(id.clone(), g, f32::from(ev.position.x), f32::from(ev.position.y), cx);
+                        })
                     })
                     // arrastar muda a ordem ou leva a aba para o outro grupo
                     .on_drag(ArrastoAba { id: id_arrasto, grupo: g }, move |a, _, _, cx| {
@@ -1101,10 +1099,10 @@ impl Render for Ide {
                             .h_full()
                             .flex()
                             .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<ArrastoAba>, _, cx| {
-                                // a sessão arrastada do painel de baixo ou da janela solta: os grupos passam a recebê-la (o
-                                // terminal comum do painel não: ele fica lá)
+                                // a sessão (ou o terminal comum) arrastada do painel de baixo ou da janela solta: os grupos
+                                // passam a recebê-la
                                 let a = ev.drag(cx);
-                                if a.de_fora() && a.agente().is_some() && this.arrasto.as_ref().is_none_or(|(id, de)| *id != a.id || *de != a.grupo) {
+                                if a.de_fora() && (a.agente().is_some() || super::terminal_do_id(&a.id).is_some()) && this.arrasto.as_ref().is_none_or(|(id, de)| *id != a.id || *de != a.grupo) {
                                     this.arrasto = Some((a.id.clone(), a.grupo));
                                     cx.notify();
                                 }
