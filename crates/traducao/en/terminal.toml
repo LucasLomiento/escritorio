@@ -95,3 +95,14 @@
 
 [app/terminal_ui.rs]
 "Terminal encerrado" = "Terminal closed"
+
+[terminal/vista.rs]
+"Regex inválida" = "Invalid regex"
+"{i} de {n}+" = "{i} of {n}+"
+"{i} de {n}" = "{i} of {n}"
+"Sem resultados" = "No results"
+"Diferenciar maiúsculas e minúsculas (Alt+C)" = "Match case (Alt+C)"
+"Usar expressão regular (Alt+R)" = "Use regular expression (Alt+R)"
+"Próximo, mais acima (Enter)" = "Next, further up (Enter)"
+"Anterior, mais abaixo (Shift+Enter)" = "Previous, further down (Shift+Enter)"
+"Fechar (Esc)" = "Close (Esc)"

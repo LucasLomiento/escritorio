@@ -9,6 +9,9 @@ description = "Terminal desenhado pelo GPUI sobre o alacritty_terminal (o termin
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 alacritty_terminal = "0.26"
 regex = "1"
+traducao = { path = "../traducao" }
+# o campo de texto da busca (Ctrl+F); a mesma versão do app
+gpui-kit = { version = "0.12", default-features = false, features = ["gpui-pre", "component"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

@@ -7226,10 +7226,12 @@ name = "terminal"
 version = "0.1.13"
 dependencies = [
  "alacritty_terminal",
+ "gpui-kit",
  "gpui-pre",
  "gpui-pre-platform",
  "regex",
  "tempfile",
+ "traducao",
  "windows-sys 0.61.2",
 ]
 
