@@ -461,6 +461,24 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
         ));
     }
     {
+        let opcoes = [
+            ("", tr!("Padrão do Claude Code")),
+            ("auto", tr!("Auto")),
+            ("default", tr!("Pedir permissão")),
+            ("acceptEdits", tr!("Aceitar edições")),
+            ("plan", tr!("Planejar")),
+        ];
+        v.push(Item::novo(
+            C::Sessoes,
+            tr!("Modo de permissão inicial"),
+            tr!("O modo das conversas novas (Novo agente, Nova sessão e o + do projeto), no terminal e na conversa. No padrão do Claude Code, vale o defaultMode das configurações dele. Uma conversa retomada volta com o modo, o Remote Control, o modelo e o esforço que tinha."),
+            escolhas(t, "modo-inicial", &opcoes, p.modo_inicial(), |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.modo_inicial = k)
+            }),
+        ));
+    }
+    {
         use crate::lugar_conversa::Lugar;
         let opcoes: Vec<(&str, &str)> = Lugar::TODOS.iter().map(|l| (l.chave(), l.nome())).collect();
         v.push(Item::novo(

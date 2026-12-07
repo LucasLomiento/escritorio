@@ -4,6 +4,7 @@
 //! ```text
 //! claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
 //!        --replay-user-messages --permission-prompt-tool stdio [--resume <sessão> [--fork-session]] [-n <nome>]
+//!        [--permission-mode <modo>] [--model <modelo>] [--effort <nível>]
 //! ```
 //!
 //! Uma mensagem JSON por linha nos dois sentidos. O Escritório manda: `user` (o que você digitou, com imagens),
@@ -56,6 +57,8 @@ pub const ID_AJUSTES: &str = "escritorio-ajustes-";
 pub const ID_ESFORCO: &str = "escritorio-esforco-";
 /// E do `set_model` (a resposta pede o esforço de novo: cada modelo tem o seu).
 pub const ID_MODELO: &str = "escritorio-modelo-";
+/// E do `set_permission_mode` (a resposta traz o modo que valeu; recusado, a tela volta ao de antes).
+pub const ID_MODO: &str = "escritorio-modo-";
 
 /// Os níveis de esforço que o Claude Code conhece (`supportedEffortLevels`), do menor para o maior.
 pub const ESFORCOS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -80,7 +83,9 @@ pub fn pedido_remoto(id: &str, ligar: bool, nome: Option<&str>) -> Value {
     pedido_de_controle(id, r)
 }
 
-pub fn args_nativos(resume: Option<&str>, fork: bool, nome: Option<&str>) -> Vec<String> {
+/// Os argumentos da sessão nativa: os fixos, a conversa a retomar (ou copiar), o nome e os ajustes com que ela volta
+/// (o modo, o modelo e o esforço; ver [`crate::memoria`]).
+pub fn args_nativos(resume: Option<&str>, fork: bool, nome: Option<&str>, ajustes: &crate::memoria::AjustesDaConversa) -> Vec<String> {
     let mut a: Vec<String> = ARGS_NATIVO.iter().map(|s| s.to_string()).collect();
     if let Some(r) = resume.filter(|r| !r.is_empty()) {
         a.push("--resume".into());
@@ -93,6 +98,7 @@ pub fn args_nativos(resume: Option<&str>, fork: bool, nome: Option<&str>) -> Vec
         a.push("-n".into());
         a.push(n.into());
     }
+    a.extend(ajustes.args());
     a
 }
 
@@ -175,6 +181,11 @@ pub struct Leitor {
     tokens_resposta: u64,
     tokens_pensando: u64,
     pub modo: String,
+    /// O Claude Code já disse o modo de verdade (a resposta do initialize ou o `system`/`init`): antes, o `modo` é só o
+    /// padrão.
+    pub iniciado: bool,
+    /// Pedidos `set_permission_mode` sem resposta: o id e o modo de antes (recusado, volta a ele).
+    modos_pedidos: Vec<(String, String)>,
     pub modelo: Option<String>,
     pub modelos: Vec<NativoModelo>,
     pub comandos: Vec<NativoComando>,
@@ -222,6 +233,8 @@ impl Leitor {
             tokens_resposta: 0,
             tokens_pensando: 0,
             modo: "default".into(),
+            iniciado: false,
+            modos_pedidos: Vec::new(),
             modelo: None,
             modelos: Vec::new(),
             comandos: Vec::new(),
@@ -365,6 +378,7 @@ impl Leitor {
                 }
                 if let Some(modo) = texto(m.get("permissionMode")) {
                     self.modo = modo.to_string();
+                    self.iniciado = true;
                 }
                 if let Some(fora) = m.get("terminal_slash_commands").and_then(Value::as_array) {
                     self.comandos_terminal = fora.iter().filter_map(Value::as_str).map(str::to_string).collect();
@@ -726,6 +740,10 @@ impl Leitor {
             if i.starts_with(ID_MODELO) && !erro {
                 return Some(Efeito::PedirAjustes);
             }
+            if i.starts_with(ID_MODO) {
+                self.resposta_modo(i, r, erro);
+                return None;
+            }
         }
         if erro {
             if id != Some(ID_INICIO) {
@@ -763,6 +781,7 @@ impl Leitor {
         if let Some(modo) = texto(corpo.get("current_permission_mode")) {
             self.modo = modo.to_string();
         }
+        self.iniciado = true;
         if let Some(Value::Bool(d)) = corpo.get("remote_control_available") {
             self.remoto_disponivel = *d;
         }
@@ -773,6 +792,34 @@ impl Leitor {
     fn ajustes(&mut self, corpo: Option<&Map<String, Value>>) {
         let Some(aplicado) = corpo.and_then(|c| objeto(c.get("applied"))) else { return };
         self.esforco = texto(aplicado.get("effort")).filter(|e| ESFORCOS.contains(e)).map(str::to_string);
+    }
+
+    /// O Escritório pediu outro modo (`set_permission_mode` com o id `id`): até a resposta, já mostra o novo.
+    pub fn modo_pedido(&mut self, id: &str, modo: &str) {
+        self.modos_pedidos.push((id.to_string(), self.modo.clone()));
+        if self.modos_pedidos.len() > 16 {
+            self.modos_pedidos.remove(0);
+        }
+        self.modo = modo.to_string();
+    }
+
+    /// A resposta a um `set_permission_mode`: aceito, o modo que valeu (o Claude Code devolve `{mode}`; um "manual" vira
+    /// "default"); recusado, a tela volta ao modo de antes (se não veio outro pedido depois) e mostra o motivo.
+    fn resposta_modo(&mut self, id: &str, r: &Map<String, Value>, erro: bool) {
+        let pos = self.modos_pedidos.iter().position(|(i, _)| i == id);
+        let ultimo = pos.is_some_and(|p| p + 1 == self.modos_pedidos.len());
+        let antes = pos.map(|p| self.modos_pedidos.remove(p).1);
+        if erro {
+            let e = texto(r.get("error")).map(|e| corta(e, 300)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into());
+            self.erro = Some(trf!("Não deu para mudar o modo: {e}", e));
+            if let Some(a) = antes.filter(|_| ultimo) {
+                self.modo = a;
+            }
+            return;
+        }
+        if let Some(m) = objeto(r.get("response")).and_then(|c| texto(c.get("mode"))).filter(|_| ultimo) {
+            self.modo = m.to_string();
+        }
     }
 
     /// O Escritório mudou o esforço (até a resposta, já mostra o novo).

@@ -419,7 +419,8 @@ fn da_nativa_para_o_terminal_e_de_volta_continuando_a_conversa() {
     assert_eq!(bb.resumed.as_deref(), Some(SID));
     assert_eq!(bb.from_agent.as_deref(), Some(a.agent_id.as_str()));
     assert!(!bb.nativo);
-    assert_eq!(b.spec(1).args, ["--resume", SID]);
+    // no modo que a conversa tinha (o init da nativa disse "default")
+    assert_eq!(b.spec(1).args, ["--permission-mode", "default", "--resume", SID]);
     // de volta: o id da sessão vem do agente do terminal
     b.agente(&b.proc(1));
     let c = b.sessoes.trocar_modo(&bb.id, Abrir::default()).unwrap();
@@ -710,4 +711,176 @@ fn shell_novo_diz_com_que_programa_abriu_para_reabrir_igual() {
     let b = banco(|_| {});
     let (_, (arq, args)) = b.sessoes.criar_shell_dizendo(&b.cwd(), None, None, None, None).unwrap();
     assert_eq!((arq.to_string_lossy().into_owned(), args), (b.spec(0).file.clone(), Vec::new()));
+}
+
+// ---------------------------------------------------------------- modo, Remote Control, modelo e esforço por conversa
+
+const OUTRA: &str = "11111111-2222-4333-8444-555555555555";
+
+fn agente_info(id: &str, sessao: &str, modo: Option<&str>, modelo: Option<&str>) -> nucleo::tipos::AgentInfo {
+    let mut a: nucleo::tipos::AgentInfo = serde_json::from_value(json!({"id": id, "kind": "main", "roomId": "/sala", "name": "Ana", "status": "idle", "sessionId": sessao, "account": "acc"})).unwrap();
+    a.permission_mode = modo.map(String::from);
+    a.model = modelo.map(String::from);
+    a
+}
+
+fn ajustes(modo: Option<&str>, remoto: Option<bool>, modelo: Option<&str>, esforco: Option<&str>) -> crate::AjustesDaConversa {
+    crate::AjustesDaConversa { modo: modo.map(String::from), remoto, modelo: modelo.map(String::from), esforco: esforco.map(String::from), em: 0 }
+}
+
+fn sem_data(a: Option<crate::AjustesDaConversa>) -> Option<crate::AjustesDaConversa> {
+    a.map(|a| crate::AjustesDaConversa { em: 0, ..a })
+}
+
+#[test]
+fn modo_inicial_das_configuracoes_so_nas_conversas_novas() {
+    let modo = Arc::new(Mutex::new(String::new()));
+    let m2 = modo.clone();
+    let b = banco(move |c| c.modo_inicial = Some(Arc::new(move || m2.lock().unwrap().clone())));
+    // vazio: o padrão do Claude Code (nenhum argumento)
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Terminal), ..nova(&b) }).unwrap();
+    assert!(b.spec(0).args.is_empty());
+    // Auto: no terminal e na conversa nativa
+    *modo.lock().unwrap() = "auto".into();
+    b.sessoes.criar(NovaSessao { prompt: Some("oi".into()), modo: Some(ModoSessao::Terminal), ..nova(&b) }).unwrap();
+    assert_eq!(b.spec(1).args, ["--permission-mode", "auto", "--", "oi"]);
+    b.sessoes.criar(nova(&b)).unwrap();
+    assert!(b.spec(2).args.windows(2).any(|w| w == ["--permission-mode", "auto"]));
+    // o que não presta (ou o bypass) não vai
+    *modo.lock().unwrap() = "bypassPermissions".into();
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Terminal), ..nova(&b) }).unwrap();
+    assert!(b.spec(3).args.is_empty());
+    // retomar não usa a preferência: a conversa volta como estava (aqui, sem nada lembrado nem no transcript)
+    *modo.lock().unwrap() = "plan".into();
+    b.agentes.lock().unwrap().insert("acc:1".into(), AgenteRef { id: "acc:1".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
+    let proj = b.conta_dir().join("projects").join("-x");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join(format!("{SID}.jsonl")), "{}\n").unwrap();
+    b.sessoes.retomar("acc:1", Abrir { modo: Some(ModoSessao::Terminal), ..Default::default() }).unwrap();
+    assert_eq!(b.spec(4).args, ["--resume", SID]);
+}
+
+#[test]
+fn a_conversa_nativa_lembra_modo_remote_control_modelo_e_esforco_e_volta_com_eles() {
+    let b = banco(|c| c.nome_remoto = Some(Arc::new(|_: &str, _: Option<&str>| Some("Loja".to_string()))));
+    let a = b.sessoes.criar(nova(&b)).unwrap();
+    let p = b.proc(0);
+    // antes do id da sessão e do modo de verdade, nada é lembrado
+    assert!(b.sessoes.ajustes_da_conversa(SID).is_none());
+    p.out(init());
+    assert_eq!(sem_data(b.sessoes.ajustes_da_conversa(SID)), Some(ajustes(Some("default"), Some(false), None, None)));
+    b.sessoes.mudar_modo(&a.id, "auto").unwrap();
+    b.sessoes.mudar_modelo(&a.id, "sonnet").unwrap();
+    b.sessoes.mudar_esforco(&a.id, "low").unwrap();
+    b.sessoes.controle_remoto(&a.id, true).unwrap();
+    // conectando: ainda não
+    assert_eq!(sem_data(b.sessoes.ajustes_da_conversa(SID)), Some(ajustes(Some("auto"), Some(false), Some("sonnet"), Some("low"))));
+    let id_remoto = p.msgs().iter().rev().find(|m| m["request"]["subtype"] == "remote_control").unwrap()["request_id"].as_str().unwrap().to_string();
+    p.out(json!({"type": "control_response", "response": {"subtype": "success", "request_id": id_remoto, "response": {"session_url": "https://claude.ai/code/session_teste", "bridge_epoch": 1}}}));
+    assert_eq!(sem_data(b.sessoes.ajustes_da_conversa(SID)), Some(ajustes(Some("auto"), Some(true), Some("sonnet"), Some("low"))));
+    // recusado pelo Claude Code: a tela e a memória voltam ao modo de antes
+    b.sessoes.mudar_modo(&a.id, "plan").unwrap();
+    let id_modo = p.msgs().iter().rev().find(|m| m["request"]["subtype"] == "set_permission_mode").unwrap()["request_id"].as_str().unwrap().to_string();
+    assert_eq!(b.sessoes.estado(&a.id).unwrap().modo, "plan");
+    p.out(json!({"type": "control_response", "response": {"subtype": "error", "request_id": id_modo, "error": "não"}}));
+    assert_eq!(b.sessoes.estado(&a.id).unwrap().modo, "auto");
+    assert_eq!(b.sessoes.ajustes_da_conversa(SID).unwrap().modo.as_deref(), Some("auto"));
+    // o processo sair não é a conversa mudar
+    p.sair(0);
+    assert_eq!(sem_data(b.sessoes.ajustes_da_conversa(SID)), Some(ajustes(Some("auto"), Some(true), Some("sonnet"), Some("low"))));
+    // continuar no terminal: com tudo de volta
+    b.agentes.lock().unwrap().insert(a.agent_id.clone(), AgenteRef { id: a.agent_id.clone(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
+    let proj = b.conta_dir().join("projects").join("-x");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join(format!("{SID}.jsonl")), "{}\n").unwrap();
+    b.sessoes.retomar(&a.agent_id, Abrir { modo: Some(ModoSessao::Terminal), ..Default::default() }).unwrap();
+    assert_eq!(b.spec(1).args, ["--remote-control=Loja", "--permission-mode", "auto", "--model", "sonnet", "--effort", "low", "--resume", SID]);
+    // e na conversa nativa: os argumentos e o pedido do Remote Control logo depois do initialize
+    b.sessoes.fechar(&b.sessoes.listar()[1].id).unwrap();
+    assert!(esperar(2000, || b.sessoes.listar()[1].exited_at.is_some()));
+    b.sessoes.retomar(&a.agent_id, Abrir { modo: Some(ModoSessao::Nativo), ..Default::default() }).unwrap();
+    let args = b.spec(2).args;
+    assert!(args.windows(8).any(|w| w == ["--resume", SID, "--permission-mode", "auto", "--model", "sonnet", "--effort", "low"]), "{args:?}");
+    assert_eq!(b.proc(2).msgs()[1]["request"], json!({"subtype": "remote_control", "enabled": true, "name": "Loja"}));
+}
+
+#[test]
+fn remote_control_desligado_na_conversa_ganha_da_preferencia_e_o_modelo_padrao_apaga() {
+    let b = banco(|c| {
+        c.nativo = false;
+        c.controle_remoto = Some(Arc::new(|| true));
+    });
+    let a = b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), ..nova(&b) }).unwrap();
+    let p = b.proc(0);
+    p.out(init());
+    b.sessoes.mudar_modelo(&a.id, "haiku").unwrap();
+    assert_eq!(b.sessoes.ajustes_da_conversa(SID).unwrap().modelo.as_deref(), Some("haiku"));
+    // o "default" do seletor (ou o /model default digitado) volta ao padrão do Claude Code
+    b.sessoes.nativo_enviar(&a.id, "/model default", Vec::new()).unwrap();
+    assert!(b.sessoes.ajustes_da_conversa(SID).unwrap().modelo.is_none());
+    b.sessoes.nativo_enviar(&a.id, "/effort max", Vec::new()).unwrap();
+    assert_eq!(b.sessoes.ajustes_da_conversa(SID).unwrap().esforco.as_deref(), Some("max"));
+    b.sessoes.controle_remoto(&a.id, false).unwrap();
+    assert_eq!(b.sessoes.ajustes_da_conversa(SID).unwrap().remoto, Some(false));
+    // continuar a conversa: sem o Remote Control, mesmo ligado nas Configurações
+    b.agentes.lock().unwrap().insert(a.agent_id.clone(), AgenteRef { id: a.agent_id.clone(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
+    let proj = b.conta_dir().join("projects").join("-x");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join(format!("{SID}.jsonl")), "{}
+").unwrap();
+    b.proc(0).sair(0);
+    b.sessoes.retomar(&a.agent_id, Abrir::default()).unwrap();
+    assert_eq!(b.spec(1).args, ["--permission-mode", "default", "--effort", "max", "--resume", SID]);
+    // uma conversa nova segue a preferência
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Terminal), ..nova(&b) }).unwrap();
+    assert_eq!(b.spec(2).args, ["--remote-control"]);
+}
+
+#[test]
+fn bifurcar_herda_da_conversa_de_origem() {
+    let b = banco(|c| c.nativo = false);
+    b.agentes.lock().unwrap().insert("acc:1".into(), AgenteRef { id: "acc:1".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
+    // a origem lembrada (pela conversa nativa dela)
+    let a = b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), ..nova(&b) }).unwrap();
+    b.proc(0).out(init());
+    b.sessoes.mudar_modo(&a.id, "acceptEdits").unwrap();
+    b.sessoes.mudar_esforco(&a.id, "high").unwrap();
+    // copiar no terminal: a cópia abre igual
+    b.sessoes.bifurcar("acc:1", Abrir::default()).unwrap();
+    assert_eq!(b.spec(1).args, ["--permission-mode", "acceptEdits", "--effort", "high", "--resume", SID, "--fork-session"]);
+    // quando o id da cópia aparece no transcript, ela passa a ter os mesmos ajustes (e o que mudar depois)
+    let copia = b.sessoes.listar()[1].clone();
+    b.sessoes.anotar_terminais(&[agente_info(&copia.agent_id, OUTRA, Some("acceptEdits"), Some("claude-opus-5-5"))]);
+    assert_eq!(sem_data(b.sessoes.ajustes_da_conversa(OUTRA)), Some(ajustes(Some("acceptEdits"), Some(false), None, Some("high"))));
+    // a mesma leitura de novo não muda nada; o Shift+Tab e o /model no Claude Code mudam
+    b.sessoes.anotar_terminais(&[agente_info(&copia.agent_id, OUTRA, Some("acceptEdits"), Some("claude-opus-5-5"))]);
+    b.sessoes.anotar_terminais(&[agente_info(&copia.agent_id, OUTRA, Some("plan"), Some("claude-sonnet-5-5"))]);
+    assert_eq!(sem_data(b.sessoes.ajustes_da_conversa(OUTRA)), Some(ajustes(Some("plan"), Some(false), Some("claude-sonnet-5-5"), Some("high"))));
+    // a origem continua como estava
+    assert_eq!(b.sessoes.ajustes_da_conversa(SID).unwrap().modo.as_deref(), Some("acceptEdits"));
+    // na conversa nativa, a cópia herda também, e anota quando o id novo chega
+    b.sessoes.bifurcar("acc:1", Abrir { modo: Some(ModoSessao::Nativo), ..Default::default() }).unwrap();
+    assert!(b.spec(2).args.windows(4).any(|w| w == ["--permission-mode", "acceptEdits", "--effort", "high"]));
+    let terceira = "22222222-3333-4444-8555-666666666666";
+    b.proc(2).out(json!({"type": "system", "subtype": "init", "session_id": terceira, "model": "claude-opus-5-5", "permissionMode": "acceptEdits"}));
+    assert_eq!(sem_data(b.sessoes.ajustes_da_conversa(terceira)), Some(ajustes(Some("acceptEdits"), Some(false), None, Some("high"))));
+}
+
+#[test]
+fn sem_nada_lembrado_vale_o_modo_do_transcript() {
+    // uma conversa aberta noutro terminal com `claude --permission-mode auto` (ou de antes desta versão)
+    let b = banco(|c| c.nativo = false);
+    let proj = b.conta_dir().join("projects").join(crate::ultima::pasta_do_projeto(&b.cwd()));
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join(format!("{SID}.jsonl")), "{\"type\":\"permission-mode\",\"permissionMode\":\"auto\",\"sessionId\":\"x\"}\n{}\n").unwrap();
+    b.sessoes.continuar_ultima(&b.cwd(), None, Abrir::default()).unwrap();
+    assert_eq!(b.spec(0).args, ["--permission-mode", "auto", "--resume", SID]);
+    // o que o app lembra ganha do transcript
+    let t = b.sessoes.listar()[0].clone();
+    b.sessoes.anotar_terminais(&[agente_info(&t.agent_id, SID, Some("auto"), None)]);
+    b.sessoes.anotar_terminais(&[agente_info(&t.agent_id, SID, Some("default"), None)]);
+    b.sessoes.fechar(&t.id).unwrap();
+    assert!(esperar(2000, || b.sessoes.listar()[0].exited_at.is_some()));
+    b.sessoes.continuar_ultima(&b.cwd(), None, Abrir::default()).unwrap();
+    assert_eq!(b.spec(1).args, ["--permission-mode", "default", "--resume", SID]);
 }

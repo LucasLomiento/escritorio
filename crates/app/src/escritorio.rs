@@ -350,6 +350,9 @@ fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, po
     cfg.args_claude = Some(Arc::new(crate::tarefas::args_do_claude));
     // as Configurações valem na hora: lidas a cada sessão aberta (o arquivo é pequeno)
     cfg.controle_remoto = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().controle_remoto));
+    cfg.modo_inicial = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().modo_inicial().to_string()));
+    // o modo, o Remote Control, o modelo e o esforço de cada conversa (voltam ao reabrir), na pasta de dados do app
+    cfg.memoria = Some(dados.join("ajustes-das-conversas.json"));
     cfg.escolha_de_shell = Some(Arc::new(|| {
         let chave = crate::preferencias::Preferencias::carregar().shell;
         sessoes::shells::escolher(&chave, &sessoes::shells::Sistema::deste_computador()).map(|o| (o.programa, o.args))
@@ -446,6 +449,8 @@ fn ler(f: &Fonte, detalhe_de: Option<&str>, portinha: Option<&crate::plugins::Po
                     a.can_message = m.pode(&a.id, agora);
                 }
             }
+            // o que o transcript mostra das sessões no terminal daqui (o modo e o modelo) fica lembrado na conversa
+            sessoes.anotar_terminais(&snap.agents);
             let nativos = ptys.iter().filter(|p| p.nativo).filter_map(|p| sessoes.estado(&p.id).ok().map(|e| (p.id.clone(), e))).collect();
             snap.ptys = ptys;
             if let Ok(mut c) = compartilhado.lock() {

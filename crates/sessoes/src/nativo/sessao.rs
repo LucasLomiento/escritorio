@@ -1,7 +1,8 @@
 //! Uma sessão nativa no app: lê as linhas do Claude ([`super::protocolo`]), manda o que a interface pede (mensagem,
 //! interromper, modo, modelo) e liga os pedidos de permissão ao registro ([`crate::permissoes`]): o pedido aparece no
 //! rodapé da conversa, na gaveta do agente e nos avisos, e a decisão volta para cá e daqui para o Claude. Port de
-//! `nativo/sessao.ts`; no lugar do SSE, [`crate::Evento::Estado`].
+//! `nativo/sessao.ts`; no lugar do SSE, [`crate::Evento::Estado`]. O modo, o Remote Control, o modelo e o esforço da
+//! conversa ficam anotados na [`Memoria`] (voltam ao reabrir).
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -10,22 +11,19 @@ use nucleo::tipos::{Ms, NativoEstado, NativoNaFila};
 use serde_json::{Value, json};
 
 use super::protocolo::{
-    ESFORCOS, Efeito, ID_AJUSTES, ID_ESFORCO, ID_INICIO, ID_MODELO, ID_REMOTO_DESLIGAR, ID_REMOTO_LIGAR, Imagem, Leitor, PedidoNativo, TIPOS_IMAGEM, mensagem_do_usuario, pedido_ajustes, pedido_de_controle,
+    ESFORCOS, Efeito, ID_AJUSTES, ID_ESFORCO, ID_INICIO, ID_MODELO, ID_MODO, ID_REMOTO_DESLIGAR, ID_REMOTO_LIGAR, Imagem, Leitor, PedidoNativo, TIPOS_IMAGEM, mensagem_do_usuario, pedido_ajustes, pedido_de_controle,
     pedido_esforco, pedido_remoto, resposta_da_decisao, resposta_de_controle,
 };
 use crate::eventos::{Evento, Eventos};
 use crate::js::{len16, trim};
-use crate::permissoes::{Desfecho, Dono, MODES, PedidoDaSessao, Registrado, Registro};
+use crate::memoria::{AjustesDaConversa, Memoria, modelo_valido, modo_valido};
+use crate::permissoes::{Desfecho, Dono, PedidoDaSessao, Registrado, Registro};
 use crate::processo::{Erro, Processo};
 
 pub const TEXTO_MAX: usize = 100_000;
 pub const IMAGENS_MAX: usize = 8;
 /// Uma imagem em base64 (≈ 7,5 MB de arquivo).
 pub const IMAGEM_MAX: usize = 10 * 1024 * 1024;
-
-fn modelo_valido(m: &str) -> bool {
-    (1..=80).contains(&m.chars().count()) && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '[' | ']' | '-'))
-}
 
 fn validar_imagens(imagens: Vec<Imagem>) -> Result<Vec<Imagem>, Erro> {
     if imagens.len() > IMAGENS_MAX {
@@ -59,11 +57,27 @@ pub struct SessaoNativa {
     registro: Arc<Mutex<Registro>>,
     eventos: Eventos,
     agora: Arc<dyn Fn() -> Ms + Send + Sync>,
+    memoria: Arc<Memoria>,
+    /// O que lembrar desta conversa: os ajustes com que ela abriu (o que veio da conversa de origem, numa cópia), o
+    /// modelo e o esforço escolhidos aqui e o modo e o Remote Control que o Claude Code confirmou.
+    lembrar: AjustesDaConversa,
+    /// O último anotado na memória (a sessão e os ajustes), para não gravar o mesmo de novo.
+    anotado: Option<(String, AjustesDaConversa)>,
 }
 
 impl SessaoNativa {
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn nova(proc: Arc<dyn Processo>, pty: String, agente: String, cwd: String, registro: Arc<Mutex<Registro>>, eventos: Eventos, agora: Arc<dyn Fn() -> Ms + Send + Sync>) -> SessaoNativa {
+    pub(crate) fn nova(
+        proc: Arc<dyn Processo>,
+        pty: String,
+        agente: String,
+        cwd: String,
+        registro: Arc<Mutex<Registro>>,
+        eventos: Eventos,
+        agora: Arc<dyn Fn() -> Ms + Send + Sync>,
+        memoria: Arc<Memoria>,
+        abertura: AjustesDaConversa,
+    ) -> SessaoNativa {
         let relogio = agora.clone();
         SessaoNativa {
             leitor: Leitor::novo(Box::new(move || relogio())),
@@ -79,6 +93,9 @@ impl SessaoNativa {
             registro,
             eventos,
             agora,
+            memoria,
+            lembrar: AjustesDaConversa { em: 0, ..abertura },
+            anotado: None,
         }
     }
 
@@ -104,6 +121,7 @@ impl SessaoNativa {
         }
         if mudou {
             self.tentar_de_novo();
+            self.anotar();
             self.avisar();
         }
     }
@@ -129,6 +147,12 @@ impl SessaoNativa {
         }
         self.mandar(&mensagem_do_usuario(&t, &lista));
         let item = self.leitor.enviada(&t, lista.len() as u32);
+        // "/model sonnet" e "/effort high" digitados valem como a escolha no seletor
+        if let Some(d) = escolha_digitada(&t) {
+            self.lembrar.modelo = d.modelo.or(self.lembrar.modelo.take());
+            self.lembrar.esforco = d.esforco.or(self.lembrar.esforco.take());
+            self.anotar();
+        }
         self.avisar();
         Ok(item)
     }
@@ -141,14 +165,18 @@ impl SessaoNativa {
         Ok(())
     }
 
+    /// Pede outro modo de permissão. A tela já mostra o novo; se o Claude Code recusar, volta ao de antes (e a
+    /// memória da conversa, ao que valeu).
     pub fn mudar_modo(&mut self, modo: &str) -> Result<(), Erro> {
         self.vivo()?;
-        if !MODES.contains(&modo) {
+        let Some(modo) = modo_valido(modo) else {
             return Err(Erro::novo(400, tr!("modo desconhecido")));
-        }
-        let id = self.novo_id("modo");
+        };
+        self.seq += 1;
+        let id = format!("{ID_MODO}{}", self.seq);
         self.mandar(&pedido_de_controle(&id, json!({"subtype": "set_permission_mode", "mode": modo})));
-        self.leitor.modo = modo.to_string();
+        self.leitor.modo_pedido(&id, modo);
+        self.anotar();
         self.avisar();
         Ok(())
     }
@@ -162,6 +190,10 @@ impl SessaoNativa {
         let id = format!("{ID_MODELO}{}", self.seq);
         self.mandar(&pedido_de_controle(&id, json!({"subtype": "set_model", "model": modelo})));
         self.leitor.modelo_pedido(modelo);
+        // o "default" do seletor é o padrão do Claude Code: nada a lembrar
+        // (texto vazio: apaga o lembrado)
+        self.lembrar.modelo = Some(if modelo == "default" { String::new() } else { modelo.to_string() });
+        self.anotar();
         self.avisar();
         Ok(())
     }
@@ -176,6 +208,8 @@ impl SessaoNativa {
         let id = format!("{ID_ESFORCO}{}", self.seq);
         self.mandar(&pedido_esforco(&id, nivel));
         self.leitor.esforco_pedido(nivel);
+        self.lembrar.esforco = Some(nivel.to_string());
+        self.anotar();
         self.avisar();
         Ok(())
     }
@@ -198,6 +232,7 @@ impl SessaoNativa {
         let id = format!("{}{}", if ligar { ID_REMOTO_LIGAR } else { ID_REMOTO_DESLIGAR }, self.seq);
         self.mandar(&pedido_remoto(&id, ligar, nome));
         self.leitor.remoto_pedido(ligar);
+        self.anotar();
         self.avisar();
         Ok(())
     }
@@ -328,5 +363,44 @@ impl SessaoNativa {
 
     fn avisar(&self) {
         self.eventos.emitir(Evento::Estado { id: self.pty.clone() });
+    }
+
+    /// Anota na memória o que a conversa tem agora (quando o id da sessão já é conhecido): o modo e o Remote Control só
+    /// depois de o Claude Code dizer o modo de verdade, e nada depois de o processo sair (não é o fim da conversa).
+    fn anotar(&mut self) {
+        let Some(sessao) = self.leitor.session_id.clone() else { return };
+        if self.fechada || self.leitor.encerrado.is_some() {
+            return;
+        }
+        if self.leitor.iniciado {
+            if let Some(m) = modo_valido(&self.leitor.modo) {
+                self.lembrar.modo = Some(m.to_string());
+            }
+            // ligado com o link, ou desligado; conectando ou com erro, fica o que era
+            match &self.leitor.remoto {
+                Some(r) if r.url.is_some() => self.lembrar.remoto = Some(true),
+                None => self.lembrar.remoto = Some(false),
+                Some(_) => {}
+            }
+        }
+        if self.anotado.as_ref().is_some_and(|(s, a)| *s == sessao && *a == self.lembrar) {
+            return;
+        }
+        self.memoria.mudar(&sessao, &self.lembrar, (self.agora)());
+        self.anotado = Some((sessao, self.lembrar.clone()));
+    }
+}
+
+/// O modelo ou o esforço de um comando digitado (`/model sonnet`, `/effort high`).
+fn escolha_digitada(texto: &str) -> Option<AjustesDaConversa> {
+    let mut partes = trim(texto).split_whitespace();
+    let (cmd, arg) = (partes.next()?, partes.next()?);
+    if partes.next().is_some() {
+        return None;
+    }
+    match cmd {
+        "/model" if modelo_valido(arg) => Some(AjustesDaConversa { modelo: Some(if arg == "default" { String::new() } else { arg.to_string() }), ..Default::default() }),
+        "/effort" if ESFORCOS.contains(&arg) => Some(AjustesDaConversa { esforco: Some(arg.to_string()), ..Default::default() }),
+        _ => None,
     }
 }
