@@ -27,6 +27,10 @@
 
 # Aparência
 "Tema de cores" = "Color Theme"
+"Jogadores" = "Players"
+"Pessoas" = "People"
+"Estilo dos agentes" = "Agent style"
+"Como os agentes aparecem na barra lateral, no painel do agente e no editor do personagem. Jogadores: jogadores de beisebol com o boné na cor do estado e uma jogada para cada um (rebatendo trabalhando, correndo esperando o shell, pedindo tempo quando precisa de você, no banco parado). Pessoas: os bonecos do escritório. As peças escolhidas no editor valem nos dois." = "How agents look in the sidebar, the agent panel and the character editor. Players: baseball players with a cap in the color of their state and a play for each one (batting while working, running while waiting for the shell, calling time when they need you, on the bench when idle). People: the office characters. The pieces chosen in the editor apply to both."
 "Seguir o {editor} ({tema})" = "Follow {editor} ({tema})"
 "Seguir o {editor}" = "Follow {editor}"
 "Seguir o Zed" = "Follow Zed"

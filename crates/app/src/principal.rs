@@ -16,6 +16,8 @@ mod testes_terminal_editor;
 mod testes_restaurar;
 #[cfg(test)]
 mod testes_salas_fixas;
+#[cfg(test)]
+mod testes_jogadores;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
@@ -153,6 +155,10 @@ pub struct Principal {
     tarefas_urgentes: usize,
     /// O editor de personagem (lápis do painel do agente) aberto.
     personagem: Option<crate::personagem::EditorPersonagem>,
+    /// A jogada do jogador de corpo inteiro que a gaveta mostrou por último e quando (`animar_jogador`).
+    jogador_visto: Option<(arte::Jogada, std::time::Instant)>,
+    /// O timer que anda os quadros do jogador (some quando a gaveta para de aparecer).
+    animacao_jogador: Option<gpui::Task<()>>,
     /// A caixa guardada da janela da conversa solta (arrastada ou redimensionada).
     caixa_salva: Option<crate::janela_movel::Caixa>,
     /// O terminal encaixado embaixo da IDE: a altura escolhida, o arrasto da borda de cima (y do mouse e altura no
@@ -346,6 +352,8 @@ impl Principal {
             terminais_salvos: interface.terminais.clone(),
             projeto_ativo: None,
             personagem: None,
+            jogador_visto: None,
+            animacao_jogador: None,
             meu_dia: None,
             todas_tarefas: None,
             tarefas_urgentes: 0,
@@ -1398,7 +1406,7 @@ impl Principal {
                     .justify_center()
                     .bg(t.el_fundo)
                     .when(apagado, |d| d.opacity(0.6))
-                    .child(img(self.avatares.de(a, escala)).flex_none().size(px(40.)))
+                    .child(img(self.avatares.no_estado(a, status, escala)).flex_none().size(px(40.)))
             })
             .child(
                 div()
@@ -1851,6 +1859,12 @@ impl Principal {
         let a = snap.agents.iter().find(|a| &a.id == id)?;
         let t = Tema::global(cx).clone();
         let historia = self.escritorio.read(cx).historia.clone();
+        // o jogador de corpo inteiro na jogada do estado (o mesmo que a barra lateral mostra), animado
+        let status = if modelo::shell_wait_in(a, &snap.agents, agora).is_some() { AgentStatus::Shell } else { a.status };
+        let jogo = self.avatares.jogadores().then(|| (crate::avatar::jogada(status), crate::avatar::relogio_ms()));
+        if let Some((j, _)) = jogo {
+            self.animar_jogador(j, cx);
+        }
         let (id1, id2) = (a.id.clone(), a.id.clone());
         let acoes = crate::gaveta::AcoesGaveta {
             fechar: Box::new(self.agir(|this, _, cx| {
@@ -1882,7 +1896,7 @@ impl Principal {
                 self.agir(move |this, w, cx| this.alternar_personagem(&id, w, cx))
             }),
         };
-        let editor = self.personagem.as_ref().filter(|e| e.agente == a.id).map(|e| crate::personagem::render(e, a.custom, &t, self.acoes_personagem()));
+        let editor = self.personagem.as_ref().filter(|e| e.agente == a.id).map(|e| crate::personagem::render(e, a.custom, jogo, &t, self.acoes_personagem()));
         let a = a.clone();
         let caixa = self.caixa_mensagem(&a, window, cx);
         Some(crate::gaveta::render(&a, snap, &historia, agora, &self.estado_gaveta, &self.avatares, self.escala_tela, &t, acoes, editor, caixa))
@@ -2245,6 +2259,7 @@ fn cor_ciano(t: &Tema) -> Hsla {
 impl Render for Principal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.escala_tela = window.scale_factor();
+        self.avatares.definir_estilo(cx.try_global::<crate::preferencias::Preferencias>().is_none_or(|p| p.jogadores()));
         let janela = window.viewport_size();
         let t = Tema::global(cx).clone();
         let (snap, agora) = {

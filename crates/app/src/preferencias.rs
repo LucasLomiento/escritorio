@@ -55,12 +55,15 @@ pub struct Preferencias {
     /// `python.analysis.typeCheckingMode` do settings.json dele; sem a chave, "off", o padrão do Pylance), ou "off",
     /// "basic", "standard", "strict".
     pub rigor_python: String,
+    /// Como os agentes aparecem: "jogadores" (jogadores de beisebol, o boné na cor do estado e uma jogada para cada
+    /// estado) ou "pessoas" (os bonecos do escritório). Outro valor (ou vazio) = jogadores.
+    pub estilo_agentes: String,
 }
 
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), estilo_agentes: "jogadores".into() }
     }
 }
 
@@ -102,6 +105,11 @@ impl Preferencias {
         self.terminal_embaixo = crate::lugar_conversa::terminal_embaixo(l);
     }
 
+    /// Os agentes aparecem como jogadores de beisebol (e não como as pessoas do escritório)?
+    pub fn jogadores(&self) -> bool {
+        self.estilo_agentes != "pessoas"
+    }
+
     pub fn global(cx: &App) -> &Preferencias {
         cx.global::<Preferencias>()
     }
@@ -109,13 +117,17 @@ impl Preferencias {
     /// Muda e grava. Mudar o idioma troca o texto de todas as janelas na hora.
     pub fn mudar(cx: &mut App, f: impl FnOnce(&mut Preferencias)) {
         let mut p = cx.global::<Preferencias>().clone();
-        let idioma = p.idioma.clone();
+        let (idioma, jogadores) = (p.idioma.clone(), p.jogadores());
         f(&mut p);
         p.gravar();
         let mudou_idioma = p.idioma != idioma;
+        let mudou_estilo = p.jogadores() != jogadores;
         cx.set_global(p);
         if mudou_idioma {
             aplicar_idioma(cx);
+        }
+        // o idioma troca o texto e o estilo dos agentes troca os bonecos em todas as janelas
+        if mudou_idioma || mudou_estilo {
             cx.refresh_windows();
         }
     }
@@ -157,6 +169,17 @@ mod testes {
         // uma chave que esta versão não conhece não estraga as outras preferências
         let futura: Preferencias = serde_json::from_str(r#"{"lugarConversa": "lateral", "terminalEmbaixo": true, "volume": 10}"#).unwrap();
         assert_eq!((futura.lugar(), futura.volume), (Lugar::Embaixo, 10));
+    }
+
+    #[test]
+    fn estilo_dos_agentes_jogadores_por_padrao() {
+        assert!(Preferencias::default().jogadores());
+        // as preferências de antes não têm a chave: jogadores
+        let antigas: Preferencias = serde_json::from_str(r#"{"volume": 30}"#).unwrap();
+        assert!(antigas.jogadores());
+        let pessoas: Preferencias = serde_json::from_str(r#"{"estiloAgentes": "pessoas"}"#).unwrap();
+        assert!(!pessoas.jogadores());
+        assert_eq!(serde_json::to_value(&pessoas).unwrap()["estiloAgentes"], "pessoas");
     }
 
     #[test]

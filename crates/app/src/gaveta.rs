@@ -134,23 +134,43 @@ pub fn render(
     };
     let escala = (4.0 * escala_tela).round() as u32;
 
-    // o boneco grande e o nome
+    // o boneco grande e o nome: o jogador de corpo inteiro na jogada do estado (animado pela `Principal`) ou o busto
+    // da pessoa
+    let boneco = if avatares.jogadores() {
+        div()
+            .id("gaveta-jogador")
+            .debug_selector(|| "gaveta-jogador".into())
+            .flex_none()
+            .mt(px(10.))
+            .w(px(76.))
+            .h(px(106.))
+            .rounded(px(10.))
+            .overflow_hidden()
+            .flex()
+            .items_end()
+            .justify_center()
+            .pb(px(2.))
+            .bg(t.el_fundo)
+            .child(img(avatares.corpo(a, status, (3.0 * escala_tela).round() as u32, crate::avatar::relogio_ms())).flex_none().w(px(72.)).h(px(102.)))
+    } else {
+        div()
+            .id("gaveta-avatar")
+            .debug_selector(|| "gaveta-avatar".into())
+            .flex_none()
+            .mt(px(26.))
+            .size(px(76.))
+            .rounded(px(10.))
+            .overflow_hidden()
+            .flex()
+            .items_end()
+            .justify_center()
+            .bg(t.el_fundo)
+            .child(img(avatares.de(a, escala)).flex_none().size(px(80.)))
+    };
     let heroi = div()
         .flex()
         .gap(px(14.))
-        .child(
-            div()
-                .flex_none()
-                .mt(px(26.))
-                .size(px(76.))
-                .rounded(px(10.))
-                .overflow_hidden()
-                .flex()
-                .items_end()
-                .justify_center()
-                .bg(t.el_fundo)
-                .child(img(avatares.de(a, escala)).flex_none().size(px(80.))),
-        )
+        .child(boneco)
         .child(
             div()
                 .flex_1()

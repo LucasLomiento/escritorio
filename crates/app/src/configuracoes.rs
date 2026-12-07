@@ -417,6 +417,19 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
         ));
     }
     v.push(item_tema(t, p, cx));
+    {
+        let opcoes = [("jogadores", tr!("Jogadores")), ("pessoas", tr!("Pessoas"))];
+        let atual = if p.jogadores() { "jogadores" } else { "pessoas" };
+        v.push(Item::novo(
+            C::Aparencia,
+            tr!("Estilo dos agentes"),
+            tr!("Como os agentes aparecem na barra lateral, no painel do agente e no editor do personagem. Jogadores: jogadores de beisebol com o boné na cor do estado e uma jogada para cada um (rebatendo trabalhando, correndo esperando o shell, pedindo tempo quando precisa de você, no banco parado). Pessoas: os bonecos do escritório. As peças escolhidas no editor valem nos dois."),
+            escolhas(t, "estilo-agentes", &opcoes, atual, |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.estilo_agentes = k)
+            }),
+        ));
+    }
     v.push(Item::sim_nao(
         C::Editor,
         tr!("Quebra de linha automática"),

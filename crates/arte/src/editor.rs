@@ -170,6 +170,30 @@ pub const GRUPOS: &[(&str, &[Linha])] = &[
     (tm!("Acessório"), &[Linha { chave: "accessory", rotulo: tm!("Tipo"), cor: false }, Linha { chave: "accessoryColor", rotulo: tm!("Cor"), cor: true }]),
 ];
 
+/// Os grupos do editor quando os agentes são jogadores: sem o que o uniforme não usa (o estilo da roupa e a parte de
+/// baixo) e com os nomes do uniforme. As chaves são as mesmas: as peças salvas valem nos dois estilos.
+pub const GRUPOS_JOGADOR: &[(&str, &[Linha])] = &[
+    (tm!("Pele"), &[Linha { chave: "skin", rotulo: tm!("Tom"), cor: true }]),
+    (tm!("Cabelo"), &[Linha { chave: "hairStyle", rotulo: tm!("Estilo"), cor: false }, Linha { chave: "hair", rotulo: tm!("Cor"), cor: true }]),
+    (tm!("Barba"), &[Linha { chave: "facialHair", rotulo: tm!("Estilo"), cor: false }]),
+    (tm!("Olhos"), &[Linha { chave: "eyes", rotulo: tm!("Cor"), cor: true }]),
+    (
+        tm!("Camisa do time"),
+        &[Linha { chave: "top", rotulo: tm!("Cor"), cor: true }, Linha { chave: "topAccent", rotulo: tm!("Número"), cor: true }],
+    ),
+    (tm!("Chuteiras"), &[Linha { chave: "shoes", rotulo: tm!("Cor"), cor: true }]),
+    (tm!("Acessório"), &[Linha { chave: "accessory", rotulo: tm!("Tipo"), cor: false }, Linha { chave: "accessoryColor", rotulo: tm!("Cor"), cor: true }]),
+];
+
+/// As opções de uma peça no editor do jogador: como [`opcoes`], mas só os acessórios que aparecem com o boné do time.
+pub fn opcoes_jogador(a: &Aparencia, chave: &str) -> Vec<String> {
+    let mut v = opcoes(a, chave);
+    if chave == "accessory" {
+        v.retain(|x| matches!(Accessory::do_texto(x), Some(Accessory::None | Accessory::Glasses | Accessory::Sunglasses | Accessory::Earrings)));
+    }
+    v
+}
+
 /// A linha aparece com esta aparência? (sem acessório, não há cor de acessório para escolher)
 pub fn linha_visivel(chave: &str, a: &Aparencia) -> bool {
     !(chave == "accessoryColor" && a.accessory == Accessory::None)
@@ -235,6 +259,17 @@ mod testes {
         assert!(cores.contains(&e.top.as_str()));
         let p = pecas_mudadas(&base, &e);
         assert_eq!(p.get("topStyle").and_then(|v| v.as_str()), Some(estilo));
+    }
+
+    #[test]
+    fn editor_do_jogador_usa_as_mesmas_pecas() {
+        // as chaves do jogador existem no editor das pessoas (o JSON salvo vale nos dois)
+        let todas: Vec<&str> = GRUPOS.iter().flat_map(|(_, l)| l.iter().map(|l| l.chave)).collect();
+        assert!(GRUPOS_JOGADOR.iter().flat_map(|(_, l)| l.iter()).all(|l| todas.contains(&l.chave)));
+        let a = aparencia_da_semente(3, Some(Look::F), false, None);
+        let acess = opcoes_jogador(&a, "accessory");
+        assert!(acess.contains(&"glasses".to_string()) && !acess.contains(&"cap".to_string()));
+        assert_eq!(opcoes_jogador(&a, "skin"), opcoes(&a, "skin"));
     }
 
     #[test]

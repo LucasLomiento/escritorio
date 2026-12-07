@@ -4193,6 +4193,7 @@ impl Render for Conversa {
             self.sincronizar(cx);
         }
         self.escala = window.scale_factor();
+        self.avatares.definir_estilo(cx.try_global::<crate::preferencias::Preferencias>().is_none_or(|p| p.jogadores()));
         self.sincronizar_shells(window, cx);
         self.arrumar_divisao_e_faixa(cx);
         // o arrasto acabou (soltou em outro lugar): nada fica marcado
