@@ -505,3 +505,100 @@ fn diario_guarda_o_remote_control_ligado_e_o_desligado() {
     }
     assert!(l.estado().remoto.is_none());
 }
+
+fn resposta_a(id: &str, response: Value) -> String {
+    j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": response}}))
+}
+
+fn erro_a(id: &str, erro: &str) -> String {
+    j(json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": erro}}))
+}
+
+#[test]
+fn esforco_pelo_get_settings_modelo_servido_e_pedidos() {
+    let mut l = leitor();
+    let ini = resposta_a(
+        ID_INICIO,
+        json!({"models": [
+            {"value": "default", "displayName": "Default (recommended)", "resolvedModel": "claude-opus-5-5", "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]},
+            {"value": "haiku", "displayName": "Haiku", "resolvedModel": "claude-haiku-5-5", "supportedEffortLevels": ["low"]},
+            {"value": "sonnet", "displayName": "Sonnet", "supportsEffort": true, "supportedEffortLevels": ["low", "ultra", "high"]}
+        ]}),
+    );
+    // o initialize pede as configurações em uso (o esforço)
+    assert_eq!(l.linha(&ini), vec![Efeito::PedirAjustes]);
+    assert_eq!(l.modelos[0].esforcos, ["low", "medium", "high", "xhigh", "max"]);
+    assert_eq!(l.modelos[0].resolved_model.as_deref(), Some("claude-opus-5-5"));
+    // sem supportsEffort não tem esforço; um nível desconhecido fica de fora
+    assert!(l.modelos[1].esforcos.is_empty());
+    assert_eq!(l.modelos[2].esforcos, ["low", "high"]);
+    assert_eq!(l.estado().esforco, None);
+    l.linha(&resposta_a("escritorio-ajustes-1", json!({"applied": {"model": "claude-opus-5-5", "effort": "high"}})));
+    assert_eq!(l.estado().esforco.as_deref(), Some("high"));
+    l.linha(&resposta_a("escritorio-ajustes-2", json!({"applied": {"model": "claude-haiku-5-5", "effort": null}})));
+    assert_eq!(l.estado().esforco, None);
+    // um Claude Code sem o get_settings: sem esforço e sem erro na tela
+    assert!(l.linha(&erro_a("escritorio-ajustes-3", "unsupported")).is_empty());
+    assert_eq!(l.estado().erro, None);
+    // mudar o esforço: já mostra o novo; com erro, avisa e pede o que vale de verdade
+    l.esforco_pedido("max");
+    assert_eq!(l.estado().esforco.as_deref(), Some("max"));
+    assert_eq!(l.linha(&resposta_a("escritorio-esforco-4", json!({}))), vec![Efeito::PedirAjustes]);
+    assert_eq!(l.linha(&erro_a("escritorio-esforco-5", "nope")), vec![Efeito::PedirAjustes]);
+    assert!(l.estado().erro.unwrap().contains("nope"));
+    // trocar o modelo pede o esforço de novo (cada modelo tem o seu)
+    assert_eq!(l.linha(&resposta_a("escritorio-modelo-6", json!({}))), vec![Efeito::PedirAjustes]);
+    // o modelo que respondeu de verdade; a saída de um comando local não conta
+    l.linha(&assistant("u1", json!([{"type": "text", "text": "oi"}]), "msg_1"));
+    assert_eq!(l.estado().modelo_servido.as_deref(), Some("claude-haiku-5-5"));
+    l.linha(&saida_local("Set model to opus"));
+    assert_eq!(l.estado().modelo_servido.as_deref(), Some("claude-haiku-5-5"));
+    l.modelo_pedido("opus");
+    let e = l.estado();
+    assert_eq!((e.modelo.as_deref(), e.modelo_servido), (Some("opus"), None));
+    // os pedidos que o Escritório manda
+    assert_eq!(pedido_esforco("x", "high")["request"], json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": "high"}}));
+    assert_eq!(pedido_ajustes("y")["request"], json!({"subtype": "get_settings"}));
+}
+
+fn com_uso(id: &str, usage: Value) -> String {
+    j(json!({"type": "assistant", "uuid": format!("u-{id}"), "session_id": SID, "parent_tool_use_id": null, "message": {"id": id, "model": "claude-opus-5-5", "role": "assistant", "content": [{"type": "text", "text": "ok"}], "usage": usage}}))
+}
+
+#[test]
+fn cache_do_prompt_ancora_no_pedido_validade_e_compactacao() {
+    let t = Arc::new(AtomicI64::new(1_000));
+    let relogio = t.clone();
+    let mut l = Leitor::novo(Box::new(move || relogio.load(Ordering::SeqCst)));
+    assert_eq!(l.estado().cache, None);
+    // a mensagem sai em 1000; a resposta começa em 5000 e escreve o cache de 1 h
+    l.enviada("oi", 0);
+    t.store(5_000, Ordering::SeqCst);
+    let uso_1h = json!({"input_tokens": 5, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 50, "cache_creation": {"ephemeral_1h_input_tokens": 50, "ephemeral_5m_input_tokens": 0}});
+    l.linha(&se(json!({"type": "message_start", "message": {"id": "msg_1", "usage": uso_1h}})));
+    let c = l.estado().cache.unwrap();
+    assert_eq!((c.ancora, c.ttl_ms, c.tokens, c.compactado_em), (Some(1_000), Some(3_600_000), Some(155), None));
+    // a mesma resposta, completa, depois: a âncora fica
+    t.store(9_000, Ordering::SeqCst);
+    l.linha(&com_uso("msg_1", uso_1h.clone()));
+    assert_eq!(l.estado().cache.unwrap().ancora, Some(1_000));
+    // o resultado de uma ferramenta volta num pedido novo (10000); a resposta só lê o cache: a validade continua 1 h
+    t.store(10_000, Ordering::SeqCst);
+    l.linha(&tool_result("t1"));
+    t.store(12_000, Ordering::SeqCst);
+    l.linha(&com_uso("msg_2", json!({"input_tokens": 3, "cache_read_input_tokens": 150, "cache_creation_input_tokens": 0})));
+    let c = l.estado().cache.unwrap();
+    assert_eq!((c.ancora, c.ttl_ms, c.tokens), (Some(10_000), Some(3_600_000), Some(153)));
+    // o de 5 min
+    l.linha(&com_uso("msg_3", json!({"input_tokens": 3, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 20, "cache_creation": {"ephemeral_5m_input_tokens": 20}})));
+    assert_eq!(l.estado().cache.unwrap().ttl_ms, Some(300_000));
+    // sem cache nenhum: validade desconhecida
+    l.linha(&com_uso("msg_4", json!({"input_tokens": 30})));
+    assert_eq!(l.estado().cache.unwrap().ttl_ms, None);
+    // compactou: o cache não cobre a conversa nova até a próxima resposta
+    t.store(20_000, Ordering::SeqCst);
+    l.linha(&j(json!({"type": "system", "subtype": "compact_boundary", "session_id": SID})));
+    assert_eq!(l.estado().cache.unwrap().compactado_em, Some(20_000));
+    l.linha(&com_uso("msg_5", uso_1h));
+    assert_eq!(l.estado().cache.unwrap().compactado_em, None);
+}

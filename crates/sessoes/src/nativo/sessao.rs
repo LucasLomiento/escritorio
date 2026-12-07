@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 use nucleo::tipos::{Ms, NativoEstado, NativoNaFila};
 use serde_json::{Value, json};
 
-use super::protocolo::{Efeito, ID_INICIO, ID_REMOTO_DESLIGAR, ID_REMOTO_LIGAR, Imagem, Leitor, PedidoNativo, TIPOS_IMAGEM, mensagem_do_usuario, pedido_de_controle, pedido_remoto, resposta_da_decisao, resposta_de_controle};
+use super::protocolo::{
+    ESFORCOS, Efeito, ID_AJUSTES, ID_ESFORCO, ID_INICIO, ID_MODELO, ID_REMOTO_DESLIGAR, ID_REMOTO_LIGAR, Imagem, Leitor, PedidoNativo, TIPOS_IMAGEM, mensagem_do_usuario, pedido_ajustes, pedido_de_controle,
+    pedido_esforco, pedido_remoto, resposta_da_decisao, resposta_de_controle,
+};
 use crate::eventos::{Evento, Eventos};
 use crate::js::{len16, trim};
 use crate::permissoes::{Desfecho, Dono, MODES, PedidoDaSessao, Registrado, Registro};
@@ -155,11 +158,36 @@ impl SessaoNativa {
         if !modelo_valido(modelo) {
             return Err(Erro::novo(400, tr!("modelo inválido")));
         }
-        let id = self.novo_id("modelo");
+        self.seq += 1;
+        let id = format!("{ID_MODELO}{}", self.seq);
         self.mandar(&pedido_de_controle(&id, json!({"subtype": "set_model", "model": modelo})));
-        self.leitor.modelo = Some(modelo.to_string());
+        self.leitor.modelo_pedido(modelo);
         self.avisar();
         Ok(())
+    }
+
+    /// Muda o esforço só desta sessão (`apply_flag_settings`, como o `--effort`): nada é gravado no `~/.claude`.
+    pub fn mudar_esforco(&mut self, nivel: &str) -> Result<(), Erro> {
+        self.vivo()?;
+        if !ESFORCOS.contains(&nivel) {
+            return Err(Erro::novo(400, tr!("esforço desconhecido")));
+        }
+        self.seq += 1;
+        let id = format!("{ID_ESFORCO}{}", self.seq);
+        self.mandar(&pedido_esforco(&id, nivel));
+        self.leitor.esforco_pedido(nivel);
+        self.avisar();
+        Ok(())
+    }
+
+    /// Pede as configurações em uso (a resposta traz o esforço).
+    fn pedir_ajustes(&mut self) {
+        if self.fechada || self.leitor.encerrado.is_some() {
+            return;
+        }
+        self.seq += 1;
+        let id = format!("{ID_AJUSTES}{}", self.seq);
+        self.mandar(&pedido_ajustes(&id));
     }
 
     /// Liga (com o nome da sessão) ou desliga o Remote Control: o Claude Code conecta com claude.ai/code e devolve o
@@ -249,6 +277,7 @@ impl SessaoNativa {
                 }
             }
             Efeito::FimDoTurno => {}
+            Efeito::PedirAjustes => self.pedir_ajustes(),
         }
     }
 

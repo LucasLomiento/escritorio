@@ -949,6 +949,11 @@ impl Sessoes {
         self.com_nativa(id, |n| n.mudar_modelo(modelo))
     }
 
+    /// O esforço da sessão nativa (só nesta sessão: nada é gravado nas configurações do Claude Code).
+    pub fn mudar_esforco(&self, id: &str, nivel: &str) -> Result<(), Erro> {
+        self.com_nativa(id, |n| n.mudar_esforco(nivel))
+    }
+
     /// Liga ou desliga o Remote Control de uma sessão nativa (o pedido `remote_control`; quem conecta é o Claude Code).
     /// Ligando, o nome da sessão em claude.ai/code é o do agente (ou o da sala), como no terminal.
     pub fn controle_remoto(&self, id: &str, ligar: bool) -> Result<(), Erro> {

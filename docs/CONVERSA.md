@@ -56,6 +56,8 @@ novo leva um `derived-from` com `"via":"clear"`).
 | `interrupt` | — | `{still_queued: […]}`; o turno acaba com `[Request interrupted by user]` |
 | `set_permission_mode` | `mode` | — |
 | `set_model` | `model` | — |
+| `get_settings` | — | `{effective, sources, applied:{model, effort}}`; o app lê o `applied.effort` (ao abrir e depois de trocar modelo ou esforço) |
+| `apply_flag_settings` | `settings:{effortLevel}` | — (o esforço só desta sessão, como o `--settings`; nada vai para o `~/.claude`) |
 | `remote_control` | `enabled`, `name?` | ligado: `{session_url, connect_url, environment_id, bridge_epoch, bridge_session_id}`; desligado: nada |
 | `rename_session` | `title`, `source:"host"` | — (o próprio `/rename` faz o mesmo e emite `session_title_changed`) |
 | `reload_skills`, `reload_plugins`, `rewind_files`, `get_context_usage`, `mcp_*`… | | (não usados aqui) |
@@ -63,6 +65,18 @@ novo leva um `derived-from` com `"via":"clear"`).
 O Claude pede ao app: `can_use_tool` (`tool_name`, `input`, `permission_suggestions`, `tool_use_id`, `description`) e
 cancela com `control_cancel_request`. A resposta é `{behavior:"allow", updatedInput, updatedPermissions?}` ou
 `{behavior:"deny", message, interrupt?}`.
+
+Os modelos do initialize trazem `resolvedModel`, `supportsEffort` e `supportedEffortLevels` (low, medium, high,
+xhigh, max): o chip mostra o modelo servido (o `message.model` da resposta) e o esforço, e o seletor só oferece os
+níveis do modelo escolhido.
+
+## Cache do prompt (o "59m" da extensão)
+
+O relógio ao lado do anel do contexto é o tempo que falta para o cache do prompt esfriar. O `usage` de cada
+`assistant` traz `cache_creation.ephemeral_1h_input_tokens` e `ephemeral_5m_input_tokens`: com escrita de 1 h, o
+cache dura 1 h a partir do último pedido; senão, 5 minutos. O app ancora a contagem no momento do pedido (não na
+resposta) e o marca frio quando o tempo passa ou depois de um `/compact` (`compact_boundary`), quando a próxima
+mensagem relê a conversa inteira sem desconto.
 
 ## Remote Control
 

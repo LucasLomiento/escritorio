@@ -20,6 +20,10 @@ use nucleo::tipos::{AgentInfo, AgentStatus, InputKind, NativoEstado, PerguntaDaC
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+// a barra embaixo da caixa da conversa nativa (como a da extensão do VS Code) e o microfone do ditado
+mod barra_caixa;
+#[cfg(test)]
+mod testes_barra_caixa;
 mod divisao;
 mod menu_abas;
 // "Rodar no terminal" do editor da IDE: o texto para o shell do painel
@@ -583,8 +587,10 @@ pub struct Conversa {
     /// O termo da última busca: o Enter no campo também avisa "mudou" com o mesmo texto, e aí a busca não recomeça.
     termo_buscado: String,
     _sub_busca: Option<Subscription>,
-    /// O menu aberto no rodapé nativo ("modo" ou "modelo").
+    /// O menu aberto no rodapé nativo ("modo", "modelo" ou "agentes").
     menu: Option<&'static str>,
+    /// A barra da caixa da conversa nativa e o ditado (`conversa/barra_caixa.rs`).
+    barra: barra_caixa::Barra,
     /// Abre a conversa de outro agente (a sessão nova de Bifurcar, Assumir ou Continuar). Sem ele (janela separada),
     /// a própria janela passa a acompanhar o agente novo.
     pub ao_abrir_agente: Option<AbrirAgente>,
@@ -970,6 +976,7 @@ impl Conversa {
             escala: 1.,
             focado: None,
             confirmar: None,
+            barra: Default::default(),
             busca: None,
             busca_aberta: false,
             ocorrencias: Vec::new(),
@@ -1921,6 +1928,7 @@ impl Conversa {
         self.sug = None;
         self.erro = None;
         self.aviso = None;
+        self.barra.msg = None;
         // os comandos que o app trata (como a extensão do VS Code): não vão ao Claude
         if self.anexos.is_empty()
             && let Some(c) = comando_do_app(&texto, self.estado.as_ref().unwrap_or(&NativoEstado::default()))
@@ -3144,7 +3152,7 @@ impl Conversa {
     fn pe_nativo(&mut self, t: &Tema, c: &CoresTerm, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::nativo_ui as nu;
         if self.caixa.is_none() {
-            let caixa = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true).auto_grow(1, 8).placeholder(tr!("Escreva para o Claude…")));
+            let caixa = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true).auto_grow(1, 8).placeholder(crate::nativo_ui::texto_da_caixa_vazia(false, false, false, "default")));
             self._sub_caixa = Some(cx.subscribe_in(&caixa, window, |this: &mut Conversa, caixa, ev: &InputEvent, window, cx| {
                 if let InputEvent::Change = ev {
                     this.atualizar_sugestoes(cx);
@@ -3184,18 +3192,9 @@ impl Conversa {
         let est = self.estado.clone().unwrap_or_default();
         let fim = est.encerrado.is_some();
         let ocupado = est.ocupado;
-        let placeholder = if fim { tr!("A sessão terminou.") } else if ocupado { tr!("Escreva: vai para a fila e ele lê quando puder…") } else { tr!("Escreva para o Claude…") };
+        // o texto da caixa vazia, como o da extensão ("Peça ao Claude para editar…", "Responder ao Claude…")
+        let placeholder = nu::texto_da_caixa_vazia(fim, ocupado, !self.log.itens.is_empty(), &est.modo);
         caixa.update(cx, |c, cx| c.set_placeholder(placeholder, window, cx));
-        let pct = nu::porcentagem_contexto(est.contexto_usados, est.contexto_janela);
-        let cor_modo = match est.modo.as_str() {
-            "acceptEdits" => t.st_trabalhando,
-            "plan" => t.destaque,
-            "auto" | "bypassPermissions" | "dontAsk" => t.st_esperando,
-            _ => t.apagado,
-        };
-        let chip = |id: &'static str, rotulo: String, cor: Hsla| {
-            div().id(id).px(px(7.)).py(px(2.)).rounded(px(6.)).text_color(cor).hover(|d| d.bg(t.hover).text_color(t.texto)).child(rotulo)
-        };
         let pedido = self.agente.as_ref().and_then(|a| a.permission.clone()).filter(|p| p.nativo);
         let fraca = cx.entity().downgrade();
         let cartao = pedido.map(|p| {
@@ -3215,7 +3214,9 @@ impl Conversa {
             )
         });
         let fila: Vec<String> = est.fila.iter().map(|f| if f.imagens > 0 { format!("{} {}", f.texto, trn!(f.imagens, "[{n} imagem]", "[{n} imagens]")) } else { f.texto.clone() }).collect();
-        let modo = est.modo.clone();
+        let microfone = (!fim).then(|| self.microfone(t, cx));
+        let cartao_ditado = self.cartao_ditado(t, cx);
+        let barra = self.barra_da_caixa(t, &est, cx);
         div()
             .relative()
             .flex()
@@ -3226,6 +3227,7 @@ impl Conversa {
             .drag_over::<crate::ide::ArrastoArquivo>(|s, _, _, _| s.bg(gpui::rgba(0xffffff0a)))
             .on_drop(cx.listener(|this, a: &crate::ide::ArrastoArquivo, window, cx| this.soltar(std::slice::from_ref(&a.caminho), window, cx)))
             .children(cartao)
+            .children(cartao_ditado)
             .children(self.erro.clone().or(est.erro.clone()).map(|e| div().px(px(16.)).pt(px(6.)).text_color(t.erro).child(e)))
             .children(self.aviso.clone().map(|a| div().px(px(16.)).pt(px(6.)).text_color(t.st_esperando).child(a)))
             // ligado: o link da sessão (o app não abre o navegador; copiar leva o link)
@@ -3296,7 +3298,7 @@ impl Conversa {
                         )
                 })))
             })
-            // a caixa (como a da extensão): o texto em cima; embaixo anexar, "/", o modo, o modelo, o contexto e o celular
+            // a caixa (como a da extensão): o texto em cima, com o microfone no canto; embaixo a barra (`barra_caixa.rs`)
             .child(
                 div()
                     .mx(px(12.))
@@ -3314,19 +3316,30 @@ impl Conversa {
                     .flex()
                     .items_start()
                     .pt(px(8.))
-                    .px(px(12.))
+                    .pl(px(12.))
+                    .pr(px(36.))
                     .pb(px(4.))
                     .font_family(SharedString::from(t.fontes.ui.clone()))
                     .text_size(px(13.5))
                     .line_height(px(LINHA_NATIVA))
-                    .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _window, _cx| {
+                    .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                         let k = &e.keystroke;
                         let m = &k.modifiers;
                         if k.key_char.as_ref().is_some_and(|c| c.chars().count() == 1) && !m.control && !m.alt && !m.platform {
                             this.rajada.tecla(crate::escritorio::agora_ms());
                         }
+                        // Ctrl+D: o microfone (apertar e soltar; segurando, grava enquanto segura)
+                        if this.tecla_do_microfone(e, window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, window, cx| {
+                        if e.keystroke.key == "d" {
+                            this.soltar_microfone(window, cx);
+                        }
                     }))
                     .child(div().flex_1().min_w_0().child(Textarea::new(&caixa).appearance(false).bordered(false).disabled(fim)))
+                    .children(microfone)
                     .children(self.sug.as_ref().map(|sg| {
                 // o menu de "/" (como o da extensão do VS Code): o comando, os argumentos e a descrição; os que só
                 // existem no terminal, marcados. ↑ ↓ escolhem, Enter manda (ou completa, se pede argumentos), Tab completa
@@ -3375,126 +3388,10 @@ impl Conversa {
             })),
 
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.))
-                    .pl(px(6.))
-                    .pr(px(6.))
-                    .pb(px(6.))
-                    .font_family(SharedString::from(t.fontes.ui.clone()))
-                    .text_size(px(12.))
-                    .text_color(t.apagado)
-                    // anexar: imagens viram anexos; os outros arquivos, @caminho (como soltar na caixa)
-                    .child(
-                        div()
-                            .id("nat-anexar")
-                            .flex()
-                            .items_center()
-                            .px(px(5.))
-                            .py(px(3.))
-                            .rounded(px(6.))
-                            .hover(|d| d.bg(t.hover))
-                            .tooltip(crate::dica::dica(tr!("Anexar arquivo ou imagem")))
-                            .on_click(cx.listener(|this, _, window, cx| this.escolher_anexos(window, cx)))
-                            .child(svg().path("icons/paperclip.svg").size(px(14.)).text_color(t.apagado)),
-                    )
-                    // "/": abre o menu de comandos
-                    .when(!fim, |d| {
-                        d.child(
-                            chip("nat-barra", "/".into(), t.apagado)
-                                .font_family(SharedString::from(t.fontes.editor.clone()))
-                                .tooltip(crate::dica::dica(tr!("Comandos (/)")))
-                                .on_click(cx.listener(|this, _, window, cx| this.abrir_comandos(window, cx))),
-                        )
-                    })
-                    .child(chip("nat-modo", nu::rotulo_modo(&modo), cor_modo).on_click(cx.listener(|this, _, _, cx| {
-                        this.menu = if this.menu == Some("modo") { None } else { Some("modo") };
-                        cx.notify();
-                    })))
-                    .when(est.modelo.is_some() || !est.modelos.is_empty(), |d| {
-                        d.child(chip("nat-modelo", nu::nome_do_modelo(est.modelo.as_deref(), &est.modelos), t.apagado).on_click(cx.listener(|this, _, _, cx| {
-                            this.menu = if this.menu == Some("modelo") { None } else { Some("modelo") };
-                            cx.notify();
-                        })))
-                    })
-                    .children(pct.map(|p| div().text_color(if p >= 80 { t.st_esperando } else { t.apagado }).child(trf!("{p}% do contexto", p))))
-                    // o Remote Control (como a pílula da extensão): desligado, conectando, ligado ou com erro
-                    .when(!fim && (est.remoto_disponivel || est.remoto.is_some()), |d| {
-                        let (rotulo, cor_r, dica) = match &est.remoto {
-                            None => (tr!("Celular"), t.apagado, tr!("Liga o acesso pelo celular: continue esta conversa no app Claude ou em claude.ai/code (/remote-control)")),
-                            Some(r) if r.conectando => (tr!("Celular: conectando…"), t.destaque, tr!("O Claude Code está conectando com claude.ai/code")),
-                            Some(r) if r.url.is_some() => (tr!("Celular ligado"), t.st_trabalhando, tr!("Remote Control ligado: clique para desligar")),
-                            Some(_) => (tr!("Celular: erro"), t.erro, tr!("O Remote Control não ligou: clique para tentar de novo")),
-                        };
-                        d.child(chip("nat-remoto", rotulo.into(), cor_r).tooltip(crate::dica::dica(dica)).on_click(cx.listener(|this, _, _, cx| this.alternar_remoto(cx))))
-                    })
-                    .when(!fim, |d| d.child(div().opacity(0.75).child(if ocupado { tr!("Enter põe na fila · Esc interrompe") } else { tr!("Enter envia · Shift+Enter quebra a linha") })))
-                    .child(div().flex_1())
-                    // continua a mesma conversa no Claude Code de verdade (para /config, /usage e o que só existe lá)
-                    .when(!fim, |d| {
-                        d.child(chip("nat-terminal", tr!("Abrir no terminal").into(), if ocupado { t.fraco } else { t.apagado }).on_click(cx.listener(move |this, _, _, cx| {
-                            if !ocupado {
-                                this.trocar_modo(sessoes::ModoSessao::Terminal, cx);
-                            }
-                        })))
-                    })
-                    .when(ocupado && !fim, |d| {
-                        d.child(chip("nat-parar", tr!("Parar").into(), t.st_esperando).on_click(cx.listener(|this, _, _, cx| this.acao(cx, |s, id| s.interromper(id)))))
-                    })
-                    .child(chip("nat-enviar", tr!("Enviar").into(), t.destaque).on_click(cx.listener(|this, _, window, cx| this.enviar(window, cx)))),
-            ),
+            .child(barra),
             )
+            .children(self.aviso_do_ditado(t))
             .children(self.menu.map(|qual| self.menu_rodape(qual, &est, t, cx)))
-            .into_any_element()
-    }
-
-    /// O menu de modo ou de modelo, por cima da barra do rodapé (abre para cima).
-    fn menu_rodape(&self, qual: &'static str, est: &NativoEstado, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
-        use crate::nativo_ui as nu;
-        let itens: Vec<(String, String, String, bool)> = if qual == "modo" {
-            nu::modos_do_menu(&est.modo).into_iter().map(|m| (m.clone(), nu::rotulo_modo(&m), nu::dica_modo(&m).to_string(), m == est.modo)).collect()
-        } else {
-            est.modelos.iter().map(|m| (m.value.clone(), m.display_name.clone(), m.description.clone().unwrap_or_default(), est.modelo.as_deref() == Some(m.value.as_str()))).collect()
-        };
-        div()
-            .absolute()
-            .bottom(px(44.))
-            .left(px(14.))
-            .w(px(320.))
-            .p(px(4.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(t.linha_forte)
-            .bg(t.elevado)
-            .shadow_lg()
-            .font_family(SharedString::from(t.fontes.ui.clone()))
-            .text_size(px(12.5))
-            .children(itens.into_iter().map(|(valor, rotulo, dica, atual)| {
-                div()
-                    .id(SharedString::from(format!("menu:{qual}:{valor}")))
-                    .flex()
-                    .flex_col()
-                    .px(px(10.))
-                    .py(px(5.))
-                    .rounded(px(5.))
-                    .when(atual, |d| d.bg(t.selecionado))
-                    .hover(|d| d.bg(t.hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let v = valor.clone();
-                        if qual == "modo" {
-                            this.acao(cx, move |s, id| s.mudar_modo(id, &v));
-                        } else {
-                            this.acao(cx, move |s, id| s.mudar_modelo(id, &v));
-                        }
-                        this.menu = None;
-                        cx.notify();
-                    }))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(rotulo))
-                    .when(!dica.is_empty(), |d| d.child(div().text_size(px(11.5)).text_color(t.apagado).child(dica)))
-            }))
             .into_any_element()
     }
 
