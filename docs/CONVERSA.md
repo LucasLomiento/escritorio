@@ -54,7 +54,7 @@ novo leva um `derived-from` com `"via":"clear"`).
 | subtype | parâmetros | resposta |
 |---|---|---|
 | `interrupt` | — | `{still_queued: […]}`; o turno acaba com `[Request interrupted by user]` |
-| `set_permission_mode` | `mode` | — |
+| `set_permission_mode` | `mode` | `{mode}` (o que valeu: `manual` vira `default`), mais um `system`/`status` com o `permissionMode`; um modo desconhecido volta `error` ("must be one of acceptEdits, auto, bypassPermissions, default, dontAsk, plan") |
 | `set_model` | `model` | — |
 | `get_settings` | — | `{effective, sources, applied:{model, effort}}`; o app lê o `applied.effort` (ao abrir e depois de trocar modelo ou esforço) |
 | `apply_flag_settings` | `settings:{effortLevel}` | — (o esforço só desta sessão, como o `--settings`; nada vai para o `~/.claude`) |
@@ -69,6 +69,23 @@ cancela com `control_cancel_request`. A resposta é `{behavior:"allow", updatedI
 Os modelos do initialize trazem `resolvedModel`, `supportsEffort` e `supportedEffortLevels` (low, medium, high,
 xhigh, max): o chip mostra o modelo servido (o `message.model` da resposta) e o esforço, e o seletor só oferece os
 níveis do modelo escolhido.
+
+## Modo, modelo e esforço ao abrir
+
+O Claude Code não guarda na conversa o modo, o modelo nem o esforço: um `--resume` volta no padrão (o `defaultMode`
+das configurações dele, ou "default"). Conferido no 2.1.332, só com pedidos de controle (initialize, get_settings,
+set_permission_mode), sem mensagem nenhuma ao modelo:
+
+- `--permission-mode auto` abre com `current_permission_mode: "auto"` no initialize; `--permission-mode default` e
+  `manual` (o nome novo que o `--help` mostra) abrem em `"default"`; `--effort low --model sonnet` aparecem no
+  `get_settings` (`applied: {model: "claude-sonnet-5-5", effort: "low"}`);
+- `set_permission_mode` aceita `auto`, `default`, `manual` (responde `{mode: "default"}`), `acceptEdits`, `plan` e
+  `dontAsk`, cada um com um `system`/`status` trazendo o `permissionMode` novo.
+
+O Escritório lembra esses ajustes por conversa na pasta de dados dele (`sessoes/src/memoria.rs`) e passa de novo
+(`--permission-mode`, `--model`, `--effort`) ao retomar, no terminal e aqui; o Remote Control, pelo pedido
+`remote_control` logo depois do initialize. A extensão tem o `initialPermissionMode` para as conversas novas; aqui é a
+preferência "Modo de permissão inicial".
 
 ## Cache do prompt (o "59m" da extensão)
 
@@ -85,7 +102,8 @@ conecta, a resposta traz `session_url` (o link da sessão) e chegam
 `{"type":"system","subtype":"bridge_state","state":"ready"|"connected"|"failed"|"policy_disabled",…,"bridge_epoch":n}`.
 `enabled: false` desliga. A extensão mostra uma pílula "Remote Control" (conectando, ligado com o link, erro), escreve
 na conversa uma linha "continue aqui, no celular ou em claude.ai/code" e volta para desligado quando chega `failed` ou
-`policy_disabled` da mesma `bridge_epoch`. Conferido no 2.1.332: liga, devolve o link e desliga.
+`policy_disabled` da mesma `bridge_epoch`. O Escritório não escreve a linha: ligado, só a pílula verde, e o link fica no
+menu dela (copiar, desligar); o erro aparece acima da caixa. Conferido no 2.1.332: liga, devolve o link e desliga.
 
 ## O que o Escritório já fazia e o que faltava
 

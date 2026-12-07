@@ -186,3 +186,25 @@ fn microfone_sem_whisper_abre_o_cartao_do_que_falta(cx: &mut TestAppContext) {
     assert!(!tem(vcx, "nat-gravando"));
     assert!(c.read_with(vcx, |c, _| c.barra.msg_de_teste()).is_some_and(|(m, erro)| m.contains("Whisper") && !erro));
 }
+
+#[gpui::test]
+fn remote_control_ligado_e_a_pilula_e_o_link_fica_no_menu(cx: &mut TestAppContext) {
+    let url = "https://claude.ai/code/session_teste";
+    let est = NativoEstado { remoto: Some(nucleo::tipos::NativoRemoto { conectando: false, url: Some(url.into()), erro: None }), ..estado() };
+    let (c, vcx) = janela(cx, est);
+    // nenhuma linha com o link acima da caixa: só a pílula
+    assert!(tem(vcx, "nat-remoto"));
+    assert!(!tem(vcx, "nat-menu:remoto"));
+    // o clique abre o menu com o link: copiar leva o link e fecha o menu
+    clicar(vcx, "nat-remoto");
+    assert!(tem(vcx, "nat-menu:remoto"));
+    assert!(tem(vcx, "nat-remoto-desligar"));
+    clicar(vcx, "nat-remoto-copiar");
+    assert!(!tem(vcx, "nat-menu:remoto"));
+    assert_eq!(vcx.read_from_clipboard().and_then(|i| i.text()).as_deref(), Some(url));
+    // com erro, a linha do erro continua e o clique tenta de novo (sem menu)
+    c.update(vcx, |c, _| c.estado.as_mut().unwrap().remoto = Some(nucleo::tipos::NativoRemoto { conectando: false, url: None, erro: Some("caiu".into()) }));
+    redesenhar(vcx);
+    clicar(vcx, "nat-remoto");
+    assert!(!tem(vcx, "nat-menu:remoto"));
+}
