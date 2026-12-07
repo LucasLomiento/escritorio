@@ -145,6 +145,33 @@ pub fn copiar_para(raiz: &Path, origem: &Path, dir: &str) -> Result<String, Stri
     Ok(r)
 }
 
+/// O primeiro nome livre em `dir` para "Manter os dois", como o Explorador do Windows: `nome (1).ext`, `nome (2).ext`…
+/// (numa pasta o número vai no fim: `pasta (1)`).
+pub fn nome_livre_dos_dois(raiz: &Path, dir: &str, nome: &str, pasta: bool) -> String {
+    let base = resolver_dentro(raiz, dir);
+    let existe = |n: &str| base.as_ref().is_some_and(|b| b.join(n).symlink_metadata().is_ok());
+    let (corpo, ext) = if pasta { (nome, "") } else { crate::colagem::corpo_e_extensao(nome) };
+    let com = |n: u32| if ext.is_empty() { format!("{corpo} ({n})") } else { format!("{corpo} ({n}).{ext}") };
+    (1u32..10_000).map(com).find(|n| !existe(n)).unwrap_or_else(|| com(10_000))
+}
+
+/// Copia um item da sala (`de`) para `para`, também na sala; `para` não pode existir. Devolve o caminho novo.
+pub fn copiar_como(raiz: &Path, de: &str, para: &str) -> Result<String, String> {
+    let (_, origem) = local_de(raiz, de)?;
+    let meta = std::fs::metadata(&origem).map_err(|_| tr!("não encontrado"))?;
+    let destino = relativo_seguro(para).ok_or(tr!("caminho inválido"))?;
+    if meta.is_dir() && (destino == de || destino.starts_with(&format!("{de}/"))) {
+        return Err(tr!("não dá para copiar uma pasta para dentro dela mesma").into());
+    }
+    let (r, alvo) = novo_local(raiz, &destino)?;
+    if meta.is_dir() {
+        copiar_pasta(&origem, &alvo).map_err(|e| e.to_string())?;
+    } else {
+        std::fs::copy(&origem, &alvo).map_err(|e| e.to_string())?;
+    }
+    Ok(r)
+}
+
 /// Copia a pasta com tudo dentro. Links para pastas ficam de fora (não dá volta); links para arquivos viram cópias.
 fn copiar_pasta(de: &Path, para: &Path) -> std::io::Result<()> {
     std::fs::create_dir(para)?;
@@ -206,12 +233,12 @@ pub fn para_lixeira(raiz: &Path, rels: &[String]) -> Result<Vec<String>, String>
 
 /// Um item para a lixeira: o `gio trash` no Linux; no Windows, a Lixeira do sistema (`SHFileOperationW` com desfazer,
 /// sem perguntar nem mostrar progresso).
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(test)))]
 fn lixeira(full: &Path) -> bool {
     std::process::Command::new("gio").arg("trash").arg("--").arg(full).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn lixeira(full: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW, SHFileOperationW};
@@ -231,6 +258,16 @@ fn lixeira(full: &Path) -> bool {
         op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16;
         SHFileOperationW(&mut op) == 0 && op.fAnyOperationsAborted == 0
     }
+}
+
+/// Nos testes, a lixeira do sistema fica de fora: o item vai para `target/teste/lixeira`.
+#[cfg(test)]
+fn lixeira(full: &Path) -> bool {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let pasta = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/teste/lixeira");
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let nome = format!("{}-{n}-{}", std::process::id(), full.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+    std::fs::create_dir_all(&pasta).is_ok() && std::fs::rename(full, pasta.join(nome)).is_ok()
 }
 
 #[cfg(test)]
@@ -284,5 +321,25 @@ mod testes {
         // a pasta da sala para dentro dela mesma, não
         assert!(copiar_para(&raiz, &raiz.join("docs"), "docs/sub").is_err());
         assert!(copiar_para(&raiz, &fora.join("não existe.txt"), "").is_err());
+    }
+
+    #[test]
+    fn copiar_dentro_da_sala_e_nome_dos_dois() {
+        let raiz = pasta_de_teste("copiar-como");
+        criar(&raiz, "a/b/c.txt", false).unwrap();
+        criar(&raiz, "d", true).unwrap();
+        assert_eq!(copiar_como(&raiz, "a/b/c.txt", "d/c.txt").unwrap(), "d/c.txt");
+        assert!(copiar_como(&raiz, "a/b/c.txt", "d/c.txt").is_err(), "o destino já existe");
+        assert_eq!(copiar_como(&raiz, "a", "d/a").unwrap(), "d/a");
+        assert!(raiz.join("d/a/b/c.txt").is_file());
+        assert!(copiar_como(&raiz, "a", "a/b/a").is_err(), "a pasta para dentro dela mesma");
+        assert!(copiar_como(&raiz, "a/b/c.txt", "../fora.txt").is_err());
+        assert_eq!(nome_livre_dos_dois(&raiz, "d", "c.txt", false), "c (1).txt");
+        criar(&raiz, "d/c (1).txt", false).unwrap();
+        assert_eq!(nome_livre_dos_dois(&raiz, "d", "c.txt", false), "c (2).txt");
+        assert_eq!(nome_livre_dos_dois(&raiz, "d", "a", true), "a (1)");
+        // a pasta com ponto no nome não perde o fim
+        criar(&raiz, "v1.2", true).unwrap();
+        assert_eq!(nome_livre_dos_dois(&raiz, "", "v1.2", true), "v1.2 (1)");
     }
 }

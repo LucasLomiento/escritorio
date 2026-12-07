@@ -261,4 +261,17 @@
 "formato 3D desconhecido" = "unknown 3D format"
 "o arquivo não tem nenhum triângulo" = "the file has no triangles"
 
+[ide/vista/arvore_arrasto.rs]
+"Mover {nome} para {pasta}?" = "Move {nome} to {pasta}?"
+"Mover {n} itens para {pasta}?" = "Move {n} items to {pasta}?"
+"Mover" = "Move"
+"Não perguntar de novo" = "Don't ask again"
+"Já existe {nome} em {pasta}. Substituir?" = "{nome} already exists in {pasta}. Replace it?"
+"Já existem {n} itens com esses nomes em {pasta}. Substituir?" = "{n} items with these names already exist in {pasta}. Replace them?"
+"Substituir manda o que está lá para a lixeira. Manter os dois dá outro nome ao que chega, como “nome (1)”." = "Replace moves what's there to the Trash. Keep Both gives the incoming item another name, like “name (1)”."
+"Manter os dois" = "Keep Both"
+"Não moveu {nome}: {e}" = "Couldn't move {nome}: {e}"
+"Não dá para substituir {nome}: o que você arrastou está dentro dele." = "Can't replace {nome}: what you dragged is inside it."
+"{nome} está aberto com alterações não salvas: salve ou feche antes de substituir." = "{nome} is open with unsaved changes: save or close it before replacing."
+
 [compartilhados (iguais aos de conversa.toml)]

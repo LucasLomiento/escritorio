@@ -431,6 +431,13 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
         p.guardar_nao_salvos,
         |_, cx| Preferencias::mudar(cx, |p| p.guardar_nao_salvos = !p.guardar_nao_salvos),
     ));
+    v.push(Item::sim_nao(
+        C::Editor,
+        tr!("Perguntar antes de mover arrastando na árvore"),
+        tr!("Soltar arquivos ou pastas numa pasta da árvore de arquivos pergunta antes de mover (com Ctrl, copia sem perguntar)."),
+        p.confirmar_arrastar,
+        |_, cx| Preferencias::mudar(cx, |p| p.confirmar_arrastar = !p.confirmar_arrastar),
+    ));
     let editor = crate::editor_externo::Editor::escolhido(&p.editor);
     v.push(Item::novo(
         C::Editor,

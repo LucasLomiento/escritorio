@@ -433,6 +433,9 @@ impl Ide {
                     });
                 });
             }),
+            outra: None,
+            nao_perguntar: None,
+            neutro: false,
         });
         cx.notify();
     }
