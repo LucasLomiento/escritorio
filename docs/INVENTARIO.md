@@ -19,16 +19,17 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 - [x] Atalhos globais: `/` busca, `T` terminal, `P` próximo pedido, `D` meu dia, Esc em cascata
 
 ## Barra lateral
-- [x] Busca (agente, projeto, conta)
-- [x] Salas, agentes, subagentes em árvore, estado em palavras, espera de shell, avatares
-- [x] Projetos dentro da sala (cabeçalho, recolher)
-- [x] Recolher sala (seta), guardado entre aberturas
+- [x] Busca (agente, projeto, grupo, conta)
+- [x] Projetos (as salas do código), agentes, subagentes em árvore, estado em palavras, espera de shell, avatares
+- [x] Grupos dentro do projeto (os "projetos" do código e do `projetos.json`; cabeçalho, recolher)
+- [x] Recolher o projeto (seta), guardado entre aberturas
 - [x] Ícone de terminal vivo na linha do agente (aparece com o mouse; aceso com o terminal aberto; pisca esperando você)
-- [x] Menu da sala: Recolher, Renomear sala, Novo projeto…, Fixar projeto / Desafixar projeto, Remover sala… (+ botão de novo projeto no cabeçalho)
-- [x] Salas fixas pela interface (branch `windows-salas-fixas`): o "+" ao lado da busca (e o botão direito no espaço vazio embaixo das salas) é "Adicionar projeto…": abre o seletor de pastas do sistema (o mesmo do Novo agente) e a pasta escolhida vira sala fixa (`pin_room` em `nucleo/src/modelo/salas_fixas.rs`: entra no fim do `pinned-rooms.json`, criado se não existe, uma sala por linha, as outras chaves e campos como estavam, gravação atômica, sem repetir a mesma pasta; um arquivo ilegível não é tocado), aparece na hora (o núcleo devolve o snapshot novo, sem esperar o ciclo) e abre (IDE e painel da sala). A conta é a padrão, como no Novo agente (a sala fixa guarda a conta só quando o arquivo traz uma). "Fixar projeto" no botão direito da sala que já existe (com sessões) só a marca como fixa; "Desafixar projeto" (`unpin_room`) a tira do arquivo e ela volta a sumir quando não tiver sessões nem projetos, sem apagar nada; o "Remover sala…" continua igual. A fixa tem um alfinete discreto ao lado do nome; sem nenhuma sessão nem projeto, embaixo do nome, o texto apagado "Nenhuma sessão. Clique para abrir a IDE ou comece uma Nova sessão.", que abre a IDE na pasta e o painel da sala (Continuar conversa, Nova sessão). A ordem: as fixas ficam nas primeiras vagas, na ordem do arquivo, ao abrir o app; a adicionada com o app aberto entra na próxima vaga livre (o fim da lista) e sobe para a ordem do arquivo na próxima abertura. Falta: arrastar para reordenar (não existe para as salas), escolher a conta ao adicionar com mais de uma conta, e o nome da sala no arquivo (o Renomear continua no `rooms.json`)
-- [x] Menu do agente: Renomear…, Bifurcar conversa, Abrir em outra janela, Novo projeto com esta conversa…, mover para projeto
-- [x] Projetos: criar, renomear/subpasta, apagar, "+" nova sessão, "⋯", arrastar conversa para o projeto, nome leva a IDE à subpasta
-- [x] Ponto piscando na sala recolhida com alguém esperando você
+- [x] Menu do projeto (a sala): Recolher o projeto, Renomear projeto, Novo grupo…, Fixar projeto / Desafixar projeto, Remover projeto… (+ botão "Novo grupo neste projeto" no cabeçalho)
+- [x] Projetos fixos (as salas fixas do código) pela interface (branch `windows-salas-fixas`): o "+" ao lado da busca (e o botão direito no espaço vazio embaixo dos projetos) é "Adicionar projeto…": abre o seletor de pastas do sistema (o mesmo do Novo agente) e a pasta escolhida vira sala fixa (`pin_room` em `nucleo/src/modelo/salas_fixas.rs`: entra no fim do `pinned-rooms.json`, criado se não existe, uma sala por linha, as outras chaves e campos como estavam, gravação atômica, sem repetir a mesma pasta; um arquivo ilegível não é tocado), aparece na hora (o núcleo devolve o snapshot novo, sem esperar o ciclo) e abre (IDE e painel da sala). A conta é a padrão, como no Novo agente (a sala fixa guarda a conta só quando o arquivo traz uma). "Fixar projeto" no botão direito da sala que já existe (com sessões) só a marca como fixa; "Desafixar projeto" (`unpin_room`) a tira do arquivo e ela volta a sumir quando não tiver sessões nem projetos, sem apagar nada; o "Remover projeto…" continua igual. A fixa tem um alfinete discreto ao lado do nome; sem nenhuma sessão nem projeto, embaixo do nome, o texto apagado "Nenhuma sessão. Clique para abrir a IDE ou comece uma Nova sessão.", que abre a IDE na pasta e o painel da sala (Continuar conversa, Nova sessão). A ordem: as fixas ficam nas primeiras vagas, na ordem do arquivo, ao abrir o app; a adicionada com o app aberto entra na próxima vaga livre (o fim da lista) e sobe para a ordem do arquivo na próxima abertura. Falta: arrastar para reordenar (não existe para as salas), escolher a conta ao adicionar com mais de uma conta, e o nome da sala no arquivo (o Renomear continua no `rooms.json`)
+- [x] Menu do agente: Renomear…, Bifurcar conversa, Abrir em outra janela, Novo grupo com esta conversa…, mover para grupo
+- [x] Grupos: criar, renomear/subpasta, apagar, "+" nova sessão, "⋯", arrastar conversa para o grupo, nome leva a IDE à subpasta
+- [x] Nomes na tela (branch `windows-salas-fixas`): a "sala" virou "projeto" e o "projeto" de dentro dela virou "grupo" em todo texto visível (menus, dicas, avisos, ajuda, Configurações, o painel do projeto, o README e o catálogo inglês: "room" virou "project" e o "project" de dentro, "group"); o código, as chaves de JSON e os arquivos (`rooms.json`, `pinned-rooms.json`, `projetos.json`) continuam com os nomes de antes. O nome do agente ou da sala no Remote Control continua o mesmo
+- [x] Ponto piscando no projeto recolhido com alguém esperando você
 
 ## Conversa (janela do terminal)
 - [x] Conversa do transcript, filtros, Markdown, ferramentas, perguntas marcadas, recolher longos
@@ -78,7 +79,7 @@ Lista de conferência da reescrita (fonte: a ajuda e os módulos da interface do
 
 ## Painéis à direita
 - [x] Painel do agente (boneco, conta, sala, estado, Abrir terminal, Agora, subagentes, linha do tempo, números)
-- [x] Painel da sala (Continuar conversa, Nova sessão, agentes, atividade recente)
+- [x] Painel do projeto (a sala: Continuar conversa, Nova sessão, agentes, atividade recente)
 - [x] Demitir (confirmação; trabalhando encerra a sessão)
 - [x] Renomear (clique duplo no nome) e editor de personagem (lápis: peças, prévia, sortear, salvar, voltar ao sorteio)
 - [x] Mandar mensagem: a portinha dos plugins (127.0.0.1:4747, ou a seguinte livre), `ESCRITORIO_PORT` nas sessões abertas aqui, fila com presença, entrega e confirmação, atividade "Mensagem pelo Escritório"; `/api/mod/summary` para o aviso embaixo do prompt

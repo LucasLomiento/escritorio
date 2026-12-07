@@ -2475,9 +2475,9 @@ impl Conversa {
                                 let status = ag.map(|g| g.status).unwrap_or(AgentStatus::Offline);
                                 let precisa = status == AgentStatus::Waiting;
                                 let dica_aba = match (sala.is_empty(), precisa) {
-                                    (_, true) if !sala.is_empty() => trf!("{nome} · sala {sala} · precisa de você", nome, sala),
+                                    (_, true) if !sala.is_empty() => trf!("{nome} · projeto {sala} · precisa de você", nome, sala),
                                     (_, true) => trf!("{nome} · precisa de você", nome),
-                                    (false, false) => trf!("{nome} · sala {sala}", nome, sala),
+                                    (false, false) => trf!("{nome} · projeto {sala}", nome, sala),
                                     (true, false) => nome.clone(),
                                 };
                                 aba(SharedString::from(format!("aba:{id}")), ativa)
@@ -2815,7 +2815,7 @@ impl Conversa {
                     .flex_1()
                     .when(abas.is_none(), |d| d.child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(cor("#f3f6fc").filter(|_| t.escuro).unwrap_or(t.texto)).child(nome)))
                     .children(abas)
-                    .when(hist.is_none() && !self.sala.is_empty() && self.lugar == Lugar::Janela, |d| d.child(div().min_w(px(30.)).truncate().text_size(px(12.)).text_color(t.apagado).child(trf!("sala {sala}", sala = self.sala))))
+                    .when(hist.is_none() && !self.sala.is_empty() && self.lugar == Lugar::Janela, |d| d.child(div().min_w(px(30.)).truncate().text_size(px(12.)).text_color(t.apagado).child(trf!("projeto {sala}", sala = self.sala))))
                     .when_some(hist.clone(), |d, h| {
                         let quando = chrono::DateTime::from_timestamp_millis(h.inicio)
                             .map(|x| {

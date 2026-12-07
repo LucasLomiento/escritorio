@@ -221,7 +221,7 @@ pub struct SecaoProjeto<'a> {
     pub nos: Vec<&'a No>,
 }
 
-/// Divide os agentes da sala pelos projetos dela; sem projetos, uma seção só ("Sem projeto", sem cabeçalho).
+/// Divide os agentes da sala pelos projetos dela; sem projetos, uma seção só ("Sem grupo", sem cabeçalho).
 pub fn secoes_da_sala<'a>(projetos: &'a [ProjectInfo], nos: &'a [No], filtrando: bool) -> Vec<SecaoProjeto<'a>> {
     if projetos.is_empty() {
         return vec![SecaoProjeto { projeto: None, nos: nos.iter().collect() }];

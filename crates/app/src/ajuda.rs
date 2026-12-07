@@ -32,10 +32,10 @@ const ICONES: [(&str, &str); 16] = [
     ("⚠️", tm!("Algo deu errado")),
 ];
 
-const INTRO: &str = tm!("À esquerda, cada projeto é uma sala e cada sessão do Claude Code é um personagem, com o que está fazendo agora e os subagentes logo abaixo. No centro, os arquivos do projeto escolhido; à direita, os detalhes da sala ou do agente. Tudo roda neste computador.");
+const INTRO: &str = tm!("À esquerda, os projetos (cada um uma pasta) e, dentro de cada um, as sessões do Claude Code, cada uma um personagem, com o que está fazendo agora e os subagentes logo abaixo. No centro, os arquivos do projeto escolhido; à direita, os detalhes do projeto ou do agente. Tudo roda neste computador.");
 
 const IDE: [&str; 14] = [
-    tm!("Clique numa sala ou num agente para abrir o projeto dele no centro. Clicar num agente abre também o terminal dele; o botão direito mostra os detalhes à direita."),
+    tm!("Clique num projeto ou num agente para abrir a pasta no centro. Clicar num agente abre também o terminal dele; o botão direito mostra os detalhes à direita."),
     tm!("Arquivos: a árvore do projeto. Amarelo mudou, verde é novo, riscado em vermelho foi apagado; pastas com alteração ganham um ponto."),
     tm!("Alterações: o que mudou desde o último commit, com as linhas a mais e a menos. Clique para ver o diff, lado a lado ou numa coluna só (botão no canto das abas)."),
     tm!("Histórico: os branches e os commits recentes. Clique num commit para ver os arquivos dele e o diff de cada um."),
@@ -52,15 +52,15 @@ const IDE: [&str; 14] = [
 ];
 
 const TERMINAL: [&str; 21] = [
-    tm!("Nos detalhes de uma sala, “Nova sessão” abre um Claude Code novo na pasta e “Continuar conversa” retoma a última conversa dela."),
+    tm!("Nos detalhes de um projeto, “Nova sessão” abre um Claude Code novo na pasta e “Continuar conversa” retoma a última conversa dele."),
     tm!("Nos detalhes de um agente, “Abrir terminal” (ou a tecla T) mostra o terminal. Nas sessões abertas aqui, ele é o Claude Code de verdade: dá para digitar e responder."),
     tm!("Sessão aberta em outro terminal: “Assumir daqui” fecha a sessão lá e continua a mesma conversa aqui."),
     tm!("As teclas são as do foot: Shift+Enter quebra a linha, Ctrl+Shift+C e Ctrl+Shift+V (ou Ctrl+Insert e Shift+Insert) copiam e colam, Esc interrompe o Claude."),
     tm!("Fechar a janela do terminal não encerra a sessão; “Encerrar” encerra (a conversa fica salva)."),
     tm!("O terminal fica encaixado embaixo da IDE, como no VS Code: uma aba para cada terminal aberto (as sessões do Claude, com o boneco e o estado, e os terminais comuns). A borda de cima muda a altura; o botão de maximizar ocupa a área toda. O “×” de uma sessão do Claude (ou o botão do meio do mouse na aba) só a tira do painel (ela continua); o de um terminal comum o encerra. O “+” abre um terminal comum na pasta do projeto aberto na IDE, sem precisar de agente."),
     tm!("Ctrl+` (no teclado ABNT2, Ctrl e a tecla à esquerda do 1) ou Ctrl+J abre e fecha o terminal de qualquer lugar, até de dentro dele. Sem terminal aberto, abre um terminal comum na pasta do projeto. O botão de soltar, na barra do terminal, volta à janela flutuante por cima da IDE (e o de encaixar, nela, traz de volta); fica gravado em Configurações > Terminal."),
-    tm!("Os agentes ficam na sala depois que a sessão acaba (inclusive depois de reiniciar o computador), parados. Clique num deles: “Continuar conversa” retoma de onde parou. “Demitir”, no topo do painel do agente, tira do escritório (se ele estiver trabalhando, encerra a sessão antes; a conversa continua salva)."),
-    tm!("Projetos: separe as conversas de trabalhos diferentes que partem da mesma sala. O ícone de pasta com + no nome da sala (ou o botão direito nela) cria um, com uma subpasta opcional. Arraste um agente para o projeto (ou use o botão direito nele); o + do projeto abre uma sessão nova já dentro dele, na pasta da sala. Clicar no projeto abre a IDE na subpasta dele; o ▾ recolhe. Apagar um projeto não apaga nenhuma conversa."),
+    tm!("Os agentes ficam no projeto depois que a sessão acaba (inclusive depois de reiniciar o computador), parados. Clique num deles: “Continuar conversa” retoma de onde parou. “Demitir”, no topo do painel do agente, tira do escritório (se ele estiver trabalhando, encerra a sessão antes; a conversa continua salva)."),
+    tm!("Grupos: separe as conversas de trabalhos diferentes que partem do mesmo projeto. O ícone de pasta com + no nome do projeto (ou o botão direito nele) cria um, com uma subpasta opcional. Arraste um agente para o grupo (ou use o botão direito nele); o + do grupo abre uma sessão nova já dentro dele, na pasta do projeto. Clicar no grupo abre a IDE na subpasta dele; o ▾ recolhe. Apagar um grupo não apaga nenhuma conversa."),
     tm!("O botão com a seta para fora, na barra do terminal, leva o terminal para uma janela separada, que dá para arrastar pela barra para qualquer lugar (até outro monitor); as próximas conversas abrem lá também, até o botão de voltar para dentro."),
     tm!("Solte um arquivo no terminal (do gerenciador de arquivos ou da árvore) para mandar o caminho ao Claude; imagem vai anexada."),
     tm!("No editor, selecione linhas e use Ctrl+> (ou o botão direito, Mandar para o terminal) para escrever a menção do trecho no terminal da sessão do projeto."),
@@ -70,7 +70,7 @@ const TERMINAL: [&str; 21] = [
     tm!("Sessões do Claude abertas fora do Escritório (num terminal do sistema) não entram sozinhas na barra lateral: o ícone no canto de cima, à direita, mostra quantas há e pergunta se importa cada uma. Configurações > Barra lateral volta ao jeito antigo."),
     tm!("O nome de cada agente é o da conversa (o título que o Claude dá). Para trocar: botão direito no agente, Renomear…, ou clique duplo no nome no painel do agente."),
     tm!("Quando outro terminal precisa de você, um sino aparece no canto de cima da janela de terminal: o clique leva até ele. O botão de janela na barra do terminal (ou \"Abrir em outra janela\" no botão direito do agente) abre mais uma janela de terminal."),
-    tm!("Com mais de um terminal na sala (uma bifurcação, por exemplo), a barra da janela ganha uma aba para cada um. O botão “Terminal” abre um terminal comum (sem o Claude) na pasta em que o agente roda, numa aba ao lado das dos agentes. “exit” fecha a aba."),
+    tm!("Com mais de um terminal no projeto (uma bifurcação, por exemplo), a barra da janela ganha uma aba para cada um. O botão “Terminal” abre um terminal comum (sem o Claude) na pasta em que o agente roda, numa aba ao lado das dos agentes. “exit” fecha a aba."),
     tm!("As sessões abertas aqui rodam no Claude Code de verdade, num terminal do Escritório: a tela dele aparece inteira (permissões, perguntas, planos, /config, /usage, Shift+Tab para o modo, Esc para interromper, Ctrl+V cola imagem). Só prompts e Sem ferramentas mostram a conversa filtrada em cima (dá para selecionar e copiar com Ctrl+C) e, embaixo, a caixa de digitar do Claude; Tudo volta à tela inteira."),
     tm!("Quando o limite de 5 horas ou da semana acaba, a sessão no terminal continua aberta: assim que o limite renova, é só mandar a próxima mensagem nela."),
 ];
@@ -78,11 +78,11 @@ const TERMINAL: [&str; 21] = [
 const PRIVACIDADE: [&str; 3] = [
     tm!("Não há servidor: a interface e a leitura das sessões rodam dentro do app, neste computador, e nada abre conexão para fora."),
     tm!("As sessões do Claude são só lidas (~/.claude); os dados do Escritório ficam em ~/.local/share/escritorio-rs."),
-    tm!("Sem conta, login, telemetria ou consulta de versão. A IDE não sai da pasta da sala e nunca apaga de vez: o que sai vai para a lixeira."),
+    tm!("Sem conta, login, telemetria ou consulta de versão. A IDE não sai da pasta do projeto e nunca apaga de vez: o que sai vai para a lixeira."),
 ];
 
 const ATALHOS: [(&str, &str); 14] = [
-    ("/", tm!("Buscar agente, projeto ou conta")),
+    ("/", tm!("Buscar agente, projeto, grupo ou conta")),
     ("T", tm!("Abrir ou fechar o terminal do agente selecionado")),
     (tm!("Ctrl+` ou Ctrl+J"), tm!("Abrir ou fechar o terminal (sem nenhum, abre um na pasta do projeto)")),
     ("Ctrl+P", tm!("Buscar um arquivo do projeto aberto no centro")),

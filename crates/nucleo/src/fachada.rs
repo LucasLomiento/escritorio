@@ -292,7 +292,7 @@ impl Escritorio {
         let conta = conta.map(str::trim).filter(|c| !c.is_empty());
         pin_room(&self.config.dados.join("pinned-rooms.json"), &path, None, conta).map_err(|e| {
             crate::log::aviso(&format!("Salas fixas: {e}"));
-            tr!("não deu para gravar a lista das pastas fixas").to_string()
+            tr!("não deu para gravar a lista dos projetos fixos").to_string()
         })?;
         let id = self.office.fixar(PinnedRoom { path, name: None, account: conta.map(String::from) });
         self.fechar_revisao();
@@ -337,10 +337,10 @@ impl Escritorio {
         if f.is_empty() {
             return Ok(None);
         }
-        let raiz = self.office.room_path(sala).ok_or(tr!("sala não encontrada"))?;
-        let raiz_real = std::fs::canonicalize(raiz).map_err(|_| tr!("sala não encontrada").to_string())?;
-        let real = std::fs::canonicalize(raiz_real.join(f)).map_err(|_| trf!("a subpasta {f} não existe na sala", f))?;
-        let rel = real.strip_prefix(&raiz_real).map_err(|_| trf!("a subpasta {f} não existe na sala", f))?;
+        let raiz = self.office.room_path(sala).ok_or(tr!("projeto não encontrado"))?;
+        let raiz_real = std::fs::canonicalize(raiz).map_err(|_| tr!("projeto não encontrado").to_string())?;
+        let real = std::fs::canonicalize(raiz_real.join(f)).map_err(|_| trf!("a subpasta {f} não existe no projeto", f))?;
+        let rel = real.strip_prefix(&raiz_real).map_err(|_| trf!("a subpasta {f} não existe no projeto", f))?;
         if !real.is_dir() {
             return Err(trf!("{f} não é uma pasta", f));
         }
@@ -350,55 +350,55 @@ impl Escritorio {
 
     pub fn criar_projeto(&mut self, sala: &str, nome: &str, pasta: Option<&str>) -> Result<crate::tipos::ProjectInfo, String> {
         if self.office.room_path(sala).is_none() {
-            return Err(tr!("sala não encontrada").into());
+            return Err(tr!("projeto não encontrado").into());
         }
         let pasta = self.subpasta(sala, pasta)?;
-        let p = self.office.deps.projetos.as_mut().ok_or(tr!("projetos desligados"))?.criar(sala, nome, pasta.as_deref())?;
+        let p = self.office.deps.projetos.as_mut().ok_or(tr!("grupos desligados"))?.criar(sala, nome, pasta.as_deref())?;
         self.office.projetos_mudaram(Some(sala));
         Ok(Projetos::info(&p))
     }
 
     /// Muda o nome e/ou a subpasta (`Some("")` tira a subpasta).
     pub fn editar_projeto(&mut self, id: &str, nome: Option<&str>, pasta: Option<&str>) -> Result<crate::tipos::ProjectInfo, String> {
-        let sala = self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or(tr!("projeto não encontrado"))?;
+        let sala = self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or(tr!("grupo não encontrado"))?;
         let pasta = match pasta {
             None => None,
             Some(f) => Some(self.subpasta(&sala, Some(f))?.unwrap_or_default()),
         };
-        let p = self.office.deps.projetos.as_mut().ok_or(tr!("projetos desligados"))?.editar(id, nome, pasta.as_deref())?.ok_or(tr!("projeto não encontrado"))?;
+        let p = self.office.deps.projetos.as_mut().ok_or(tr!("grupos desligados"))?.editar(id, nome, pasta.as_deref())?.ok_or(tr!("grupo não encontrado"))?;
         self.office.projetos_mudaram(None);
         Ok(Projetos::info(&p))
     }
 
-    /// Apaga o projeto; as conversas voltam para "Sem projeto".
+    /// Apaga o projeto; as conversas voltam para "Sem grupo".
     pub fn apagar_projeto(&mut self, id: &str) -> Result<(), String> {
         if !self.office.deps.projetos.as_mut().is_some_and(|p| p.apagar(id)) {
-            return Err(tr!("projeto não encontrado").into());
+            return Err(tr!("grupo não encontrado").into());
         }
         self.office.projetos_mudaram(None);
         Ok(())
     }
 
-    /// Põe a conversa principal no projeto (None = "Sem projeto"). Vale também para o terminal que acabou de abrir
+    /// Põe a conversa principal no projeto (None = "Sem grupo"). Vale também para o terminal que acabou de abrir
     /// (id `conta:pid`, sem sessão ainda).
     pub fn atribuir_projeto(&mut self, agent_id: &str, projeto: Option<&str>) -> Result<(), String> {
         let sala_do_projeto = match projeto {
-            Some(id) => Some(self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or(tr!("projeto não encontrado"))?),
+            Some(id) => Some(self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or(tr!("grupo não encontrado"))?),
             None => None,
         };
         let a = self.office.get(agent_id).cloned();
         if let Some(a) = &a {
             if a.kind != crate::tipos::AgentKind::Main {
-                return Err(tr!("só a conversa principal vai para um projeto (os subagentes vão junto)").into());
+                return Err(tr!("só a conversa principal vai para um grupo (os subagentes vão junto)").into());
             }
             if sala_do_projeto.as_ref().is_some_and(|s| *s != a.room_id) {
-                return Err(tr!("o projeto é de outra sala").into());
+                return Err(tr!("o grupo é de outro projeto").into());
             }
         } else if !regex_lite_conta_pid(agent_id) {
             return Err(tr!("agente não encontrado").into());
         }
         let (conta, sessao) = (a.as_ref().map(|a| a.account.clone()), a.as_ref().map(|a| a.session_id.clone()));
-        self.office.deps.projetos.as_mut().ok_or(tr!("projetos desligados"))?.atribuir(agent_id, conta.as_deref(), sessao.as_deref(), projeto)?;
+        self.office.deps.projetos.as_mut().ok_or(tr!("grupos desligados"))?.atribuir(agent_id, conta.as_deref(), sessao.as_deref(), projeto)?;
         self.office.mark_dirty();
         Ok(())
     }

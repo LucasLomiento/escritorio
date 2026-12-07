@@ -82,7 +82,7 @@ fn avisos_com_dedupe_de_10_s_e_feed_em_lote() {
     let r = o.commit();
     assert!(r.changed);
     // sem título ainda: o aviso diz só onde a sessão começou
-    assert_eq!(textos(&r), ["🏗️ Nova sala: loja", "👋 Sessão nova em loja (Conta C)"]);
+    assert_eq!(textos(&r), ["🏗️ Novo projeto: loja", "👋 Sessão nova em loja (Conta C)"]);
     assert_eq!(r.feed.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["a1"]);
     assert_eq!(o.snapshot().accounts[0].sessions, 1);
     o.set_status("acc:1", AgentStatus::Waiting, Some("aprovar uma permissão"));

@@ -1728,7 +1728,7 @@ impl Office {
         }
         self.rooms.insert(room_id.to_string(), Sala { path: room_id.to_string(), created_at: now });
         self.recompute_room_names();
-        let texto = trf!("🏗️ Nova sala: {sala}", sala = self.room_name(room_id));
+        let texto = trf!("🏗️ Novo projeto: {sala}", sala = self.room_name(room_id));
         self.notice(NoticeKind::Room, room_id, NoticeLevel::Info, texto, Some(room_id), None, None);
     }
 

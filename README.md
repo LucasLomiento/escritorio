@@ -18,21 +18,21 @@
 </p>
 
 <p align="center">
-  <img src="docs/imagens/escritorio.png" alt="O Escritório: a barra lateral com as salas e os agentes, a IDE com o projeto aberto e o terminal do Claude Code trabalhando">
+  <img src="docs/imagens/escritorio.png" alt="O Escritório: a barra lateral com os projetos e os agentes, a IDE com o projeto aberto e o terminal do Claude Code trabalhando">
 </p>
 
-Cada projeto vira uma **sala** e cada sessão do Claude Code vira um **personagem** que diz, em palavras, o que está
-fazendo: trabalhando, rodando os testes, esperando o shell, precisando de você. Clique num agente e o projeto dele abre
-no centro, numa IDE de verdade, com o terminal do Claude ao lado. Você acompanha cinco agentes em três projetos e duas
-contas sem trocar de janela, e sabe na hora quem está parado esperando uma resposta sua.
+Cada projeto (uma pasta) fica na barra lateral e cada sessão do Claude Code vira um **personagem** que diz, em
+palavras, o que está fazendo: trabalhando, rodando os testes, esperando o shell, precisando de você. Clique num agente e
+o projeto dele abre no centro, numa IDE de verdade, com o terminal do Claude ao lado. Você acompanha cinco agentes em
+três projetos e duas contas sem trocar de janela, e sabe na hora quem está parado esperando uma resposta sua.
 
 ## O que ele faz
 
 ### Todos os agentes, de relance
 
-<img src="docs/imagens/barra-lateral.png" width="300" align="right" alt="A barra lateral com salas, agentes e um subagente">
+<img src="docs/imagens/barra-lateral.png" width="300" align="right" alt="A barra lateral com projetos, agentes e um subagente">
 
-- **Salas e agentes** lidos direto do `~/.claude`: o nome de cada agente é o título da conversa, e o estado vem em
+- **Projetos e agentes** lidos direto do `~/.claude`: o nome de cada agente é o título da conversa, e o estado vem em
   palavras ("trabalhando · Rodando testes", "precisa de você · aprovar uma permissão", "esperando o shell 0:47").
 - **Subagentes em árvore**, embaixo de quem os chamou, com o que cada um está fazendo.
 - **Quem precisa de você** fica destacado, sobe na contagem da barra de cima, toca um sino e vira notificação do
@@ -41,12 +41,12 @@ contas sem trocar de janela, e sabe na hora quem está parado esperando uma resp
   pedido.
 - **Várias contas** do Claude Code (`~/.claude`, `~/.claude-trabalho`…), cada uma com a sua cor e os cartões de uso do
   plano (limite de 5 horas e da semana) na barra de cima.
-- **Projetos dentro da sala**, para separar conversas de trabalhos diferentes na mesma pasta, e busca por agente,
-  projeto ou conta (`/`).
-- **Salas fixas**: o `+` ao lado da busca (**Adicionar projeto…**) escolhe uma pasta qualquer, que fica na barra lateral
-  mesmo sem nenhuma sessão, para cuidar de vários projetos em paralelo. O botão direito na sala tem **Fixar projeto** e
-  **Desafixar projeto**; a fixa vazia mostra "Nenhuma sessão" e, com um clique, abre a IDE na pasta e o painel com
-  **Nova sessão**.
+- **Grupos dentro do projeto**, para separar conversas de trabalhos diferentes na mesma pasta, e busca por agente,
+  projeto, grupo ou conta (`/`).
+- **Projetos fixos**: o `+` ao lado da busca (**Adicionar projeto…**) escolhe uma pasta qualquer, que fica na barra
+  lateral mesmo sem nenhuma sessão, para cuidar de vários projetos em paralelo. O botão direito no projeto tem **Fixar
+  projeto** e **Desafixar projeto**; o fixo vazio mostra "Nenhuma sessão" e, com um clique, abre a IDE na pasta e o
+  painel com **Nova sessão**.
 
 <br clear="right">
 
@@ -92,7 +92,7 @@ digitar do Claude.
 - **Terminal no editor**, como o "Move Terminal into Editor Area" do VS Code: arraste a aba de um terminal comum do
   painel para a área dos editores (ou "Mover para o editor" no botão direito) e ele vira uma aba ao lado dos arquivos,
   com o histórico e o processo; "Mover para o painel" (ou arrastar de volta) o devolve. Num grupo dividido, vai só o
-  terminal ativo. As abas de terminal ficam lembradas com a sala enquanto o shell existir. `Ctrl+Shift+T` reabre a
+  terminal ativo. As abas de terminal ficam lembradas com o projeto enquanto o shell existir. `Ctrl+Shift+T` reabre a
   última aba fechada do editor (o arquivo no mesmo lugar, a conversa do agente, ou um terminal novo na mesma pasta,
   com o mesmo nome e o mesmo shell); com o teclado num terminal do painel, o último terminal fechado ali.
 - **Terminais que voltam**, como o "persistent sessions" do VS Code: fechar o app deixa os shells rodando, e eles
@@ -113,9 +113,9 @@ digitar do Claude.
   as Configurações dizem (Terminal > "Onde as conversas do Claude abrem"). Troque uma sessão de lugar pelo botão
   "Mover para" na barra dela ou arrastando a aba: do painel para a área dos editores vira aba (ou divide o editor), do
   editor para o painel volta ao painel. `Ctrl+J` ou ``Ctrl+` `` abre e fecha só o painel de baixo. As abas do editor de
-  cada sala ficam guardadas com ela.
+  cada projeto ficam guardadas com ele.
 
-### Uma IDE em cada sala, e o painel de cada agente
+### Uma IDE em cada projeto, e o painel de cada agente
 
 <p align="center">
   <img src="docs/imagens/painel-e-diff.png" alt="As alterações do git lado a lado e o painel do agente com a linha do tempo">
@@ -139,8 +139,8 @@ digitar do Claude.
   repetição. Ficam num Markdown fora do repositório, no formato do Tasks do Obsidian, e o Claude das sessões abertas
   pelo Escritório sabe onde está a lista e marca o que fez. Um botão na barra de cima junta as de todos os projetos, por
   prazo, e as Feitas mostram o que foi feito em cada dia.
-- **Bifurcar**, **Assumir daqui** e **Encerrar** uma conversa; **Continuar** a última sessão da sala. Com mais de um
-  terminal na sala (uma bifurcação, por exemplo), cada um ganha uma aba na janela.
+- **Bifurcar**, **Assumir daqui** e **Encerrar** uma conversa; **Continuar** a última sessão do projeto. Com mais de um
+  terminal no projeto (uma bifurcação, por exemplo), cada um ganha uma aba na janela.
 
 ### Meu dia
 
@@ -227,7 +227,7 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 
 | Tecla | O que faz |
 | --- | --- |
-| `/` | Buscar agente, projeto ou conta |
+| `/` | Buscar agente, projeto, grupo ou conta |
 | `T` | Abrir ou esconder o terminal do agente |
 | `P` | Ir ao próximo agente que precisa de você |
 | `D` | Meu dia |
@@ -366,10 +366,10 @@ O Escritório não é afiliado à Anthropic. "Claude" e "Claude Code" são marca
 ## English
 
 **Escritório** ("office") is a native Linux app that shows your Claude Code agents as pixel-art characters in an office:
-each project is a room, each session a character that tells you in plain words what it is doing (working, running
-tests, waiting on a shell, **waiting for you**). Click an agent and its project opens in a built-in IDE (git colors,
+each project (a folder) sits in the sidebar, each session is a character that tells you in plain words what it is
+doing (working, running tests, waiting on a shell, **waiting for you**). Click an agent and its project opens in a built-in IDE (git colors,
 side-by-side diffs, commit history, quick open, per-project task lists) next to the real Claude Code running in the app's own terminal, with
-optional filters that show the clean conversation from the transcript. Pin any folder as a room (the `+` next to the search) to keep it in
+optional filters that show the clean conversation from the transcript. Pin any folder as a project (the `+` next to the search) to keep it in
 the sidebar with no session open. It also tracks subagents, multiple accounts with
 plan usage (5-hour and weekly limits), a "My day" report of how long agents waited for you, desktop notifications and a
 character editor. The UI, the code highlighting and the terminal follow your VS Code color theme (or Zed's), read-only.

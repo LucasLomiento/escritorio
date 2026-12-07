@@ -55,12 +55,12 @@ fn sala_fixa_vazia_menu_fixar_desafixar_e_adicionar() {
     clique_direito(vcx, "sala:sala");
     let v = rotulos(&p, vcx).expect("o menu abre");
     assert!(v.iter().any(|x| x == "Fixar projeto") && !v.iter().any(|x| x == "Desafixar projeto"), "{v:?}");
-    assert!(v.iter().any(|x| x == "Remover sala…"), "{v:?}");
+    assert!(v.iter().any(|x| x == "Remover projeto…"), "{v:?}");
     fechar_menu(&p, vcx);
     clique_direito(vcx, "sala:fixa");
     let v = rotulos(&p, vcx).expect("o menu abre");
     assert!(v.iter().any(|x| x == "Desafixar projeto") && !v.iter().any(|x| x == "Fixar projeto"), "{v:?}");
-    assert!(v.iter().any(|x| x == "Remover sala…"), "{v:?}");
+    assert!(v.iter().any(|x| x == "Remover projeto…"), "{v:?}");
     fechar_menu(&p, vcx);
 
     // o botão direito no espaço vazio da barra lateral: Adicionar projeto…

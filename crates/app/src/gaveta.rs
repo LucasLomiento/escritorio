@@ -237,7 +237,7 @@ pub fn render(
                         .gap(px(6.))
                         .mt(px(5.))
                         .text_size(px(12.5))
-                        .child(div().text_color(t.apagado).child(tr!("Sala")))
+                        .child(div().text_color(t.apagado).child(tr!("Projeto")))
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.destaque).child(sala.map(|s| s.name.clone()).unwrap_or_default())),
                 ),
         );
@@ -576,7 +576,7 @@ pub fn render_sala(
                 .h(px(36.))
                 .pl(px(14.))
                 .pr(px(4.))
-                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Sala")))
+                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Projeto")))
                 .child(
                     div()
                         .id("sala-fechar")
