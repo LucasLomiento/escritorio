@@ -1,4 +1,5 @@
-//! O git de um projeto (port de `server/ide/git.ts`): só comandos de leitura, sempre com GIT_OPTIONAL_LOCKS=0 (o status
+//! O git de um projeto (port de `server/ide/git.ts`): só comandos de leitura (os que mudam algo ficam em
+//! `git_acoes.rs`), sempre com GIT_OPTIONAL_LOCKS=0 (o status
 //! não pega o lock do índice, então não briga com o git que o Claude estiver rodando), sem prompt e sem fsmonitor.
 //! Caminhos sempre depois de "--" e relativos à pasta da sala ("./caminho" no git show). Tudo bloqueia: rodar fora da
 //! thread da interface.
@@ -46,6 +47,10 @@ pub struct Mudanca {
     pub tipo: Tipo,
     pub mais: Option<u32>,
     pub menos: Option<u32>,
+    /// Há mudança no índice (entra no próximo commit: a caixa marcada do painel do git).
+    pub indice: bool,
+    /// Há mudança fora do índice (no disco, ainda não preparada). Com as duas, o arquivo está preparado em parte.
+    pub disco: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -85,8 +90,25 @@ pub enum Lados {
     Grande,
 }
 
+/// O `git` do sistema, sem janela. Nos testes, a busca do repositório para em `target/teste` (o
+/// `GIT_CEILING_DIRECTORIES`): uma pasta de teste sem `.git` nunca cai no repositório do próprio código.
+pub(crate) fn comando() -> Command {
+    let mut c = Command::new("git");
+    sessoes::sem_janela(&mut c);
+    #[cfg(test)]
+    c.env("GIT_CEILING_DIRECTORIES", pasta_de_testes());
+    c
+}
+
+/// `target/teste`, onde ficam os repositórios dos testes.
+#[cfg(test)]
+pub(crate) fn pasta_de_testes() -> std::path::PathBuf {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(Path::parent).expect("raiz do workspace");
+    raiz.join("target").join("teste")
+}
+
 fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let o = sessoes::sem_janela(&mut Command::new("git"))
+    let o = comando()
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "-c", "color.ui=false"])
         .args(args)
         .current_dir(cwd)
@@ -152,17 +174,20 @@ pub fn ler_status_v2(out: &str) -> Status {
             let xy: Vec<char> = partes.get(1).unwrap_or(&"..").chars().collect();
             let pula = if linha.starts_with('1') { 8 } else { 10 };
             let caminho = partes.get(pula..).map(|p| p.join(" ")).unwrap_or_default();
-            let tipo = if linha.starts_with('u') { Tipo::Conflito } else { tipo_de(xy[0], xy[1]) };
-            st.mudancas.push(Mudanca { caminho, orig: None, tipo, mais: None, menos: None });
+            let conflito = linha.starts_with('u');
+            let tipo = if conflito { Tipo::Conflito } else { tipo_de(xy[0], xy[1]) };
+            let (indice, disco) = if conflito { (false, true) } else { (xy[0] != '.', xy[1] != '.') };
+            st.mudancas.push(Mudanca { caminho, orig: None, tipo, mais: None, menos: None, indice, disco });
         } else if linha.starts_with("2 ") {
             // 2 XY sub mH mI mW hH hI Xscore caminho \0 caminhoAntigo
             let partes: Vec<&str> = linha.split(' ').collect();
+            let xy: Vec<char> = partes.get(1).unwrap_or(&"..").chars().collect();
             let caminho = partes.get(9..).map(|p| p.join(" ")).unwrap_or_default();
             let orig = campos.get(i).map(|s| s.to_string());
             i += 1;
-            st.mudancas.push(Mudanca { caminho, orig, tipo: Tipo::Renomeado, mais: None, menos: None });
+            st.mudancas.push(Mudanca { caminho, orig, tipo: Tipo::Renomeado, mais: None, menos: None, indice: xy[0] != '.', disco: xy[1] != '.' });
         } else if let Some(c) = linha.strip_prefix("? ") {
-            st.mudancas.push(Mudanca { caminho: c.to_string(), orig: None, tipo: Tipo::Novo, mais: None, menos: None });
+            st.mudancas.push(Mudanca { caminho: c.to_string(), orig: None, tipo: Tipo::Novo, mais: None, menos: None, indice: false, disco: true });
         }
     }
     st
@@ -367,11 +392,11 @@ pub fn ler_name_status(out: &str) -> Vec<Mudanca> {
             let orig = campos.get(i).map(|x| x.to_string());
             let caminho = campos.get(i + 1).unwrap_or(&"").to_string();
             i += 2;
-            files.push(Mudanca { caminho, orig, tipo: Tipo::Renomeado, mais: None, menos: None });
+            files.push(Mudanca { caminho, orig, tipo: Tipo::Renomeado, mais: None, menos: None, indice: false, disco: false });
         } else {
             let caminho = campos.get(i).unwrap_or(&"").to_string();
             i += 1;
-            files.push(Mudanca { caminho, orig: None, tipo: tipo_de(letra, '.'), mais: None, menos: None });
+            files.push(Mudanca { caminho, orig: None, tipo: tipo_de(letra, '.'), mais: None, menos: None, indice: false, disco: false });
         }
     }
     files
@@ -382,7 +407,7 @@ pub fn ignorados(cwd: &Path, caminhos: &[String]) -> HashSet<String> {
     if caminhos.is_empty() {
         return HashSet::new();
     }
-    let Ok(mut filho) = sessoes::sem_janela(&mut Command::new("git"))
+    let Ok(mut filho) = comando()
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "check-ignore", "-z", "--stdin"])
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")

@@ -1,5 +1,5 @@
-//! A vista da IDE (port de `client/src/ide/ide.ts`): à esquerda Arquivos (a árvore com as cores do git), Alterações (git
-//! status com +/−) e Histórico (branches e commits); no meio, abas com o código (editável: Ctrl+S salva) ou o diff
+//! A vista da IDE (port de `client/src/ide/ide.ts`): à esquerda Arquivos (a árvore com as cores do git), Alterações (o painel
+//! do git, `git_painel.rs`) e Histórico (branches e commits); no meio, abas com o código (editável: Ctrl+S salva) ou o diff
 //! (lado a lado ou numa coluna), e a prévia nos .md. Na árvore, o botão direito cria, renomeia (F2), recorta e cola
 //! (move) e manda para a lixeira (Delete). Ctrl+P abre a busca rápida de arquivos. O git é relido a cada 4 s: quando um
 //! agente mexe nos arquivos, a árvore, as alterações e a aba aberta se atualizam sozinhas (com mudança sem salvar aqui,
@@ -12,6 +12,8 @@ mod conversa_aba;
 mod desenho;
 mod espelho;
 mod fechadas;
+mod git_desenho;
+mod git_painel;
 mod grupos;
 mod lembrar;
 mod lsp;
@@ -23,6 +25,8 @@ mod snippet_ativo;
 pub(crate) mod testes_arrasto;
 #[cfg(test)]
 mod testes_arvore;
+#[cfg(test)]
+mod testes_git;
 
 pub use conversa_aba::{agente_do_id, id_da_conversa, id_do_terminal, terminal_do_id, AoConversa, NovaConversa, NovoTerminal, PedidoConversa, DE_FORA, DE_PAINEL};
 pub use fechadas::Fechada;
@@ -236,8 +240,11 @@ pub struct Ide {
     /// "Rodar no terminal": manda o texto para o terminal comum do painel de baixo (abre o painel e um shell se
     /// precisar); `false` se não deu.
     pub ao_rodar: Option<AoMencionar>,
-    /// O git está sendo relido (não começa outra leitura).
+    /// O git está sendo relido (não começa outra leitura) e pediram outra leitura enquanto isso (roda ao acabar).
     lendo_git: bool,
+    reler_git_depois: bool,
+    /// O painel do git (a aba Alterações; `git_painel.rs`).
+    gp: git_painel::PainelGit,
     /// Abas que mudaram no disco sem nada digitado aqui: recarregam no próximo desenho (precisa da janela).
     pendente_recarga: Vec<String>,
     /// As tarefas do projeto (a aba Tarefas).
@@ -438,6 +445,8 @@ impl Ide {
             ao_mencionar: None,
             ao_rodar: None,
             lendo_git: false,
+            reler_git_depois: false,
+            gp: Default::default(),
             pendente_recarga: Vec::new(),
             tarefas,
             _subs_tarefas: subs_tarefas,
@@ -554,6 +563,8 @@ impl Ide {
     /// Relê o git numa thread; se mudou (depois da primeira leitura), relê as pastas, o histórico e as abas.
     fn reler_git(&mut self, cx: &mut Context<Self>) {
         if self.lendo_git {
+            // a leitura em andamento pode ser de antes de uma operação: outra ao acabar
+            self.reler_git_depois = true;
             return;
         }
         self.lendo_git = true;
@@ -613,6 +624,11 @@ impl Ide {
                 if !recarregar.is_empty() {
                     ide.pendente_recarga = recarregar;
                 }
+                // o painel do git relê o resto (branches, merge parado, stashes) quando o status muda
+                ide.depois_do_status(mudou_git, cx);
+                if std::mem::take(&mut ide.reler_git_depois) {
+                    ide.reler_git(cx);
+                }
                 cx.notify();
             });
         })
@@ -662,6 +678,7 @@ impl Ide {
         if p == Painel::Historico && self.historico.is_none() {
             self.carregar_historico(cx);
         }
+        self.depois_do_status(false, cx);
         cx.notify();
     }
 
@@ -673,6 +690,8 @@ impl Ide {
         self.git = None;
         self.historico = None;
         self.arquivos = None;
+        self.gp.info = None;
+        self.gp.branches = None;
         self.reler_git(cx);
         if self.painel == Painel::Historico {
             self.carregar_historico(cx);
@@ -1907,6 +1926,20 @@ impl Ide {
         let k = &e.keystroke;
         let m = &k.modifiers;
         let ctrl = m.control && !m.alt;
+        if self.gp.pedido.is_some() {
+            if k.key == "escape" {
+                self.responder_pedido(false, cx);
+                window.focus(&self.foco, cx);
+            }
+            return;
+        }
+        // Esc fecha o seletor de branch do painel do git
+        if self.gp.seletor && k.key == "escape" && self.confirmacao.is_none() && self.menu.is_none() {
+            self.alternar_seletor(window, cx);
+            window.focus(&self.foco, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.confirmacao.is_some() {
             if k.key == "escape" {
                 self.confirmacao = None;
