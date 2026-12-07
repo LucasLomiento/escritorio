@@ -313,7 +313,7 @@ pub fn rodape(a: Option<&AgentInfo>, agentes: &[AgentInfo], agora: i64) -> Rodap
         }
         AgentStatus::Waiting => {
             let t = a.waiting_for.as_ref().map(|w| trf!("Esperando você: {w}", w)).unwrap_or_else(|| tr!("Esperando você").into());
-            let texto = if a.permission.is_some() { t } else { trf!("{t} · responda no Claude Code: este pedido não chegou ao Escritório ou passou do tempo de espera", t) };
+            let texto = if a.permission.is_some() { t } else { trf!("{t} · responda no Claude Code: este pedido não chegou ao Bullpen ou passou do tempo de espera", t) };
             Rodape { tipo: TipoRodape::Esperando, texto, desde: Some(a.status_since) }
         }
         _ => r(TipoRodape::Ocioso, tr!("Aguardando o próximo prompt"), None),
@@ -2871,7 +2871,7 @@ impl Conversa {
                         d.child(
                             botao("abrir-conversa", tr!("Abrir na conversa"))
                                 .when(trabalhando, |d| d.opacity(0.5))
-                                .tooltip(crate::dica::dica(if trabalhando { tr!("Espere ele terminar o turno para trocar") } else { tr!("Continua esta conversa na conversa do Escritório, como a extensão do VS Code") }))
+                                .tooltip(crate::dica::dica(if trabalhando { tr!("Espere ele terminar o turno para trocar") } else { tr!("Continua esta conversa na conversa do Bullpen, como a extensão do VS Code") }))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if !trabalhando {
                                         this.trocar_modo(sessoes::ModoSessao::Nativo, cx);
@@ -2972,7 +2972,7 @@ impl Conversa {
             })
             .when(fora != Some(Fora::Extra) && self.ao_separar.is_some() && (fora.is_some() || (self.agente_id.is_some() && self.shell_atual.is_none())), |d| {
                 let icone = if fora == Some(Fora::Separada) { "square-arrow-down-left" } else { "square-arrow-out-up-right" };
-                d.child(icone_btn("separar", icone).tooltip(crate::dica::dica(if fora == Some(Fora::Separada) { tr!("Voltar para dentro do Escritório") } else { tr!("Levar para uma janela separada") })).on_click(cx.listener(|this, _, window, cx| {
+                d.child(icone_btn("separar", icone).tooltip(crate::dica::dica(if fora == Some(Fora::Separada) { tr!("Voltar para dentro do Bullpen") } else { tr!("Levar para uma janela separada") })).on_click(cx.listener(|this, _, window, cx| {
                     if let Some(f) = this.ao_separar.clone() {
                         f(this.agente_id.clone(), window, cx);
                     }

@@ -46,7 +46,7 @@ fn texto_da_demo() -> String {
     for i in 1..=60 {
         let _ = write!(s, "\x1b[2mhistórico {i:02}\x1b[0m\r\n");
     }
-    s.push_str("\x1b[1mEscritório\x1b[0m · terminal em GPUI sobre o \x1b[3malacritty_terminal\x1b[0m\r\n\r\n");
+    s.push_str("\x1b[1mBullpen\x1b[0m · terminal em GPUI sobre o \x1b[3malacritty_terminal\x1b[0m\r\n\r\n");
     s.push_str("16 cores   ");
     for i in 0..8 {
         let _ = write!(s, "\x1b[3{i}m██\x1b[0m");

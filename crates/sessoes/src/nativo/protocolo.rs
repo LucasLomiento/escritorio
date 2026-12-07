@@ -943,7 +943,7 @@ pub fn resposta_da_decisao(d: &DecisaoTomada, pedido: &PedidoNativo) -> Value {
                 input.insert("answers".into(), Value::Object(answers));
                 json!({"behavior": "allow", "updatedInput": input})
             }
-            None => json!({"behavior": "deny", "message": tr!("O Escritório não conseguiu entregar as respostas. Pergunte de novo.")}),
+            None => json!({"behavior": "deny", "message": tr!("O Bullpen não conseguiu entregar as respostas. Pergunte de novo.")}),
         },
         DecisaoTomada::Aprovar { sugestao } => {
             let mut r = json!({"behavior": "allow", "updatedInput": pedido.input});
@@ -956,8 +956,8 @@ pub fn resposta_da_decisao(d: &DecisaoTomada, pedido: &PedidoNativo) -> Value {
         DecisaoTomada::Recusar { motivo, interromper } => {
             let motivo = motivo.as_deref().map(|m| corta(js::trim(m), 1_000)).filter(|m| !m.is_empty());
             let message = match motivo {
-                Some(m) => trf!("Recusado pelo usuário no Escritório: {m}", m),
-                None => tr!("Recusado pelo usuário no Escritório.").into(),
+                Some(m) => trf!("Recusado pelo usuário no Bullpen: {m}", m),
+                None => tr!("Recusado pelo usuário no Bullpen.").into(),
             };
             let mut r = json!({"behavior": "deny", "message": message});
             if *interromper {

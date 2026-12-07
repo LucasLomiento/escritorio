@@ -38,6 +38,7 @@ mod plugins;
 mod notificacoes;
 mod novo_agente;
 mod lugar_conversa;
+mod marca;
 mod painel;
 mod preferencias;
 mod principal;
@@ -133,11 +134,16 @@ fn main() {
         let tamanho = size(px(1600.), px(1000.));
         let opcoes = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, tamanho, cx))),
-            titlebar: Some(TitlebarOptions { title: Some("Escritório".into()), ..Default::default() }),
+            titlebar: Some(TitlebarOptions { title: Some("Bullpen".into()), ..Default::default() }),
             window_background: WindowBackgroundAppearance::Transparent,
             app_id: Some("escritorio-rs".into()),
             ..Default::default()
         };
-        gpui_kit::open_window(opcoes, cx, move |window, cx| cx.new(|cx| principal::Principal::novo(escritorio, window, cx))).expect("abrir a janela");
+        gpui_kit::open_window(opcoes, cx, move |window, cx| {
+            // o logo escolhido no ícone da janela (o do executável é o campo)
+            marca::icone_da_janela(window, marca::atual(cx));
+            cx.new(|cx| principal::Principal::novo(escritorio, window, cx))
+        })
+        .expect("abrir a janela");
     });
 }

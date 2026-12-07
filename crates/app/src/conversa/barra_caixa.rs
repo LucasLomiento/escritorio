@@ -485,7 +485,7 @@ impl Conversa {
                 )
                 .child(corpo)
                 .child(div().text_size(px(11.5)).text_color(t.fraco).child(tr!(
-                    "O Escritório não baixa nem instala nada: o ditado roda neste computador e a voz não sai dele. Depois de instalar, \"Procurar de novo\" (não precisa reabrir o app)."
+                    "O Bullpen não baixa nem instala nada: o ditado roda neste computador e a voz não sai dele. Depois de instalar, \"Procurar de novo\" (não precisa reabrir o app)."
                 )))
                 .when(self.barra.procurou, |d| d.child(div().text_color(t.st_esperando).child(tr!("Procurei de novo: ainda falta o que está acima."))))
                 .child(

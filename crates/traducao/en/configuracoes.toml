@@ -23,10 +23,14 @@
 "Mostrar uso das contas" = "Show account usage"
 "Cartões com o uso de 5 horas e da semana de cada conta, na barra de cima." = "Cards with each account's 5-hour and weekly usage, in the top bar."
 "Mostrar sempre as sessões de fora" = "Always show outside sessions"
-"Sessões do Claude abertas fora do Escritório (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa." = "Claude sessions opened outside Escritório (in a system terminal) join the sidebar on their own. When off, they wait in the icon in the top corner, which asks whether to import them."
+"Sessões do Claude abertas fora do Bullpen (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa." = "Claude sessions opened outside Bullpen (in a system terminal) join the sidebar on their own. When off, they wait in the icon in the top corner, which asks whether to import them."
 
 # Aparência
 "Tema de cores" = "Color Theme"
+"Logo do app" = "App logo"
+"Campo" = "Field"
+"Home plate" = "Home plate"
+"O desenho da barra de cima, da janela e das notificações. O ícone do programa e do instalador continua o campo." = "The picture on the top bar, the window and the notifications. The program and installer icon stays the field."
 "Seguir o {editor} ({tema})" = "Follow {editor} ({tema})"
 "Seguir o {editor}" = "Follow {editor}"
 "Seguir o Zed" = "Follow Zed"
@@ -35,7 +39,7 @@
 "{tipo} · extensão" = "{tipo} · extension"
 "As cores da interface, do editor e do terminal, a fonte e a altura da linha do editor vêm do VS Code (com as personalizações do settings.json dele). Mudou lá, muda aqui." = "The colors of the interface, editor and terminal, and the editor's font and line height come from VS Code (with the customizations in its settings.json). Change them there and they change here."
 "As cores e as fontes vêm do settings.json do Zed. Mudou lá, muda aqui." = "Colors and fonts come from Zed's settings.json. Change them there and they change here."
-"As cores do Escritório." = "Escritório's own colors."
+"As cores do Bullpen." = "Bullpen's own colors."
 "{texto} (as cores que o servidor de linguagem dá a parâmetros, propriedades, constantes…, como no VS Code)." = "{texto} (the colors the language server gives to parameters, properties, constants…, as in VS Code)."
 
 # Editor
@@ -64,12 +68,12 @@
 "Abrir sessões em" = "Open sessions in"
 "Terminal (o Claude Code inteiro)" = "Terminal (the full Claude Code)"
 "Conversa (como a extensão do VS Code)" = "Conversation (like the VS Code extension)"
-"Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Escritório, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta." = "Where Claude sessions open. In the terminal, the full Claude Code, with its screen and all its commands. In the conversation, a chat drawn by Escritório, like the VS Code extension: message box, / commands, permission cards, mode, model and phone access. Applies to sessions opened afterwards; the \"Open in terminal\" / \"Open in conversation\" button switches an open session."
+"Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Bullpen, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta." = "Where Claude sessions open. In the terminal, the full Claude Code, with its screen and all its commands. In the conversation, a chat drawn by Bullpen, like the VS Code extension: message box, / commands, permission cards, mode, model and phone access. Applies to sessions opened afterwards; the \"Open in terminal\" / \"Open in conversation\" button switches an open session."
 
 # Celular, Avisos e Sons
-"Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Escritório. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Remote Control embaixo da caixa liga e desliga)." = "Opens sessions with Claude Code's Remote Control, so you can continue the conversation in the Claude app on your phone or at claude.ai/code. Claude Code makes the connection, not Escritório. Applies to sessions opened afterwards, in the terminal and in the conversation (New agent has the option too; in the conversation, the Remote Control button below the message box turns it on and off)."
+"Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Bullpen. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Remote Control embaixo da caixa liga e desliga)." = "Opens sessions with Claude Code's Remote Control, so you can continue the conversation in the Claude app on your phone or at claude.ai/code. Claude Code makes the connection, not Bullpen. Applies to sessions opened afterwards, in the terminal and in the conversation (New agent has the option too; in the conversation, the Remote Control button below the message box turns it on and off)."
 "Notificações do sistema" = "System notifications"
-"Avisa quando alguém precisa de você ou conclui e a janela do Escritório está em segundo plano." = "Notifies you when someone needs you or finishes while the Escritório window is in the background."
+"Avisa quando alguém precisa de você ou conclui e a janela do Bullpen está em segundo plano." = "Notifies you when someone needs you or finishes while the Bullpen window is in the background."
 "Sons de aviso" = "Notification sounds"
 "Um sino quando alguém precisa de você e um estalo quando uma tarefa termina." = "A bell when someone needs you and a click when a task finishes."
 "Volume" = "Volume"

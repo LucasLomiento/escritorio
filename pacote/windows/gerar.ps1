@@ -1,4 +1,4 @@
-﻿# Gera o instalador do Escritório para Windows: target\pacote\Escritorio-<versão>-setup.exe (+ .sha256).
+﻿# Gera o instalador do Bullpen para Windows: target\pacote\Escritorio-<versão>-setup.exe (+ .sha256).
 #
 #   powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1               compila e gera o instalador
 #   powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1 -SemCompilar  usa o executável já compilado
@@ -98,7 +98,7 @@ if (-not $iscc) { Sair 'não achei o Inno Setup 6 (ISCC.exe). Instale com: winge
 
 # --- compilar -------------------------------------------------------------------------------------------------------
 if (-not $SemCompilar) {
-    Write-Host "Compilando o Escritório $versao (perfil $perfil)…"
+    Write-Host "Compilando o Bullpen $versao (perfil $perfil)…"
     # com --target, o crt-static vale só para o programa (não para os build scripts)
     $antes = $env:RUSTFLAGS
     $env:RUSTFLAGS = (@($antes, '-C target-feature=+crt-static') | Where-Object { $_ }) -join ' '

@@ -35,7 +35,7 @@ use crate::modelo::{self, GrupoSala, No, TipoEstado};
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, px, svg, Animation, AnimationExt, AnyElement, AppContext, Context, Entity, FontWeight, Hsla, Image, ImageFormat, InteractiveElement, IntoElement,
+    div, img, px, svg, Animation, AnimationExt, AnyElement, AppContext, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
 };
 use gpui::KeyDownEvent;
@@ -43,7 +43,6 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable, Size};
 use nucleo::tipos::{AgentInfo, AgentKind, AgentStatus, OfficeSnapshot};
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::time::Duration;
 
 const LARGURA_LATERAL: f32 = 300.0;
@@ -128,7 +127,6 @@ pub struct Principal {
     secoes_fechadas: HashSet<String>,
     selecionado: Option<String>,
     lateral_aberta: bool,
-    logo: Arc<Image>,
     avatares: crate::avatar::Avatares,
     /// O painel de baixo (as abas das sessões do Claude e dos terminais comuns, como o painel do VS Code) e a janela
     /// solta por cima da IDE (uma sessão), e se estão abertos. As sessões nas abas do editor ficam com a IDE
@@ -276,7 +274,6 @@ impl Principal {
             let _ = fraca.update(cx, |p: &mut Principal, cx| p.alternar_painel(window, cx));
             cx.stop_propagation();
         });
-        let logo = Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/brand/logo-mark@4x.png").to_vec()));
         let Interface { recolhidas, secoes_fechadas, feed_aberto, terminal_separado, .. } = interface.clone();
         let vol_inicial = crate::preferencias::Preferencias::global(cx).volume as f32;
         let volume = cx.new(|_| gpui_kit::component::slider::SliderState::new().min(0.).max(100.).step(5.).default_value(vol_inicial));
@@ -327,7 +324,6 @@ impl Principal {
             secoes_fechadas,
             selecionado: None,
             lateral_aberta: true,
-            logo,
             avatares: Default::default(),
             painel,
             painel_aberto: false,
@@ -467,8 +463,8 @@ impl Principal {
                             .items_center()
                             .gap(px(8.))
                             .pr(px(2.))
-                            .child(img(self.logo.clone()).size(px(22.)))
-                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child("Escritório"))
+                            .child(img(crate::marca::atual(cx).imagem()).size(px(22.)))
+                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child("Bullpen"))
                             .child(div().size(px(7.)).rounded_full().bg(t.sucesso)),
                     ),
             )
@@ -732,7 +728,7 @@ impl Principal {
                     .px(px(14.))
                     .pt(px(12.))
                     .pb(px(8.))
-                    .child(div().font_weight(FontWeight::BOLD).child(tr!("Sessões abertas fora do Escritório")))
+                    .child(div().font_weight(FontWeight::BOLD).child(tr!("Sessões abertas fora do Bullpen")))
                     .child(div().text_size(px(12.)).text_color(t.apagado).child(tr!("Importar para a barra lateral? Elas aparecem lá como as abertas aqui."))),
             )
             .child(div().flex().flex_col().px(px(6.)).children(itens))

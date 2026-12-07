@@ -57,7 +57,7 @@ impl Principal {
         let t = self.escritorio.read(cx).com_nucleo(cx, move |n| n.salvar_personagem(&id, &nome, seed, Some(parts)));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let r = t.await.unwrap_or(Err(tr!("o Escritório não respondeu").into()));
+            let r = t.await.unwrap_or(Err(tr!("o Bullpen não respondeu").into()));
             let _ = this.update(cx, |p: &mut Principal, cx| {
                 match r {
                     Ok(()) => p.personagem = None,
@@ -89,7 +89,7 @@ impl Principal {
         let id = e.agente.clone();
         let t = self.escritorio.read(cx).com_nucleo(cx, move |n| n.personagem_sorteado(&id));
         cx.spawn(async move |this, cx| {
-            let r = t.await.unwrap_or(Err(tr!("o Escritório não respondeu").into()));
+            let r = t.await.unwrap_or(Err(tr!("o Bullpen não respondeu").into()));
             let _ = this.update(cx, |p: &mut Principal, cx| {
                 match r {
                     Ok(()) => p.personagem = None,

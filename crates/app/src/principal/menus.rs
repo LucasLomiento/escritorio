@@ -214,7 +214,7 @@ impl Principal {
     pub(super) fn fixar_pasta(&mut self, pasta: String, abrir: bool, cx: &mut Context<Self>) {
         let t = self.escritorio.read(cx).com_nucleo(cx, move |e| e.fixar_sala(&pasta, None).map(|id| (id, e.snapshot().clone())));
         cx.spawn(async move |this, cx| {
-            let r = t.await.unwrap_or(Err(tr!("o Escritório não respondeu").into()));
+            let r = t.await.unwrap_or(Err(tr!("o Bullpen não respondeu").into()));
             let _ = this.update(cx, |p: &mut Principal, cx| {
                 match r {
                     Ok((id, snap)) => {
@@ -498,7 +498,7 @@ impl Principal {
                     AlvoNome::Terminal(_) => return,
                 };
                 cx.spawn(async move |this, cx| {
-                    let r = t.await.unwrap_or(Err(tr!("o Escritório não respondeu").into()));
+                    let r = t.await.unwrap_or(Err(tr!("o Bullpen não respondeu").into()));
                     let _ = this.update(cx, |p: &mut Principal, cx| {
                         match r {
                             Ok(()) => p.form = None,
@@ -545,7 +545,7 @@ impl Principal {
                     }
                 });
                 cx.spawn(async move |this, cx| {
-                    let r = t.await.unwrap_or(Err(tr!("o Escritório não respondeu").into()));
+                    let r = t.await.unwrap_or(Err(tr!("o Bullpen não respondeu").into()));
                     let _ = this.update(cx, |p: &mut Principal, cx| {
                         match r {
                             Ok(()) => p.form = None,

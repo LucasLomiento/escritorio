@@ -270,9 +270,9 @@ fn aprovar_responder_e_recusar() {
     assert_eq!(resposta_da_decisao(&DecisaoTomada::Responder(vec![r(0, &[0], None), r(1, &[1], None)]), &pergunta), json!({"behavior": "allow", "updatedInput": esperado}));
     assert_eq!(
         resposta_da_decisao(&DecisaoTomada::Recusar { motivo: Some(" use pnpm ".into()), interromper: true }, &write),
-        json!({"behavior": "deny", "message": "Recusado pelo usuário no Escritório: use pnpm", "interrupt": true})
+        json!({"behavior": "deny", "message": "Recusado pelo usuário no Bullpen: use pnpm", "interrupt": true})
     );
-    assert_eq!(resposta_da_decisao(&DecisaoTomada::Recusar { motivo: None, interromper: false }, &write), json!({"behavior": "deny", "message": "Recusado pelo usuário no Escritório."}));
+    assert_eq!(resposta_da_decisao(&DecisaoTomada::Recusar { motivo: None, interromper: false }, &write), json!({"behavior": "deny", "message": "Recusado pelo usuário no Bullpen."}));
 }
 
 #[test]

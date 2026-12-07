@@ -48,7 +48,7 @@ const IDE: [&str; 14] = [
     tm!("Num .md, o botão Prévia, no canto das abas, mostra o texto formatado ao lado enquanto você escreve."),
     tm!("Arraste as abas para mudar a ordem. O botão de colunas no canto das abas (ou Ctrl+\\) divide o editor: a aba ativa vai para um grupo à direita, cada um com as suas abas; arraste uma aba de um grupo para o outro, ou para a metade da direita do editor. Fechar a última aba de um grupo fecha o grupo; a árvore abre o arquivo no grupo em que você clicou por último."),
     tm!("Tarefas: cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). Escreva e aperte Enter; #seção agrupa por área, @sexta (ou @05/12, @amanhã, @+3) põe prazo e !semana repete (também !dia e !mes). Clique duplo edita, o + junta checkpoints, o botão direito tem o resto. O botão de lista na barra de cima mostra as de todos os projetos por prazo; em Feitas (lá e na aba), o que foi feito em cada dia: hoje, ontem e antes."),
-    tm!("O Claude das sessões abertas pelo Escritório recebe a lista do projeto: lê o que falta, anota quando você pedir (“anota como tarefa…”) e marca o que terminar (aparece com o ícone de robô). A lista é um Markdown em ~/.local/share/escritorio-rs/tarefas, fora do repositório."),
+    tm!("O Claude das sessões abertas pelo Bullpen recebe a lista do projeto: lê o que falta, anota quando você pedir (“anota como tarefa…”) e marca o que terminar (aparece com o ícone de robô). A lista é um Markdown em ~/.local/share/escritorio-rs/tarefas, fora do repositório."),
 ];
 
 const TERMINAL: [&str; 21] = [
@@ -64,20 +64,20 @@ const TERMINAL: [&str; 21] = [
     tm!("O botão com a seta para fora, na barra do terminal, leva o terminal para uma janela separada, que dá para arrastar pela barra para qualquer lugar (até outro monitor); as próximas conversas abrem lá também, até o botão de voltar para dentro."),
     tm!("Solte um arquivo no terminal (do gerenciador de arquivos ou da árvore) para mandar o caminho ao Claude; imagem vai anexada."),
     tm!("No editor, selecione linhas e use Ctrl+> (ou o botão direito, Mandar para o terminal) para escrever a menção do trecho no terminal da sessão do projeto."),
-    tm!("Fechar o Escritório não fecha os terminais abertos aqui: eles voltam sozinhos, com a tela."),
+    tm!("Fechar o Bullpen não fecha os terminais abertos aqui: eles voltam sozinhos, com a tela."),
     tm!("No terminal interativo, um caminho de arquivo ou pasta do projeto (relativo, completo ou com :linha) vira link: clique para abrir na IDE, já na linha."),
     tm!("Endereços da web na conversa e no terminal (https://…, localhost:3000) também viram link: o clique abre no seu navegador."),
-    tm!("Sessões do Claude abertas fora do Escritório (num terminal do sistema) não entram sozinhas na barra lateral: o ícone no canto de cima, à direita, mostra quantas há e pergunta se importa cada uma. Configurações > Barra lateral volta ao jeito antigo."),
+    tm!("Sessões do Claude abertas fora do Bullpen (num terminal do sistema) não entram sozinhas na barra lateral: o ícone no canto de cima, à direita, mostra quantas há e pergunta se importa cada uma. Configurações > Barra lateral volta ao jeito antigo."),
     tm!("O nome de cada agente é o da conversa (o título que o Claude dá). Para trocar: botão direito no agente, Renomear…, ou clique duplo no nome no painel do agente."),
     tm!("Quando outro terminal precisa de você, um sino aparece no canto de cima da janela de terminal: o clique leva até ele. O botão de janela na barra do terminal (ou \"Abrir em outra janela\" no botão direito do agente) abre mais uma janela de terminal."),
     tm!("Com mais de um terminal no projeto (uma bifurcação, por exemplo), a barra da janela ganha uma aba para cada um. O botão “Terminal” abre um terminal comum (sem o Claude) na pasta em que o agente roda, numa aba ao lado das dos agentes. “exit” fecha a aba."),
-    tm!("As sessões abertas aqui rodam no Claude Code de verdade, num terminal do Escritório: a tela dele aparece inteira (permissões, perguntas, planos, /config, /usage, Shift+Tab para o modo, Esc para interromper, Ctrl+V cola imagem). Só prompts e Sem ferramentas mostram a conversa filtrada em cima (dá para selecionar e copiar com Ctrl+C) e, embaixo, a caixa de digitar do Claude; Tudo volta à tela inteira."),
+    tm!("As sessões abertas aqui rodam no Claude Code de verdade, num terminal do Bullpen: a tela dele aparece inteira (permissões, perguntas, planos, /config, /usage, Shift+Tab para o modo, Esc para interromper, Ctrl+V cola imagem). Só prompts e Sem ferramentas mostram a conversa filtrada em cima (dá para selecionar e copiar com Ctrl+C) e, embaixo, a caixa de digitar do Claude; Tudo volta à tela inteira."),
     tm!("Quando o limite de 5 horas ou da semana acaba, a sessão no terminal continua aberta: assim que o limite renova, é só mandar a próxima mensagem nela."),
 ];
 
 const PRIVACIDADE: [&str; 3] = [
     tm!("Não há servidor: a interface e a leitura das sessões rodam dentro do app, neste computador, e nada abre conexão para fora."),
-    tm!("As sessões do Claude são só lidas (~/.claude); os dados do Escritório ficam em ~/.local/share/escritorio-rs."),
+    tm!("As sessões do Claude são só lidas (~/.claude); os dados do Bullpen ficam em ~/.local/share/escritorio-rs."),
     tm!("Sem conta, login, telemetria ou consulta de versão. A IDE não sai da pasta do projeto e nunca apaga de vez: o que sai vai para a lixeira."),
 ];
 
@@ -185,7 +185,7 @@ pub fn render(t: &Tema, ao_fechar: impl Fn(&mut Window, &mut App) + Clone + 'sta
                         .px(px(22.))
                         .border_b_1()
                         .border_color(t.linha)
-                        .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Como usar o Escritório")))
+                        .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Como usar o Bullpen")))
                         .child(
                             div()
                                 .id("ajuda-fechar")

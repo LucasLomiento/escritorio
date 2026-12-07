@@ -32,7 +32,7 @@ impl Render for JanelaConversa {
         if self.no_lugar {
             let nome = self.conversa.read(cx).agente.as_ref().map(|a| a.name.clone());
             let titulo = match nome {
-                Some(n) => trf!("Terminal de {n} · Escritório", n),
+                Some(n) => trf!("Terminal de {n} · Bullpen", n),
                 None => crate::hypr::TITULO.to_string(),
             };
             if titulo != self.titulo {
@@ -91,6 +91,7 @@ pub fn abrir(
     };
     let mut conversa_fraca = None;
     let (handle, vista) = gpui_kit::open_window(opcoes, cx, |window, cx| {
+        crate::marca::icone_da_janela(window, crate::marca::atual(cx));
         let conversa = cx.new(|cx| {
             let mut c = Conversa::nova();
             c.fora = Some(fora);

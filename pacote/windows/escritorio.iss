@@ -1,4 +1,4 @@
-﻿; Instalador do Escritório para Windows (Inno Setup 6). Gere com pacote\windows\gerar.ps1, que compila o programa e
+﻿; Instalador do Bullpen para Windows (Inno Setup 6). Gere com pacote\windows\gerar.ps1, que compila o programa e
 ; chama o ISCC com:
 ;   /DVersao=0.1.2 /DVersaoNumerica=0.1.2.0 /DExe=<escritorio-rs.exe> /DRaiz=<raiz do repositório> /O<pasta de saída>
 ;
@@ -23,17 +23,19 @@
 
 [Setup]
 AppId={{312C80B5-9AD2-4672-9842-4186B884875B}
-AppName=Escritório
+AppName=Bullpen
 AppVersion={#Versao}
-AppVerName=Escritório {#Versao}
-AppPublisher=Escritório
+AppVerName=Bullpen {#Versao}
+AppPublisher=Bullpen
 AppPublisherURL=https://github.com/LucasLomiento/escritorio
 AppComments={cm:DescricaoAtalho}
 VersionInfoVersion={#VersaoNumerica}
-VersionInfoProductName=Escritório
-VersionInfoDescription=Instalador do Escritório
+VersionInfoProductName=Bullpen
+VersionInfoDescription=Instalador do Bullpen
+; a pasta, o AppId, o nome do instalador (a atualização pelo app procura Escritorio-<versão>-setup.exe), o
+; AppUserModelID e o valor do Run ficam com o nome antigo de propósito: são a identidade de quem já instalou
 DefaultDirName={localappdata}\Programs\Escritorio
-DefaultGroupName=Escritório
+DefaultGroupName=Bullpen
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 DisableReadyPage=no
@@ -44,7 +46,7 @@ MinVersion=10.0.17763
 OutputBaseFilename=Escritorio-{#Versao}-setup
 SetupIconFile={#Raiz}\crates\app\assets\brand\escritorio.ico
 UninstallDisplayIcon={app}\escritorio-rs.exe
-UninstallDisplayName=Escritório
+UninstallDisplayName=Bullpen
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
@@ -62,38 +64,38 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [CustomMessages]
 ptbr.GrupoAoEntrar=Ao entrar no Windows:
-ptbr.TarefaAbrirComWindows=Abrir o Escritório com o Windows
+ptbr.TarefaAbrirComWindows=Abrir o Bullpen com o Windows
 ptbr.GrupoPlugins=Opcionais:
 ptbr.TarefaPlugins=Copiar os plugins do Claude Code (o uso do plano nos cartões e a caixa "Mandar mensagem"; você os instala depois, com o claude)
 ptbr.DescricaoAtalho=Os agentes do Claude Code num escritório em pixel art, com IDE e terminal
 ptbr.PluginsCopiados=Os plugins foram copiados para %1.
 ptbr.PluginsNaoMexe=O instalador não mexe na pasta do Claude Code (~\.claude): para usá-los, rode no PowerShell:
 ptbr.PluginsOutraConta=Com mais de uma conta do Claude Code, repita depois de $env:CLAUDE_CONFIG_DIR = "$HOME\.claude-outra".
-ptbr.PluginsTirar=Para tirá-los (antes de desinstalar o Escritório):
+ptbr.PluginsTirar=Para tirá-los (antes de desinstalar o Bullpen):
 ptbr.PluginsTextoEm=Este texto fica também em %1.
 ptbr.PaginaPluginsTitulo=Plugins do Claude Code
-ptbr.PaginaPluginsSubtitulo=Opcionais: o Escritório funciona sem eles.
-ptbr.PaginaPluginsTexto=Os plugins falam só com o Escritório desta máquina (127.0.0.1) e precisam do Claude Code 2.1.287 ou mais novo.
-ptbr.ProgramaAberto=O Escritório está aberto. Feche-o (as sessões do Claude Code continuam) e clique em Repetir.
-ptbr.ApagarDados=Apagar também os seus dados do Escritório?
-ptbr.ApagarDadosExplica=Ali ficam as configurações, os personagens, as tarefas e o histórico do app (as conversas do Claude Code, no ~\.claude, não são tocadas). Se não apagar, eles voltam quando você instalar o Escritório de novo.
+ptbr.PaginaPluginsSubtitulo=Opcionais: o Bullpen funciona sem eles.
+ptbr.PaginaPluginsTexto=Os plugins falam só com o Bullpen desta máquina (127.0.0.1) e precisam do Claude Code 2.1.287 ou mais novo.
+ptbr.ProgramaAberto=O Bullpen está aberto. Feche-o (as sessões do Claude Code continuam) e clique em Repetir.
+ptbr.ApagarDados=Apagar também os seus dados do Bullpen?
+ptbr.ApagarDadosExplica=Ali ficam as configurações, os personagens, as tarefas e o histórico do app (as conversas do Claude Code, no ~\.claude, não são tocadas). Se não apagar, eles voltam quando você instalar o Bullpen de novo.
 ptbr.NaoApagou=Não consegui apagar tudo em %1.
 en.GrupoAoEntrar=When Windows starts:
-en.TarefaAbrirComWindows=Open Escritório when Windows starts
+en.TarefaAbrirComWindows=Open Bullpen when Windows starts
 en.GrupoPlugins=Optional:
 en.TarefaPlugins=Copy the Claude Code plugins (plan usage on the cards and the "Send message" box; you install them later, with claude)
 en.DescricaoAtalho=Your Claude Code agents in a pixel art office, with an IDE and a terminal
 en.PluginsCopiados=The plugins were copied to %1.
 en.PluginsNaoMexe=The installer doesn't touch the Claude Code folder (~\.claude). To use them, run in PowerShell:
 en.PluginsOutraConta=With more than one Claude Code account, repeat after $env:CLAUDE_CONFIG_DIR = "$HOME\.claude-other".
-en.PluginsTirar=To remove them (before uninstalling Escritório):
+en.PluginsTirar=To remove them (before uninstalling Bullpen):
 en.PluginsTextoEm=This text is also in %1.
 en.PaginaPluginsTitulo=Claude Code plugins
-en.PaginaPluginsSubtitulo=Optional: Escritório works without them.
-en.PaginaPluginsTexto=The plugins only talk to Escritório on this computer (127.0.0.1) and need Claude Code 2.1.287 or newer.
-en.ProgramaAberto=Escritório is open. Close it (your Claude Code sessions keep running) and click Retry.
-en.ApagarDados=Also delete your Escritório data?
-en.ApagarDadosExplica=This holds the app's settings, characters, tasks and history (your Claude Code conversations, in ~\.claude, are not touched). If you keep it, it comes back when you install Escritório again.
+en.PaginaPluginsSubtitulo=Optional: Bullpen works without them.
+en.PaginaPluginsTexto=The plugins only talk to Bullpen on this computer (127.0.0.1) and need Claude Code 2.1.287 or newer.
+en.ProgramaAberto=Bullpen is open. Close it (your Claude Code sessions keep running) and click Retry.
+en.ApagarDados=Also delete your Bullpen data?
+en.ApagarDadosExplica=This holds the app's settings, characters, tasks and history (your Claude Code conversations, in ~\.claude, are not touched). If you keep it, it comes back when you install Bullpen again.
 en.NaoApagou=Couldn't delete everything in %1.
 
 [Tasks]
@@ -105,7 +107,10 @@ Name: "plugins"; Description: "{cm:TarefaPlugins}"; GroupDescription: "{cm:Grupo
 ; os plugins vão sempre numa cópia nova (sem arquivos de uma versão anterior)
 Type: filesandordirs; Name: "{app}\plugins"
 ; desmarcado ao atualizar: tira o atalho que uma instalação anterior pôs
-Type: files; Name: "{autodesktop}\Escritório.lnk"; Tasks: not areadetrabalho
+Type: files; Name: "{autodesktop}\Bullpen.lnk"; Tasks: not areadetrabalho
+; os atalhos de antes do nome Bullpen (o app se chamava Escritório): os novos têm outro nome
+Type: files; Name: "{autodesktop}\Escritório.lnk"
+Type: files; Name: "{autoprograms}\Escritório.lnk"
 
 [UninstallDelete]
 ; o COMO-INSTALAR.txt é escrito pelo [Code], fora da lista de arquivos do desinstalador
@@ -120,8 +125,8 @@ Source: "{#Raiz}\crates\app\assets\icones-arquivos\LICENSE"; DestDir: "{app}\lic
 Source: "{#Raiz}\plugins\*"; DestDir: "{app}\plugins"; Excludes: ".gitignore,node_modules,types,tsconfig.json"; Flags: ignoreversion recursesubdirs createallsubdirs; Tasks: plugins
 
 [Icons]
-Name: "{autoprograms}\Escritório"; Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Comment: "{cm:DescricaoAtalho}"; AppUserModelID: "{#Aumid}"
-Name: "{autodesktop}\Escritório"; Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Comment: "{cm:DescricaoAtalho}"; AppUserModelID: "{#Aumid}"; Tasks: areadetrabalho
+Name: "{autoprograms}\Bullpen"; Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Comment: "{cm:DescricaoAtalho}"; AppUserModelID: "{#Aumid}"
+Name: "{autodesktop}\Bullpen"; Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Comment: "{cm:DescricaoAtalho}"; AppUserModelID: "{#Aumid}"; Tasks: areadetrabalho
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Escritorio"; ValueData: """{app}\escritorio-rs.exe"""; Flags: uninsdeletevalue; Tasks: abrircomwindows
@@ -130,14 +135,14 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; o clique numa notificação abre escritorio-rs://agente/<id>, que abre o app mesmo fechado (o app também registra isto
 ; ao abrir; o mesmo comando, "<exe>" "%1"); o AppUserModelID das notificações (o app grava o ícone ao abrir). Os dois
 ; saem na desinstalação
-Root: HKCU; Subkey: "Software\Classes\escritorio-rs"; ValueType: string; ValueName: ""; ValueData: "URL:Escritório"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\escritorio-rs"; ValueType: string; ValueName: ""; ValueData: "URL:Bullpen"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\escritorio-rs"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\escritorio-rs\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\escritorio-rs.exe"",0"
 Root: HKCU; Subkey: "Software\Classes\escritorio-rs\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\escritorio-rs.exe"" ""%1"""
-Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#Aumid}"; ValueType: string; ValueName: "DisplayName"; ValueData: "Escritório"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#Aumid}"; ValueType: string; ValueName: "DisplayName"; ValueData: "Bullpen"; Flags: uninsdeletekey
 
 [Run]
-Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Description: "{cm:LaunchProgram,Escritório}"; Flags: nowait postinstall skipifsilent; Check: not Reabrir
+Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Description: "{cm:LaunchProgram,Bullpen}"; Flags: nowait postinstall skipifsilent; Check: not Reabrir
 ; a atualização pelo próprio app (Configurações > Atualizações) roda calada com /REABRIR=1: o app fechou para
 ; instalar e abre de novo no fim, mesmo sem janelas
 Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Flags: nowait; Check: Reabrir
@@ -193,7 +198,7 @@ end;
 
 { --- desinstalar ------------------------------------------------------------------------------------------------- }
 
-{ O Escritório instalado está aberto? (pelo caminho do executável, via WMI; sem WMI, segue como se não estivesse) }
+{ O Bullpen instalado está aberto? (pelo caminho do executável, via WMI; sem WMI, segue como se não estivesse) }
 function ProgramaAberto(): Boolean;
 var
   Wmi, Servico, Lista: Variant;

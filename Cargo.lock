@@ -1790,6 +1790,7 @@ dependencies = [
  "log",
  "modelo3d",
  "nucleo",
+ "raw-window-handle",
  "regex",
  "rustix",
  "serde",

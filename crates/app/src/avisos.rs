@@ -235,7 +235,7 @@ pub fn tocar(som: Som, ganho: f32) {
 #[cfg(not(windows))]
 pub fn notificar(titulo: &str, corpo: &str, icone: Option<&str>) -> bool {
     let mut c = std::process::Command::new("notify-send");
-    c.args(["-a", "Escritório", "-A", &format!("default={}", tr!("Abrir"))]);
+    c.args(["-a", "Bullpen", "-A", &format!("default={}", tr!("Abrir"))]);
     if let Some(i) = icone {
         c.args(["-i", i]);
     }

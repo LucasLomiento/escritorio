@@ -39,7 +39,7 @@
 "o agente já saiu do escritório" = "the agent has already left the office"
 "a sessão não está com o plugin escritorio-mensagens conectado" = "the session doesn't have the escritorio-mensagens plugin connected"
 "já há {n} mensagens esperando a entrega para este agente: espere a sessão buscar" = "{n} messages are already waiting for this agent: wait for the session to pick them up"
-"Mensagem pelo Escritório" = "Message from Escritório"
+"Mensagem pelo Bullpen" = "Message from Bullpen"
 
 [avisos]
 "Abrir" = "Open"

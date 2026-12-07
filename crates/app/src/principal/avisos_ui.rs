@@ -112,7 +112,7 @@ impl Principal {
             cx.background_executor().timer(std::time::Duration::from_secs(espera)).await;
             let _ = eu.update(cx, |p: &mut Principal, cx| {
                 let agente = p.escritorio.read(cx).snapshot.agents.first().map(|a| (a.id.clone(), a.name.clone(), a.account.clone(), a.session_id.clone()));
-                let (etiqueta, titulo, conta, sessao) = agente.unwrap_or_else(|| ("teste".into(), "Escritório".into(), String::new(), String::new()));
+                let (etiqueta, titulo, conta, sessao) = agente.unwrap_or_else(|| ("teste".into(), "Bullpen".into(), String::new(), String::new()));
                 let corpo = tr!("Notificação de teste: clique para abrir").to_string();
                 crate::notificacoes::mostrar(&crate::notificacoes::Pedido { etiqueta, titulo, corpo, tipo: crate::notificacoes::Tipo::Concluiu, conta, sessao });
             });
@@ -145,7 +145,7 @@ impl Principal {
     /// O título da janela: "(N) Escritório" com gente esperando você.
     pub(super) fn atualizar_titulo(&mut self, snap: &OfficeSnapshot, window: &mut Window) {
         let esperando = modelo::contadores(snap, crate::escritorio::agora_ms()).esperando;
-        let titulo = if esperando > 0 { format!("({esperando}) Escritório") } else { "Escritório".to_string() };
+        let titulo = if esperando > 0 { format!("({esperando}) Bullpen") } else { "Bullpen".to_string() };
         if titulo != self.titulo {
             window.set_window_title(&titulo);
             self.titulo = titulo;

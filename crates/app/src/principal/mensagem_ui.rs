@@ -60,7 +60,7 @@ impl Principal {
                 div()
                     .text_size(px(12.))
                     .text_color(t.apagado)
-                    .child(tr!("Para mandar mensagens daqui, a sessão precisa ter sido aberta pelo Escritório e ter o plugin escritorio-mensagens do Claude Code (o instalador oferece: instalar.sh --plugins)."))
+                    .child(tr!("Para mandar mensagens daqui, a sessão precisa ter sido aberta pelo Bullpen e ter o plugin escritorio-mensagens do Claude Code (o instalador oferece: instalar.sh --plugins)."))
                     .into_any_element(),
             );
         }
@@ -161,7 +161,7 @@ impl Principal {
                                     matches!(e.situacao, Situacao::Entregue | Situacao::Falhou)
                                 }
                                 None => {
-                                    p.envios.insert(id_agente.clone(), EstadoEnvio { fase: Fase::Situacao(Situacao::Falhou), erro: Some(tr!("o Escritório não conhece mais esta mensagem").into()), em: agora });
+                                    p.envios.insert(id_agente.clone(), EstadoEnvio { fase: Fase::Situacao(Situacao::Falhou), erro: Some(tr!("o Bullpen não conhece mais esta mensagem").into()), em: agora });
                                     true
                                 }
                             };

@@ -155,7 +155,7 @@ pub fn pedido(n: &Notice, agente: Option<&AgentInfo>) -> Option<Pedido> {
     // antes da marca, o emoji e o nome ("✋ Ana precisa de você em loja: …")
     let nome_do_texto = n.text[..i].split_once(' ').map_or(&n.text[..i], |(_, r)| r).trim();
     let titulo = agente.map(|a| a.name.trim()).filter(|s| !s.is_empty()).unwrap_or(nome_do_texto);
-    let titulo = if titulo.is_empty() { "Escritório" } else { titulo };
+    let titulo = if titulo.is_empty() { "Bullpen" } else { titulo };
     let mut corpo = maiuscula(n.text[i + 1..].trim_end_matches([' ', ':']));
     if let Some(p) = agente.and_then(|a| a.permission.as_ref()).filter(|_| tipo == Tipo::Precisa) {
         let o_que = if p.title.trim().is_empty() { p.tool.trim() } else { p.title.trim() };
@@ -273,33 +273,21 @@ pub fn clicou(c: Clique) {
 }
 
 /// A identidade do app para o toast: o AppUserModelID do processo e o registro dele em
-/// `HKCU\Software\Classes\AppUserModelId\<AUMID>` (nome "Escritório" e o ícone, gravado na pasta de dados), para
-/// funcionar também sem o atalho do instalador; e o esquema `escritorio-rs:` do clique (ver `ativacao`). Chamar antes de
-/// abrir a janela. Um Escritório de teste (outra pasta de dados) usa uma identidade só dele
+/// `HKCU\Software\Classes\AppUserModelId\<AUMID>` (nome "Bullpen" e o ícone, o logo escolhido, gravado na pasta de
+/// dados), para funcionar também sem o atalho do instalador; e o esquema `escritorio-rs:` do clique (ver `ativacao`).
+/// Chamar antes de abrir a janela. Um Bullpen de teste (outra pasta de dados) usa uma identidade só dele
 /// (`Escritorio.EscritorioRs.Teste`, `escritorio-rs-teste:`) e nunca regrava a do de verdade.
 #[cfg(windows)]
 pub fn iniciar(cx: &mut gpui::App) {
     let id = crate::ativacao::identidade();
     let caminho = format!(r"Software\Classes\AppUserModelId\{}", id.aumid);
-    let icone = id.dados.join("notificacao.png");
-    let png: &[u8] = include_bytes!("../assets/brand/logo-mark@4x.png");
-    if std::fs::read(&icone).ok().as_deref() != Some(png) {
-        if let Some(d) = icone.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let _ = std::fs::write(&icone, png);
-    }
-    let chave = windows_registry::CURRENT_USER.create(&caminho);
-    let gravou = chave.and_then(|k| {
-        k.set_string("DisplayName", id.nome)?;
-        if icone.is_file() {
-            k.set_string("IconUri", icone.to_string_lossy())?;
-        }
-        Ok(())
-    });
+    let gravou = windows_registry::CURRENT_USER.create(&caminho).and_then(|k| k.set_string("DisplayName", id.nome));
     if let Err(e) = gravou {
         log::warn!("não deu para registrar o AppUserModelID das notificações: {e}");
     }
+    icone(crate::marca::atual(cx));
+    // o ícone de antes do logo escolhido (um nome só): o Windows o guardava pelo caminho
+    let _ = std::fs::remove_file(id.dados.join("notificacao.png"));
     crate::ativacao::registrar_protocolo();
     // o AppUserModelID do processo (SetCurrentProcessExplicitAppUserModelID): a barra de tarefas e o toast usam o mesmo
     cx.set_app_identity(id.aumid, id.nome);
@@ -307,6 +295,31 @@ pub fn iniciar(cx: &mut gpui::App) {
 
 #[cfg(not(windows))]
 pub fn iniciar(_cx: &mut gpui::App) {}
+
+/// O ícone das notificações: o PNG do logo na pasta de dados (um arquivo por logo, porque o Windows guarda o ícone
+/// pelo caminho) e o `IconUri` do AppUserModelID apontando para ele. Ao abrir e ao trocar o logo nas Configurações.
+#[cfg(windows)]
+pub fn icone(logo: crate::marca::Logo) {
+    let id = crate::ativacao::identidade();
+    let arquivo = id.dados.join(logo.arquivo_da_notificacao());
+    if std::fs::read(&arquivo).ok().as_deref() != Some(logo.png()) {
+        if let Some(d) = arquivo.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(&arquivo, logo.png());
+    }
+    if !arquivo.is_file() {
+        return;
+    }
+    let caminho = format!(r"Software\Classes\AppUserModelId\{}", id.aumid);
+    if let Err(e) = windows_registry::CURRENT_USER.create(&caminho).and_then(|k| k.set_string("IconUri", arquivo.to_string_lossy())) {
+        log::warn!("não deu para gravar o ícone das notificações: {e}");
+    }
+}
+
+/// No Linux, a notificação usa um ícone do sistema.
+#[cfg(not(windows))]
+pub fn icone(_logo: crate::marca::Logo) {}
 
 /// Mostra a notificação; o clique volta por `cliques()`. No Windows, o toast (sem som: o app toca o dele) numa thread
 /// só dele: o `Show` do WinRT na thread da interface processa mensagens da janela no meio de uma atualização da GPUI.
