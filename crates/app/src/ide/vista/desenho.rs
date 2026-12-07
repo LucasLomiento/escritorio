@@ -1123,16 +1123,14 @@ impl Render for Ide {
             .child(self.cabecalho(&t, cx))
             .when(em_tarefas, |d| d.child(div().flex_1().min_h_0().child(self.tarefas.clone())))
             .when(!em_tarefas, |d| d.child(
-                div()
+                self.ouvir_arrasto_do_lado(div(), cx)
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(
+                    .child(self.lado_com_alca(
                         div()
                             .id("ide-lado")
-                            .flex_none()
-                            .w(px(280.))
-                            .h_full()
+                            .size_full()
                             .when(!em_busca, |d| d.overflow_y_scroll().pt(px(4.)).pb(px(24.)))
                             .when(em_busca, |d| d.flex().flex_col())
                             .bg(t.painel)
@@ -1147,7 +1145,9 @@ impl Render for Ide {
                                     .when(raiz_na_zona, |d| d.bg(t.painel.blend(t.foco.opacity(0.10))))
                             })
                             .children(lado),
-                    )
+                        &t,
+                        cx,
+                    ))
                     .child({
                         let grupos: Vec<AnyElement> = (0..self.grupos).map(|g| self.grupo_el(g, &t, cx)).collect();
                         // arrastando uma aba para fora das barras e dos grupos, ela não cai em lugar nenhum

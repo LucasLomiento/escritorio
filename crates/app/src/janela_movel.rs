@@ -2,7 +2,7 @@
 //! padrão; puxar uma borda ou quina redimensiona (e também solta); clique duplo na barra devolve ao lugar. A caixa
 //! solta fica guardada (no app original, no localStorage; aqui, no `interface.json`).
 
-use gpui::{div, px, AnyElement, App, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window};
+use gpui::{div, px, AnyElement, App, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window};
 use serde::{Deserialize, Serialize};
 
 /// Quanto da janela precisa continuar visível na tela.
@@ -141,6 +141,35 @@ pub fn alcas(chave: &str, ao_pegar: impl Fn(Borda, Point<Pixels>, &mut Window, &
         .collect()
 }
 
+/// A largura de um painel puxado pela borda direita (a barra lateral, o painel da esquerda da IDE), entre `min` e
+/// metade de `area` (a área onde ele fica; nunca menos que `min`); um valor estragado vira o `padrao`.
+pub fn limitar_largura(largura: f32, min: f32, padrao: f32, area: f32) -> f32 {
+    let max = if area.is_finite() { (area / 2.).max(min) } else { min.max(padrao) };
+    if largura.is_finite() { largura.clamp(min, max) } else { padrao.clamp(min, max) }
+}
+
+/// A alça na borda direita de um painel que muda de largura (a barra lateral, o painel da esquerda da IDE), como a do
+/// VS Code: uma faixa de 6 px com o cursor de redimensionar, que mostra uma linha na cor do foco com o mouse em cima e
+/// enquanto é arrastada. Fica por cima do painel (o clique nela não chega ao que está embaixo); o aperto, o arrasto e o
+/// clique duplo ficam com quem a usa. O painel precisa ser `relative`.
+pub fn alca_de_largura(id: &'static str, arrastando: bool, foco: gpui::Hsla) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(px(6.))
+        .flex()
+        .justify_end()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .occlude()
+        .group(id)
+        .child(div().w(px(2.)).h_full().when(arrastando, |d| d.bg(foco)).group_hover(id, move |d| d.bg(foco.opacity(0.8))))
+}
+
+use gpui::prelude::FluentBuilder as _;
 use gpui::AppContext as _;
 
 #[cfg(test)]
@@ -166,5 +195,18 @@ mod testes {
         assert_eq!(b.h, 460.);
         let b = redimensionar(Borda::SW, ini, 50., 30., 40.);
         assert_eq!((b.x, b.w, b.h), (150., 550., 430.));
+    }
+
+    #[test]
+    fn largura_entre_o_minimo_e_metade_da_area() {
+        assert_eq!(limitar_largura(300., 160., 280., 1200.), 300.);
+        assert_eq!(limitar_largura(50., 160., 280., 1200.), 160.);
+        assert_eq!(limitar_largura(900., 160., 280., 1200.), 600.);
+        // área estreita: o mínimo vale mais que a metade
+        assert_eq!(limitar_largura(300., 160., 280., 200.), 160.);
+        // estragado: o padrão (limitado também)
+        assert_eq!(limitar_largura(f32::NAN, 160., 280., 1200.), 280.);
+        assert_eq!(limitar_largura(f32::INFINITY, 160., 280., 400.), 200.);
+        assert_eq!(limitar_largura(300., 160., 280., f32::NAN), 280.);
     }
 }
