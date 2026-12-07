@@ -8,7 +8,9 @@ Regras:
 
 - **`~/.claude` só é lido.** Nunca escrever nem apagar nada lá; o app não instala hook no Claude Code (os plugins de
   `plugins/` são opcionais e o instalador só os oferece).
-- **Nada sai do computador.** Sem chamadas a serviços externos, telemetria, checagem de versão nem login.
+- **Nada sai do computador.** Sem chamadas a serviços externos, telemetria, checagem de versão nem login. Exceção:
+  o git com o remoto do usuário (push, pull, fetch, publicar branch) quando ele pede, com um clique; nunca sozinho em
+  segundo plano.
 - Dados do app em `~/.local/share/escritorio-rs` e `$XDG_RUNTIME_DIR/escritorio-rs`; nos testes, uma pasta de dados
   separada (`XDG_DATA_HOME=target/teste/...`).
 - Processo se encerra só pelo PID, nunca por nome ou padrão de texto.
