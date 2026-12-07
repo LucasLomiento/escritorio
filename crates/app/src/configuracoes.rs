@@ -427,7 +427,7 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
     v.push(Item::sim_nao(
         C::Editor,
         tr!("Guardar alterações não salvas ao fechar (como o VS Code)"),
-        tr!("O texto das abas com mudança sem salvar fica guardado na pasta de dados do app e volta, com o ● de modificado, quando a sala abre de novo (também depois de uma queda). Desligado, fechar a janela pergunta se salva."),
+        tr!("O texto das abas com mudança sem salvar fica guardado na pasta de dados do app e volta, com o ● de modificado, quando o projeto abre de novo (também depois de uma queda). Desligado, fechar a janela pergunta se salva."),
         p.guardar_nao_salvos,
         |_, cx| Preferencias::mudar(cx, |p| p.guardar_nao_salvos = !p.guardar_nao_salvos),
     ));
@@ -466,7 +466,7 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
         v.push(Item::novo(
             C::Terminal,
             tr!("Onde as conversas do Claude abrem"),
-            tr!("Como no VS Code. Na aba do editor, cada sessão numa aba ao lado dos arquivos, em qualquer grupo (sem sala aberta na IDE, no painel de baixo). No painel de baixo, embaixo do editor, numa aba ao lado dos terminais. Na janela solta, por cima da IDE. Uma sessão já aberta em algum lugar volta para a frente ali; \"Mover para\", na barra da conversa, e o arrastar da aba levam só ela para outro lugar. Os terminais comuns ficam sempre no painel de baixo, que abre e fecha com Ctrl+` ou Ctrl+J."),
+            tr!("Como no VS Code. Na aba do editor, cada sessão numa aba ao lado dos arquivos, em qualquer grupo (sem projeto aberto na IDE, no painel de baixo). No painel de baixo, embaixo do editor, numa aba ao lado dos terminais. Na janela solta, por cima da IDE. Uma sessão já aberta em algum lugar volta para a frente ali; \"Mover para\", na barra da conversa, e o arrastar da aba levam só ela para outro lugar. Os terminais comuns ficam sempre no painel de baixo, que abre e fecha com Ctrl+` ou Ctrl+J."),
             escolhas(t, "lugar-conversa", &opcoes, p.lugar().chave(), |k, cx| {
                 if let Some(l) = Lugar::de_chave(k) {
                     Preferencias::mudar(cx, move |p| p.mudar_lugar(l));

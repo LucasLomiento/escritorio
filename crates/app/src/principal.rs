@@ -14,6 +14,8 @@ mod testes_busca;
 mod testes_terminal_editor;
 #[cfg(test)]
 mod testes_restaurar;
+#[cfg(test)]
+mod testes_salas_fixas;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
@@ -217,7 +219,7 @@ pub struct Principal {
 
 impl Principal {
     pub fn novo(escritorio: Entity<Escritorio>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let busca = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Buscar agente, projeto ou conta")));
+        let busca = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Agente, projeto, grupo ou conta")));
         let subs = vec![
             cx.observe(&escritorio, |_, _, cx| cx.notify()),
             cx.subscribe_in(&escritorio, window, |this: &mut Principal, _, ev: &crate::escritorio::AvisosNovos, window, cx| this.receber_avisos(&ev.0, window, cx)),
@@ -811,6 +813,22 @@ impl Principal {
                     .child(
                         div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.busca).appearance(false).bordered(false).with_size(Size::Size(px(13. / 0.875)))),
                     )
+                    // "Adicionar projeto…": uma pasta qualquer vira sala fixa (fica mesmo sem sessão)
+                    .child(
+                        div()
+                            .id("adicionar-sala")
+                            .debug_selector(|| "adicionar-sala".into())
+                            .flex_none()
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .hover(|d| d.bg(t.el_hover))
+                            .on_click(cx.listener(|this, _, window, cx| this.adicionar_sala(window, cx)))
+                            .tooltip(crate::dica::dica(tr!("Adicionar projeto…")))
+                            .child(icone("plus").size(px(14.)).text_color(t.apagado)),
+                    )
                     .child(
                         div()
                             .flex_none()
@@ -831,13 +849,30 @@ impl Principal {
             .child(
                 div()
                     .id("lista-de-salas")
+                    .debug_selector(|| "lista-de-salas".into())
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .pt(px(6.))
                     .px(px(6.))
-                    .pb(px(12.))
-                    .child(div().flex().flex_col().gap(px(6.)).children(salas)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_h_full()
+                            .child(div().flex().flex_col().gap(px(6.)).children(salas))
+                            // o espaço vazio embaixo das salas: o botão direito oferece Adicionar projeto…
+                            .child(
+                                div()
+                                    .id("lateral-vazio")
+                                    .debug_selector(|| "lateral-vazio".into())
+                                    .flex_1()
+                                    .min_h(px(36.))
+                                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                                        this.menu_da_lateral(f32::from(e.position.x), f32::from(e.position.y), cx);
+                                    })),
+                            ),
+                    ),
             )
     }
 
@@ -854,9 +889,9 @@ impl Principal {
             for secao in modelo::secoes_da_sala(&g.sala.projects, &g.nos, filtrando) {
                 let chave = format!("{}\n{}", id, secao.projeto.map(|p| p.id.as_str()).unwrap_or(""));
                 let fechada = com_projetos && self.secoes_fechadas.contains(&chave);
-                // "Sem projeto" vazio não aparece; sem projetos na sala, a seção não tem cabeçalho
+                // "Sem grupo" vazio não aparece; sem projetos na sala, a seção não tem cabeçalho
                 if com_projetos && !(secao.projeto.is_none() && secao.nos.is_empty()) {
-                    let nome = secao.projeto.map(|p| p.name.clone()).unwrap_or_else(|| tr!("Sem projeto").into());
+                    let nome = secao.projeto.map(|p| p.name.clone()).unwrap_or_else(|| tr!("Sem grupo").into());
                     let pasta = secao.projeto.and_then(|p| p.folder.clone()).map(|f| format!("{f}/")).unwrap_or_default();
                     let n = secao.nos.len();
                     let sem = secao.projeto.is_none();
@@ -891,7 +926,7 @@ impl Principal {
                             .rounded(px(6.))
                             .when(ativo, |d| d.bg(t.selecionado))
                             .hover(|d| d.bg(t.hover))
-                            // soltar uma conversa aqui a põe neste projeto (ou em "Sem projeto")
+                            // soltar uma conversa aqui a põe neste projeto (ou em "Sem grupo")
                             .drag_over::<ArrastoAgente>(move |s, a, _, _| if a.sala == sala_d { s.bg(t.selecionado) } else { s })
                             .on_drop(cx.listener(move |this, a: &ArrastoAgente, _, cx| {
                                 if a.sala == sala_c {
@@ -972,6 +1007,29 @@ impl Principal {
                 }
             }
         }
+        // a sala sem nenhuma sessão nem projeto (a fixa, que fica mesmo vazia): o aviso apagado, que abre a sala
+        if !recolhida && g.agentes.is_empty() && !com_projetos {
+            let abrir = id.clone();
+            corpo.push(
+                div()
+                    .id(SharedString::from(format!("sala-vazia:{id}")))
+                    .debug_selector(|| format!("sala-vazia:{id}"))
+                    .pl(px(24.))
+                    .pr(px(8.))
+                    .py(px(3.))
+                    .rounded(px(6.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(t.apagado)
+                    .hover(|d| d.bg(t.hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.abrir_sala(&abrir, cx);
+                        cx.notify();
+                    }))
+                    .child(tr!("Nenhuma sessão. Clique para abrir a IDE ou comece uma Nova sessão."))
+                    .into_any_element(),
+            );
+        }
         let (alternar, alternar2) = (id.clone(), id.clone());
         let (menu_sala, novo_proj) = (id.clone(), id.clone());
         let grupo = SharedString::from(format!("sala-g:{id}"));
@@ -981,6 +1039,7 @@ impl Principal {
             .child(
                 div()
                     .id(SharedString::from(format!("sala:{id}")))
+                    .debug_selector(|| format!("sala:{id}"))
                     .group(grupo.clone())
                     .relative()
                     .flex()
@@ -1001,7 +1060,7 @@ impl Principal {
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                         this.menu_da_sala(&menu_sala, f32::from(e.position.x), f32::from(e.position.y), cx);
                     }))
-                    // "Novo projeto nesta sala": à direita do nome, aparece com o mouse em cima do cabeçalho
+                    // "Novo grupo neste projeto": à direita do nome, aparece com o mouse em cima do cabeçalho
                     .child(
                         div()
                             .id(SharedString::from(format!("sala-novo-proj:{id}")))
@@ -1024,7 +1083,7 @@ impl Principal {
                                     this.abrir_projeto(menus::ModoProjeto::Criar { sala, agente: None }, f32::from(p.x) - 120., f32::from(p.y) + 14., window, cx);
                                 }
                             }))
-                            .tooltip(crate::dica::dica(tr!("Novo projeto nesta sala")))
+                            .tooltip(crate::dica::dica(tr!("Novo grupo neste projeto")))
                             .child(icone("folder-plus").size(px(14.)).text_color(t.apagado)),
                     )
                     // o quadradinho da cor da sala; com o mouse em cima (ou recolhida), a setinha que recolhe no lugar dele
@@ -1055,6 +1114,8 @@ impl Principal {
                             .gap(px(7.))
                             .min_w_0()
                             .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).truncate().child(g.sala.name.clone()))
+                            // fixa: o alfinete discreto (fica mesmo sem sessão)
+                            .when(g.sala.pinned, |d| d.child(div().id(SharedString::from(format!("sala-fixa:{id}"))).debug_selector(|| format!("sala-fixa:{id}")).flex_none().self_center().child(icone("pin").size(px(11.)).text_color(t.fraco))))
                             .child(div().text_size(px(12.)).text_color(t.apagado).child(presentes.to_string()))
                             // recolhida com alguém esperando você dentro: o ponto piscando
                             .when(recolhida && g.agentes.iter().any(|a| a.status == AgentStatus::Waiting), |d| {
@@ -1447,7 +1508,7 @@ impl Principal {
         true
     }
 
-    /// Clique no nome de um projeto: a IDE vai para a subpasta dele ("Sem projeto": a sala inteira).
+    /// Clique no nome de um projeto: a IDE vai para a subpasta dele ("Sem grupo": a sala inteira).
     fn focar_projeto(&mut self, sala_id: &str, projeto: Option<&nucleo::tipos::ProjectInfo>, cx: &mut Context<Self>) {
         let snap = self.escritorio.read(cx).snapshot.clone();
         let Some(sala) = snap.rooms.iter().find(|r| r.id == sala_id).cloned() else { return };
@@ -1929,7 +1990,7 @@ impl Principal {
                     .text_size(px(16.))
                     .line_height(px(24.))
                     .text_color(t.apagado)
-                    .child(tr!("Clique numa sala ou num agente na barra lateral para ver os arquivos, as alterações e o histórico do projeto.")),
+                    .child(tr!("Clique num projeto ou num agente na barra lateral para ver os arquivos, as alterações e o histórico.")),
             )
             .child(div().mt(px(22.)).w(px(560.)).flex().flex_col().gap(px(2.)).children(linhas))
     }
@@ -2193,7 +2254,7 @@ impl Render for Principal {
         self.atualizar_titulo(&snap, window);
         if self.idioma_campos != traducao::idioma() {
             self.idioma_campos = traducao::idioma();
-            self.busca.update(cx, |c, cx| c.set_placeholder(tr!("Buscar agente, projeto ou conta"), window, cx));
+            self.busca.update(cx, |c, cx| c.set_placeholder(tr!("Agente, projeto, grupo ou conta"), window, cx));
             self.comando_editor.update(cx, |c, cx| c.set_placeholder(tr!("Comando do editor, ex.: subl -n"), window, cx));
             self.config_busca.update(cx, |c, cx| c.set_placeholder(tr!("Pesquisar configurações"), window, cx));
         }

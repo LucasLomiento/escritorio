@@ -13,7 +13,7 @@ use crate::modelo::guardados::AgentesGuardados;
 use crate::modelo::nomes::NameStore;
 use crate::modelo::office::{AgentDetail, Office, OfficeDeps, RemoverSala, Visibilidade};
 use crate::modelo::projetos::Projetos;
-use crate::modelo::salas_fixas::{load_pinned_rooms, unpin_room};
+use crate::modelo::salas_fixas::{PinnedRoom, load_pinned_rooms, pin_room, unpin_room};
 use crate::modelo::sessoes_de_fora::SessoesDeFora;
 use crate::modelo::titulos::TitulosProprios;
 use crate::tipos::{FeedItem, Ms, Notice, OfficeSnapshot};
@@ -279,6 +279,35 @@ impl Escritorio {
         Ok(())
     }
 
+    /// Adicionar sala / Fixar sala: a pasta vai para o fim de `pinned-rooms.json` (com a conta dada; sem ela, a padrão)
+    /// e a sala aparece já no snapshot, mesmo sem sessão. A que já existe só passa a ser fixa. Devolve o id da sala.
+    pub fn fixar_sala(&mut self, caminho: &str, conta: Option<&str>) -> Result<String, String> {
+        let caminho = crate::js::trim(caminho);
+        if !crate::js::e_absoluto(caminho) || !Path::new(caminho).is_dir() {
+            return Err(trf!("a pasta {caminho} não existe", caminho));
+        }
+        let id = crate::modelo::salas::normalize_cwd(caminho);
+        // a sala que já existe fica com o caminho dela
+        let path = self.office.room_path(&id).unwrap_or(&id).to_string();
+        let conta = conta.map(str::trim).filter(|c| !c.is_empty());
+        pin_room(&self.config.dados.join("pinned-rooms.json"), &path, None, conta).map_err(|e| {
+            crate::log::aviso(&format!("Salas fixas: {e}"));
+            tr!("não deu para gravar a lista dos projetos fixos").to_string()
+        })?;
+        let id = self.office.fixar(PinnedRoom { path, name: None, account: conta.map(String::from) });
+        self.fechar_revisao();
+        Ok(id)
+    }
+
+    /// Desafixar sala: sai de `pinned-rooms.json` e volta a sumir quando não tiver sessões (nada é apagado).
+    pub fn desafixar_sala(&mut self, room_id: &str) -> bool {
+        let Some(caminho) = self.office.room_path(room_id).map(String::from) else { return false };
+        unpin_room(&self.config.dados.join("pinned-rooms.json"), &caminho);
+        let saiu = self.office.desafixar(room_id);
+        self.fechar_revisao();
+        saiu
+    }
+
     /// Demitir um agente parado ou guardado: sai na hora (o trabalhando, a interface encerra a sessão antes e chama
     /// [`Escritorio::demitido`]).
     pub fn demitido(&mut self, agent_id: &str) -> bool {
@@ -308,10 +337,10 @@ impl Escritorio {
         if f.is_empty() {
             return Ok(None);
         }
-        let raiz = self.office.room_path(sala).ok_or(tr!("sala não encontrada"))?;
-        let raiz_real = std::fs::canonicalize(raiz).map_err(|_| tr!("sala não encontrada").to_string())?;
-        let real = std::fs::canonicalize(raiz_real.join(f)).map_err(|_| trf!("a subpasta {f} não existe na sala", f))?;
-        let rel = real.strip_prefix(&raiz_real).map_err(|_| trf!("a subpasta {f} não existe na sala", f))?;
+        let raiz = self.office.room_path(sala).ok_or(tr!("projeto não encontrado"))?;
+        let raiz_real = std::fs::canonicalize(raiz).map_err(|_| tr!("projeto não encontrado").to_string())?;
+        let real = std::fs::canonicalize(raiz_real.join(f)).map_err(|_| trf!("a subpasta {f} não existe no projeto", f))?;
+        let rel = real.strip_prefix(&raiz_real).map_err(|_| trf!("a subpasta {f} não existe no projeto", f))?;
         if !real.is_dir() {
             return Err(trf!("{f} não é uma pasta", f));
         }
@@ -321,55 +350,55 @@ impl Escritorio {
 
     pub fn criar_projeto(&mut self, sala: &str, nome: &str, pasta: Option<&str>) -> Result<crate::tipos::ProjectInfo, String> {
         if self.office.room_path(sala).is_none() {
-            return Err(tr!("sala não encontrada").into());
+            return Err(tr!("projeto não encontrado").into());
         }
         let pasta = self.subpasta(sala, pasta)?;
-        let p = self.office.deps.projetos.as_mut().ok_or(tr!("projetos desligados"))?.criar(sala, nome, pasta.as_deref())?;
+        let p = self.office.deps.projetos.as_mut().ok_or(tr!("grupos desligados"))?.criar(sala, nome, pasta.as_deref())?;
         self.office.projetos_mudaram(Some(sala));
         Ok(Projetos::info(&p))
     }
 
     /// Muda o nome e/ou a subpasta (`Some("")` tira a subpasta).
     pub fn editar_projeto(&mut self, id: &str, nome: Option<&str>, pasta: Option<&str>) -> Result<crate::tipos::ProjectInfo, String> {
-        let sala = self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or(tr!("projeto não encontrado"))?;
+        let sala = self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or(tr!("grupo não encontrado"))?;
         let pasta = match pasta {
             None => None,
             Some(f) => Some(self.subpasta(&sala, Some(f))?.unwrap_or_default()),
         };
-        let p = self.office.deps.projetos.as_mut().ok_or(tr!("projetos desligados"))?.editar(id, nome, pasta.as_deref())?.ok_or(tr!("projeto não encontrado"))?;
+        let p = self.office.deps.projetos.as_mut().ok_or(tr!("grupos desligados"))?.editar(id, nome, pasta.as_deref())?.ok_or(tr!("grupo não encontrado"))?;
         self.office.projetos_mudaram(None);
         Ok(Projetos::info(&p))
     }
 
-    /// Apaga o projeto; as conversas voltam para "Sem projeto".
+    /// Apaga o projeto; as conversas voltam para "Sem grupo".
     pub fn apagar_projeto(&mut self, id: &str) -> Result<(), String> {
         if !self.office.deps.projetos.as_mut().is_some_and(|p| p.apagar(id)) {
-            return Err(tr!("projeto não encontrado").into());
+            return Err(tr!("grupo não encontrado").into());
         }
         self.office.projetos_mudaram(None);
         Ok(())
     }
 
-    /// Põe a conversa principal no projeto (None = "Sem projeto"). Vale também para o terminal que acabou de abrir
+    /// Põe a conversa principal no projeto (None = "Sem grupo"). Vale também para o terminal que acabou de abrir
     /// (id `conta:pid`, sem sessão ainda).
     pub fn atribuir_projeto(&mut self, agent_id: &str, projeto: Option<&str>) -> Result<(), String> {
         let sala_do_projeto = match projeto {
-            Some(id) => Some(self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or(tr!("projeto não encontrado"))?),
+            Some(id) => Some(self.office.deps.projetos.as_ref().and_then(|p| p.get(id)).map(|p| p.sala.clone()).ok_or(tr!("grupo não encontrado"))?),
             None => None,
         };
         let a = self.office.get(agent_id).cloned();
         if let Some(a) = &a {
             if a.kind != crate::tipos::AgentKind::Main {
-                return Err(tr!("só a conversa principal vai para um projeto (os subagentes vão junto)").into());
+                return Err(tr!("só a conversa principal vai para um grupo (os subagentes vão junto)").into());
             }
             if sala_do_projeto.as_ref().is_some_and(|s| *s != a.room_id) {
-                return Err(tr!("o projeto é de outra sala").into());
+                return Err(tr!("o grupo é de outro projeto").into());
             }
         } else if !regex_lite_conta_pid(agent_id) {
             return Err(tr!("agente não encontrado").into());
         }
         let (conta, sessao) = (a.as_ref().map(|a| a.account.clone()), a.as_ref().map(|a| a.session_id.clone()));
-        self.office.deps.projetos.as_mut().ok_or(tr!("projetos desligados"))?.atribuir(agent_id, conta.as_deref(), sessao.as_deref(), projeto)?;
+        self.office.deps.projetos.as_mut().ok_or(tr!("grupos desligados"))?.atribuir(agent_id, conta.as_deref(), sessao.as_deref(), projeto)?;
         self.office.mark_dirty();
         Ok(())
     }
@@ -551,6 +580,43 @@ mod testes {
         let e = Escritorio::novo_em(config(&tmp), agora + 40_000, opts);
         let a = &e.snapshot().agents[0];
         assert_eq!((a.id.as_str(), a.name.as_str(), a.guardado), (parado.as_str(), "Loja nova", true));
+    }
+
+    #[test]
+    fn fixar_e_desafixar_sala_pela_fachada() {
+        let tmp = PastaTemp::nova();
+        fs::create_dir_all(tmp.dir.join(".claude")).unwrap();
+        let pasta = tmp.dir.join("Meus Projetos").join("Análise");
+        fs::create_dir_all(&pasta).unwrap();
+        let agora = crate::js::agora_ms();
+        let mut e = Escritorio::novo_em(config(&tmp), agora, WatcherOptions::default());
+        assert!(e.snapshot().rooms.is_empty());
+        // pasta que não existe: não entra
+        assert!(e.fixar_sala(&tmp.dir.join("sumiu").to_string_lossy(), None).is_err());
+        assert!(e.fixar_sala("relativa", None).is_err());
+        // a pasta escolhida vira sala fixa já no snapshot, vazia, com o nome da pasta
+        let id = e.fixar_sala(&pasta.to_string_lossy(), None).unwrap();
+        let r = e.snapshot().rooms.iter().find(|r| r.id == id).cloned().expect("a sala aparece na hora");
+        assert_eq!((r.name.as_str(), r.pinned, r.account.clone()), ("Análise", true, None));
+        assert!(e.snapshot().agents.is_empty());
+        let arquivo = tmp.dir.join("dados").join("pinned-rooms.json");
+        let gravado = load_pinned_rooms(&arquivo);
+        assert_eq!(gravado.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), [id.as_str()]);
+        // de novo: não repete
+        assert_eq!(e.fixar_sala(&pasta.to_string_lossy(), None), Ok(id.clone()));
+        assert_eq!(load_pinned_rooms(&arquivo).len(), 1);
+        // continua depois de um ciclo e ao reabrir
+        e.poll(agora + 1_000);
+        assert!(e.snapshot().rooms.iter().any(|r| r.id == id && r.pinned));
+        drop(e);
+        let mut e = Escritorio::novo_em(config(&tmp), agora + 2_000, WatcherOptions::default());
+        assert!(e.snapshot().rooms.iter().any(|r| r.id == id && r.pinned));
+        // desafixar: sai do arquivo e, sem sessões, do escritório (a pasta continua lá)
+        assert!(e.desafixar_sala(&id));
+        assert!(e.snapshot().rooms.is_empty());
+        assert!(load_pinned_rooms(&arquivo).is_empty());
+        assert!(pasta.is_dir());
+        assert!(!e.desafixar_sala(&id));
     }
 
     #[test]

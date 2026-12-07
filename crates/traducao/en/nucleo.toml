@@ -195,21 +195,23 @@
 "Nova conversa" = "New conversation"
 "{nome} já está no escritório em {sala}" = "{nome} is already in the office in {sala}"
 "{nome} já é o personagem de {sala}" = "{nome} is already the character of {sala}"
-"🏗️ Nova sala: {sala}" = "🏗️ New room: {sala}"
+"🏗️ Novo projeto: {sala}" = "🏗️ New project: {sala}"
 "renomear está desligado" = "renaming is turned off"
 "sessão não encontrada" = "session not found"
 
 [fachada]
-"sala não encontrada" = "room not found"
-"a subpasta {f} não existe na sala" = "the subfolder {f} doesn't exist in the room"
-"{f} não é uma pasta" = "{f} is not a folder"
-"projetos desligados" = "projects are turned off"
 "projeto não encontrado" = "project not found"
-"só a conversa principal vai para um projeto (os subagentes vão junto)" = "only the main conversation goes into a project (subagents follow it)"
-"o projeto é de outra sala" = "the project belongs to another room"
+"a subpasta {f} não existe no projeto" = "the subfolder {f} doesn't exist in the project"
+"{f} não é uma pasta" = "{f} is not a folder"
+"a pasta {caminho} não existe" = "the folder {caminho} doesn't exist"
+"não deu para gravar a lista dos projetos fixos" = "couldn't save the list of pinned projects"
+"grupos desligados" = "groups are turned off"
+"grupo não encontrado" = "group not found"
+"só a conversa principal vai para um grupo (os subagentes vão junto)" = "only the main conversation goes into a group (subagents follow it)"
+"o grupo é de outro projeto" = "the group belongs to another project"
 
 [projetos]
-"o projeto precisa de um nome" = "the project needs a name"
+"o grupo precisa de um nome" = "the group needs a name"
 
 [contas]
 "Conta {short}" = "Account {short}"

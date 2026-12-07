@@ -203,7 +203,7 @@ pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonag
                         .child(botao("char-sortear", tr!("Sortear"), false).self_start().on_click(move |_, w, cx| sortear(w, cx))),
                 ),
         )
-        .child(div().mt(px(8.)).text_size(px(11.5)).text_color(t.apagado).child(tr!("Vale para o projeto: a próxima sessão nesta sala chega com este personagem.")))
+        .child(div().mt(px(8.)).text_size(px(11.5)).text_color(t.apagado).child(tr!("Vale para o projeto: a próxima sessão nele chega com este personagem.")))
         .child(div().mt(px(10.)).flex().flex_col().gap(px(10.)).children(grupos))
         .children(e.erro.clone().map(|m| div().mt(px(8.)).text_size(px(12.)).text_color(t.erro).child(m)))
         .child(

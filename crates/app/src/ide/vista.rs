@@ -1700,11 +1700,11 @@ impl Ide {
             itens.push(ItemMenu::novo(tr!("Recortar"), acao(Box::new(move |ide, _, cx| ide.recortar(c2.clone(), cx)))).atalho("Ctrl+X"));
             let colar = self.o_que_colar(cx);
             let dica = colar.map(|c| match (c, dir.is_empty()) {
-                (ColarNaArvore::Mover, true) => tr!("Move para a pasta da sala").to_string(),
+                (ColarNaArvore::Mover, true) => tr!("Move para a pasta do projeto").to_string(),
                 (ColarNaArvore::Mover, false) => trf!("Move para {pasta}", pasta = dir),
-                (ColarNaArvore::Copiar, true) => tr!("Copia os arquivos para a pasta da sala").to_string(),
+                (ColarNaArvore::Copiar, true) => tr!("Copia os arquivos para a pasta do projeto").to_string(),
                 (ColarNaArvore::Copiar, false) => trf!("Copia os arquivos para {pasta}", pasta = dir),
-                (ColarNaArvore::Imagem, true) => tr!("Cria a imagem na pasta da sala").to_string(),
+                (ColarNaArvore::Imagem, true) => tr!("Cria a imagem na pasta do projeto").to_string(),
                 (ColarNaArvore::Imagem, false) => trf!("Cria a imagem em {pasta}", pasta = dir),
             });
             itens.push(

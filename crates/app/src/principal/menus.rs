@@ -63,6 +63,15 @@ fn subpasta_de(sala: &std::path::Path, escolhida: &std::path::Path) -> Option<St
     Some(rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/"))
 }
 
+/// A pasta escolhida no seletor do sistema, como caminho de sala: sem o `\\?\` que o Windows às vezes põe na frente.
+fn pasta_escolhida(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\UNC\") {
+        Some(resto) => format!(r"\\{resto}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_string(),
+    }
+}
+
 /// O nome de projeto sugerido pela subpasta: "web/app" -> "App".
 fn nome_sugerido(pasta: &str) -> String {
     let base = nucleo::caminhos::basename(pasta).to_string();
@@ -86,7 +95,8 @@ impl Principal {
         cx.notify();
     }
 
-    /// Botão direito na sala: Recolher, Renomear sala, Novo projeto…, Remover sala… (só sem agente vivo nela).
+    /// Botão direito na sala: Recolher, Renomear sala, Novo projeto…, Fixar ou Desafixar, Remover sala… (só sem agente
+    /// vivo nela).
     pub(super) fn menu_da_sala(&mut self, sala_id: &str, x: f32, y: f32, cx: &mut Context<Self>) {
         let snap = self.escritorio.read(cx).snapshot.clone();
         let Some(sala) = snap.rooms.iter().find(|r| r.id == sala_id).cloned() else { return };
@@ -98,18 +108,26 @@ impl Principal {
         let parados = principais.len() - vivos;
         let n_proj = sala.projects.len();
         let (ax, ay) = (x, y);
+        let fixar = if sala.pinned {
+            let id = sala.id.clone();
+            ItemMenu::novo(tr!("Desafixar projeto"), self.agir(move |p, _, cx| p.desafixar_sala(id, cx)))
+        } else {
+            let caminho = sala.path.clone();
+            ItemMenu::novo(tr!("Fixar projeto"), self.agir(move |p, _, cx| p.fixar_pasta(caminho, false, cx)))
+        };
         let itens = vec![
-            ItemMenu::novo(if recolhida { tr!("Mostrar os agentes") } else { tr!("Recolher a sala") }, self.agir(move |p, _, cx| {
+            ItemMenu::novo(if recolhida { tr!("Mostrar os agentes") } else { tr!("Recolher o projeto") }, self.agir(move |p, _, cx| {
                 p.alternar_sala(&id1);
                 cx.notify();
             })),
             ItemMenu::Sep,
-            ItemMenu::novo(tr!("Renomear sala"), self.agir(move |p, w, cx| p.abrir_renomear_sala(&id2, ax, ay, w, cx))),
-            ItemMenu::novo(tr!("Novo projeto…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s1, agente: None }, ax, ay, w, cx))),
+            ItemMenu::novo(tr!("Renomear projeto"), self.agir(move |p, w, cx| p.abrir_renomear_sala(&id2, ax, ay, w, cx))),
+            ItemMenu::novo(tr!("Novo grupo…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s1, agente: None }, ax, ay, w, cx))),
+            fixar,
             ItemMenu::Sep,
-            ItemMenu::novo(tr!("Remover sala…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::RemoverSala { sala: s2, parados, projetos: n_proj }, ax, ay, w, cx)))
+            ItemMenu::novo(tr!("Remover projeto…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::RemoverSala { sala: s2, parados, projetos: n_proj }, ax, ay, w, cx)))
                 .desativado(vivos > 0)
-                .dica((vivos > 0).then(|| trn!(vivos, "{n} agente vivo nela: encerre ou demita antes de remover.", "{n} agentes vivos nela: encerre ou demita antes de remover."))),
+                .dica((vivos > 0).then(|| trn!(vivos, "{n} agente vivo nele: encerre ou demita antes de remover.", "{n} agentes vivos nele: encerre ou demita antes de remover."))),
         ];
         self.abrir_menu(x, y, itens, cx);
     }
@@ -142,11 +160,11 @@ impl Principal {
         if !sala.projects.is_empty() {
             let id = a.id.clone();
             let sem = a.project.is_none();
-            itens.push(ItemMenu::novo(if sem { trf!("✓ {nome}", nome = tr!("Sem projeto")) } else { tr!("Sem projeto").to_string() }, self.agir(move |p, _, cx| p.mover_para_projeto(id, None, cx))).desativado(sem));
+            itens.push(ItemMenu::novo(if sem { trf!("✓ {nome}", nome = tr!("Sem grupo")) } else { tr!("Sem grupo").to_string() }, self.agir(move |p, _, cx| p.mover_para_projeto(id, None, cx))).desativado(sem));
             itens.push(ItemMenu::Sep);
         }
         let id = a.id.clone();
-        itens.push(ItemMenu::novo(tr!("Novo projeto com esta conversa…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala, agente: Some(id) }, ax, ay, w, cx))));
+        itens.push(ItemMenu::novo(tr!("Novo grupo com esta conversa…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala, agente: Some(id) }, ax, ay, w, cx))));
         self.abrir_menu(x, y, itens, cx);
     }
 
@@ -160,17 +178,80 @@ impl Principal {
         let (s1, s3) = (sala.id.clone(), sala.clone());
         let (p1, p2, p3) = (projeto.id.clone(), projeto.clone(), projeto.clone());
         let itens = vec![
-            ItemMenu::novo(tr!("Nova sessão no projeto"), self.agir(move |p, _, cx| p.nova_sessao_no_projeto(s1, p1, cx))),
+            ItemMenu::novo(tr!("Nova sessão no grupo"), self.agir(move |p, _, cx| p.nova_sessao_no_projeto(s1, p1, cx))),
             ItemMenu::Sep,
             ItemMenu::novo(tr!("Renomear ou mudar a subpasta…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Editar { projeto: p2 }, ax, ay, w, cx))),
-            ItemMenu::novo(tr!("Novo projeto…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s3, agente: None }, ax, ay, w, cx))),
+            ItemMenu::novo(tr!("Novo grupo…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s3, agente: None }, ax, ay, w, cx))),
             ItemMenu::Sep,
-            ItemMenu::novo(tr!("Apagar projeto…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Apagar { projeto: p3, conversas }, ax, ay, w, cx))),
+            ItemMenu::novo(tr!("Apagar grupo…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Apagar { projeto: p3, conversas }, ax, ay, w, cx))),
         ];
         self.abrir_menu(x, y, itens, cx);
     }
 
+    /// Botão direito no espaço vazio da barra lateral: Adicionar projeto….
+    pub(super) fn menu_da_lateral(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let itens = vec![ItemMenu::novo(tr!("Adicionar projeto…"), self.agir(|p, w, cx| p.adicionar_sala(w, cx)))];
+        self.abrir_menu(x, y, itens, cx);
+    }
+
     // ------------------------------------------------------------ ações
+
+    /// "Adicionar projeto…": o seletor de pastas do sistema (o mesmo do Novo agente); a pasta escolhida vira sala fixa e
+    /// abre. Cancelar não muda nada.
+    pub(super) fn adicionar_sala(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr!("Adicionar").into()) });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(pastas))) = escolha.await else { return };
+            let Some(pasta) = pastas.into_iter().next() else { return };
+            let _ = this.update(cx, |p: &mut Principal, cx| p.fixar_pasta(pasta_escolhida(&pasta), true, cx));
+        })
+        .detach();
+    }
+
+    /// A parte depois da escolha (Adicionar projeto…, Fixar projeto): a pasta vai para as salas fixas, com a conta padrão
+    /// (como no Novo agente), e a sala aparece na hora; `abrir` mostra a IDE e o painel dela.
+    pub(super) fn fixar_pasta(&mut self, pasta: String, abrir: bool, cx: &mut Context<Self>) {
+        let t = self.escritorio.read(cx).com_nucleo(cx, move |e| e.fixar_sala(&pasta, None).map(|id| (id, e.snapshot().clone())));
+        cx.spawn(async move |this, cx| {
+            let r = t.await.unwrap_or(Err(tr!("o Escritório não respondeu").into()));
+            let _ = this.update(cx, |p: &mut Principal, cx| {
+                match r {
+                    Ok((id, snap)) => {
+                        p.escritorio.update(cx, |e, cx| {
+                            e.snapshot = snap;
+                            cx.notify();
+                        });
+                        if abrir {
+                            p.abrir_sala(&id, cx);
+                        }
+                    }
+                    Err(e) => p.avisar(trf!("Não deu: {erro}", erro = e), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Desafixar projeto: a sala sai das fixas (nada é apagado) e some da barra lateral se não tiver sessões.
+    pub(super) fn desafixar_sala(&mut self, sala_id: String, cx: &mut Context<Self>) {
+        let t = self.escritorio.read(cx).com_nucleo(cx, move |e| {
+            e.desafixar_sala(&sala_id);
+            e.snapshot().clone()
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(snap) = t.await else { return };
+            let _ = this.update(cx, |p: &mut Principal, cx| {
+                p.escritorio.update(cx, |e, cx| {
+                    e.snapshot = snap;
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 
     /// Bifurcar: conversa nova com o contexto desta (no mesmo projeto da original), mostrada na janela da conversa.
     pub(super) fn bifurcar(&mut self, agente_id: String, cx: &mut Context<Self>) {
@@ -199,7 +280,7 @@ impl Principal {
         .detach();
     }
 
-    /// Põe a conversa no projeto (None: "Sem projeto").
+    /// Põe a conversa no projeto (None: "Sem grupo").
     pub(super) fn mover_para_projeto(&mut self, agente_id: String, projeto: Option<String>, cx: &mut Context<Self>) {
         let t = self.escritorio.read(cx).com_nucleo(cx, move |n| n.atribuir_projeto(&agente_id, projeto.as_deref()));
         cx.spawn(async move |this, cx| {
@@ -244,7 +325,7 @@ impl Principal {
         let Some(sala) = self.escritorio.read(cx).snapshot.rooms.iter().find(|r| r.id == sala_id).cloned() else { return };
         let pasta = sala.path.split(['/', '\\']).rfind(|s| !s.is_empty()).unwrap_or(&sala.path).to_string();
         let dica = trf!("Enter salva · Esc cancela · vazio volta a “{pasta}”", pasta);
-        self.abrir_renomear(AlvoNome::Sala { caminho: sala.path.clone() }, sala.name.clone(), sala.name.clone(), tm!("Renomear sala"), dica, x, y, window, cx);
+        self.abrir_renomear(AlvoNome::Sala { caminho: sala.path.clone() }, sala.name.clone(), sala.name.clone(), tm!("Renomear projeto"), dica, x, y, window, cx);
     }
 
     pub(super) fn abrir_renomear_conversa(&mut self, agente_id: &str, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
@@ -294,7 +375,7 @@ impl Principal {
         };
         let apagar = matches!(modo, ModoProjeto::Apagar { .. } | ModoProjeto::RemoverSala { .. });
         let nome = cx.new(|cx| {
-            let mut c = InputState::new(window, cx).placeholder(tr!("Nome do projeto")).default_value(nome0);
+            let mut c = InputState::new(window, cx).placeholder(tr!("Nome do grupo")).default_value(nome0);
             if !apagar {
                 c.focus(window, cx);
                 c.select_all(window, cx);
@@ -364,7 +445,7 @@ impl Principal {
                         }
                         f.pasta.update(cx, |c, cx| c.set_value(rel, window, cx));
                     }
-                    None => f.erro = Some(trf!("Não deu: a pasta tem que ficar dentro da sala {sala}", sala = sala.name)),
+                    None => f.erro = Some(trf!("Não deu: a pasta tem que ficar dentro do projeto {sala}", sala = sala.name)),
                 }
                 cx.notify();
             });
@@ -441,7 +522,7 @@ impl Principal {
                 let pasta = f.pasta.read(cx).value().trim().trim_matches('/').to_string();
                 let modo = f.modo.clone();
                 if matches!(modo, ModoProjeto::Criar { .. } | ModoProjeto::Editar { .. }) && nome.is_empty() {
-                    f.erro = Some(tr!("Não deu: o projeto precisa de um nome").into());
+                    f.erro = Some(tr!("Não deu: o grupo precisa de um nome").into());
                     cx.notify();
                     return;
                 }
@@ -458,7 +539,7 @@ impl Principal {
                         ModoProjeto::Editar { projeto, .. } => e.editar_projeto(&projeto.id, Some(&nome), Some(&pasta)).map(|_| ()),
                         ModoProjeto::Apagar { projeto, .. } => e.apagar_projeto(&projeto.id),
                         ModoProjeto::RemoverSala { sala, .. } => e.remover_sala(&sala.id).map_err(|r| match r {
-                            nucleo::modelo::office::RemoverSala::NaoExiste => tr!("a sala não existe mais").to_string(),
+                            nucleo::modelo::office::RemoverSala::NaoExiste => tr!("o projeto não existe mais").to_string(),
                             nucleo::modelo::office::RemoverSala::TemAgentes => tr!("ainda há agentes vivos nela").to_string(),
                         }),
                     }
@@ -562,23 +643,23 @@ impl Principal {
             Form::Projeto(f) => {
                 let apagar = matches!(f.modo, ModoProjeto::Apagar { .. } | ModoProjeto::RemoverSala { .. });
                 let (titulo, texto, ok, dica) = match &f.modo {
-                    ModoProjeto::Criar { sala, .. } => (trf!("Novo projeto em {sala}", sala = sala.name), String::new(), tr!("Criar"), tr!("As conversas entram arrastando ou pelo “Nova sessão” do projeto.").to_string()),
-                    ModoProjeto::Editar { projeto, .. } => (trf!("Projeto {nome}", nome = projeto.name), String::new(), tr!("Salvar"), tr!("Sem subpasta, a IDE mostra a sala inteira.").to_string()),
+                    ModoProjeto::Criar { sala, .. } => (trf!("Novo grupo em {sala}", sala = sala.name), String::new(), tr!("Criar"), tr!("As conversas entram arrastando ou pelo “Nova sessão” do grupo.").to_string()),
+                    ModoProjeto::Editar { projeto, .. } => (trf!("Grupo {nome}", nome = projeto.name), String::new(), tr!("Salvar"), tr!("Sem subpasta, a IDE mostra o projeto inteiro.").to_string()),
                     ModoProjeto::RemoverSala { sala, parados, projetos } => {
                         let p1 = if *parados > 0 { trn!(*parados, "{n} agente parado", "{n} agentes parados") } else { String::new() };
-                        let p2 = if *projetos > 0 { trn!(*projetos, "{n} projeto", "{n} projetos") } else { String::new() };
+                        let p2 = if *projetos > 0 { trn!(*projetos, "{n} grupo", "{n} grupos") } else { String::new() };
                         let junto = if !p1.is_empty() && !p2.is_empty() { trf!("{a} e {b}", a = p1, b = p2) } else { format!("{p1}{p2}") };
-                        let mut texto = if junto.is_empty() { String::new() } else { trf!("Sai junto com ela: {junto}. ", junto) };
-                        texto.push_str(tr!("As conversas continuam no histórico e nada é apagado da pasta. Ela volta se uma sessão abrir lá de novo."));
-                        (trf!("Remover a sala {sala}?", sala = sala.name), texto, tr!("Remover"), String::new())
+                        let mut texto = if junto.is_empty() { String::new() } else { trf!("Sai junto com ele: {junto}. ", junto) };
+                        texto.push_str(tr!("As conversas continuam no histórico e nada é apagado da pasta. Ele volta se uma sessão abrir lá de novo."));
+                        (trf!("Remover o projeto {sala}?", sala = sala.name), texto, tr!("Remover"), String::new())
                     }
                     ModoProjeto::Apagar { projeto, conversas } => {
                         let texto = if *conversas > 0 {
-                            trn!(*conversas, "{n} conversa volta para “Sem projeto”. Nenhuma conversa é apagada.", "{n} conversas voltam para “Sem projeto”. Nenhuma conversa é apagada.")
+                            trn!(*conversas, "{n} conversa volta para “Sem grupo”. Nenhuma conversa é apagada.", "{n} conversas voltam para “Sem grupo”. Nenhuma conversa é apagada.")
                         } else {
-                            tr!("O projeto está vazio. Nenhuma conversa é apagada.").into()
+                            tr!("O grupo está vazio. Nenhuma conversa é apagada.").into()
                         };
-                        (trf!("Apagar o projeto {nome}?", nome = projeto.name), texto, tr!("Apagar"), String::new())
+                        (trf!("Apagar o grupo {nome}?", nome = projeto.name), texto, tr!("Apagar"), String::new())
                     }
                 };
                 let (dica, erro) = match &f.erro {
@@ -627,7 +708,15 @@ impl Principal {
 
 #[cfg(test)]
 mod testes {
-    use super::subpasta_de;
+    use super::{pasta_escolhida, subpasta_de};
+
+    #[test]
+    fn pasta_escolhida_sem_o_prefixo_do_windows() {
+        let p = |s: &str| pasta_escolhida(std::path::Path::new(s));
+        assert_eq!(p(r"\\?\C:\Projetos\Meu Código"), r"C:\Projetos\Meu Código");
+        assert_eq!(p(r"\\?\UNC\servidor\pasta"), r"\\servidor\pasta");
+        assert_eq!(p("/home/x/Análise"), "/home/x/Análise");
+    }
 
     #[test]
     fn subpasta_escolhida() {
