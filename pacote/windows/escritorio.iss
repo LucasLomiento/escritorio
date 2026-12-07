@@ -45,7 +45,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputBaseFilename=Escritorio-{#Versao}-setup
 SetupIconFile={#Raiz}\crates\app\assets\brand\escritorio.ico
-UninstallDisplayIcon={app}\escritorio-rs.exe
+UninstallDisplayIcon={app}\bullpen.ico
+; no fim avisa o Explorer para reler os ícones (o cache dos ícones guardados pelo caminho do exe)
+ChangesAssociations=yes
 UninstallDisplayName=Bullpen
 WizardStyle=modern
 Compression=lzma2/max
@@ -118,6 +120,9 @@ Type: filesandordirs; Name: "{app}\plugins"
 
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; DestName: "escritorio-rs.exe"; Flags: ignoreversion
+; o ícone dos atalhos num arquivo de nome novo: o Windows guarda o ícone pelo caminho, e o do exe (o mesmo caminho de
+; antes do Bullpen) ficava com o logo antigo no cache da barra de tarefas e do menu Iniciar
+Source: "{#Raiz}\crates\app\assets\brand\escritorio.ico"; DestDir: "{app}"; DestName: "bullpen.ico"; Flags: ignoreversion
 Source: "{#Raiz}\LICENSE"; DestDir: "{app}\licencas"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#Raiz}\NOTICE.md"; DestDir: "{app}\licencas"; Flags: ignoreversion
 Source: "{#Raiz}\crates\app\assets\fonts\LICENSE-*"; DestDir: "{app}\licencas"; Flags: ignoreversion
@@ -125,8 +130,8 @@ Source: "{#Raiz}\crates\app\assets\icones-arquivos\LICENSE"; DestDir: "{app}\lic
 Source: "{#Raiz}\plugins\*"; DestDir: "{app}\plugins"; Excludes: ".gitignore,node_modules,types,tsconfig.json"; Flags: ignoreversion recursesubdirs createallsubdirs; Tasks: plugins
 
 [Icons]
-Name: "{autoprograms}\Bullpen"; Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Comment: "{cm:DescricaoAtalho}"; AppUserModelID: "{#Aumid}"
-Name: "{autodesktop}\Bullpen"; Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; Comment: "{cm:DescricaoAtalho}"; AppUserModelID: "{#Aumid}"; Tasks: areadetrabalho
+Name: "{autoprograms}\Bullpen"; Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\bullpen.ico"; Comment: "{cm:DescricaoAtalho}"; AppUserModelID: "{#Aumid}"
+Name: "{autodesktop}\Bullpen"; Filename: "{app}\escritorio-rs.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\bullpen.ico"; Comment: "{cm:DescricaoAtalho}"; AppUserModelID: "{#Aumid}"; Tasks: areadetrabalho
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Escritorio"; ValueData: """{app}\escritorio-rs.exe"""; Flags: uninsdeletevalue; Tasks: abrircomwindows
