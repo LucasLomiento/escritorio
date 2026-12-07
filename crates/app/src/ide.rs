@@ -265,6 +265,7 @@ pub fn nome_da_linguagem(l: &str) -> &'static str {
 pub mod busca;
 pub mod escrita;
 pub mod git;
+pub mod git_acoes;
 pub mod icones;
 pub mod visor3d;
 mod vista;

@@ -33,6 +33,7 @@ impl Ide {
             let on = self.painel == p;
             div()
                 .id(id)
+                .debug_selector(move || id.to_string())
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -77,7 +78,9 @@ impl Ide {
                     .gap(px(2.))
                     .child(painel("ide-p-arquivos", tr!("Arquivos"), Painel::Arquivos, None, false))
                     .child(painel("ide-p-buscar", tr!("Buscar"), Painel::Buscar, None, false).on_click(cx.listener(|this, _, window, cx| this.abrir_procura(false, window, cx))))
-                    .when(repo, |d| d.child(painel("ide-p-alteracoes", tr!("Alterações"), Painel::Alteracoes, Some(n), false)).child(painel("ide-p-historico", tr!("Histórico"), Painel::Historico, None, false)))
+                    // as Alterações (o painel do git) aparecem também fora de um repositório: lá fica o "Iniciar repositório"
+                    .child(painel("ide-p-alteracoes", tr!("Alterações"), Painel::Alteracoes, Some(n), false))
+                    .when(repo, |d| d.child(painel("ide-p-historico", tr!("Histórico"), Painel::Historico, None, false)))
                     .child(painel("ide-p-tarefas", tr!("Tarefas"), Painel::Tarefas, Some(if urgentes > 0 { urgentes } else { abertas }), urgentes > 0)),
             )
             .child(
@@ -312,41 +315,6 @@ impl Ide {
             .into_any_element()
     }
 
-    fn alteracoes(&self, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
-        let Some(g) = self.git.clone() else {
-            return div().p(px(16.)).text_color(t.apagado).child(tr!("Esta pasta não é um repositório git.")).into_any_element();
-        };
-        let foco = self.pasta_foco();
-        let mudancas: Vec<Mudanca> = g.mudancas.iter().filter(|m| na_pasta(&foco, &m.caminho)).cloned().collect();
-        if mudancas.is_empty() {
-            let texto = if foco.is_empty() { tr!("Nada mudou desde o último commit.").to_string() } else { trf!("Nada mudou em {foco}/ desde o último commit.", foco) };
-            return div().p(px(16.)).text_color(t.apagado).child(texto).into_any_element();
-        }
-        let (mais, menos) = mudancas.iter().fold((0, 0), |s, m| (s.0 + m.mais.unwrap_or(0), s.1 + m.menos.unwrap_or(0)));
-        let ativa = self.ativa().and_then(|i| self.abas.get(i)).map(|a| a.id.clone());
-        div()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .pt(px(6.))
-                    .pb(px(8.))
-                    .text_size(px(t.fontes.ui_tamanho * 0.8125))
-                    .text_color(t.apagado)
-                    .child(trn!(mudancas.len(), "{n} arquivo", "{n} arquivos"))
-                    .child(div().text_color(t.vc_criado).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.)).child(format!("+{mais}")))
-                    .child(div().text_color(t.vc_apagado).font_family(SharedString::from(t.fontes.editor.clone())).text_size(px(12.)).child(format!("−{menos}"))),
-            )
-            .children(mudancas.into_iter().map(|m| {
-                let a = ativa.as_deref() == Some(format!("diff::{}", m.caminho).as_str());
-                self.linha_mudanca(&m, None, a, t, cx)
-            }))
-            .into_any_element()
-    }
-
     fn linha_mudanca(&self, m: &Mudanca, r: Option<String>, ativa: bool, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
         let (pasta, nome) = match m.caminho.rsplit_once('/') {
             Some((p, n)) => (p.to_string(), n.to_string()),
@@ -431,16 +399,20 @@ impl Ide {
                         }))
                     }),
             )
+            .child(self.stashes_el(t, cx))
             .child(div().px(px(12.)).pt(px(6.)).pb(px(8.)).text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child(tr!("Commits recentes")))
             .children(commits.into_iter().map(|c| {
                 let aberto = commit_aberto.as_ref().is_some_and(|(s, _)| *s == c.sha);
                 let sha = c.sha.clone();
+                let c2 = c.clone();
+                let seletor = format!("commit:{}", c.sha);
                 div()
                     .flex()
                     .flex_col()
                     .child(
                         div()
                             .id(SharedString::from(format!("commit:{}", c.sha)))
+                            .debug_selector(move || seletor.clone())
                             .flex()
                             .flex_col()
                             .gap(px(2.))
@@ -449,6 +421,14 @@ impl Ide {
                             .when(aberto, |d| d.bg(t.selecionado))
                             .when(!aberto, |d| d.hover(|d| d.bg(t.hover)))
                             .on_click(cx.listener(move |this, _, _, cx| this.alternar_commit(sha.clone(), cx)))
+                            // copiar o SHA, reverter, criar branch a partir dele, checkout (`git_painel.rs`)
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    this.menu_commit(c2.clone(), f32::from(ev.position.x), f32::from(ev.position.y), cx);
+                                    cx.stop_propagation();
+                                }),
+                            )
                             .child(div().w_full().truncate().text_color(t.texto).child(c.assunto.clone()))
                             .child(div().text_size(px(t.fontes.ui_tamanho * 0.75)).text_color(t.apagado).child(format!("{} · {} · {}", c.curto, c.autor, quando(c.em)))),
                     )
@@ -1072,7 +1052,7 @@ impl Render for Ide {
         let t = Tema::global(cx).clone();
         let lado: Vec<AnyElement> = match self.painel {
             Painel::Arquivos => self.arvore(&t, cx),
-            Painel::Alteracoes => vec![self.alteracoes(&t, cx)],
+            Painel::Alteracoes => vec![self.git_el(&t, window, cx)],
             Painel::Historico => vec![self.historico_el(&t, cx)],
             Painel::Tarefas => Vec::new(),
             Painel::Buscar => vec![self.procura_el(&t, window, cx)],
@@ -1082,6 +1062,8 @@ impl Render for Ide {
         let raiz_na_zona = self.zona_do_arrasto().is_some_and(|z| z == self.pasta_foco());
         // o Buscar tem a lista virtual dele (com a rolagem própria) embaixo dos campos
         let em_busca = self.painel == Painel::Buscar;
+        // o painel do git tem a lista dele (que rola) entre o topo e a caixa de commit
+        let em_git = self.painel == Painel::Alteracoes;
         let v = window.viewport_size();
         let menu = self.menu.as_ref().map(|m| {
             let fraca = cx.entity().downgrade();
@@ -1131,8 +1113,8 @@ impl Render for Ide {
                         div()
                             .id("ide-lado")
                             .size_full()
-                            .when(!em_busca, |d| d.overflow_y_scroll().pt(px(4.)).pb(px(24.)))
-                            .when(em_busca, |d| d.flex().flex_col())
+                            .when(!em_busca && !em_git, |d| d.overflow_y_scroll().pt(px(4.)).pb(px(24.)))
+                            .when(em_busca || em_git, |d| d.flex().flex_col())
                             .bg(t.painel)
                             .border_r_1()
                             .border_color(t.linha)
@@ -1182,6 +1164,7 @@ impl Render for Ide {
             .children(lsp::renomear_el(&t, cx))
             .children(cartao::el(&t, window, cx))
             .children(self.confirmacao_el(&t, cx))
+            .children(self.pedido_el(&t, cx))
             .children(nota)
             .children(menu)
     }
