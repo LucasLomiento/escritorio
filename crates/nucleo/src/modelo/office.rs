@@ -392,6 +392,34 @@ impl Office {
         self.mark_dirty();
     }
 
+    /// A sala da pasta fica no escritório mesmo sem sessões (Adicionar sala, Fixar sala): a que já existe só passa a
+    /// ser fixa; a nova entra na próxima vaga. Devolve o id da sala.
+    pub fn fixar(&mut self, room: PinnedRoom) -> String {
+        let id = normalize_cwd(&room.path);
+        if !self.rooms.contains_key(&id) {
+            self.rooms.insert(id.clone(), Sala { path: id.clone(), created_at: self.now });
+        }
+        if let (Some(n), Some(apelidos)) = (&room.name, &mut self.deps.apelidos) {
+            apelidos.set_default(&id, n);
+        }
+        let path = self.rooms[&id].path.clone();
+        self.pinned.insert(id.clone(), PinnedRoom { path, ..room });
+        self.recompute_room_names();
+        self.mark_dirty();
+        id
+    }
+
+    /// Desafixar: a sala volta a sair quando não tiver sessões nem projetos (nada é apagado). false se não era fixa.
+    pub fn desafixar(&mut self, room_id: &str) -> bool {
+        if self.pinned.shift_remove(room_id).is_none() {
+            return false;
+        }
+        self.limpar_salas_vazias();
+        self.recompute_room_names();
+        self.mark_dirty();
+        true
+    }
+
     fn limpar_salas_vazias(&mut self) {
         let occupied: HashSet<String> = self.agents.values().map(|r| r.info.room_id.clone()).collect();
         let ids: Vec<String> = self.rooms.keys().cloned().collect();

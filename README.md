@@ -43,6 +43,10 @@ contas sem trocar de janela, e sabe na hora quem está parado esperando uma resp
   plano (limite de 5 horas e da semana) na barra de cima.
 - **Projetos dentro da sala**, para separar conversas de trabalhos diferentes na mesma pasta, e busca por agente,
   projeto ou conta (`/`).
+- **Salas fixas**: o `+` ao lado da busca (**Adicionar projeto…**) escolhe uma pasta qualquer, que fica na barra lateral
+  mesmo sem nenhuma sessão, para cuidar de vários projetos em paralelo. O botão direito na sala tem **Fixar projeto** e
+  **Desafixar projeto**; a fixa vazia mostra "Nenhuma sessão" e, com um clique, abre a IDE na pasta e o painel com
+  **Nova sessão**.
 
 <br clear="right">
 
@@ -365,7 +369,8 @@ O Escritório não é afiliado à Anthropic. "Claude" e "Claude Code" são marca
 each project is a room, each session a character that tells you in plain words what it is doing (working, running
 tests, waiting on a shell, **waiting for you**). Click an agent and its project opens in a built-in IDE (git colors,
 side-by-side diffs, commit history, quick open, per-project task lists) next to the real Claude Code running in the app's own terminal, with
-optional filters that show the clean conversation from the transcript. It also tracks subagents, multiple accounts with
+optional filters that show the clean conversation from the transcript. Pin any folder as a room (the `+` next to the search) to keep it in
+the sidebar with no session open. It also tracks subagents, multiple accounts with
 plan usage (5-hour and weekly limits), a "My day" report of how long agents waited for you, desktop notifications and a
 character editor. The UI, the code highlighting and the terminal follow your VS Code color theme (or Zed's), read-only.
 Written in Rust with GPUI; no server, no telemetry, `~/.claude` is only ever read.

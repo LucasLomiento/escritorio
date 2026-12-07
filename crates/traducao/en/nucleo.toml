@@ -203,6 +203,8 @@
 "sala não encontrada" = "room not found"
 "a subpasta {f} não existe na sala" = "the subfolder {f} doesn't exist in the room"
 "{f} não é uma pasta" = "{f} is not a folder"
+"a pasta {caminho} não existe" = "the folder {caminho} doesn't exist"
+"não deu para gravar a lista das pastas fixas" = "couldn't save the list of pinned folders"
 "projetos desligados" = "projects are turned off"
 "projeto não encontrado" = "project not found"
 "só a conversa principal vai para um projeto (os subagentes vão junto)" = "only the main conversation goes into a project (subagents follow it)"

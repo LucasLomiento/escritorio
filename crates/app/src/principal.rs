@@ -14,6 +14,8 @@ mod testes_busca;
 mod testes_terminal_editor;
 #[cfg(test)]
 mod testes_restaurar;
+#[cfg(test)]
+mod testes_salas_fixas;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
@@ -811,6 +813,22 @@ impl Principal {
                     .child(
                         div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.busca).appearance(false).bordered(false).with_size(Size::Size(px(13. / 0.875)))),
                     )
+                    // "Adicionar projeto…": uma pasta qualquer vira sala fixa (fica mesmo sem sessão)
+                    .child(
+                        div()
+                            .id("adicionar-sala")
+                            .debug_selector(|| "adicionar-sala".into())
+                            .flex_none()
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .hover(|d| d.bg(t.el_hover))
+                            .on_click(cx.listener(|this, _, window, cx| this.adicionar_sala(window, cx)))
+                            .tooltip(crate::dica::dica(tr!("Adicionar projeto…")))
+                            .child(icone("plus").size(px(14.)).text_color(t.apagado)),
+                    )
                     .child(
                         div()
                             .flex_none()
@@ -831,13 +849,30 @@ impl Principal {
             .child(
                 div()
                     .id("lista-de-salas")
+                    .debug_selector(|| "lista-de-salas".into())
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .pt(px(6.))
                     .px(px(6.))
-                    .pb(px(12.))
-                    .child(div().flex().flex_col().gap(px(6.)).children(salas)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_h_full()
+                            .child(div().flex().flex_col().gap(px(6.)).children(salas))
+                            // o espaço vazio embaixo das salas: o botão direito oferece Adicionar projeto…
+                            .child(
+                                div()
+                                    .id("lateral-vazio")
+                                    .debug_selector(|| "lateral-vazio".into())
+                                    .flex_1()
+                                    .min_h(px(36.))
+                                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                                        this.menu_da_lateral(f32::from(e.position.x), f32::from(e.position.y), cx);
+                                    })),
+                            ),
+                    ),
             )
     }
 
@@ -972,6 +1007,29 @@ impl Principal {
                 }
             }
         }
+        // a sala sem nenhuma sessão nem projeto (a fixa, que fica mesmo vazia): o aviso apagado, que abre a sala
+        if !recolhida && g.agentes.is_empty() && !com_projetos {
+            let abrir = id.clone();
+            corpo.push(
+                div()
+                    .id(SharedString::from(format!("sala-vazia:{id}")))
+                    .debug_selector(|| format!("sala-vazia:{id}"))
+                    .pl(px(24.))
+                    .pr(px(8.))
+                    .py(px(3.))
+                    .rounded(px(6.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(t.apagado)
+                    .hover(|d| d.bg(t.hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.abrir_sala(&abrir, cx);
+                        cx.notify();
+                    }))
+                    .child(tr!("Nenhuma sessão. Clique para abrir a IDE ou comece uma Nova sessão."))
+                    .into_any_element(),
+            );
+        }
         let (alternar, alternar2) = (id.clone(), id.clone());
         let (menu_sala, novo_proj) = (id.clone(), id.clone());
         let grupo = SharedString::from(format!("sala-g:{id}"));
@@ -981,6 +1039,7 @@ impl Principal {
             .child(
                 div()
                     .id(SharedString::from(format!("sala:{id}")))
+                    .debug_selector(|| format!("sala:{id}"))
                     .group(grupo.clone())
                     .relative()
                     .flex()
@@ -1055,6 +1114,8 @@ impl Principal {
                             .gap(px(7.))
                             .min_w_0()
                             .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).truncate().child(g.sala.name.clone()))
+                            // fixa: o alfinete discreto (fica mesmo sem sessão)
+                            .when(g.sala.pinned, |d| d.child(div().id(SharedString::from(format!("sala-fixa:{id}"))).debug_selector(|| format!("sala-fixa:{id}")).flex_none().self_center().child(icone("pin").size(px(11.)).text_color(t.fraco))))
                             .child(div().text_size(px(12.)).text_color(t.apagado).child(presentes.to_string()))
                             // recolhida com alguém esperando você dentro: o ponto piscando
                             .when(recolhida && g.agentes.iter().any(|a| a.status == AgentStatus::Waiting), |d| {

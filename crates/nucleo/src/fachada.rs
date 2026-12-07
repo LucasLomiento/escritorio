@@ -13,7 +13,7 @@ use crate::modelo::guardados::AgentesGuardados;
 use crate::modelo::nomes::NameStore;
 use crate::modelo::office::{AgentDetail, Office, OfficeDeps, RemoverSala, Visibilidade};
 use crate::modelo::projetos::Projetos;
-use crate::modelo::salas_fixas::{load_pinned_rooms, unpin_room};
+use crate::modelo::salas_fixas::{PinnedRoom, load_pinned_rooms, pin_room, unpin_room};
 use crate::modelo::sessoes_de_fora::SessoesDeFora;
 use crate::modelo::titulos::TitulosProprios;
 use crate::tipos::{FeedItem, Ms, Notice, OfficeSnapshot};
@@ -277,6 +277,35 @@ impl Escritorio {
             unpin_room(&self.config.dados.join("pinned-rooms.json"), &c);
         }
         Ok(())
+    }
+
+    /// Adicionar sala / Fixar sala: a pasta vai para o fim de `pinned-rooms.json` (com a conta dada; sem ela, a padrão)
+    /// e a sala aparece já no snapshot, mesmo sem sessão. A que já existe só passa a ser fixa. Devolve o id da sala.
+    pub fn fixar_sala(&mut self, caminho: &str, conta: Option<&str>) -> Result<String, String> {
+        let caminho = crate::js::trim(caminho);
+        if !crate::js::e_absoluto(caminho) || !Path::new(caminho).is_dir() {
+            return Err(trf!("a pasta {caminho} não existe", caminho));
+        }
+        let id = crate::modelo::salas::normalize_cwd(caminho);
+        // a sala que já existe fica com o caminho dela
+        let path = self.office.room_path(&id).unwrap_or(&id).to_string();
+        let conta = conta.map(str::trim).filter(|c| !c.is_empty());
+        pin_room(&self.config.dados.join("pinned-rooms.json"), &path, None, conta).map_err(|e| {
+            crate::log::aviso(&format!("Salas fixas: {e}"));
+            tr!("não deu para gravar a lista das pastas fixas").to_string()
+        })?;
+        let id = self.office.fixar(PinnedRoom { path, name: None, account: conta.map(String::from) });
+        self.fechar_revisao();
+        Ok(id)
+    }
+
+    /// Desafixar sala: sai de `pinned-rooms.json` e volta a sumir quando não tiver sessões (nada é apagado).
+    pub fn desafixar_sala(&mut self, room_id: &str) -> bool {
+        let Some(caminho) = self.office.room_path(room_id).map(String::from) else { return false };
+        unpin_room(&self.config.dados.join("pinned-rooms.json"), &caminho);
+        let saiu = self.office.desafixar(room_id);
+        self.fechar_revisao();
+        saiu
     }
 
     /// Demitir um agente parado ou guardado: sai na hora (o trabalhando, a interface encerra a sessão antes e chama
@@ -551,6 +580,43 @@ mod testes {
         let e = Escritorio::novo_em(config(&tmp), agora + 40_000, opts);
         let a = &e.snapshot().agents[0];
         assert_eq!((a.id.as_str(), a.name.as_str(), a.guardado), (parado.as_str(), "Loja nova", true));
+    }
+
+    #[test]
+    fn fixar_e_desafixar_sala_pela_fachada() {
+        let tmp = PastaTemp::nova();
+        fs::create_dir_all(tmp.dir.join(".claude")).unwrap();
+        let pasta = tmp.dir.join("Meus Projetos").join("Análise");
+        fs::create_dir_all(&pasta).unwrap();
+        let agora = crate::js::agora_ms();
+        let mut e = Escritorio::novo_em(config(&tmp), agora, WatcherOptions::default());
+        assert!(e.snapshot().rooms.is_empty());
+        // pasta que não existe: não entra
+        assert!(e.fixar_sala(&tmp.dir.join("sumiu").to_string_lossy(), None).is_err());
+        assert!(e.fixar_sala("relativa", None).is_err());
+        // a pasta escolhida vira sala fixa já no snapshot, vazia, com o nome da pasta
+        let id = e.fixar_sala(&pasta.to_string_lossy(), None).unwrap();
+        let r = e.snapshot().rooms.iter().find(|r| r.id == id).cloned().expect("a sala aparece na hora");
+        assert_eq!((r.name.as_str(), r.pinned, r.account.clone()), ("Análise", true, None));
+        assert!(e.snapshot().agents.is_empty());
+        let arquivo = tmp.dir.join("dados").join("pinned-rooms.json");
+        let gravado = load_pinned_rooms(&arquivo);
+        assert_eq!(gravado.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), [id.as_str()]);
+        // de novo: não repete
+        assert_eq!(e.fixar_sala(&pasta.to_string_lossy(), None), Ok(id.clone()));
+        assert_eq!(load_pinned_rooms(&arquivo).len(), 1);
+        // continua depois de um ciclo e ao reabrir
+        e.poll(agora + 1_000);
+        assert!(e.snapshot().rooms.iter().any(|r| r.id == id && r.pinned));
+        drop(e);
+        let mut e = Escritorio::novo_em(config(&tmp), agora + 2_000, WatcherOptions::default());
+        assert!(e.snapshot().rooms.iter().any(|r| r.id == id && r.pinned));
+        // desafixar: sai do arquivo e, sem sessões, do escritório (a pasta continua lá)
+        assert!(e.desafixar_sala(&id));
+        assert!(e.snapshot().rooms.is_empty());
+        assert!(load_pinned_rooms(&arquivo).is_empty());
+        assert!(pasta.is_dir());
+        assert!(!e.desafixar_sala(&id));
     }
 
     #[test]

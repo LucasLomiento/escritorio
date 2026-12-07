@@ -75,34 +75,75 @@ pub fn load_pinned_rooms(file: &Path) -> Vec<PinnedRoom> {
     rooms
 }
 
-/// Tira a sala do arquivo (Remover sala), deixando o resto como estava: uma sala por linha. false se ela não estava lá
-/// ou não deu para gravar.
-pub fn unpin_room(file: &Path, path: &str) -> bool {
-    let Ok(Some(json)) = super::ler_json(file) else { return false };
-    let Some(obj) = json.as_object() else { return false };
-    let Some(list) = obj.get("rooms").and_then(Value::as_array) else { return false };
-    let alvo = normalize_cwd(path);
-    let resto: Vec<&Value> = list
-        .iter()
-        .filter(|item| !matches!(item.get("path").and_then(Value::as_str), Some(raw) if absoluto(raw) && normalize_cwd(raw) == alvo))
-        .collect();
-    if resto.len() == list.len() {
-        return false;
-    }
+/// Grava o arquivo com as salas dadas e as outras chaves do objeto como estavam: uma sala por linha.
+fn gravar(file: &Path, obj: &serde_json::Map<String, Value>, rooms: &[&Value]) -> Result<(), String> {
     let linha = |item: &Value| match item.as_object() {
         Some(o) => format!("{{ {} }}", o.iter().map(|(k, v)| format!("{}: {v}", Value::String(k.clone()))).collect::<Vec<_>>().join(", ")),
         None => item.to_string(),
     };
     let outros: String = obj.iter().filter(|(k, _)| *k != "rooms").map(|(k, v)| format!("  {}: {v},\n", Value::String(k.clone()))).collect();
-    let lista = if resto.is_empty() { String::new() } else { format!("\n{}\n  ", resto.iter().map(|r| format!("    {}", linha(r))).collect::<Vec<_>>().join(",\n")) };
+    let lista = if rooms.is_empty() { String::new() } else { format!("\n{}\n  ", rooms.iter().map(|r| format!("    {}", linha(r))).collect::<Vec<_>>().join(",\n")) };
     let texto = format!("{{\n{outros}  \"rooms\": [{lista}]\n}}\n");
-    match super::gravar_atomico(file, &texto, false) {
-        Ok(()) => true,
-        Err(e) => {
-            log::aviso(&format!("Salas fixas: não consegui gravar {} ({e}).", file.display()));
-            false
-        }
+    super::gravar_atomico(file, &texto, false).map_err(|e| {
+        log::aviso(&format!("Salas fixas: não consegui gravar {} ({e}).", file.display()));
+        e.to_string()
+    })
+}
+
+fn e_a_sala(item: &Value, alvo: &str) -> bool {
+    matches!(item.get("path").and_then(Value::as_str), Some(raw) if absoluto(raw) && normalize_cwd(raw) == alvo)
+}
+
+/// Fixa a pasta (Adicionar sala, Fixar sala): a sala entra no fim do arquivo, que é criado se não existe; o resto fica
+/// como estava, uma sala por linha. `Ok(false)` se ela já estava lá. Um arquivo ilegível não é tocado.
+pub fn pin_room(file: &Path, path: &str, name: Option<&str>, account: Option<&str>) -> Result<bool, String> {
+    if !absoluto(path) {
+        return Err(format!("caminho não absoluto: {path}"));
     }
+    let json = match super::ler_json(file) {
+        Ok(Some(j)) => j,
+        Ok(None) => serde_json::json!({ "rooms": [] }),
+        Err(e) => return Err(format!("{} ilegível ({e})", file.display())),
+    };
+    let Some(obj) = json.as_object() else { return Err(format!("{} não é um objeto", file.display())) };
+    let vazia = Vec::new();
+    let list = match obj.get("rooms") {
+        None => &vazia,
+        Some(Value::Array(l)) => l,
+        Some(_) => return Err(format!("{}: \"rooms\" não é uma lista", file.display())),
+    };
+    let caminho = normalize_cwd(path);
+    if list.iter().any(|item| e_a_sala(item, &caminho)) {
+        return Ok(false);
+    }
+    let mut nova = serde_json::Map::new();
+    nova.insert("path".into(), Value::String(caminho));
+    let texto = |v: Option<&str>| v.map(crate::js::trim).filter(|v| !v.is_empty()).map(|v| Value::String(v.to_string()));
+    if let Some(n) = texto(name) {
+        nova.insert("name".into(), n);
+    }
+    if let Some(a) = texto(account) {
+        nova.insert("account".into(), a);
+    }
+    let nova = Value::Object(nova);
+    let mut rooms: Vec<&Value> = list.iter().collect();
+    rooms.push(&nova);
+    gravar(file, obj, &rooms)?;
+    Ok(true)
+}
+
+/// Tira a sala do arquivo (Remover sala, Desafixar sala), deixando o resto como estava: uma sala por linha. false se
+/// ela não estava lá ou não deu para gravar.
+pub fn unpin_room(file: &Path, path: &str) -> bool {
+    let Ok(Some(json)) = super::ler_json(file) else { return false };
+    let Some(obj) = json.as_object() else { return false };
+    let Some(list) = obj.get("rooms").and_then(Value::as_array) else { return false };
+    let alvo = normalize_cwd(path);
+    let resto: Vec<&Value> = list.iter().filter(|item| !e_a_sala(item, &alvo)).collect();
+    if resto.len() == list.len() {
+        return false;
+    }
+    gravar(file, obj, &resto).is_ok()
 }
 
 #[cfg(test)]
@@ -153,5 +194,70 @@ mod testes {
         assert!(unpin_room(&arquivo, "/p/c"));
         assert_eq!(serde_json::from_str::<Value>(&fs::read_to_string(&arquivo).unwrap()).unwrap(), json!({ "rooms": [] }));
         assert!(!unpin_room(&tmp.dir.join("nao-existe.json"), "/p/a"));
+    }
+
+    #[test]
+    fn pin_cria_o_arquivo_e_poe_a_sala_no_fim_sem_repetir() {
+        let tmp = PastaTemp::nova();
+        let arquivo = tmp.dir.join("sub").join("pinned-rooms.json");
+        assert_eq!(pin_room(&arquivo, "/p/a/", None, None), Ok(true));
+        assert_eq!(fs::read_to_string(&arquivo).unwrap(), "{\n  \"rooms\": [\n    { \"path\": \"/p/a\" }\n  ]\n}\n");
+        assert_eq!(pin_room(&arquivo, "/p/b", Some("  Projeto B "), Some(".claude-x")), Ok(true));
+        // a mesma pasta (com barra no fim ou repetida) não entra de novo
+        assert_eq!(pin_room(&arquivo, "/p/a", Some("Outro"), None), Ok(false));
+        assert_eq!(pin_room(&arquivo, "/p//b/", None, None), Ok(false));
+        assert_eq!(
+            fs::read_to_string(&arquivo).unwrap(),
+            "{\n  \"rooms\": [\n    { \"path\": \"/p/a\" },\n    { \"path\": \"/p/b\", \"name\": \"Projeto B\", \"account\": \".claude-x\" }\n  ]\n}\n"
+        );
+        let (rooms, problems) = parse_pinned_rooms(&serde_json::from_str(&fs::read_to_string(&arquivo).unwrap()).unwrap(), |_| true);
+        assert!(problems.is_empty());
+        assert_eq!(rooms.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["/p/a", "/p/b"]);
+        // relativo não entra
+        assert!(pin_room(&arquivo, "relativo", None, None).is_err());
+        // desafixar e fixar de novo: volta no fim
+        assert!(unpin_room(&arquivo, "/p/a"));
+        assert_eq!(pin_room(&arquivo, "/p/a", None, None), Ok(true));
+        let v: Value = serde_json::from_str(&fs::read_to_string(&arquivo).unwrap()).unwrap();
+        assert_eq!(v["rooms"][0]["path"], "/p/b");
+        assert_eq!(v["rooms"][1]["path"], "/p/a");
+    }
+
+    #[test]
+    fn pin_preserva_o_resto_do_arquivo_e_nao_toca_no_ilegivel() {
+        let tmp = PastaTemp::nova();
+        let arquivo = tmp.dir.join("pinned-rooms.json");
+        fs::write(&arquivo, "{\n  \"versao\": 2,\n  \"rooms\": [\n    { \"path\": \"/p/a\", \"name\": \"A\", \"cor\": \"azul\" }\n  ]\n}\n").unwrap();
+        assert_eq!(pin_room(&arquivo, "/p/b", None, None), Ok(true));
+        assert_eq!(
+            fs::read_to_string(&arquivo).unwrap(),
+            "{\n  \"versao\": 2,\n  \"rooms\": [\n    { \"path\": \"/p/a\", \"name\": \"A\", \"cor\": \"azul\" },\n    { \"path\": \"/p/b\" }\n  ]\n}\n"
+        );
+        // sem a lista: ela nasce, as outras chaves ficam
+        fs::write(&arquivo, "{ \"versao\": 3 }").unwrap();
+        assert_eq!(pin_room(&arquivo, "/p/c", None, None), Ok(true));
+        assert_eq!(serde_json::from_str::<Value>(&fs::read_to_string(&arquivo).unwrap()).unwrap(), json!({ "versao": 3, "rooms": [{ "path": "/p/c" }] }));
+        // ilegível ou com "rooms" estranho: erro, e o arquivo fica como estava
+        for ruim in ["{ quebrado", "[1, 2]", "{ \"rooms\": 5 }"] {
+            fs::write(&arquivo, ruim).unwrap();
+            assert!(pin_room(&arquivo, "/p/d", None, None).is_err(), "{ruim}");
+            assert_eq!(fs::read_to_string(&arquivo).unwrap(), ruim);
+        }
+    }
+
+    #[test]
+    fn pin_com_espaco_e_acento_volta_igual_na_leitura() {
+        let tmp = PastaTemp::nova();
+        let arquivo = tmp.dir.join("pinned-rooms.json");
+        let pasta = if cfg!(windows) { r"c:\Projetos\Meu Código\Ação\" } else { "/Projetos/Meu Código/Ação/" };
+        let esperado = if cfg!(windows) { r"C:\Projetos\Meu Código\Ação" } else { "/Projetos/Meu Código/Ação" };
+        assert_eq!(pin_room(&arquivo, pasta, Some("Ação"), None), Ok(true));
+        let texto = fs::read_to_string(&arquivo).unwrap();
+        assert!(texto.contains("Meu Código"), "{texto}");
+        let (rooms, _) = parse_pinned_rooms(&serde_json::from_str(&texto).unwrap(), |_| true);
+        assert_eq!(rooms, [PinnedRoom { path: esperado.into(), name: Some("Ação".into()), account: None }]);
+        // a mesma pasta escrita de outro jeito (no Windows, a letra minúscula) não repete
+        assert_eq!(pin_room(&arquivo, esperado, None, None), Ok(false));
+        assert!(unpin_room(&arquivo, pasta));
     }
 }

@@ -63,6 +63,15 @@ fn subpasta_de(sala: &std::path::Path, escolhida: &std::path::Path) -> Option<St
     Some(rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/"))
 }
 
+/// A pasta escolhida no seletor do sistema, como caminho de sala: sem o `\\?\` que o Windows às vezes põe na frente.
+fn pasta_escolhida(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\UNC\") {
+        Some(resto) => format!(r"\\{resto}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_string(),
+    }
+}
+
 /// O nome de projeto sugerido pela subpasta: "web/app" -> "App".
 fn nome_sugerido(pasta: &str) -> String {
     let base = nucleo::caminhos::basename(pasta).to_string();
@@ -86,7 +95,8 @@ impl Principal {
         cx.notify();
     }
 
-    /// Botão direito na sala: Recolher, Renomear sala, Novo projeto…, Remover sala… (só sem agente vivo nela).
+    /// Botão direito na sala: Recolher, Renomear sala, Novo projeto…, Fixar ou Desafixar, Remover sala… (só sem agente
+    /// vivo nela).
     pub(super) fn menu_da_sala(&mut self, sala_id: &str, x: f32, y: f32, cx: &mut Context<Self>) {
         let snap = self.escritorio.read(cx).snapshot.clone();
         let Some(sala) = snap.rooms.iter().find(|r| r.id == sala_id).cloned() else { return };
@@ -98,6 +108,13 @@ impl Principal {
         let parados = principais.len() - vivos;
         let n_proj = sala.projects.len();
         let (ax, ay) = (x, y);
+        let fixar = if sala.pinned {
+            let id = sala.id.clone();
+            ItemMenu::novo(tr!("Desafixar projeto"), self.agir(move |p, _, cx| p.desafixar_sala(id, cx)))
+        } else {
+            let caminho = sala.path.clone();
+            ItemMenu::novo(tr!("Fixar projeto"), self.agir(move |p, _, cx| p.fixar_pasta(caminho, false, cx)))
+        };
         let itens = vec![
             ItemMenu::novo(if recolhida { tr!("Mostrar os agentes") } else { tr!("Recolher a sala") }, self.agir(move |p, _, cx| {
                 p.alternar_sala(&id1);
@@ -106,6 +123,7 @@ impl Principal {
             ItemMenu::Sep,
             ItemMenu::novo(tr!("Renomear sala"), self.agir(move |p, w, cx| p.abrir_renomear_sala(&id2, ax, ay, w, cx))),
             ItemMenu::novo(tr!("Novo projeto…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s1, agente: None }, ax, ay, w, cx))),
+            fixar,
             ItemMenu::Sep,
             ItemMenu::novo(tr!("Remover sala…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::RemoverSala { sala: s2, parados, projetos: n_proj }, ax, ay, w, cx)))
                 .desativado(vivos > 0)
@@ -170,7 +188,70 @@ impl Principal {
         self.abrir_menu(x, y, itens, cx);
     }
 
+    /// Botão direito no espaço vazio da barra lateral: Adicionar projeto….
+    pub(super) fn menu_da_lateral(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let itens = vec![ItemMenu::novo(tr!("Adicionar projeto…"), self.agir(|p, w, cx| p.adicionar_sala(w, cx)))];
+        self.abrir_menu(x, y, itens, cx);
+    }
+
     // ------------------------------------------------------------ ações
+
+    /// "Adicionar projeto…": o seletor de pastas do sistema (o mesmo do Novo agente); a pasta escolhida vira sala fixa e
+    /// abre. Cancelar não muda nada.
+    pub(super) fn adicionar_sala(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr!("Adicionar").into()) });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(pastas))) = escolha.await else { return };
+            let Some(pasta) = pastas.into_iter().next() else { return };
+            let _ = this.update(cx, |p: &mut Principal, cx| p.fixar_pasta(pasta_escolhida(&pasta), true, cx));
+        })
+        .detach();
+    }
+
+    /// A parte depois da escolha (Adicionar projeto…, Fixar projeto): a pasta vai para as salas fixas, com a conta padrão
+    /// (como no Novo agente), e a sala aparece na hora; `abrir` mostra a IDE e o painel dela.
+    pub(super) fn fixar_pasta(&mut self, pasta: String, abrir: bool, cx: &mut Context<Self>) {
+        let t = self.escritorio.read(cx).com_nucleo(cx, move |e| e.fixar_sala(&pasta, None).map(|id| (id, e.snapshot().clone())));
+        cx.spawn(async move |this, cx| {
+            let r = t.await.unwrap_or(Err(tr!("o Escritório não respondeu").into()));
+            let _ = this.update(cx, |p: &mut Principal, cx| {
+                match r {
+                    Ok((id, snap)) => {
+                        p.escritorio.update(cx, |e, cx| {
+                            e.snapshot = snap;
+                            cx.notify();
+                        });
+                        if abrir {
+                            p.abrir_sala(&id, cx);
+                        }
+                    }
+                    Err(e) => p.avisar(trf!("Não deu: {erro}", erro = e), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Desafixar projeto: a sala sai das fixas (nada é apagado) e some da barra lateral se não tiver sessões.
+    pub(super) fn desafixar_sala(&mut self, sala_id: String, cx: &mut Context<Self>) {
+        let t = self.escritorio.read(cx).com_nucleo(cx, move |e| {
+            e.desafixar_sala(&sala_id);
+            e.snapshot().clone()
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(snap) = t.await else { return };
+            let _ = this.update(cx, |p: &mut Principal, cx| {
+                p.escritorio.update(cx, |e, cx| {
+                    e.snapshot = snap;
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 
     /// Bifurcar: conversa nova com o contexto desta (no mesmo projeto da original), mostrada na janela da conversa.
     pub(super) fn bifurcar(&mut self, agente_id: String, cx: &mut Context<Self>) {
@@ -627,7 +708,15 @@ impl Principal {
 
 #[cfg(test)]
 mod testes {
-    use super::subpasta_de;
+    use super::{pasta_escolhida, subpasta_de};
+
+    #[test]
+    fn pasta_escolhida_sem_o_prefixo_do_windows() {
+        let p = |s: &str| pasta_escolhida(std::path::Path::new(s));
+        assert_eq!(p(r"\\?\C:\Projetos\Meu Código"), r"C:\Projetos\Meu Código");
+        assert_eq!(p(r"\\?\UNC\servidor\pasta"), r"\\servidor\pasta");
+        assert_eq!(p("/home/x/Análise"), "/home/x/Análise");
+    }
 
     #[test]
     fn subpasta_escolhida() {

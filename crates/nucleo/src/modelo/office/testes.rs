@@ -392,6 +392,46 @@ fn remover_sala_fixa_sai_do_escritorio() {
     assert_eq!(o.snapshot().rooms.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["/p/b"]);
 }
 
+#[test]
+fn fixar_e_desafixar_na_hora() {
+    let mut o = com_fixas(vec![pin("/p/a", None, None)]);
+    o.commit();
+    // a pasta nova entra vazia, fixa, na próxima vaga, com o nome da pasta
+    assert_eq!(o.fixar(pin("/p/nova/", None, Some("acc"))), "/p/nova");
+    o.commit();
+    let r = o.snapshot().rooms.iter().find(|r| r.id == "/p/nova").cloned().expect("a sala nova");
+    assert_eq!((r.name.as_str(), r.pinned, r.slot, r.account.as_deref()), ("nova", true, 1, Some("acc")));
+    assert!(r.projects.is_empty() && o.snapshot().agents.is_empty());
+    // fixar de novo não repete
+    o.fixar(pin("/p/nova", None, Some("acc")));
+    o.commit();
+    assert_eq!(o.snapshot().rooms.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["/p/a", "/p/nova"]);
+    // a sala com sessão só passa a ser fixa: fica depois que a sessão sai
+    o.add_main(main_in("acc:1", "acc", "s1", "/p/loja", AgentStatus::Working, T));
+    o.commit();
+    assert!(!o.snapshot().rooms.iter().find(|r| r.id == "/p/loja").unwrap().pinned);
+    o.fixar(pin("/p/loja", None, None));
+    o.commit();
+    assert!(o.snapshot().rooms.iter().find(|r| r.id == "/p/loja").unwrap().pinned);
+    o.close_main("acc:1");
+    advance(&mut o, OFFLINE_GRACE_MS.max(DONE_GRACE_MS) + 1);
+    o.tick();
+    o.commit();
+    assert!(o.snapshot().agents.is_empty());
+    assert_eq!(o.snapshot().rooms.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["/p/a", "/p/nova", "/p/loja"]);
+    // desafixar a vazia: sai; a outra continua
+    assert!(o.desafixar("/p/nova"));
+    assert!(!o.desafixar("/p/nova"));
+    o.commit();
+    assert_eq!(o.snapshot().rooms.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["/p/a", "/p/loja"]);
+    // desafixar a que tem alguém: fica enquanto houver sessão, sem a marca de fixa
+    o.add_main(main_in("acc:2", "acc", "s2", "/p/a", AgentStatus::Working, T));
+    assert!(o.desafixar("/p/a"));
+    o.commit();
+    let a = o.snapshot().rooms.iter().find(|r| r.id == "/p/a").cloned().expect("com a sessão, fica");
+    assert!(!a.pinned);
+}
+
 // ---------------------------------------------------------------- guardados.test.ts
 
 const SID: &str = "6f1c2d3e-0000-4000-8000-00000000abcd";
