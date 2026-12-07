@@ -634,22 +634,31 @@ impl Conversa {
         }
 
         let mut direita = div().flex().flex_none().items_center().gap(px(4.));
-        // o Remote Control: desligado (clique liga), conectando, ligado (o chip azul) ou com erro
+        // o Remote Control: desligado (clique liga), conectando, ligado (a pílula verde; o clique abre o menu com o link
+        // e o desligar) ou com erro
         if !fim && (est.remoto_disponivel || est.remoto.is_some()) {
             let azul = t.foco;
+            let verde = t.sucesso;
             let (rotulo, cor, icone_rc, ligado, dica) = match &est.remoto {
                 None => (tr!("Remote Control"), t.apagado, "smartphone", false, tr!("Remote Control: continue esta conversa no app Claude do celular ou em claude.ai/code. Quem conecta é o Claude Code. Clique para ligar (/remote-control).")),
                 Some(r) if r.conectando => (tr!("Remote Control…"), azul, "smartphone", false, tr!("O Claude Code está conectando com claude.ai/code")),
-                Some(r) if r.url.is_some() => (tr!("Remote Control"), azul, "smartphone", true, tr!("Remote Control ligado: esta conversa continua no app Claude do celular e em claude.ai/code (o link fica acima da caixa, para copiar). Clique para desligar.")),
+                Some(r) if r.url.is_some() => (tr!("Remote Control"), t.texto, "smartphone", true, tr!("Remote Control ligado: esta conversa continua no app Claude do celular e em claude.ai/code. Clique para copiar o link ou desligar.")),
                 Some(_) => (tr!("Remote Control"), t.erro, "triangle-alert", false, tr!("O Remote Control não ligou: clique para tentar de novo")),
             };
             direita = direita.child(
                 chip("nat-remoto", t)
                     .text_color(cor)
-                    .when(ligado, |d| d.bg(Hsla { a: 0.15, ..azul }).border_1().border_color(Hsla { a: 0.5, ..azul }).rounded_full())
+                    .when(ligado, |d| d.bg(Hsla { a: 0.15, ..verde }).border_1().border_color(Hsla { a: 0.5, ..verde }).rounded_full())
                     .tooltip(crate::dica::dica(dica))
-                    .on_click(cx.listener(|this, _, _, cx| this.alternar_remoto(cx)))
-                    .when(ligado, |d| d.child(ponto(azul)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if ligado {
+                            this.menu = if this.menu == Some("remoto") { None } else { Some("remoto") };
+                            cx.notify();
+                        } else {
+                            this.alternar_remoto(cx);
+                        }
+                    }))
+                    .when(ligado, |d| d.child(ponto(verde)))
                     .when(!ligado, |d| d.child(icone(icone_rc, 13., cor)))
                     .when(aperto < 1, |d| d.child(rotulo)),
             );
@@ -685,15 +694,14 @@ impl Conversa {
                     .when(aperto < 1, |d| d.child(nu::rotulo_curto_modo(&modo))),
             );
         }
-        // enviar (o quadrado na cor de destaque com a seta), pôr na fila ou parar
+        // enviar (o quadrado na cor do Claude com a seta branca), pôr na fila ou parar
         let botao = nu::botao_enviar(tem_texto, ocupado, fim);
-        let (fundo, dica) = match botao {
-            nu::BotaoEnviar::Desligado => (t.el_fundo, tr!("Enviar (Enter) · Shift+Enter quebra a linha")),
-            nu::BotaoEnviar::Enviar => (t.destaque, tr!("Enviar (Enter) · Shift+Enter quebra a linha")),
-            nu::BotaoEnviar::NaFila => (t.destaque, tr!("Pôr na fila (Enter): ele lê quando puder · Esc interrompe")),
-            nu::BotaoEnviar::Parar => (t.destaque, tr!("Parar (Esc)")),
+        let dica = match botao {
+            nu::BotaoEnviar::Desligado | nu::BotaoEnviar::Enviar => tr!("Enviar (Enter) · Shift+Enter quebra a linha"),
+            nu::BotaoEnviar::NaFila => tr!("Pôr na fila (Enter): ele lê quando puder · Esc interrompe"),
+            nu::BotaoEnviar::Parar => tr!("Parar (Esc)"),
         };
-        let frente = if botao == nu::BotaoEnviar::Desligado { t.fraco } else { t.janela };
+        let (fundo, fundo_hover, frente) = nu::cores_do_enviar(botao);
         direita = direita.child(
             div()
                 .id("nat-enviar")
@@ -705,7 +713,7 @@ impl Conversa {
                 .justify_center()
                 .rounded(px(6.))
                 .bg(fundo)
-                .when(botao != nu::BotaoEnviar::Desligado, |d| d.hover(|d| d.opacity(0.85)))
+                .when(botao != nu::BotaoEnviar::Desligado, |d| d.hover(move |d| d.bg(fundo_hover)))
                 .debug_selector(move || format!("nat-enviar:{botao:?}"))
                 .tooltip(crate::dica::dica(dica))
                 .on_click(cx.listener(move |this, _, window, cx| match botao {
@@ -797,6 +805,36 @@ impl Conversa {
                         .when(!dica.is_empty(), |d| d.child(div().pl(px(19.)).text_size(px(11.5)).text_color(t.apagado).child(dica)))
                 }))
                 .into_any_element(),
+            // o Remote Control ligado: o link da sessão (o app não abre o navegador), copiar e desligar
+            "remoto" => {
+                let url = est.remoto.as_ref().and_then(|r| r.url.clone()).unwrap_or_default();
+                let u2 = url.clone();
+                caixa
+                    .right(px(14.))
+                    .child(div().px(px(10.)).pt(px(4.)).text_size(px(11.5)).text_color(t.apagado).child(tr!("Continue no app Claude do celular ou em")))
+                    .child(div().px(px(10.)).pb(px(4.)).min_w_0().truncate().text_color(t.texto).child(url))
+                    .child(
+                        item("menu:remoto:copiar".into(), false)
+                            .debug_selector(|| "nat-remoto-copiar".into())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(u2.clone()));
+                                this.menu = None;
+                                cx.notify();
+                            }))
+                            .child(div().flex().items_center().gap(px(6.)).child(icone("copy", 13., t.apagado)).child(div().text_color(t.texto).child(tr!("Copiar o link")))),
+                    )
+                    .child(
+                        item("menu:remoto:desligar".into(), false)
+                            .debug_selector(|| "nat-remoto-desligar".into())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.menu = None;
+                                this.alternar_remoto(cx);
+                                cx.notify();
+                            }))
+                            .child(div().flex().items_center().gap(px(6.)).child(icone("power", 13., t.apagado)).child(div().text_color(t.texto).child(tr!("Desligar o Remote Control")))),
+                    )
+                    .into_any_element()
+            }
             "agentes" => {
                 let lista: Vec<AgentInfo> = self.agente.as_ref().map(|a| nu::agentes_rodando(&a.id, &self.agentes).into_iter().cloned().collect()).unwrap_or_default();
                 caixa

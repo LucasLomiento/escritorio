@@ -45,6 +45,10 @@ pub struct Preferencias {
     /// Onde as sessões do Claude abrem: "terminal" (o padrão: o Claude Code inteiro, a tela dele) ou "conversa" (a
     /// conversa nativa, desenhada pelo app, como a extensão do VS Code). Vale para as sessões abertas depois.
     pub abrir_sessoes: String,
+    /// O modo de permissão das conversas novas (o `initialPermissionMode` da extensão do VS Code): vazio = o padrão do
+    /// Claude Code (sem `--permission-mode`), ou "auto", "default", "acceptEdits", "plan". As conversas retomadas voltam
+    /// no modo que tinham (`sessoes::memoria`).
+    pub modo_inicial: String,
     /// Só no Windows: a pasta onde procurar instaladores novos (`Escritorio-<versão>-setup.exe`, ver `atualizacao`);
     /// vazia = desligado. O app não procura versões na internet.
     pub pasta_atualizacoes: String,
@@ -63,11 +67,14 @@ pub struct Preferencias {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true }
     }
 }
 
 impl Global for Preferencias {}
+
+/// Os modos da preferência "Modo de permissão inicial" (vazio = o padrão do Claude Code; o bypass não entra).
+pub const MODOS_INICIAIS: [&str; 5] = ["", "auto", "default", "acceptEdits", "plan"];
 
 fn arquivo() -> std::path::PathBuf {
     nucleo::Config::padrao().dados.join("preferencias.json")
@@ -92,6 +99,11 @@ impl Preferencias {
     /// As sessões novas abrem na conversa nativa (e não no terminal)?
     pub fn sessoes_na_conversa(&self) -> bool {
         self.abrir_sessoes == "conversa"
+    }
+
+    /// O modo de permissão das conversas novas, se é um dos oferecidos (senão, o padrão do Claude Code: vazio).
+    pub fn modo_inicial(&self) -> &str {
+        if MODOS_INICIAIS.contains(&self.modo_inicial.as_str()) { &self.modo_inicial } else { "" }
     }
 
     /// Onde a conversa fica (com as preferências de antes, o que dizia o `terminal_embaixo`).
@@ -160,6 +172,19 @@ mod testes {
         // uma chave que esta versão não conhece não estraga as outras preferências
         let futura: Preferencias = serde_json::from_str(r#"{"lugarConversa": "lateral", "terminalEmbaixo": true, "volume": 10}"#).unwrap();
         assert_eq!((futura.lugar(), futura.volume), (Lugar::Embaixo, 10));
+    }
+
+    #[test]
+    fn modo_inicial_padrao_do_claude_code_e_so_os_oferecidos() {
+        assert_eq!(Preferencias::default().modo_inicial(), "");
+        // as de uma versão anterior não têm a chave
+        let antigas: Preferencias = serde_json::from_str(r#"{"shell": "pwsh"}"#).unwrap();
+        assert_eq!(antigas.modo_inicial(), "");
+        let auto: Preferencias = serde_json::from_str(r#"{"modoInicial": "auto"}"#).unwrap();
+        assert_eq!(auto.modo_inicial(), "auto");
+        assert_eq!(serde_json::to_value(&auto).unwrap()["modoInicial"], "auto");
+        let bypass: Preferencias = serde_json::from_str(r#"{"modoInicial": "bypassPermissions"}"#).unwrap();
+        assert_eq!(bypass.modo_inicial(), "");
     }
 
     #[test]

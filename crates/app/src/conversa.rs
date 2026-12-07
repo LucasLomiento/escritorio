@@ -3230,36 +3230,8 @@ impl Conversa {
             .children(cartao_ditado)
             .children(self.erro.clone().or(est.erro.clone()).map(|e| div().px(px(16.)).pt(px(6.)).text_color(t.erro).child(e)))
             .children(self.aviso.clone().map(|a| div().px(px(16.)).pt(px(6.)).text_color(t.st_esperando).child(a)))
-            // ligado: o link da sessão (o app não abre o navegador; copiar leva o link)
+            // ligado, só a pílula do botão Remote Control diz (o link fica no menu dele, para copiar); aqui, só o erro
             .children(est.remoto.clone().filter(|_| !fim).and_then(|r| match (r.url, r.erro) {
-                (Some(url), _) => {
-                    let u2 = url.clone();
-                    Some(
-                        div()
-                            .px(px(16.))
-                            .pt(px(6.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_size(px(12.))
-                            .text_color(c.dim)
-                            .child(div().flex_none().text_color(t.st_trabalhando).child("●"))
-                            .child(div().flex_none().child(tr!("Continue no app Claude do celular ou em")))
-                            .child(div().min_w_0().truncate().text_color(c.texto).child(url))
-                            .child(
-                                div()
-                                    .id("copiar-remoto")
-                                    .flex_none()
-                                    .px(px(4.))
-                                    .rounded(px(4.))
-                                    .hover(|d| d.bg(t.hover))
-                                    .tooltip(crate::dica::dica(tr!("Copiar o link")))
-                                    .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(u2.clone())))
-                                    .child(svg().path("icons/copy.svg").size(px(12.)).text_color(c.dim)),
-                            )
-                            .into_any_element(),
-                    )
-                }
                 (None, Some(e)) => Some(div().px(px(16.)).pt(px(6.)).text_size(px(12.)).text_color(t.erro).child(trf!("Remote Control: {e}", e)).into_any_element()),
                 _ => None,
             }))

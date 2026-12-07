@@ -16,20 +16,21 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nucleo::tipos::{Ms, NativoEstado, NativoNaFila, PermissionRequestInfo, PtyInfo};
+use nucleo::tipos::{AgentInfo, AgentKind, Ms, NativoEstado, NativoNaFila, PermissionRequestInfo, PtyInfo};
 use serde_json::Value;
 
 use crate::comum::{self, MODO_TUBO, Spec};
 use crate::conexao;
 use crate::eventos::{Evento, Eventos};
 use crate::js::{self, len16};
+use crate::memoria::{AjustesDaConversa, Memoria, modelo_valido, modo_valido};
 use crate::nativo::protocolo::{Imagem, VAR_NATIVO, args_nativos};
 use crate::nativo::sessao::SessaoNativa;
 use crate::permissoes::{Decisao, Registro, ResultadoDecisao};
 use crate::procinfo::{self, ProcInfo, RegisteredProc};
 use crate::processo::{Abridor, DoProcesso, Erro, Processo};
 use crate::tela::Tela;
-use crate::ultima::{conversa_gravada, e_id_de_sessao, ultima_conversa};
+use crate::ultima::{conversa_gravada, e_id_de_sessao, modo_gravado, ultima_conversa};
 
 /// Terminais encerrados continuam na lista por um tempo, para a tela final ainda poder ser vista.
 const EXITED_KEEP_MS: Ms = 10 * 60_000;
@@ -156,6 +157,13 @@ pub struct Config {
     pub controle_remoto: Option<Fn0<bool>>,
     /// O nome da sessão no Remote Control (sem ele, ou sem nome, o Claude Code inventa um).
     pub nome_remoto: Option<NomeRemoto>,
+    /// O modo de permissão das conversas novas (a preferência "Modo de permissão inicial", o `initialPermissionMode` da
+    /// extensão do VS Code), perguntado a cada abertura: vazio (ou sem a função) = o padrão do Claude Code, sem
+    /// `--permission-mode`. As conversas retomadas voltam no modo que tinham ([`Config::memoria`]).
+    pub modo_inicial: Option<Fn0<String>>,
+    /// O arquivo onde ficam o modo, o Remote Control, o modelo e o esforço de cada conversa ([`crate::memoria`]), na
+    /// pasta de dados do app. `None` = só na memória (testes).
+    pub memoria: Option<PathBuf>,
     /// O shell escolhido para os terminais comuns (programa e argumentos), perguntado a cada abertura; `None` (ou sem a
     /// função) = o automático ([`Config::shell`] e os padrões do sistema).
     pub escolha_de_shell: Option<EscolhaDeShell>,
@@ -198,6 +206,8 @@ impl Config {
             args_claude: None,
             controle_remoto: None,
             nome_remoto: None,
+            modo_inicial: None,
+            memoria: None,
             escolha_de_shell: None,
             agente: None,
             sessoes_vivas: None,
@@ -230,6 +240,10 @@ struct Pty {
     tela: Option<Tela>,
     assinantes: Vec<Sender<Saida>>,
     nativa: Option<SessaoNativa>,
+    /// Terminal do Claude: os ajustes com que ele abriu (anotados na conversa quando o id dela aparece) e o que o
+    /// transcript dizia da primeira vez (a sessão, o modo e o modelo; uma mudança depois disso é sua).
+    abertura: Option<AjustesDaConversa>,
+    visto: Option<(String, Option<String>, Option<String>)>,
 }
 
 #[derive(Default)]
@@ -268,6 +282,8 @@ struct Abertura {
     remoto: Option<bool>,
     /// O agente de onde a sessão vem (o nome dela no Remote Control).
     agente: Option<String>,
+    /// A conversa cujos ajustes valem, sem `resume` (retomar uma sessão que acabou antes da primeira mensagem).
+    origem: Option<String>,
 }
 
 /// "Assumir" em andamento: pedidos repetidos do mesmo agente esperam o primeiro e recebem o mesmo resultado.
@@ -285,6 +301,7 @@ struct Interno {
     eventos: Eventos,
     tomadas: Mutex<HashMap<String, Arc<Tomada>>>,
     agora: Fn0<Ms>,
+    memoria: Arc<Memoria>,
 }
 
 /// As sessões vivas. Barato de clonar (todas as cópias são o mesmo gerente).
@@ -337,6 +354,7 @@ impl Sessoes {
         let eventos = Eventos::novo();
         let registro = Registro::novo(eventos.clone()).com_subagentes(cfg.subagente_visivel.clone());
         let agora: Fn0<Ms> = cfg.agora.clone().unwrap_or_else(|| Arc::new(js::agora_ms));
+        let cfg_memoria = cfg.memoria.clone();
         let abridor: Abridor = cfg.abridor.clone().unwrap_or_else(|| {
             let comando = cfg.guardiao.clone();
             Arc::new(move |spec: &Spec| conexao::abrir_guardiao(&comando, spec).map(|c| c as Arc<dyn Processo>))
@@ -350,6 +368,7 @@ impl Sessoes {
                 eventos,
                 tomadas: Mutex::new(HashMap::new()),
                 agora,
+                memoria: Arc::new(Memoria::nova(cfg_memoria)),
             }),
         }
     }
@@ -527,8 +546,8 @@ impl Sessoes {
             }
         }
         let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
-        let resume = conversa_gravada(&plano.conta.dir, &ag.session_id).then_some(ag.session_id);
-        self.abrir(plano, Abertura { resume, nativo: self.nativo_para(a.modo), agente: Some(ag.id), ..Default::default() })
+        let resume = conversa_gravada(&plano.conta.dir, &ag.session_id).then(|| ag.session_id.clone());
+        self.abrir(plano, Abertura { resume, nativo: self.nativo_para(a.modo), agente: Some(ag.id), origem: Some(ag.session_id), ..Default::default() })
     }
 
     /// Conversa separada a partir da de um agente (`claude --resume <sessão> --fork-session`), na mesma pasta e conta,
@@ -665,12 +684,14 @@ impl Sessoes {
             return self.abrir_nativa(plano, p);
         }
         let env = self.ambiente(&plano.conta);
+        let ajustes = self.ajustes_da_abertura(&plano, &p);
         // o pedido vai depois de `--`: um pedido "doctor" ou "-x" continua sendo pedido
         let mut args: Vec<String> = self.int.cfg.args_claude.as_ref().map(|f| f(&plano.cwd)).unwrap_or_default();
-        if p.remoto.unwrap_or_else(|| self.int.cfg.controle_remoto.as_ref().is_some_and(|f| f())) {
+        if ajustes.remoto == Some(true) {
             let nome = p.nome.clone().or_else(|| self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&plano.cwd, p.agente.as_deref())));
             args.push(arg_remoto(nome.as_deref()));
         }
+        args.extend(ajustes.args());
         args.extend(match &p.resume {
             Some(r) => {
                 let mut a = vec!["--resume".to_string(), r.clone()];
@@ -693,9 +714,71 @@ impl Sessoes {
         let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
         let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;
         let info = self.info_nova(&plano, proc.pid(), &p, false);
-        self.inserir_terminal(info.clone(), proc, plano.cols, plano.rows);
+        let pty = self.inserir_terminal(info.clone(), proc, plano.cols, plano.rows);
+        trava(&pty).abertura = Some(ajustes);
         self.int.eventos.emitir(Evento::Lista);
         Ok(info)
+    }
+
+    /// Os ajustes com que a sessão abre: os lembrados da conversa (retomar, continuar, copiar, trocar de modo,
+    /// assumir), senão o modo que o próprio Claude Code anotou no transcript dela; numa conversa nova, o modo inicial
+    /// das Configurações. O Remote Control: o do pedido (Novo agente), senão o lembrado, senão o das Configurações.
+    fn ajustes_da_abertura(&self, plano: &Plano, p: &Abertura) -> AjustesDaConversa {
+        let origem = p.resume.as_deref().or(p.origem.as_deref());
+        let mut a = origem.and_then(|s| self.int.memoria.ler(s)).unwrap_or_default();
+        if a.modo.is_none() {
+            a.modo = match (&p.resume, origem) {
+                (Some(r), _) => modo_gravado(&plano.conta.dir, r),
+                (None, None) => self.int.cfg.modo_inicial.as_ref().map(|f| f()),
+                (None, Some(_)) => None,
+            };
+        }
+        a.modo = a.modo.as_deref().and_then(modo_valido).map(String::from);
+        a.modelo = a.modelo.filter(|m| modelo_valido(m));
+        a.remoto = Some(p.remoto.or(a.remoto).unwrap_or_else(|| self.int.cfg.controle_remoto.as_ref().is_some_and(|f| f())));
+        a.em = 0;
+        a
+    }
+
+    /// Os ajustes lembrados de uma conversa (o modo, o Remote Control, o modelo e o esforço com que ela volta).
+    pub fn ajustes_da_conversa(&self, sessao: &str) -> Option<AjustesDaConversa> {
+        self.int.memoria.ler(sessao)
+    }
+
+    /// Anota, nas conversas abertas aqui no terminal, o que o transcript mostra (o agente principal de cada uma, como o
+    /// núcleo leu): da primeira vez que o id da conversa aparece, os ajustes com que ela abriu; depois, o modo e o
+    /// modelo quando mudam (o Shift+Tab e o `/model` no Claude Code). Chamado a cada leitura do escritório.
+    pub fn anotar_terminais(&self, agentes: &[AgentInfo]) {
+        let ptys: Vec<Arc<Mutex<Pty>>> = trava(&self.int.lista).ptys.iter().map(|(_, p)| p.clone()).collect();
+        for pty in ptys {
+            let mut p = trava(&pty);
+            if p.nativa.is_some() || p.info.shell || p.info.exited_at.is_some() {
+                continue;
+            }
+            let Some(ag) = agentes.iter().find(|a| a.id == p.info.agent_id && a.kind == AgentKind::Main && e_id_de_sessao(&a.session_id)) else { continue };
+            let modo = ag.permission_mode.as_deref().and_then(modo_valido).map(String::from);
+            let modelo = ag.model.clone().filter(|m| modelo_valido(m));
+            let mut d = AjustesDaConversa::default();
+            match &mut p.visto {
+                Some((s, m0, mo0)) if *s == ag.session_id => {
+                    if modo.is_some() && modo != *m0 {
+                        d.modo = modo.clone();
+                        *m0 = modo;
+                    }
+                    if modelo.is_some() && modelo != *mo0 {
+                        d.modelo = modelo.clone();
+                        *mo0 = modelo;
+                    }
+                }
+                _ => {
+                    d = p.abertura.clone().unwrap_or_default();
+                    p.visto = Some((ag.session_id.clone(), modo, modelo));
+                }
+            }
+            if !d.vazio() {
+                self.int.memoria.mudar(&ag.session_id, &d, (self.int.agora)());
+            }
+        }
     }
 
     /// Sessão nativa: o Claude no modo estruturado (sem pty), pelo guardião em modo tubo. O pedido do Novo agente vai como
@@ -703,14 +786,15 @@ impl Sessoes {
     fn abrir_nativa(&self, plano: Plano, p: Abertura) -> Result<PtyInfo, Erro> {
         let mut env = self.ambiente(&plano.conta);
         env.insert(VAR_NATIVO.into(), "1".into());
-        // o Remote Control da preferência (ou do pedido), como no terminal: pedido logo depois do initialize
-        let remoto = p.remoto.unwrap_or_else(|| self.int.cfg.controle_remoto.as_ref().is_some_and(|f| f()));
+        // o Remote Control (do pedido, da conversa ou da preferência), como no terminal: pedido logo depois do initialize
+        let ajustes = self.ajustes_da_abertura(&plano, &p);
+        let remoto = ajustes.remoto == Some(true);
         let nome_remoto = if remoto { p.nome.clone().or_else(|| self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&plano.cwd, p.agente.as_deref()))) } else { None };
-        let args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref());
+        let args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref(), &ajustes);
         let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: Some(MODO_TUBO.into()) };
         let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;
         let info = self.info_nova(&plano, proc.pid(), &p, true);
-        let pty = self.inserir_nativa(info.clone(), proc);
+        let pty = self.inserir_nativa(info.clone(), proc, ajustes);
         {
             let mut g = trava(&pty);
             if let Some(n) = g.nativa.as_mut() {
@@ -751,7 +835,7 @@ impl Sessoes {
     }
 
     fn inserir_terminal(&self, info: PtyInfo, proc: Arc<dyn Processo>, cols: u16, rows: u16) -> Arc<Mutex<Pty>> {
-        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: Some(Tela::nova(cols, rows)), assinantes: Vec::new(), nativa: None }));
+        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: Some(Tela::nova(cols, rows)), assinantes: Vec::new(), nativa: None, abertura: None, visto: None }));
         trava(&self.int.lista).ptys.push((info.id.clone(), pty.clone()));
         // terminal guardado: o guardião guarda o PtyInfo para reconectar com o mesmo id
         proc.registrar(&info);
@@ -759,9 +843,19 @@ impl Sessoes {
         pty
     }
 
-    fn inserir_nativa(&self, info: PtyInfo, proc: Arc<dyn Processo>) -> Arc<Mutex<Pty>> {
-        let nativa = SessaoNativa::nova(proc.clone(), info.id.clone(), info.agent_id.clone(), info.cwd.clone(), self.int.registro.clone(), self.int.eventos.clone(), self.int.agora.clone());
-        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: None, assinantes: Vec::new(), nativa: Some(nativa) }));
+    fn inserir_nativa(&self, info: PtyInfo, proc: Arc<dyn Processo>, abertura: AjustesDaConversa) -> Arc<Mutex<Pty>> {
+        let nativa = SessaoNativa::nova(
+            proc.clone(),
+            info.id.clone(),
+            info.agent_id.clone(),
+            info.cwd.clone(),
+            self.int.registro.clone(),
+            self.int.eventos.clone(),
+            self.int.agora.clone(),
+            self.int.memoria.clone(),
+            abertura,
+        );
+        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: None, assinantes: Vec::new(), nativa: Some(nativa), abertura: None, visto: None }));
         trava(&self.int.lista).ptys.push((info.id.clone(), pty.clone()));
         proc.registrar(&info);
         self.ligar(&pty, &proc);
@@ -824,7 +918,7 @@ impl Sessoes {
             }
             let info = PtyInfo { exited_at: None, exit_code: None, ..info };
             if info.nativo {
-                self.inserir_nativa(info.clone(), proc);
+                self.inserir_nativa(info.clone(), proc, AjustesDaConversa::default());
             } else {
                 self.inserir_terminal(info.clone(), proc, cols, rows);
             }

@@ -73,6 +73,7 @@
 "modelo inválido" = "invalid model"
 "esforço desconhecido" = "unknown effort level"
 "Não deu para mudar o esforço: {e}" = "Couldn't change the effort: {e}"
+"Não deu para mudar o modo: {e}" = "Couldn't change the mode: {e}"
 "a sessão já foi encerrada" = "the session has already ended"
 "O Escritório não conseguiu mostrar esta pergunta. Pergunte de outro jeito, em texto." = "Escritório couldn't show this question. Please ask it another way, in text."
 "O Escritório não conseguiu mostrar este pedido." = "Escritório couldn't show this request."

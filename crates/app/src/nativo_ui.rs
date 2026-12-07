@@ -292,6 +292,22 @@ pub fn botao_enviar(tem_texto: bool, ocupado: bool, fim: bool) -> BotaoEnviar {
     }
 }
 
+/// A cor do Claude (o laranja terracota do botão de enviar da extensão) e a mesma um pouco mais clara (o hover).
+pub const COR_CLAUDE: u32 = 0xD97757;
+pub const COR_CLAUDE_CLARA: u32 = 0xE38A6D;
+
+/// As cores do botão de enviar (fundo, fundo com o mouse em cima, a seta ou o quadrado): a cor do Claude com a seta
+/// branca; desligado, a mesma cor apagada. Não segue o tema (é a marca do Claude, como na extensão).
+pub fn cores_do_enviar(b: BotaoEnviar) -> (gpui::Hsla, gpui::Hsla, gpui::Hsla) {
+    let claude: gpui::Hsla = gpui::rgb(COR_CLAUDE).into();
+    let clara: gpui::Hsla = gpui::rgb(COR_CLAUDE_CLARA).into();
+    let branco: gpui::Hsla = gpui::rgb(0xffffff).into();
+    match b {
+        BotaoEnviar::Desligado => (gpui::Hsla { a: 0.35, ..claude }, gpui::Hsla { a: 0.35, ..claude }, gpui::Hsla { a: 0.6, ..branco }),
+        _ => (claude, clara, branco),
+    }
+}
+
 /// O texto da caixa vazia, como o da extensão ("Ask Claude to edit…", "Ask Claude to plan", "Reply to Claude").
 pub fn texto_da_caixa_vazia(fim: bool, ocupado: bool, tem_conversa: bool, modo: &str) -> &'static str {
     if fim {
@@ -680,6 +696,23 @@ mod testes {
         assert_eq!(texto_da_caixa_vazia(false, false, true, "default"), "Responder ao Claude…");
         assert_eq!(texto_da_caixa_vazia(false, true, false, "default"), "Responder ao Claude…");
         assert_eq!(texto_da_caixa_vazia(true, false, true, "default"), "A sessão terminou.");
+    }
+
+    #[test]
+    fn enviar_na_cor_do_claude_com_a_seta_branca() {
+        let claude: gpui::Hsla = gpui::rgb(0xD97757).into();
+        let branco: gpui::Hsla = gpui::rgb(0xffffff).into();
+        for b in [BotaoEnviar::Enviar, BotaoEnviar::NaFila, BotaoEnviar::Parar] {
+            let (fundo, hover, frente) = cores_do_enviar(b);
+            assert_eq!((fundo, frente), (claude, branco), "{b:?}");
+            // o hover um pouco mais claro
+            assert!(hover.l > fundo.l, "{b:?}");
+        }
+        // desligado: a mesma cor, apagada
+        let (fundo, hover, frente) = cores_do_enviar(BotaoEnviar::Desligado);
+        assert_eq!(gpui::Hsla { a: 1.0, ..fundo }, claude);
+        assert!(fundo.a < 0.5 && frente.a < 1.0);
+        assert_eq!(hover, fundo);
     }
 
     #[test]

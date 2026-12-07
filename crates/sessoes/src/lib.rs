@@ -20,6 +20,7 @@ pub mod comum;
 pub mod conexao;
 pub mod eventos;
 pub mod gerente;
+pub mod memoria;
 pub mod guardiao;
 pub mod nativo;
 pub mod permissoes;
@@ -39,6 +40,7 @@ pub use comum::{pasta_de_execucao, pasta_dos_guardioes, pasta_dos_guardioes_do_a
 pub use eventos::Evento;
 pub use gerente::{Abrir, AgenteRef, Assinatura, BuscaAgente, Config, Conta, ModoSessao, NovaSessao, Saida, Sessoes};
 pub use js::agora_ms;
+pub use memoria::AjustesDaConversa;
 pub use nativo::protocolo::Imagem;
 pub use permissoes::{Decisao, Filtro, Resposta, ResultadoDecisao, aplicar_permissao};
 pub use processo::{Abridor, DoProcesso, Erro, Processo};

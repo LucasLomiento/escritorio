@@ -76,13 +76,20 @@ fn leitor() -> Leitor {
 
 #[test]
 fn argumentos_do_modo_estruturado() {
-    let a = args_nativos(None, false, None);
+    let nada = crate::memoria::AjustesDaConversa::default();
+    let a = args_nativos(None, false, None, &nada);
     for x in ["-p", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--include-partial-messages", "--replay-user-messages"] {
         assert!(a.iter().any(|y| y == x), "{x}");
     }
-    let b = args_nativos(Some(SID), true, Some("x"));
+    let b = args_nativos(Some(SID), true, Some("x"), &nada);
     assert_eq!(&b[b.len() - 5..], ["--resume", SID, "--fork-session", "-n", "x"]);
-    assert!(!args_nativos(Some(SID), false, None).iter().any(|x| x == "--fork-session"));
+    assert!(!args_nativos(Some(SID), false, None, &nada).iter().any(|x| x == "--fork-session"));
+    assert!(!a.iter().any(|x| x == "--permission-mode" || x == "--model" || x == "--effort"));
+    // a conversa volta com o modo, o modelo e o esforço que tinha (o Remote Control vai pelo pedido remote_control)
+    let lembrado = crate::memoria::AjustesDaConversa { modo: Some("auto".into()), remoto: Some(true), modelo: Some("sonnet".into()), esforco: Some("low".into()), em: 1 };
+    let c = args_nativos(Some(SID), false, None, &lembrado);
+    assert_eq!(&c[c.len() - 8..], ["--resume", SID, "--permission-mode", "auto", "--model", "sonnet", "--effort", "low"]);
+    assert!(!c.iter().any(|x| x.starts_with("--remote-control")));
 }
 
 #[test]
@@ -116,6 +123,37 @@ fn inicio_sessao_modelo_comandos_e_initialize() {
     assert_eq!(l.modelos.iter().map(|m| m.value.as_str()).collect::<Vec<_>>(), ["default", "haiku"]);
     assert_eq!(l.modelos[0].description.as_deref(), Some("Opus"));
     assert_eq!(l.modo, "acceptEdits");
+}
+
+#[test]
+fn modo_pedido_confirmado_ou_recusado_volta_ao_de_verdade() {
+    // como o Claude Code 2.1.332 responde ao set_permission_mode: {mode} (o "manual" vira "default") ou o erro
+    let mut l = leitor();
+    l.linha(&init());
+    assert!(l.iniciado);
+    l.modo_pedido("escritorio-modo-1", "auto");
+    assert_eq!(l.modo, "auto");
+    l.linha(&resposta_a("escritorio-modo-1", json!({"mode": "auto"})));
+    assert_eq!(l.modo, "auto");
+    assert!(l.erro.is_none());
+    l.modo_pedido("escritorio-modo-2", "manual");
+    l.linha(&resposta_a("escritorio-modo-2", json!({"mode": "default"})));
+    assert_eq!(l.modo, "default");
+    // recusado: volta ao de antes e diz por quê
+    l.modo_pedido("escritorio-modo-3", "plan");
+    l.linha(&erro_a("escritorio-modo-3", "Cannot set permission mode: must be one of acceptEdits, auto, bypassPermissions, default, dontAsk, plan"));
+    assert_eq!(l.modo, "default");
+    assert!(l.erro.as_deref().is_some_and(|e| e.starts_with("Não deu para mudar o modo: Cannot set")), "{:?}", l.erro);
+    // um pedido recusado depois de outro pedido não desfaz o mais novo
+    l.modo_pedido("escritorio-modo-4", "acceptEdits");
+    l.modo_pedido("escritorio-modo-5", "auto");
+    l.linha(&erro_a("escritorio-modo-4", "não"));
+    assert_eq!(l.modo, "auto");
+    // o status do Claude Code manda sempre
+    l.linha(&j(json!({"type": "system", "subtype": "status", "status": null, "permissionMode": "plan", "session_id": SID})));
+    assert_eq!(l.modo, "plan");
+    // antes do initialize ou do init, o modo é só o padrão
+    assert!(!leitor().iniciado);
 }
 
 #[test]
