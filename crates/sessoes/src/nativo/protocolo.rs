@@ -17,7 +17,7 @@
 use std::collections::{HashMap, HashSet};
 
 use nucleo::atividade::describe_tool;
-use nucleo::tipos::{AoVivo, Ms, NativoComando, NativoEstado, NativoModelo, NativoNaFila, NativoRemoto};
+use nucleo::tipos::{AoVivo, Ms, NativoCache, NativoComando, NativoEstado, NativoModelo, NativoNaFila, NativoRemoto};
 use serde_json::{Map, Value, json};
 use traducao::traduzir;
 
@@ -49,6 +49,27 @@ pub const ID_INICIO: &str = "escritorio-inicio";
 /// do guardião depois de o app reabrir.
 pub const ID_REMOTO_LIGAR: &str = "escritorio-remoto-on-";
 pub const ID_REMOTO_DESLIGAR: &str = "escritorio-remoto-off-";
+
+/// Começo dos ids dos pedidos `get_settings` (o esforço em uso) e `apply_flag_settings` (mudar o esforço só nesta
+/// sessão, sem escrever nada no `~/.claude`).
+pub const ID_AJUSTES: &str = "escritorio-ajustes-";
+pub const ID_ESFORCO: &str = "escritorio-esforco-";
+/// E do `set_model` (a resposta pede o esforço de novo: cada modelo tem o seu).
+pub const ID_MODELO: &str = "escritorio-modelo-";
+
+/// Os níveis de esforço que o Claude Code conhece (`supportedEffortLevels`), do menor para o maior.
+pub const ESFORCOS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// O pedido que muda o esforço desta sessão: as configurações "de linha de comando" (`apply_flag_settings`), que valem
+/// só para o processo, como o `--effort`. A extensão do VS Code grava também no settings.json; o Escritório não.
+pub fn pedido_esforco(id: &str, nivel: &str) -> Value {
+    pedido_de_controle(id, json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": nivel}}))
+}
+
+/// O pedido das configurações em uso (a resposta traz `applied.effort`).
+pub fn pedido_ajustes(id: &str) -> Value {
+    pedido_de_controle(id, json!({"subtype": "get_settings"}))
+}
 
 /// O pedido do Remote Control: liga (com o nome da sessão em claude.ai/code) ou desliga. Quem conecta é o Claude Code.
 pub fn pedido_remoto(id: &str, ligar: bool, nome: Option<&str>) -> Value {
@@ -120,6 +141,8 @@ pub enum Efeito {
     Pedido(Box<PedidoNativo>),
     Cancelado(String),
     FimDoTurno,
+    /// Pedir as configurações em uso (o esforço): depois do initialize, de trocar o modelo ou o esforço.
+    PedirAjustes,
 }
 
 /// Texto mais longo guardado da resposta ao vivo (o resto chega pelo transcript).
@@ -166,6 +189,13 @@ pub struct Leitor {
     pub remoto_disponivel: bool,
     /// A `bridge_epoch` da conexão ligada (uma queda de uma conexão anterior não derruba a atual).
     epoca_remoto: Option<u64>,
+    pub modelo_servido: Option<String>,
+    pub esforco: Option<String>,
+    /// O cache do prompt (como o `promptCacheRecord` da extensão) e o id da resposta que o renovou por último.
+    pub cache: Option<NativoCache>,
+    cache_msg: Option<String>,
+    /// Quando saiu o último pedido ao modelo que ainda não teve resposta (a âncora do cache).
+    pedido_em: Option<Ms>,
     /// Pedidos de permissão sem resposta, por request_id.
     pub pedidos: HashMap<String, PedidoNativo>,
     /// Ferramentas em andamento (tool_use sem resultado ainda), na ordem, para a fase.
@@ -204,6 +234,11 @@ impl Leitor {
             remoto: None,
             remoto_disponivel: false,
             epoca_remoto: None,
+            modelo_servido: None,
+            esforco: None,
+            cache: None,
+            cache_msg: None,
+            pedido_em: None,
             pedidos: HashMap::new(),
             ferramentas: Vec::new(),
             seq_fila: 0,
@@ -232,6 +267,9 @@ impl Leitor {
             encerrado: self.encerrado,
             remoto: self.remoto.clone(),
             remoto_disponivel: self.remoto_disponivel,
+            modelo_servido: self.modelo_servido.clone().filter(|m| !m.is_empty()),
+            esforco: self.esforco.clone().filter(|e| !e.is_empty()),
+            cache: self.cache.clone(),
         }
     }
 
@@ -248,6 +286,7 @@ impl Leitor {
             self.comecar(None);
         }
         self.erro = None;
+        self.anotar_pedido();
         item
     }
 
@@ -303,7 +342,7 @@ impl Leitor {
             }
             Some("control_response") => {
                 let vazio = Map::new();
-                self.resposta(objeto(m.get("response")).unwrap_or(&vazio));
+                return self.resposta(objeto(m.get("response")).unwrap_or(&vazio)).into_iter().collect();
             }
             // o que o Escritório mandou antes de o app reabrir (diário do guardião)
             Some("escritorio_in") => {
@@ -393,9 +432,12 @@ impl Leitor {
                     self.fase = Some(d.to_string());
                 }
             }
-            // nos dois idiomas: o idioma pode ter mudado no meio da compactação
-            Some("compact_boundary") if self.fase.as_deref().is_some_and(|f| f == COMPACTANDO || f == traducao::em_ingles(COMPACTANDO)) => {
-                self.fase = Some(traduzir(PENSANDO).into());
+            Some("compact_boundary") => {
+                // nos dois idiomas: o idioma pode ter mudado no meio da compactação
+                if self.fase.as_deref().is_some_and(|f| f == COMPACTANDO || f == traducao::em_ingles(COMPACTANDO)) {
+                    self.fase = Some(traduzir(PENSANDO).into());
+                }
+                self.compactou();
             }
             _ => {}
         }
@@ -405,7 +447,11 @@ impl Leitor {
     fn trecho(&mut self, e: &Map<String, Value>) {
         match e.get("type").and_then(Value::as_str) {
             Some("message_start") => {
-                let id = texto(objeto(e.get("message")).and_then(|m| m.get("id"))).unwrap_or("").to_string();
+                let msg = objeto(e.get("message"));
+                let id = texto(msg.and_then(|m| m.get("id"))).unwrap_or("").to_string();
+                if let Some(u) = objeto(msg.and_then(|m| m.get("usage"))) {
+                    self.quadro_do_cache(&id, u);
+                }
                 self.comecar(None);
                 self.ao_vivo = Some(AoVivo { id, texto: String::new(), pensando: false, uuid: None });
             }
@@ -462,6 +508,14 @@ impl Leitor {
         let msg = objeto(m.get("message")).unwrap_or(&vazio);
         let blocos: &[Value] = msg.get("content").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
         let uuid = texto(m.get("uuid")).map(str::to_string);
+        // o modelo que respondeu de verdade (a saída de um comando local vem como "<synthetic>")
+        if let Some(modelo) = texto(msg.get("model")).filter(|x| *x != "<synthetic>") {
+            self.modelo_servido = Some(modelo.to_string());
+            if let Some(u) = objeto(msg.get("usage")) {
+                let id = texto(msg.get("id")).unwrap_or("").to_string();
+                self.quadro_do_cache(&id, u);
+            }
+        }
         for raw in blocos {
             let Some(b) = raw.as_object() else { continue };
             match b.get("type").and_then(Value::as_str) {
@@ -519,11 +573,18 @@ impl Leitor {
             }
             if resultado {
                 self.fase = Some(self.ferramentas.last().map(|f| f.1.clone()).unwrap_or_else(|| traduzir(PENSANDO).into()));
+                // o resultado volta ao modelo num pedido novo (só os do principal renovam o cache dele)
+                if !verdadeiro(m.get("parent_tool_use_id")) {
+                    self.anotar_pedido();
+                }
                 return;
             }
         }
         if verdadeiro(m.get("parent_tool_use_id")) {
             return;
+        }
+        if m.get("isCompactSummary") == Some(&Value::Bool(true)) {
+            self.compactou();
         }
         // O Claude leu uma mensagem: ela sai da fila (a com o mesmo texto; um replay sem par tira a mais antiga). Outras
         // mensagens de "usuário" (avisos de tarefas, comandos) não mexem na fila.
@@ -539,6 +600,7 @@ impl Leitor {
         }
         let item = self.fila.remove(k);
         self.abriram.remove(&item.id);
+        self.anotar_pedido();
     }
 
     fn resultado(&mut self, m: &Map<String, Value>) {
@@ -633,26 +695,47 @@ impl Leitor {
         }
     }
 
-    /// Respostas às perguntas do Escritório: o initialize traz comandos, modelos e o modo.
-    fn resposta(&mut self, r: &Map<String, Value>) {
+    /// Respostas às perguntas do Escritório: o initialize traz comandos, modelos e o modo; o `get_settings`, o esforço.
+    fn resposta(&mut self, r: &Map<String, Value>) -> Option<Efeito> {
         let id = texto(r.get("request_id"));
+        let erro = r.get("subtype").and_then(Value::as_str) == Some("error");
         if let Some(i) = id {
             if i.starts_with(ID_REMOTO_LIGAR) {
-                return self.resposta_remoto(true, r);
+                self.resposta_remoto(true, r);
+                return None;
             }
             if i.starts_with(ID_REMOTO_DESLIGAR) {
-                return self.resposta_remoto(false, r);
+                self.resposta_remoto(false, r);
+                return None;
+            }
+            // um Claude Code sem o get_settings: fica sem o esforço, sem erro na tela
+            if i.starts_with(ID_AJUSTES) {
+                if !erro {
+                    self.ajustes(objeto(r.get("response")));
+                }
+                return None;
+            }
+            if i.starts_with(ID_ESFORCO) {
+                if erro {
+                    let e = texto(r.get("error")).map(|e| corta(e, 300)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into());
+                    self.erro = Some(trf!("Não deu para mudar o esforço: {e}", e));
+                }
+                // de volta ao que vale de verdade (com erro, o de antes)
+                return Some(Efeito::PedirAjustes);
+            }
+            if i.starts_with(ID_MODELO) && !erro {
+                return Some(Efeito::PedirAjustes);
             }
         }
-        if r.get("subtype").and_then(Value::as_str) == Some("error") {
+        if erro {
             if id != Some(ID_INICIO) {
                 self.erro = Some(texto(r.get("error")).map(|e| corta(e, 600)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into()));
             }
-            return;
+            return None;
         }
-        let Some(corpo) = objeto(r.get("response")) else { return };
+        let corpo = objeto(r.get("response"))?;
         if id != Some(ID_INICIO) {
-            return;
+            return None;
         }
         if let Some(cmds) = corpo.get("commands").and_then(Value::as_array) {
             self.comandos = comandos_de(cmds);
@@ -667,6 +750,12 @@ impl Leitor {
                         value: value.to_string(),
                         display_name: texto(x.get("displayName")).unwrap_or(value).to_string(),
                         description: texto(x.get("description")).map(str::to_string),
+                        resolved_model: texto(x.get("resolvedModel")).map(str::to_string),
+                        esforcos: if x.get("supportsEffort") == Some(&Value::Bool(true)) {
+                            x.get("supportedEffortLevels").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).filter(|n| ESFORCOS.contains(n)).map(str::to_string).collect()).unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        },
                     })
                 })
                 .collect();
@@ -676,6 +765,61 @@ impl Leitor {
         }
         if let Some(Value::Bool(d)) = corpo.get("remote_control_available") {
             self.remoto_disponivel = *d;
+        }
+        Some(Efeito::PedirAjustes)
+    }
+
+    /// A resposta do `get_settings`: o esforço em uso (`null` = o modelo não tem esforço ou está no automático).
+    fn ajustes(&mut self, corpo: Option<&Map<String, Value>>) {
+        let Some(aplicado) = corpo.and_then(|c| objeto(c.get("applied"))) else { return };
+        self.esforco = texto(aplicado.get("effort")).filter(|e| ESFORCOS.contains(e)).map(str::to_string);
+    }
+
+    /// O Escritório mudou o esforço (até a resposta, já mostra o novo).
+    pub fn esforco_pedido(&mut self, nivel: &str) {
+        self.esforco = Some(nivel.to_string());
+    }
+
+    /// O Escritório trocou o modelo: o "de verdade" volta a ser o escolhido até a próxima resposta.
+    pub fn modelo_pedido(&mut self, modelo: &str) {
+        self.modelo = Some(modelo.to_string());
+        self.modelo_servido = None;
+    }
+
+    /// Um pedido ao modelo saiu agora (a mensagem mandada, o resultado de uma ferramenta).
+    fn anotar_pedido(&mut self) {
+        let agora = (self.agora)();
+        self.pedido_em = Some(self.pedido_em.map_or(agora, |p| p.max(agora)));
+    }
+
+    /// A conversa foi compactada: o cache não cobre a conversa nova até o próximo pedido.
+    fn compactou(&mut self) {
+        let agora = (self.agora)();
+        self.cache = Some(NativoCache { compactado_em: Some(agora), ..self.cache.clone().unwrap_or_default() });
+        self.cache_msg = None;
+    }
+
+    /// Um quadro com o uso de uma resposta do modelo (o `message_start` ao vivo ou a mensagem completa): a âncora é
+    /// quando o pedido saiu; a validade, a do cache escrito (1 h ou 5 min; só lido, a de antes).
+    fn quadro_do_cache(&mut self, id: &str, u: &Map<String, Value>) {
+        let n = |k: &str| numero(u.get(k)).unwrap_or(0.0).max(0.0) as u64;
+        let (lidos, escritos) = (n("cache_read_input_tokens"), n("cache_creation_input_tokens"));
+        let total = n("input_tokens") + lidos + escritos;
+        if total == 0 {
+            return;
+        }
+        let agora = (self.agora)();
+        let anterior = self.cache.clone().unwrap_or_default();
+        let mesma = !id.is_empty() && self.cache_msg.as_deref() == Some(id);
+        let ancora = match anterior.ancora {
+            Some(a) if mesma => a,
+            _ => self.pedido_em.filter(|p| *p <= agora).unwrap_or(agora),
+        };
+        let ttl = if lidos + escritos > 0 { ttl_do_cache(u).or(anterior.ttl_ms) } else { None };
+        self.cache = Some(NativoCache { ancora: Some(ancora), ttl_ms: ttl, tokens: Some(total), compactado_em: anterior.compactado_em.filter(|_| mesma) });
+        if !mesma {
+            self.pedido_em = None;
+            self.cache_msg = Some(id.to_string());
         }
     }
 
@@ -703,6 +847,19 @@ impl Leitor {
         self.pedidos.clear();
         self.remoto = None;
         self.encerrado = Some(code);
+    }
+}
+
+/// A validade do cache escrito nesta resposta: 1 h ou 5 min (`usage.cache_creation`).
+fn ttl_do_cache(u: &Map<String, Value>) -> Option<i64> {
+    let c = objeto(u.get("cache_creation"))?;
+    let n = |k: &str| numero(c.get(k)).unwrap_or(0.0);
+    if n("ephemeral_1h_input_tokens") > 0.0 {
+        Some(3_600_000)
+    } else if n("ephemeral_5m_input_tokens") > 0.0 {
+        Some(300_000)
+    } else {
+        None
     }
 }
 

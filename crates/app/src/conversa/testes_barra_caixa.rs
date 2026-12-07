@@ -1,0 +1,188 @@
+//! A barra da caixa da conversa nativa e o microfone na janela de teste da GPUI: os chips na ordem da extensão, o
+//! botão de enviar (desligado, enviar, parar), o seletor de modelo com o esforço, a barra apertando com a caixa estreita
+//! e o microfone sem o Whisper abrindo o cartão do que falta (pelo clique e pelo Ctrl+D). A procura do Whisper é fixa
+//! aqui: o teste não olha o computador nem grava áudio.
+
+use super::*;
+use crate::ditado::{Falta, Whisper};
+use crate::ide::testes_arrasto::{caixa, preparar, redesenhar};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use nucleo::tipos::{NativoCache, NativoModelo};
+use std::cell::RefCell;
+
+fn agente(id: &str, kind: &str, pai: Option<&str>, status: &str, inicio: i64) -> AgentInfo {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "kind": kind, "parentId": pai, "roomId": "sala", "name": format!("Agente {id}"), "look": "f", "role": "Explorar",
+        "sessionId": id, "account": "acc", "status": status, "statusSince": 0, "startedAt": inicio, "lastEventAt": 0,
+        "recent": [], "tasks": [], "stats": { "toolCalls": 0, "tokensIn": 0, "tokensOut": 0, "subagents": 0 }, "seed": 1
+    }))
+    .unwrap()
+}
+
+fn pty_nativo() -> PtyInfo {
+    serde_json::from_value(serde_json::json!({
+        "id": "p1-1", "agentId": "eu", "shell": false, "nativo": true, "resumed": null, "fromAgent": null, "forkedFrom": null, "exitedAt": null, "exitCode": null
+    }))
+    .unwrap()
+}
+
+fn estado() -> NativoEstado {
+    let todos = ["low", "medium", "high", "xhigh", "max"].map(String::from).to_vec();
+    NativoEstado {
+        modo: "auto".into(),
+        modelo: Some("claude-opus-5-5".into()),
+        modelos: vec![
+            NativoModelo { value: "default".into(), display_name: "Default (recommended)".into(), description: Some("Opus 5.5".into()), resolved_model: Some("claude-opus-5-5".into()), esforcos: todos },
+            NativoModelo { value: "haiku".into(), display_name: "Haiku".into(), description: None, resolved_model: Some("claude-haiku-5-5".into()), esforcos: Vec::new() },
+        ],
+        esforco: Some("high".into()),
+        contexto_usados: Some(70_000),
+        contexto_janela: Some(200_000),
+        cache: Some(NativoCache { ancora: Some(crate::escritorio::agora_ms()), ttl_ms: Some(3_600_000), tokens: Some(70_000), compactado_em: None }),
+        remoto_disponivel: true,
+        ..Default::default()
+    }
+}
+
+/// A conversa nativa do agente "eu" numa janela, com um subagente trabalhando. As sessões não abrem processo nenhum.
+fn janela(cx: &mut TestAppContext, est: NativoEstado) -> (Entity<Conversa>, &mut VisualTestContext) {
+    preparar(cx);
+    let fora: Rc<RefCell<Option<Entity<Conversa>>>> = Default::default();
+    let guarda = fora.clone();
+    let (_, vcx) = cx.add_window_view(move |window, cx| {
+        let c = cx.new(|_| {
+            let mut c = Conversa::nova();
+            let agentes = vec![agente("eu", "main", None, "working", 1), agente("sub1", "sub", Some("eu"), "working", 2), agente("sub2", "sub", Some("eu"), "done", 3)];
+            c.agente_id = Some("eu".into());
+            c.agente = agentes.first().cloned();
+            c.agentes = agentes;
+            let sessoes = sessoes::Sessoes::novo(sessoes::Config::novo("claude-de-teste", Vec::new()));
+            c.ligar_nativo(Some(pty_nativo()), Some(est), Some(sessoes));
+            c.barra.procurar_de_teste(|| Err(vec![Falta::Whisper, Falta::Ffmpeg, Falta::Modelo]));
+            c
+        });
+        *guarda.borrow_mut() = Some(c.clone());
+        gpui_kit::base::Root::new(c, window, cx)
+    });
+    let c = fora.borrow().clone().unwrap();
+    vcx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    redesenhar(vcx);
+    redesenhar(vcx);
+    (c, vcx)
+}
+
+fn tem(vcx: &mut VisualTestContext, seletor: &'static str) -> bool {
+    vcx.debug_bounds(seletor).is_some()
+}
+
+fn clicar(vcx: &mut VisualTestContext, seletor: &str) {
+    let b = caixa(vcx, seletor.to_string());
+    vcx.simulate_click(b.center(), Modifiers::none());
+    redesenhar(vcx);
+}
+
+#[gpui::test]
+fn barra_como_a_da_extensao_e_o_botao_de_enviar(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, estado());
+    // a esquerda: +, /, o anel, o relógio, os agentes e o modelo; a direita: Remote Control, terminal, modo e enviar
+    for s in ["nat-anexar", "nat-barra", "nat-contexto", "nat-cache", "nat-agentes", "nat-modelo", "nat-remoto", "nat-terminal", "nat-modo", "nat-microfone", "nat-barra-aperto:0"] {
+        assert!(tem(vcx, s), "falta {s}");
+    }
+    // na ordem da extensão
+    let x = |vcx: &mut VisualTestContext, s: &str| caixa(vcx, s.to_string()).origin.x;
+    let ordem: Vec<_> = ["nat-anexar", "nat-barra", "nat-contexto", "nat-cache", "nat-agentes", "nat-modelo", "nat-remoto", "nat-modo", "nat-enviar:Desligado"].iter().map(|s| x(vcx, s)).collect();
+    assert!(ordem.windows(2).all(|w| w[0] < w[1]), "fora de ordem: {ordem:?}");
+    // o microfone no canto de cima à direita da caixa, acima da barra
+    assert!(caixa(vcx, "nat-microfone".into()).origin.y < caixa(vcx, "nat-modo".into()).origin.y);
+    // sem texto, o enviar fica desligado; com texto, envia
+    let caixa_texto = c.read_with(vcx, |c, _| c.caixa.clone().unwrap());
+    caixa_texto.update_in(vcx, |t, window, cx| {
+        t.focus(window, cx);
+        t.set_value("oi", window, cx);
+    });
+    redesenhar(vcx);
+    assert!(tem(vcx, "nat-enviar:Enviar"));
+    // trabalhando e sem texto: vira parar; com texto, põe na fila
+    c.update(vcx, |c, _| c.estado.as_mut().unwrap().ocupado = true);
+    redesenhar(vcx);
+    assert!(tem(vcx, "nat-enviar:NaFila"));
+    caixa_texto.update_in(vcx, |t, window, cx| t.set_value("", window, cx));
+    redesenhar(vcx);
+    assert!(tem(vcx, "nat-enviar:Parar"));
+    // sem subagente rodando, o chip some
+    c.update(vcx, |c, _| c.agentes.retain(|a| a.id != "sub1"));
+    redesenhar(vcx);
+    assert!(!tem(vcx, "nat-agentes"));
+}
+
+#[gpui::test]
+fn seletor_de_modelo_com_o_esforco(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, estado());
+    clicar(vcx, "nat-modelo");
+    assert!(tem(vcx, "nat-menu:modelo"));
+    for n in ["low", "medium", "high", "xhigh", "max"] {
+        let s: &'static str = Box::leak(format!("nat-esforco:{n}").into_boxed_str());
+        assert!(tem(vcx, s), "falta o esforço {n}");
+    }
+    // um modelo sem esforço: a linha some
+    c.update(vcx, |c, _| c.estado.as_mut().unwrap().modelo = Some("haiku".into()));
+    redesenhar(vcx);
+    assert!(!tem(vcx, "nat-esforco:high"));
+    // o chip dos agentes abre a lista
+    c.update(vcx, |c, _| c.menu = None);
+    redesenhar(vcx);
+    clicar(vcx, "nat-agentes");
+    assert!(tem(vcx, "nat-menu:agentes"));
+}
+
+#[gpui::test]
+fn caixa_estreita_aperta_a_barra(cx: &mut TestAppContext) {
+    let (_c, vcx) = janela(cx, estado());
+    vcx.simulate_resize(gpui::size(px(400.), px(700.)));
+    redesenhar(vcx);
+    redesenhar(vcx);
+    assert!(tem(vcx, "nat-barra-aperto:2"));
+    // o relógio sai antes; o modelo, o anel, o modo e o enviar ficam
+    assert!(!tem(vcx, "nat-cache"));
+    for s in ["nat-modelo", "nat-contexto", "nat-modo", "nat-enviar:Desligado", "nat-microfone"] {
+        assert!(tem(vcx, s), "falta {s}");
+    }
+    vcx.simulate_resize(gpui::size(px(300.), px(700.)));
+    redesenhar(vcx);
+    redesenhar(vcx);
+    assert!(tem(vcx, "nat-barra-aperto:3"));
+    assert!(!tem(vcx, "nat-modelo") && !tem(vcx, "nat-contexto"));
+    assert!(tem(vcx, "nat-enviar:Desligado") && tem(vcx, "nat-modo"));
+}
+
+#[gpui::test]
+fn microfone_sem_whisper_abre_o_cartao_do_que_falta(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, estado());
+    assert!(!tem(vcx, "ditado-cartao"));
+    // o clique (apertar e soltar) sem o Whisper: o cartão, sem gravar
+    let b = caixa(vcx, "nat-microfone".into());
+    vcx.simulate_mouse_down(b.center(), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(b.center(), MouseButton::Left, Modifiers::none());
+    redesenhar(vcx);
+    assert!(tem(vcx, "ditado-cartao"));
+    assert!(!tem(vcx, "nat-gravando"));
+    // procurar de novo, ainda faltando: avisa no cartão
+    clicar(vcx, "ditado-procurar");
+    assert!(tem(vcx, "ditado-cartao"));
+    assert!(c.read_with(vcx, |c, _| c.barra.cartao_aberto()));
+    clicar(vcx, "ditado-fechar-cartao");
+    assert!(!tem(vcx, "ditado-cartao"));
+    // o Ctrl+D com o foco na caixa faz o mesmo
+    let caixa_texto = c.read_with(vcx, |c, _| c.caixa.clone().unwrap());
+    caixa_texto.update_in(vcx, |t, window, cx| t.focus(window, cx));
+    redesenhar(vcx);
+    vcx.simulate_keystrokes("ctrl-d");
+    redesenhar(vcx);
+    assert!(tem(vcx, "ditado-cartao"));
+    // instalou: "Procurar de novo" acha, fecha o cartão e avisa (sem começar a gravar)
+    c.update(vcx, |c, _| c.barra.procurar_de_teste(|| Ok(Whisper { bin: "w".into(), ffmpeg: "f".into(), modelo: "m".into(), idiomas: vec!["pt".into()] })));
+    clicar(vcx, "ditado-procurar");
+    assert!(!tem(vcx, "ditado-cartao"));
+    assert!(!tem(vcx, "nat-gravando"));
+    assert!(c.read_with(vcx, |c, _| c.barra.msg_de_teste()).is_some_and(|(m, erro)| m.contains("Whisper") && !erro));
+}

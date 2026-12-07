@@ -1,13 +1,16 @@
 //! A conversa nativa na interface (port de `client/src/ui/nativo.ts`, `nativo-modelo.ts`, `rajada.ts` e do cartão de
 //! permissão de `permission.ts`): rótulos dos modos, o nome do modelo, o contexto, a rajada do ditado e o cartão do
-//! pedido (aprovar, sempre permitir, recusar, perguntas e plano).
+//! pedido (aprovar, sempre permitir, recusar, perguntas e plano). E a lógica da barra embaixo da caixa, no visual da
+//! extensão do Claude Code para o VS Code (`conversa/barra_caixa.rs` desenha): o modo curto com o ícone, o modelo usado
+//! de verdade e o esforço, a cor do anel do contexto, o relógio do cache do prompt, os subagentes rodando, o botão de
+//! enviar ou parar, o texto da caixa vazia e o quanto a barra aperta quando a caixa fica estreita.
 
 use crate::conversa::CoresTerm;
 use crate::markdown;
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
 use gpui::{div, px, AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
-use nucleo::tipos::{NativoModelo, PermissionRequestInfo};
+use nucleo::tipos::{AgentInfo, AgentKind, AgentStatus, Ms, NativoCache, NativoEstado, NativoModelo, PermissionRequestInfo};
 use std::rc::Rc;
 
 /// Ordem do Shift+Tab (como no Claude Code).
@@ -78,6 +81,240 @@ pub fn nome_do_modelo(modelo: Option<&str>, modelos: &[NativoModelo]) -> String 
 pub fn porcentagem_contexto(usados: Option<u64>, janela: Option<u64>) -> Option<u32> {
     let j = janela.filter(|j| *j > 0)?;
     Some(((usados.unwrap_or(0) as f64 / j as f64) * 100.0).round().clamp(0.0, 100.0) as u32)
+}
+
+// ---------------------------------------------------------------- a barra da caixa (como a da extensão)
+
+/// O nome curto do modo no botão da direita (o "⚡ Auto" da extensão).
+pub fn rotulo_curto_modo(m: &str) -> String {
+    if m == "auto" {
+        return tr!("Auto").into();
+    }
+    rotulo_modo(m)
+}
+
+/// O ícone do modo (Lucide, `icons/<nome>.svg`).
+pub fn icone_modo(m: &str) -> &'static str {
+    match m {
+        "auto" => "zap",
+        "acceptEdits" => "file-pen",
+        "plan" => "list-checks",
+        "dontAsk" => "ban",
+        "bypassPermissions" => "shield-off",
+        _ => "hand",
+    }
+}
+
+/// O esforço como a extensão mostra ao lado do modelo ("Opus 5.5 High").
+pub fn rotulo_esforco(e: &str) -> String {
+    match e {
+        "low" => tr!("Baixo"),
+        "medium" => tr!("Médio"),
+        "high" => tr!("Alto"),
+        "xhigh" => tr!("Extra alto"),
+        "max" => tr!("Máximo"),
+        outro => return outro.to_string(),
+    }
+    .to_string()
+}
+
+/// O modelo escolhido, na lista da sessão: pelo valor ("opus") ou pelo id que ele escolhe (o `system/init` traz o id).
+/// Sem nada escolhido, o padrão.
+pub fn modelo_escolhido(est: &NativoEstado) -> Option<&NativoModelo> {
+    let lista = &est.modelos;
+    match est.modelo.as_deref() {
+        Some(m) => lista.iter().find(|x| x.value == m).or_else(|| lista.iter().find(|x| x.resolved_model.as_deref() == Some(m))),
+        None => lista.iter().find(|x| x.value == "default"),
+    }
+}
+
+/// Os níveis de esforço do modelo em uso (vazio: o modelo não tem esforço, e o seletor não mostra a linha).
+pub fn niveis_esforco(est: &NativoEstado) -> Vec<String> {
+    let servido = || est.modelo_servido.as_deref().and_then(|s| est.modelos.iter().find(|x| x.resolved_model.as_deref() == Some(s)));
+    modelo_escolhido(est).or_else(servido).map(|m| m.esforcos.clone()).unwrap_or_default()
+}
+
+/// "claude-opus-5-5-20261001" → "Opus 5.5" (sem a data).
+fn nome_curto(id: &str) -> String {
+    let sem_data = regex::Regex::new(r"-\d{8}(\[1m\])?$").expect("regex fixa").replace(id, "$1").into_owned();
+    nome_do_modelo(Some(&sem_data), &[])
+}
+
+/// O nome do chip do modelo: o que respondeu por último (o usado de verdade); antes da primeira resposta, ou logo
+/// depois de trocar, o escolhido na lista (pelo id que ele escolhe).
+pub fn rotulo_modelo(est: &NativoEstado) -> String {
+    if let Some(s) = est.modelo_servido.as_deref() {
+        return nome_curto(s);
+    }
+    if let Some(m) = modelo_escolhido(est) {
+        if let Some(r) = m.resolved_model.as_deref().filter(|r| !r.is_empty()) {
+            return nome_curto(r);
+        }
+        if m.value != "default" {
+            return nome_do_modelo(Some(&m.value), &est.modelos);
+        }
+    }
+    match est.modelo.as_deref() {
+        Some(m) if m != "default" => nome_curto(m),
+        _ => tr!("Modelo").into(),
+    }
+}
+
+/// O esforço ao lado do modelo, quando o modelo tem esforço e o Claude Code disse qual.
+pub fn esforco_do_chip(est: &NativoEstado) -> Option<String> {
+    let e = est.esforco.as_deref()?;
+    niveis_esforco(est).iter().any(|n| n == e).then(|| rotulo_esforco(e))
+}
+
+/// A cor do anel do contexto conforme enche: folgado, enchendo (amarelo) e quase cheio (vermelho).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NivelContexto {
+    Folgado,
+    Enchendo,
+    Cheio,
+}
+
+pub fn nivel_contexto(p: u32) -> NivelContexto {
+    match p {
+        0..60 => NivelContexto::Folgado,
+        60..85 => NivelContexto::Enchendo,
+        _ => NivelContexto::Cheio,
+    }
+}
+
+/// A dica do anel: o quanto foi usado e o quanto falta até ele compactar sozinho.
+pub fn dica_contexto(p: u32) -> String {
+    trf!("{p}% do contexto usado · {r}% livre até compactar sozinho", p, r = 100 - p.min(100))
+}
+
+/// O cache do prompt agora (como o relógio da extensão): quente com os minutos que faltam, frio (expirou ou a conversa
+/// foi compactada) ou desconhecido (sem resposta ainda nesta sessão).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JanelaCache {
+    Desconhecida,
+    Quente { minutos: i64 },
+    Fria { compactado: bool, parado_ms: i64, tokens: Option<u64> },
+}
+
+pub fn janela_cache(c: Option<&NativoCache>, agora: Ms) -> JanelaCache {
+    let Some(c) = c else { return JanelaCache::Desconhecida };
+    if let Some(em) = c.compactado_em {
+        return JanelaCache::Fria { compactado: true, parado_ms: (agora - em).max(0), tokens: None };
+    }
+    let (Some(ancora), Some(ttl)) = (c.ancora, c.ttl_ms) else { return JanelaCache::Desconhecida };
+    let falta = ttl.min(ancora + ttl - agora);
+    if falta > 0 {
+        return JanelaCache::Quente { minutos: (falta + 59_999) / 60_000 };
+    }
+    JanelaCache::Fria { compactado: false, parado_ms: agora - ancora, tokens: c.tokens }
+}
+
+/// O texto do relógio: "59m" com o cache quente; frio ou desconhecido, nada (o frio mostra só o ícone apagado).
+pub fn rotulo_cache(j: &JanelaCache) -> Option<String> {
+    match j {
+        JanelaCache::Quente { minutos } => Some(format!("{minutos}m")),
+        _ => None,
+    }
+}
+
+/// "45m", "2h 5m", "1d 3h".
+fn duracao_curta(ms: i64) -> String {
+    let min = (ms / 60_000).max(0);
+    if min < 60 {
+        return format!("{min}m");
+    }
+    let h = min / 60;
+    if h < 24 {
+        return format!("{h}h {}m", min % 60);
+    }
+    format!("{}d {}h", h / 24, h % 24)
+}
+
+/// "12k", "1.2M".
+fn tokens_curtos(n: u64) -> String {
+    if n >= 1_000_000 {
+        traducao::decimal(format!("{:.1}M", n as f64 / 1e6))
+    } else if n >= 1_000 {
+        format!("{}k", (n as f64 / 1000.0).round() as u64)
+    } else {
+        n.to_string()
+    }
+}
+
+/// A dica do relógio.
+pub fn dica_cache(j: &JanelaCache) -> String {
+    match j {
+        JanelaCache::Desconhecida => String::new(),
+        JanelaCache::Quente { minutos } => trf!("Cache do prompt ativo: faltam uns {minutos} min. Mandar antes disso é mais rápido e gasta menos.", minutos),
+        JanelaCache::Fria { compactado: true, .. } => tr!("O cache do prompt não cobre a conversa compactada: a próxima mensagem põe a conversa no cache de novo.").into(),
+        JanelaCache::Fria { parado_ms, tokens, .. } => {
+            let tempo = duracao_curta(*parado_ms);
+            match tokens {
+                Some(n) => trf!("O cache do prompt deve ter expirado (parado há {tempo}): a próxima mensagem põe de novo no cache uns {n} tokens, mais devagar e gastando mais.", tempo, n = tokens_curtos(*n)),
+                None => trf!("O cache do prompt deve ter expirado (parado há {tempo}): a próxima mensagem põe a conversa no cache de novo, mais devagar e gastando mais.", tempo),
+            }
+        }
+    }
+}
+
+/// Os subagentes do agente rodando agora (trabalhando ou esperando você), na ordem em que começaram.
+pub fn agentes_rodando<'a>(agente: &str, agentes: &'a [AgentInfo]) -> Vec<&'a AgentInfo> {
+    let mut v: Vec<&AgentInfo> = agentes
+        .iter()
+        .filter(|a| a.kind == AgentKind::Sub && a.parent_id.as_deref() == Some(agente) && matches!(a.status, AgentStatus::Working | AgentStatus::Waiting | AgentStatus::Shell))
+        .collect();
+    v.sort_by_key(|a| a.started_at);
+    v
+}
+
+/// O chip dos agentes: "● 2 agentes"; o ponto fica amarelo com algum esperando você.
+pub fn rotulo_agentes(n: usize) -> String {
+    trn!(n, "{n} agente", "{n} agentes")
+}
+
+/// O botão de enviar: desligado sem texto, enviar, pôr na fila (com ele trabalhando) ou parar (trabalhando, sem
+/// texto), como a extensão.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BotaoEnviar {
+    Desligado,
+    Enviar,
+    NaFila,
+    Parar,
+}
+
+pub fn botao_enviar(tem_texto: bool, ocupado: bool, fim: bool) -> BotaoEnviar {
+    match (fim, ocupado, tem_texto) {
+        (true, _, _) => BotaoEnviar::Desligado,
+        (false, true, false) => BotaoEnviar::Parar,
+        (false, true, true) => BotaoEnviar::NaFila,
+        (false, false, true) => BotaoEnviar::Enviar,
+        (false, false, false) => BotaoEnviar::Desligado,
+    }
+}
+
+/// O texto da caixa vazia, como o da extensão ("Ask Claude to edit…", "Ask Claude to plan", "Reply to Claude").
+pub fn texto_da_caixa_vazia(fim: bool, ocupado: bool, tem_conversa: bool, modo: &str) -> &'static str {
+    if fim {
+        tr!("A sessão terminou.")
+    } else if ocupado || tem_conversa {
+        tr!("Responder ao Claude…")
+    } else if modo == "plan" {
+        tr!("Peça ao Claude para planejar…")
+    } else {
+        tr!("Peça ao Claude para editar…")
+    }
+}
+
+/// O quanto a barra aperta na largura dada (a caixa numa aba dividida): 0 tudo; 1 o modo e o Remote Control viram
+/// só o ícone; 2 saem também o relógio e o esforço, e os agentes ficam só com o número; 3 saem o anel e o modelo
+/// (o `/model` continua). Largura 0 = ainda não medida.
+pub fn aperto_da_barra(largura: f32) -> u8 {
+    match largura {
+        l if l <= 0.0 || l >= 600.0 => 0,
+        l if l >= 470.0 => 1,
+        l if l >= 360.0 => 2,
+        _ => 3,
+    }
 }
 
 // ---------------------------------------------------------------- ditado (voxtype)
@@ -318,6 +555,140 @@ mod testes {
         assert_eq!(nome_do_modelo(None, &[]), "Modelo");
         assert_eq!(porcentagem_contexto(Some(50_000), Some(200_000)), Some(25));
         assert_eq!(porcentagem_contexto(Some(1), None), None);
+    }
+
+    fn modelo(value: &str, resolvido: Option<&str>, esforcos: &[&str]) -> NativoModelo {
+        NativoModelo { value: value.into(), display_name: value.into(), description: None, resolved_model: resolvido.map(Into::into), esforcos: esforcos.iter().map(|s| s.to_string()).collect() }
+    }
+
+    #[test]
+    fn modo_curto_e_icone() {
+        assert_eq!(rotulo_curto_modo("auto"), "Auto");
+        assert_eq!(rotulo_curto_modo("default"), "Pedir permissão");
+        assert_eq!(rotulo_curto_modo("acceptEdits"), "Aceitar edições");
+        assert_eq!(rotulo_curto_modo("plan"), "Planejar");
+        assert_eq!(rotulo_curto_modo("outro"), "outro");
+        assert_eq!(icone_modo("auto"), "zap");
+        assert_eq!(icone_modo("default"), "hand");
+        assert_eq!(icone_modo("plan"), "list-checks");
+    }
+
+    #[test]
+    fn modelo_usado_de_verdade_e_esforco() {
+        let todos = ["low", "medium", "high", "xhigh", "max"];
+        let lista = vec![modelo("default", Some("claude-opus-5-5"), &todos), modelo("sonnet", Some("claude-sonnet-5-0-20261001"), &["low", "high"]), modelo("haiku", Some("claude-haiku-5-5"), &[])];
+        // antes de tudo: o padrão da lista
+        let mut est = NativoEstado { modelos: lista.clone(), ..Default::default() };
+        assert_eq!(rotulo_modelo(&est), "Opus 5.5");
+        assert_eq!(niveis_esforco(&est).len(), 5);
+        // o init traz o id: acha pelo id que o valor escolhe
+        est.modelo = Some("claude-opus-5-5".into());
+        assert_eq!(modelo_escolhido(&est).unwrap().value, "default");
+        est.esforco = Some("high".into());
+        assert_eq!(esforco_do_chip(&est).as_deref(), Some("Alto"));
+        // trocou para o sonnet: o escolhido até a primeira resposta (sem a data); o esforço só se o modelo tiver
+        est.modelo = Some("sonnet".into());
+        assert_eq!(rotulo_modelo(&est), "Sonnet 5.0");
+        assert_eq!(niveis_esforco(&est), ["low", "high"]);
+        est.esforco = Some("max".into());
+        assert_eq!(esforco_do_chip(&est), None);
+        // a resposta veio de outro modelo: vale o que respondeu
+        est.modelo_servido = Some("claude-haiku-5-5".into());
+        assert_eq!(rotulo_modelo(&est), "Haiku 5.5");
+        // haiku sem esforço: sem a palavra ao lado
+        est.modelo = Some("haiku".into());
+        est.esforco = None;
+        assert!(niveis_esforco(&est).is_empty());
+        assert_eq!(esforco_do_chip(&est), None);
+        // sem lista: o id do init
+        let so_id = NativoEstado { modelo: Some("claude-opus-5-5[1m]".into()), ..Default::default() };
+        assert_eq!(rotulo_modelo(&so_id), "Opus 5.5 1M");
+        assert_eq!(rotulo_modelo(&NativoEstado::default()), "Modelo");
+        assert_eq!(rotulo_esforco("xhigh"), "Extra alto");
+    }
+
+    #[test]
+    fn cor_do_anel_do_contexto() {
+        assert_eq!(nivel_contexto(0), NivelContexto::Folgado);
+        assert_eq!(nivel_contexto(59), NivelContexto::Folgado);
+        assert_eq!(nivel_contexto(60), NivelContexto::Enchendo);
+        assert_eq!(nivel_contexto(84), NivelContexto::Enchendo);
+        assert_eq!(nivel_contexto(85), NivelContexto::Cheio);
+        assert_eq!(nivel_contexto(100), NivelContexto::Cheio);
+        assert_eq!(dica_contexto(37), "37% do contexto usado · 63% livre até compactar sozinho");
+    }
+
+    #[test]
+    fn relogio_do_cache_do_prompt() {
+        let c = NativoCache { ancora: Some(1_000), ttl_ms: Some(3_600_000), tokens: Some(150_000), compactado_em: None };
+        // logo depois: 60 min; um minuto depois, 59m (arredonda para cima, como a extensão)
+        assert_eq!(janela_cache(Some(&c), 1_000), JanelaCache::Quente { minutos: 60 });
+        let j = janela_cache(Some(&c), 61_000);
+        assert_eq!(j, JanelaCache::Quente { minutos: 59 });
+        assert_eq!(rotulo_cache(&j).as_deref(), Some("59m"));
+        assert!(dica_cache(&j).contains("59 min"));
+        // passou da hora: frio, sem texto, e a dica diz quanto põe de novo
+        let fria = janela_cache(Some(&c), 1_000 + 3_600_000 + 5 * 60_000);
+        assert_eq!(fria, JanelaCache::Fria { compactado: false, parado_ms: 3_900_000, tokens: Some(150_000) });
+        assert_eq!(rotulo_cache(&fria), None);
+        assert!(dica_cache(&fria).contains("1h 5m") && dica_cache(&fria).contains("150k"));
+        // sem validade conhecida ou sem nada: nada
+        assert_eq!(janela_cache(Some(&NativoCache { ttl_ms: None, ..c.clone() }), 2_000), JanelaCache::Desconhecida);
+        assert_eq!(janela_cache(None, 2_000), JanelaCache::Desconhecida);
+        // compactada
+        let comp = janela_cache(Some(&NativoCache { compactado_em: Some(5_000), ..c }), 6_000);
+        assert!(matches!(comp, JanelaCache::Fria { compactado: true, .. }));
+        assert!(dica_cache(&comp).contains("compactada"));
+    }
+
+    fn sub(id: &str, pai: &str, status: AgentStatus, inicio: i64) -> AgentInfo {
+        let mut a: AgentInfo = serde_json::from_value(serde_json::json!({
+            "id": id, "kind": "sub", "status": "idle", "stats": { "toolCalls": 0, "tokensIn": 0, "tokensOut": 0, "subagents": 0 }
+        }))
+        .unwrap();
+        a.parent_id = Some(pai.into());
+        a.status = status;
+        a.started_at = inicio;
+        a
+    }
+
+    #[test]
+    fn agentes_rodando_do_agente() {
+        let agentes = vec![
+            sub("s2", "eu", AgentStatus::Working, 20),
+            sub("s1", "eu", AgentStatus::Waiting, 10),
+            sub("s3", "eu", AgentStatus::Done, 5),
+            sub("s4", "outro", AgentStatus::Working, 1),
+            sub("s5", "eu", AgentStatus::Idle, 2),
+        ];
+        let v = agentes_rodando("eu", &agentes);
+        assert_eq!(v.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["s1", "s2"]);
+        assert_eq!(rotulo_agentes(v.len()), "2 agentes");
+        assert_eq!(rotulo_agentes(1), "1 agente");
+        assert!(agentes_rodando("ninguem", &agentes).is_empty());
+    }
+
+    #[test]
+    fn enviar_parar_e_texto_da_caixa() {
+        assert_eq!(botao_enviar(false, false, false), BotaoEnviar::Desligado);
+        assert_eq!(botao_enviar(true, false, false), BotaoEnviar::Enviar);
+        assert_eq!(botao_enviar(false, true, false), BotaoEnviar::Parar);
+        assert_eq!(botao_enviar(true, true, false), BotaoEnviar::NaFila);
+        assert_eq!(botao_enviar(true, false, true), BotaoEnviar::Desligado);
+        assert_eq!(texto_da_caixa_vazia(false, false, false, "default"), "Peça ao Claude para editar…");
+        assert_eq!(texto_da_caixa_vazia(false, false, false, "plan"), "Peça ao Claude para planejar…");
+        assert_eq!(texto_da_caixa_vazia(false, false, true, "default"), "Responder ao Claude…");
+        assert_eq!(texto_da_caixa_vazia(false, true, false, "default"), "Responder ao Claude…");
+        assert_eq!(texto_da_caixa_vazia(true, false, true, "default"), "A sessão terminou.");
+    }
+
+    #[test]
+    fn barra_aperta_quando_a_caixa_fica_estreita() {
+        assert_eq!(aperto_da_barra(0.0), 0);
+        assert_eq!(aperto_da_barra(900.0), 0);
+        assert_eq!(aperto_da_barra(520.0), 1);
+        assert_eq!(aperto_da_barra(400.0), 2);
+        assert_eq!(aperto_da_barra(250.0), 3);
     }
 
     #[test]

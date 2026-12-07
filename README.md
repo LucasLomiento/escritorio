@@ -73,8 +73,10 @@ digitar do Claude.
 - **Conversa, como a extensão do VS Code (opcional):** em Configurações > Sessões, "Abrir sessões em: Conversa" abre
   as sessões novas numa conversa do próprio app, ligada ao mesmo Claude Code pelo modo SDK: o prompt numa caixa, cada
   ferramenta numa linha que abre com a entrada e a saída, as edições com o diff colorido, e embaixo da caixa anexar,
-  o menu de comandos com "/" (os que o Claude Code informa, com a descrição; `/model` abre o seletor), o modo, o
-  modelo, o quanto do contexto está ocupado e o botão Celular (o Remote Control, com o link da sessão). "Abrir no
+  o menu de comandos com "/" (os que o Claude Code informa, com a descrição; `/model` abre o seletor), o anel do
+  contexto, o tempo que falta para o cache do prompt esfriar, os subagentes rodando, o modelo com o esforço, o
+  Remote Control (com o link da sessão), o modo e o microfone do ditado (Ctrl+D; sem o Whisper, mostra o que falta e
+  como instalar). "Abrir no
   terminal" e "Abrir na conversa" trocam a mesma conversa de um jeito para o outro. Os comandos de tela cheia
   (`/config`, `/resume`…) só existem no terminal.
 - O terminal comum abre o shell escolhido em Configurações > Terminal (no Windows: PowerShell 7, Windows PowerShell,

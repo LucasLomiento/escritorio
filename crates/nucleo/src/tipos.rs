@@ -590,6 +590,12 @@ pub struct NativoModelo {
     #[serde(default)]
     pub display_name: String,
     pub description: Option<String>,
+    /// O id que o valor escolhe (`resolvedModel`: "opus" → "claude-opus-5-5").
+    #[serde(default)]
+    pub resolved_model: Option<String>,
+    /// Os níveis de esforço que o modelo aceita (`supportedEffortLevels`; vazio = o modelo não tem esforço).
+    #[serde(default)]
+    pub esforcos: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -656,6 +662,26 @@ pub struct NativoEstado {
     /// O Claude Code diz que dá para ligar o Remote Control nesta conta (`remote_control_available`).
     #[serde(default)]
     pub remoto_disponivel: bool,
+    /// O modelo que respondeu por último (o `message.model` do assistente): o usado de verdade.
+    pub modelo_servido: Option<String>,
+    /// O esforço em uso (`applied.effort` do `get_settings`: "low", "medium", "high", "xhigh", "max").
+    pub esforco: Option<String>,
+    /// O cache do prompt da conversa (quanto tempo ele ainda vale), como o relógio da extensão do VS Code.
+    pub cache: Option<NativoCache>,
+}
+
+/// O cache do prompt: o pedido ao modelo que o renovou por último, a validade e quanto ele cobre.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativoCache {
+    /// Quando o último pedido ao modelo saiu (o cache vale a partir daí).
+    pub ancora: Option<Ms>,
+    /// A validade do cache: 5 min ou 1 h (`None` = desconhecida).
+    pub ttl_ms: Option<i64>,
+    /// Os tokens que a próxima mensagem teria de pôr no cache de novo se ele expirar.
+    pub tokens: Option<u64>,
+    /// A conversa foi compactada depois (o cache não a cobre mais).
+    pub compactado_em: Option<Ms>,
 }
 
 fn look_padrao() -> char {
