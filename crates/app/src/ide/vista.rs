@@ -1653,7 +1653,7 @@ impl Ide {
         let p = p.to_string_lossy().trim_start_matches(r"\\?\").to_string();
         let ok = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{p}\"")).spawn().is_ok();
         if !ok {
-            terminal::links::abrir_no_sistema(std::path::Path::new(&p).parent().unwrap_or(std::path::Path::new(&p)).as_os_str());
+            terminal::links::abrir_no_sistema_em_fundo(std::path::Path::new(&p).parent().unwrap_or(std::path::Path::new(&p)).as_os_str().to_owned());
         }
     }
 
@@ -1669,7 +1669,7 @@ impl Ide {
             .status()
             .is_ok_and(|s| s.success());
         if !ok {
-            terminal::links::abrir_no_sistema(p.parent().unwrap_or(&p).as_os_str());
+            terminal::links::abrir_no_sistema_em_fundo(p.parent().unwrap_or(&p).as_os_str().to_owned());
         }
     }
 

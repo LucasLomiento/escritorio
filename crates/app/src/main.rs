@@ -39,6 +39,7 @@ mod notificacoes;
 mod novo_agente;
 mod lugar_conversa;
 mod painel;
+mod panico;
 mod preferencias;
 mod principal;
 mod selecao;
@@ -87,6 +88,8 @@ fn ligar_registro() {
 }
 
 fn main() {
+    // um panic vira registro em <dados>/panico.txt (no Windows, um panic no wndproc da GPUI fecha o app sem mensagem)
+    panico::instalar();
     // o modo guardião (o processo que segura um terminal vivo) vem antes de tudo: antes de qualquer thread ou da GPUI
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     // o idioma das Configurações já vale para o guardião (que o guarda até a sessão acabar) e para o que vem antes da janela
