@@ -55,12 +55,15 @@ pub struct Preferencias {
     /// `python.analysis.typeCheckingMode` do settings.json dele; sem a chave, "off", o padrão do Pylance), ou "off",
     /// "basic", "standard", "strict".
     pub rigor_python: String,
+    /// Mover arrastando na árvore da IDE pergunta antes ("Mover x para pasta?"), como o `explorer.confirmDragAndDrop`
+    /// do VS Code; "Não perguntar de novo" desliga.
+    pub confirmar_arrastar: bool,
 }
 
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true }
     }
 }
 
@@ -168,5 +171,14 @@ mod testes {
         let desligado: Preferencias = serde_json::from_str(r#"{"restaurarTerminais": false}"#).unwrap();
         assert!(!desligado.restaurar_terminais);
         assert_eq!(serde_json::to_value(&desligado).unwrap()["restaurarTerminais"], false);
+    }
+
+    #[test]
+    fn mover_arrastando_pergunta_por_padrao() {
+        assert!(Preferencias::default().confirmar_arrastar);
+        let antigas: Preferencias = serde_json::from_str(r#"{"shell": "pwsh"}"#).unwrap();
+        assert!(antigas.confirmar_arrastar);
+        let desligado: Preferencias = serde_json::from_str(r#"{"confirmarArrastar": false}"#).unwrap();
+        assert!(!desligado.confirmar_arrastar);
     }
 }

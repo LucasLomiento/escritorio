@@ -43,6 +43,8 @@
 "Linhas compridas continuam embaixo, no mesmo recuo, em vez de rolar para o lado. Alt+Z liga e desliga." = "Long lines continue below, at the same indentation, instead of scrolling sideways. Alt+Z toggles it."
 "Guardar alterações não salvas ao fechar (como o VS Code)" = "Keep unsaved changes on close (like VS Code)"
 "O texto das abas com mudança sem salvar fica guardado na pasta de dados do app e volta, com o ● de modificado, quando o projeto abre de novo (também depois de uma queda). Desligado, fechar a janela pergunta se salva." = "The text of tabs with unsaved changes is kept in the app's data folder and comes back, with the ● modified marker, when the project opens again (also after a crash). When off, closing the window asks whether to save."
+"Perguntar antes de mover arrastando na árvore" = "Ask before moving by dragging in the file tree"
+"Soltar arquivos ou pastas numa pasta da árvore de arquivos pergunta antes de mover (com Ctrl, copia sem perguntar)." = "Dropping files or folders on a folder in the file tree asks before moving them (with Ctrl, copies without asking)."
 "Editor externo" = "External editor"
 "Com que programa o botão da barra da IDE abre a pasta do projeto." = "Which program the IDE bar button opens the project folder with."
 "A variável ESCRITORIO_EDITOR ({v}) está definida e vale no lugar desta escolha." = "The ESCRITORIO_EDITOR variable ({v}) is set and overrides this choice."

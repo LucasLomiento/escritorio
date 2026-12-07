@@ -236,11 +236,18 @@ impl Ide {
                 Tipo::Arquivo => icones::de_arquivo(&e.nome, 16., t.escuro).into_any_element(),
                 Tipo::Link => ico("link").flex_none().size(px(16.)).text_color(t.icone).into_any_element(),
             };
-            let (c1, c2) = (e.caminho.clone(), e.caminho.clone());
+            let (c1, c2, c3) = (e.caminho.clone(), e.caminho.clone(), e.caminho.clone());
             let tipo = e.tipo;
+            // arrastando itens da árvore: a pasta onde cairiam e o que está dentro dela (como no VS Code)
+            let na_zona = self.zona_do_arrasto().filter(|z| *z != self.pasta_foco()).is_some_and(|z| e.caminho == z || e.caminho.starts_with(&format!("{z}/")));
+            let seletor = format!("arv:{}", e.caminho);
+            // os da seleção vão juntos se o item arrastado faz parte dela; senão, só ele
+            let mut itens: Vec<String> = if selecionado && self.selecao.len() > 1 { self.selecao.iter().cloned().collect() } else { vec![e.caminho.clone()] };
+            itens.sort();
             out.push(
                 div()
                     .id(SharedString::from(format!("arv:{}", e.caminho)))
+                    .debug_selector(move || seletor.clone())
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -250,6 +257,7 @@ impl Ide {
                     .when(selecionado || eh_ativo, |d| d.bg(t.selecionado))
                     .when(selecionado && !eh_ativo, |d| d.border_l_1().border_color(t.foco))
                     .when(!selecionado && !eh_ativo, |d| d.hover(|d| d.bg(t.hover)))
+                    .when(na_zona, |d| d.bg(t.foco.opacity(0.16)))
                     .when(recortado, |d| d.opacity(0.5))
                     .when(e.tipo == Tipo::Link, |d| d.italic())
                     .child(div().flex_none().flex().when(e.pesada || ignorado, |s| s.opacity(0.6)).child(icone))
@@ -266,7 +274,8 @@ impl Ide {
                     .on_drag(
                         crate::ide::ArrastoArquivo {
                             caminho: self.raiz.join(&e.caminho),
-                            todos: if selecionado && self.selecao.len() > 1 { self.selecao.iter().map(|c| self.raiz.join(c)).collect() } else { vec![self.raiz.join(&e.caminho)] },
+                            todos: itens.iter().map(|c| self.raiz.join(c)).collect(),
+                            da_arvore: Some((self.raiz.clone(), itens)),
                         },
                         {
                             let nome = e.nome.clone();
@@ -277,6 +286,12 @@ impl Ide {
                     .external_drag_payload(|a: &crate::ide::ArrastoArquivo, _, _| {
                         Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(a.todos.iter().map(|p| (p.clone(), p.is_dir())))))
                     })
+                    // arrastando por cima: a pasta (ou a do arquivo) vira o destino (`arvore_arrasto.rs`)
+                    .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<crate::ide::ArrastoArquivo>, _, _| {
+                        if ev.bounds.contains(&ev.event.position) {
+                            this.arrasto_na_linha(&c3, tipo);
+                        }
+                    }))
                     .into_any_element(),
             );
             if aberta {
@@ -362,7 +377,7 @@ impl Ide {
                     }),
                 )
                 // arrastar o arquivo alterado: para o terminal (o caminho) ou, saindo da janela, para outro programa
-                .on_drag(crate::ide::ArrastoArquivo { caminho: abs.clone(), todos: vec![abs] }, move |_, _, _, cx| cx.new(|_| crate::ide::FantasmaArquivo { nome: nome_arrasto.clone() }))
+                .on_drag(crate::ide::ArrastoArquivo { caminho: abs.clone(), todos: vec![abs], da_arvore: None }, move |_, _, _, cx| cx.new(|_| crate::ide::FantasmaArquivo { nome: nome_arrasto.clone() }))
                 .external_drag_payload(|a: &crate::ide::ArrastoArquivo, _, _| Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(a.todos.iter().map(|p| (p.clone(), p.is_dir()))))))
             })
             .child(div().w(px(12.)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(cor).flex().justify_center().child(m.tipo.letra()))
@@ -976,7 +991,10 @@ impl Ide {
     }
 
     fn confirmacao_el(&self, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (titulo, texto, botao) = self.confirmacao.as_ref().map(|c| (c.titulo.clone(), c.texto.clone(), c.botao.clone()))?;
+        let c = self.confirmacao.as_ref()?;
+        let (titulo, texto, botao, neutro) = (c.titulo.clone(), c.texto.clone(), c.botao.clone(), c.neutro);
+        let outra = c.outra.as_ref().map(|(r, _)| r.clone());
+        let nao_perguntar = c.nao_perguntar.as_ref().map(|(m, _)| *m);
         Some(
             div()
                 .absolute()
@@ -1002,15 +1020,45 @@ impl Ide {
                         .shadow_lg()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(titulo))
-                        .child(div().text_color(t.apagado).text_size(px(t.fontes.ui_tamanho * 0.875)).child(texto))
+                        .when(!texto.is_empty(), |d| d.child(div().text_color(t.apagado).text_size(px(t.fontes.ui_tamanho * 0.875)).child(texto)))
+                        // "Não perguntar de novo" (mover arrastando na árvore)
+                        .when_some(nao_perguntar, |d, marcada| {
+                            d.child(
+                                div()
+                                    .id("conf-nao-perguntar")
+                                    .debug_selector(|| "conf-nao-perguntar".into())
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .text_size(px(t.fontes.ui_tamanho * 0.875))
+                                    .text_color(t.texto)
+                                    .on_click(cx.listener(|this, _, _, cx| this.alternar_nao_perguntar(cx)))
+                                    .child(
+                                        div()
+                                            .size(px(14.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(3.))
+                                            .border_1()
+                                            .border_color(if marcada { t.foco } else { t.linha_forte })
+                                            .when(marcada, |d| d.bg(t.foco))
+                                            .when(marcada, |d| d.child(ico("check").size(px(11.)).text_color(t.janela))),
+                                    )
+                                    .child(tr!("Não perguntar de novo")),
+                            )
+                        })
                         .child(
                             div()
                                 .flex()
                                 .justify_end()
                                 .gap(px(6.))
                                 .mt(px(4.))
-                                .child(div().id("conf-nao").px(px(12.)).py(px(4.)).rounded(px(6.)).bg(t.el_fundo).hover(|d| d.bg(t.el_hover)).on_click(cx.listener(|this, _, _, cx| this.responder_confirmacao(false, cx))).child(tr!("Cancelar")))
-                                .child(div().id("conf-sim").px(px(12.)).py(px(4.)).rounded(px(6.)).bg(t.el_fundo).text_color(t.erro).hover(|d| d.bg(t.el_hover)).on_click(cx.listener(|this, _, _, cx| this.responder_confirmacao(true, cx))).child(botao)),
+                                .child(div().id("conf-nao").debug_selector(|| "conf-nao".into()).px(px(12.)).py(px(4.)).rounded(px(6.)).bg(t.el_fundo).hover(|d| d.bg(t.el_hover)).on_click(cx.listener(|this, _, _, cx| this.responder_confirmacao(false, cx))).child(tr!("Cancelar")))
+                                .when_some(outra, |d, rotulo| {
+                                    d.child(div().id("conf-outra").debug_selector(|| "conf-outra".into()).px(px(12.)).py(px(4.)).rounded(px(6.)).bg(t.el_fundo).hover(|d| d.bg(t.el_hover)).on_click(cx.listener(|this, _, _, cx| this.responder_outra(cx))).child(rotulo))
+                                })
+                                .child(div().id("conf-sim").debug_selector(|| "conf-sim".into()).px(px(12.)).py(px(4.)).rounded(px(6.)).bg(t.el_fundo).text_color(if neutro { t.texto } else { t.erro }).hover(|d| d.bg(t.el_hover)).on_click(cx.listener(|this, _, _, cx| this.responder_confirmacao(true, cx))).child(botao)),
                         ),
                 )
                 .into_any_element(),
@@ -1031,6 +1079,7 @@ impl Render for Ide {
         };
         let em_tarefas = self.painel == Painel::Tarefas;
         let em_arvore = self.painel == Painel::Arquivos;
+        let raiz_na_zona = self.zona_do_arrasto().is_some_and(|z| z == self.pasta_foco());
         // o Buscar tem a lista virtual dele (com a rolagem própria) embaixo dos campos
         let em_busca = self.painel == Painel::Buscar;
         let v = window.viewport_size();
@@ -1090,7 +1139,12 @@ impl Render for Ide {
                             .border_r_1()
                             .border_color(t.linha)
                             .when(em_arvore, |d| {
-                                d.on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| this.menu_fundo(f32::from(ev.position.x), f32::from(ev.position.y), cx)))
+                                d.debug_selector(|| "ide-lado".into())
+                                    .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| this.menu_fundo(f32::from(ev.position.x), f32::from(ev.position.y), cx)))
+                                    // arrastar itens da árvore para uma pasta dela (no vazio: a pasta de cima)
+                                    .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::ide::ArrastoArquivo>, window, cx| this.arrasto_no_fundo(ev, window, cx)))
+                                    .on_drop(cx.listener(|this, a: &crate::ide::ArrastoArquivo, window, cx| this.soltar_na_arvore(a, window, cx)))
+                                    .when(raiz_na_zona, |d| d.bg(t.painel.blend(t.foco.opacity(0.10))))
                             })
                             .children(lado),
                     )

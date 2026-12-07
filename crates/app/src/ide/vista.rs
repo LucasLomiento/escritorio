@@ -5,6 +5,7 @@
 //! agente mexe nos arquivos, a árvore, as alterações e a aba aberta se atualizam sozinhas (com mudança sem salvar aqui,
 //! a aba avisa em vez de trocar o texto).
 
+mod arvore_arrasto;
 mod buscar;
 mod cartao;
 mod conversa_aba;
@@ -20,6 +21,8 @@ mod rodar;
 mod snippet_ativo;
 #[cfg(test)]
 pub(crate) mod testes_arrasto;
+#[cfg(test)]
+mod testes_arvore;
 
 pub use conversa_aba::{agente_do_id, id_da_conversa, id_do_terminal, terminal_do_id, AoConversa, NovaConversa, NovoTerminal, PedidoConversa, DE_FORA, DE_PAINEL};
 pub use fechadas::Fechada;
@@ -168,6 +171,12 @@ struct Confirmacao {
     texto: String,
     botao: String,
     acao: AcaoConfirmada,
+    /// Um segundo botão entre o Cancelar e o principal ("Manter os dois" no nome repetido).
+    outra: Option<(String, AcaoConfirmada)>,
+    /// A caixa "Não perguntar de novo" (marcada ou não) e o que confirmar com ela marcada faz.
+    nao_perguntar: Option<(bool, AcaoConfirmada)>,
+    /// O botão principal não leva a cor de perigo (mover, substituir não apagam de vez).
+    neutro: bool,
 }
 
 /// Manda a menção (@arquivo#L1-5) para uma sessão; `false` se não havia.
@@ -192,6 +201,8 @@ pub struct Ide {
     grupo_foco: usize,
     /// Arrastando uma aba: qual (o id) e onde ela cai se soltar agora.
     arrasto: Option<(String, usize)>,
+    /// Arrastando itens da árvore (`arvore_arrasto.rs`): onde eles cairiam e a pasta fechada que abre se o mouse parar.
+    arrasto_arvore: arvore_arrasto::Estado,
     alvo: Option<Alvo>,
     foco: FocusHandle,
     /// Arquivo para abrir no próximo desenho (o editor precisa da janela para nascer).
@@ -401,6 +412,7 @@ impl Ide {
             grupos: 1,
             grupo_foco: 0,
             arrasto: None,
+            arrasto_arvore: Default::default(),
             alvo: None,
             foco: cx.focus_handle(),
             pendente,
@@ -1375,6 +1387,11 @@ impl Ide {
                 if a.diff.is_none() {
                     a.id = format!("arquivo:{n}");
                     movidos.push((a.caminho.clone(), n.clone()));
+                    // a imagem guarda o caminho do disco: lê de novo no lugar novo (o editor fica como está, com o
+                    // texto não salvo)
+                    if matches!(a.vista, Vista::Imagem(_)) && !self.pendente_recarga.contains(&n) {
+                        self.pendente_recarga.push(n.clone());
+                    }
                 }
                 a.caminho = n;
             }
@@ -1389,6 +1406,20 @@ impl Ide {
             }
         }
         self.abertas = self.abertas.iter().map(|c| troca(c).unwrap_or_else(|| c.clone())).collect();
+        self.selecao = self.selecao.iter().map(|c| troca(c).unwrap_or_else(|| c.clone())).collect();
+        if let Some(r) = &mut self.recortados {
+            for c in r.iter_mut() {
+                if let Some(n) = troca(c) {
+                    *c = n;
+                }
+            }
+        }
+        // as listas das pastas que mudaram de lugar são lidas de novo no lugar novo (as abertas continuam abertas)
+        self.listas.retain(|k, _| troca(k).is_none());
+        let reabrir: Vec<String> = self.abertas.iter().filter(|c| pares.iter().any(|(_, p)| *c == p || c.starts_with(&format!("{p}/")))).cloned().collect();
+        for d in reabrir {
+            self.carregar_pasta(&d, cx);
+        }
         let antigos: HashSet<String> = pares.iter().map(|(de, _)| pai(de)).collect();
         for d in antigos {
             self.carregar_pasta(&d, cx);
@@ -1406,6 +1437,9 @@ impl Ide {
             texto: tr!("Dá para recuperar pela lixeira do sistema (no gerenciador de arquivos).").into(),
             botao: tr!("Mandar para a lixeira").into(),
             acao: Rc::new(move |ide, cx| ide.apagar_de_vez(caminhos.clone(), cx)),
+            outra: None,
+            nao_perguntar: None,
+            neutro: false,
         });
         cx.notify();
     }
@@ -1418,6 +1452,14 @@ impl Ide {
                 return;
             }
         };
+        self.esquecer_itens(&foram, cx);
+        self.nota(if foram.len() == 1 { trf!("{nome} foi para a lixeira.", nome = nome_de(&foram[0])) } else { trf!("{n} itens foram para a lixeira.", n = foram.len()) });
+        self.reler_git(cx);
+    }
+
+    /// Itens que saíram da sala (lixeira, substituídos): as abas deles sem mudança fecham; a seleção, as pastas abertas
+    /// e os recortados os esquecem.
+    fn esquecer_itens(&mut self, foram: &[String], cx: &mut Context<Self>) {
         let foi = |x: &str| foram.iter().any(|d| x == d || x.starts_with(&format!("{d}/")));
         let fechar: Vec<usize> = self.abas.iter().enumerate().filter(|(_, a)| a.diff.is_none() && foi(&a.caminho) && !a.sujo).map(|(i, _)| i).rev().collect();
         for i in fechar {
@@ -1434,8 +1476,6 @@ impl Ide {
         for d in pais {
             self.carregar_pasta(&d, cx);
         }
-        self.nota(if foram.len() == 1 { trf!("{nome} foi para a lixeira.", nome = nome_de(&foram[0])) } else { trf!("{n} itens foram para a lixeira.", n = foram.len()) });
-        self.reler_git(cx);
     }
 
     fn recortar(&mut self, caminhos: Vec<String>, cx: &mut Context<Self>) {
@@ -1870,10 +1910,9 @@ impl Ide {
         if self.confirmacao.is_some() {
             if k.key == "escape" {
                 self.confirmacao = None;
-            } else if k.key == "enter"
-                && let Some(c) = self.confirmacao.take() {
-                    (c.acao)(self, cx);
-                }
+            } else if k.key == "enter" {
+                self.responder_confirmacao(true, cx);
+            }
             cx.stop_propagation();
             cx.notify();
             return;
@@ -1995,6 +2034,9 @@ impl Ide {
             self.alvo = None;
             self.alvo_embaixo = false;
         }
+        if !cx.has_active_drag() {
+            self.limpar_arrasto_arvore();
+        }
         // o arquivo de "Reabrir aba fechada"
         self.reabrir_o_pendente(window, cx);
         if let Some((p, ir)) = self.pendente.take() {
@@ -2094,8 +2136,27 @@ impl Ide {
     fn responder_confirmacao(&mut self, sim: bool, cx: &mut Context<Self>) {
         if let Some(c) = self.confirmacao.take()
             && sim {
+                // "Não perguntar de novo" marcada: vale a partir desta resposta
+                if let Some((true, f)) = &c.nao_perguntar {
+                    f(self, cx);
+                }
                 (c.acao)(self, cx);
             }
+        cx.notify();
+    }
+
+    /// O segundo botão da pergunta ("Manter os dois").
+    fn responder_outra(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, f)) = self.confirmacao.take().and_then(|c| c.outra) {
+            f(self, cx);
+        }
+        cx.notify();
+    }
+
+    fn alternar_nao_perguntar(&mut self, cx: &mut Context<Self>) {
+        if let Some((marcada, _)) = self.confirmacao.as_mut().and_then(|c| c.nao_perguntar.as_mut()) {
+            *marcada = !*marcada;
+        }
         cx.notify();
     }
 

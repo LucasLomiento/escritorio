@@ -280,6 +280,9 @@ pub struct ArrastoArquivo {
     /// Saindo da janela vira um arrasto do sistema (Nautilus, Slack…) com estes arquivos: a seleção, se o item faz
     /// parte dela; senão, só ele.
     pub todos: Vec<std::path::PathBuf>,
+    /// Arrastado da árvore da IDE: a pasta da sala e os itens (relativos a ela), para mover ou copiar soltando numa
+    /// pasta da mesma árvore (`ide/vista/arvore_arrasto.rs`). Das Alterações, None.
+    pub da_arvore: Option<(std::path::PathBuf, Vec<String>)>,
 }
 
 /// O que segue o mouse durante o arrasto: o nome do arquivo.

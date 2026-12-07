@@ -500,6 +500,23 @@ pub(super) fn avisar_mudados(caminhos: &[PathBuf], cx: &App) {
     }
 }
 
+/// Itens que a árvore moveu ou copiou dentro da sala (`de` → `para`, relativos): os servidores ficam sabendo pelo
+/// `didChangeWatchedFiles` (o caminho antigo apagado, se moveu; o novo criado).
+pub(super) fn avisar_movidos(sala: &Path, pares: &[(String, String)], copiou: bool, cx: &App) {
+    let Some(g) = cx.try_global::<Linguagens>().map(|l| l.gerente.clone()) else { return };
+    let Ok(sala) = std::fs::canonicalize(sala) else { return };
+    let mut v: Vec<(PathBuf, MudancaArquivo)> = Vec::new();
+    for (de, para) in pares {
+        if !copiou {
+            v.push((linguagens::uri::normalizar(&sala.join(de)), MudancaArquivo::Apagado));
+        }
+        v.push((linguagens::uri::normalizar(&sala.join(para)), MudancaArquivo::Criado));
+    }
+    if !v.is_empty() {
+        g.avisar_arquivos(&v);
+    }
+}
+
 /// Os editores abertos de um arquivo (o caminho normalizado, como o gerente compara).
 fn editores_de(caminho: &Path, cx: &App) -> Vec<Entity<EditorState>> {
     cx.try_global::<Linguagens>().and_then(|l| l.editores.get(caminho)).map(|v| v.iter().filter_map(|w| w.upgrade()).collect()).unwrap_or_default()
