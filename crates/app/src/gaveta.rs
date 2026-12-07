@@ -237,7 +237,7 @@ pub fn render(
                         .gap(px(6.))
                         .mt(px(5.))
                         .text_size(px(12.5))
-                        .child(div().text_color(t.apagado).child(tr!("Sala")))
+                        .child(div().text_color(t.apagado).child(tr!("Projeto")))
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.destaque).child(sala.map(|s| s.name.clone()).unwrap_or_default())),
                 ),
         );
@@ -537,7 +537,7 @@ pub fn render_sala(
     let agentes: Vec<&AgentInfo> = snap.agents.iter().filter(|a| a.room_id == sala.id).collect();
     let conta = sala.account.as_ref().and_then(|id| snap.accounts.iter().find(|c| &c.id == id)).or(snap.accounts.first());
     let botao = |id: &'static str, rotulo: &'static str| {
-        div().id(id).h(px(28.)).px(px(10.)).flex().items_center().rounded(px(6.)).bg(t.el_fundo).hover(|d| d.bg(t.el_hover)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(rotulo)
+        div().id(id).debug_selector(move || id.to_string()).h(px(28.)).px(px(10.)).flex().items_center().rounded(px(6.)).bg(t.el_fundo).hover(|d| d.bg(t.el_hover)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(rotulo)
     };
     let mut recentes: Vec<(&AgentInfo, &Activity)> = agentes.iter().flat_map(|a| a.recent.iter().map(move |x| (*a, x))).collect();
     recentes.sort_by_key(|(_, x)| std::cmp::Reverse(x.at));
@@ -576,7 +576,7 @@ pub fn render_sala(
                 .h(px(36.))
                 .pl(px(14.))
                 .pr(px(4.))
-                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Sala")))
+                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Projeto")))
                 .child(
                     div()
                         .id("sala-fechar")

@@ -707,7 +707,7 @@ fn sessao_nova_depois_do_boot_gera_aviso_de_chegada_e_de_sala_nova() {
     let a = c.agent(".claude:300").unwrap();
     assert_eq!(a.role, "Agente frinus");
     let texts: Vec<String> = c.notices.iter().map(|n| n.text.clone()).collect();
-    assert!(texts.contains(&"🏗️ Nova sala: loja".to_string()));
+    assert!(texts.contains(&"🏗️ Novo projeto: loja".to_string()));
     // a sessão nova ainda não tem título na hora em que chega
     assert!(texts.iter().any(|t| *t == format!("👋 {} chegou em loja (Conta A)", a.name) || t == "👋 Sessão nova em loja (Conta A)"));
 }

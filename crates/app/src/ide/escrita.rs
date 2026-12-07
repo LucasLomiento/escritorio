@@ -162,7 +162,7 @@ fn copiar_pasta(de: &Path, para: &Path) -> std::io::Result<()> {
 
 /// O lugar de um item que já existe, sem seguir o próprio item (um link é renomeado ou apagado como link).
 fn local_de(raiz: &Path, rel: &str) -> Result<(String, PathBuf), String> {
-    let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or(tr!("a pasta da sala não pode ser alterada"))?;
+    let r = relativo_seguro(rel).filter(|r| !r.is_empty()).ok_or(tr!("a pasta do projeto não pode ser alterada"))?;
     sem_git(&r)?;
     let (pai, nome) = match r.rsplit_once('/') {
         Some((p, n)) => (p.to_string(), n.to_string()),
