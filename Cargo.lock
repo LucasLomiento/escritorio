@@ -357,6 +357,7 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 name = "arte"
 version = "0.1.19"
 dependencies = [
+ "image",
  "serde",
  "serde_json",
  "traducao",

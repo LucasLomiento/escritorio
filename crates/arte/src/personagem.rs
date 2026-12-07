@@ -2169,6 +2169,66 @@ fn draw_costume(dc: &mut Dc, costume: Option<Costume>) {
     }
 }
 
+/// Uma parte da cabeça para quem desenha só ela (o jogador, `jogador.rs`), na ordem em que vão no sprite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParteCabeca {
+    /// O cabelo comprido que cai atrás do corpo.
+    CabeloAtras,
+    /// O rosto (pele, olhos, boca) e a barba.
+    Rosto,
+    /// O cabelo por cima da cabeça.
+    CabeloFrente,
+    /// Os acessórios que ficam com o boné do jogador: óculos, óculos escuros e brincos.
+    Oculos,
+}
+
+/// Desenha uma parte da cabeça de `a` em `b` (24x34) olhando para `dir` (`Left` = perfil), com o corpo `dy` px abaixo
+/// do em pé e inclinado `lean` px. `olhos_fechados`/`boca_aberta`: a expressão.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn desenhar_parte_cabeca(
+    b: &mut PixelBuf,
+    a: &Aparencia,
+    dir: Dir,
+    dy: i32,
+    lean: i32,
+    olhos_fechados: bool,
+    boca_aberta: bool,
+    parte: ParteCabeca,
+) {
+    let view = match dir {
+        Dir::Up => Vista::Up,
+        Dir::Down => Vista::Down,
+        _ => Vista::Side,
+    };
+    let req = PedidoQuadro { dir, ..PedidoQuadro::parado(a) };
+    let mut r = make_rig(&req, view);
+    r.ub = dy;
+    r.hd = 0;
+    r.lean = lean;
+    r.eyes = if olhos_fechados { Olhos::Closed } else { Olhos::Open };
+    r.mouth = if boca_aberta { Boca::Open } else { Boca::None };
+    let mut dc = Dc {
+        b: std::mem::replace(b, PixelBuf::new(0, 0)),
+        a,
+        p: palette_of(a),
+        r,
+    };
+    match parte {
+        ParteCabeca::CabeloAtras => draw_hair(&mut dc, Camada::Back),
+        ParteCabeca::Rosto => {
+            draw_head(&mut dc);
+            draw_facial_hair(&mut dc);
+        }
+        ParteCabeca::CabeloFrente => draw_hair(&mut dc, Camada::Front),
+        ParteCabeca::Oculos => {
+            if matches!(a.accessory, Accessory::Glasses | Accessory::Sunglasses | Accessory::Earrings) {
+                draw_accessory(&mut dc);
+            }
+        }
+    }
+    *b = dc.b;
+}
+
 fn head_stack(dc: &mut Dc, costume: Option<Costume>) {
     draw_head(dc);
     draw_facial_hair(dc);
