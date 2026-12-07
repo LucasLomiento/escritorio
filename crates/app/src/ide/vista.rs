@@ -13,6 +13,7 @@ mod desenho;
 mod espelho;
 mod fechadas;
 mod grupos;
+mod lado;
 mod lembrar;
 mod lsp;
 mod nao_salvos;
@@ -257,6 +258,12 @@ pub struct Ide {
     largura_abas: [f32; MAX_GRUPOS],
     /// A largura do grupo da esquerda (fração da área), com o editor dividido.
     proporcao: f32,
+    /// A largura do painel da esquerda (`lado.rs`; a mesma em todos os projetos, guardada pela principal), o arrasto da
+    /// borda dele, onde o botão desceu nela e quem guarda a largura nova.
+    largura_lado: f32,
+    pegada_lado: Option<lado::Pegada>,
+    x_apertou_lado: f32,
+    pub ao_mudar_largura: Option<lado::AoMudarLargura>,
     /// As conversas pedidas pela principal antes de as abas guardadas voltarem (o agente, a conversa e onde entra;
     /// `conversa_aba.rs`), o que as abas delas pedem à principal (fechou, ir para o painel, vir para cá) e quem cria a
     /// conversa de uma aba guardada que volta.
@@ -449,6 +456,10 @@ impl Ide {
             rolada: Default::default(),
             largura_abas: Default::default(),
             proporcao: grupos::PROPORCAO_PADRAO,
+            largura_lado: lado::LARGURA_PADRAO,
+            pegada_lado: None,
+            x_apertou_lado: 0.,
+            ao_mudar_largura: None,
             conversas_pendentes: Vec::new(),
             ao_conversa: None,
             nova_conversa: None,
@@ -2037,6 +2048,7 @@ impl Ide {
         if !cx.has_active_drag() {
             self.limpar_arrasto_arvore();
         }
+        self.fim_do_arrasto_do_lado(cx);
         // o arquivo de "Reabrir aba fechada"
         self.reabrir_o_pendente(window, cx);
         if let Some((p, ir)) = self.pendente.take() {

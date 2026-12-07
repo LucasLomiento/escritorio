@@ -16,9 +16,12 @@ mod testes_terminal_editor;
 mod testes_restaurar;
 #[cfg(test)]
 mod testes_salas_fixas;
+#[cfg(test)]
+mod testes_larguras;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
+mod larguras;
 mod lugares;
 mod menus;
 mod terminais;
@@ -46,7 +49,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-const LARGURA_LATERAL: f32 = 300.0;
 const ALTURA_TOPO: f32 = 40.0;
 const ALTURA_RODAPE: f32 = 28.0;
 /// O feed de atividade aberto (acima da barra de atividade).
@@ -117,6 +119,9 @@ struct Interface {
     /// novo se o shell não existir mais ao reabrir o app (`conversa/restaurar.rs`). As versões anteriores só tinham os
     /// nomes (`nomes_terminais`, que continua sendo gravado).
     terminais: std::collections::HashMap<String, crate::painel::TerminalGuardado>,
+    /// A largura da barra lateral e a do painel da esquerda da IDE (a mesma em todos os projetos), puxadas pela borda.
+    largura_lateral: Option<f32>,
+    largura_arvore: Option<f32>,
 }
 
 pub struct Principal {
@@ -164,6 +169,16 @@ pub struct Principal {
     nomes_salvos: std::collections::HashMap<String, String>,
     divisoes_salvas: Vec<crate::painel::Divisao>,
     terminais_salvos: std::collections::HashMap<String, crate::painel::TerminalGuardado>,
+    /// A barra lateral (`larguras.rs`): a largura escolhida, o arrasto da borda (onde o botão desceu e a largura no
+    /// começo), o x onde ele desceu e a largura da janela no último quadro. E a largura do painel da esquerda da IDE
+    /// (`None`: a padrão), que vai para cada IDE nova.
+    largura_lateral: f32,
+    pegada_lateral: Option<(f32, f32)>,
+    x_apertou_lateral: f32,
+    largura_janela: f32,
+    largura_arvore: Option<f32>,
+    /// Onde a interface fica guardada (`<dados>/interface.json`; nos testes, uma pasta temporária).
+    arquivo_interface: std::path::PathBuf,
     /// O painel do agente à direita (id do agente) e o estado dele.
     gaveta: Option<String>,
     estado_gaveta: crate::gaveta::EstadoGaveta,
@@ -230,7 +245,7 @@ impl Principal {
                 }
             }),
         ];
-        let interface = Self::ler_interface();
+        let interface = Self::ler_interface(&Self::arquivo_interface_padrao());
         let fraca = cx.entity().downgrade();
         let painel = lugares::criar_conversa(Lugar::Embaixo, escritorio.clone(), fraca.clone(), cx);
         painel.update(cx, |c, _| {
@@ -344,6 +359,12 @@ impl Principal {
             nomes_salvos: interface.nomes_terminais.clone(),
             divisoes_salvas: interface.divisoes.clone(),
             terminais_salvos: interface.terminais.clone(),
+            largura_lateral: interface.largura_lateral.unwrap_or(larguras::LATERAL_PADRAO),
+            pegada_lateral: None,
+            x_apertou_lateral: 0.,
+            largura_janela: f32::from(window.viewport_size().width),
+            largura_arvore: interface.largura_arvore,
+            arquivo_interface: Self::arquivo_interface_padrao(),
             projeto_ativo: None,
             personagem: None,
             meu_dia: None,
@@ -795,7 +816,9 @@ impl Principal {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(LARGURA_LATERAL))
+            .relative()
+            .debug_selector(|| "lateral".into())
+            .w(px(self.lateral_px()))
             .h_full()
             .border_r_1()
             .border_color(t.linha)
@@ -874,6 +897,8 @@ impl Principal {
                             ),
                     ),
             )
+            // a borda direita puxa a largura (guardada ao soltar)
+            .child(self.alca_lateral(&t, cx))
     }
 
     fn sala(&self, g: &GrupoSala, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1162,19 +1187,24 @@ impl Principal {
             "nomesTerminais": self.nomes_salvos,
             "divisoesPainel": self.divisoes_salvas,
             "terminais": self.terminais_salvos,
+            "larguraLateral": self.largura_lateral,
+            "larguraArvore": self.largura_arvore,
         });
-        let arq = nucleo::Config::padrao().dados.join("interface.json");
+        let arq = &self.arquivo_interface;
         if let Some(d) = arq.parent() {
             let _ = std::fs::create_dir_all(d);
         }
         let tmp = arq.with_extension("json.tmp");
         if std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap_or_default()).is_ok() {
-            let _ = std::fs::rename(&tmp, &arq);
+            let _ = std::fs::rename(&tmp, arq);
         }
     }
 
-    fn ler_interface() -> Interface {
-        let arq = nucleo::Config::padrao().dados.join("interface.json");
+    fn arquivo_interface_padrao() -> std::path::PathBuf {
+        nucleo::Config::padrao().dados.join("interface.json")
+    }
+
+    fn ler_interface(arq: &std::path::Path) -> Interface {
         let v: serde_json::Value = std::fs::read_to_string(arq).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let lista = |k: &str| -> HashSet<String> { v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
         Interface {
@@ -1193,6 +1223,8 @@ impl Principal {
                 .and_then(|x| x.as_object())
                 .map(|o| o.iter().filter_map(|(k, x)| Some((k.clone(), serde_json::from_value(x.clone()).ok()?))).collect())
                 .unwrap_or_default(),
+            largura_lateral: v.get("larguraLateral").and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite()),
+            largura_arvore: v.get("larguraArvore").and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite()),
         }
     }
 
@@ -1463,6 +1495,8 @@ impl Principal {
         let curto = modelo::caminho_curto(&sala.path, casa.as_deref());
         let (raiz, nome) = (std::path::PathBuf::from(&sala.path), sala.name.clone());
         let ide = cx.new(|cx| crate::ide::Ide::nova(raiz, nome, curto, cx));
+        // a largura do painel da esquerda é a mesma em todos os projetos
+        self.ligar_largura_da_ide(&ide, cx);
         // "Mandar para o terminal": a menção vai para a sessão deste projeto (uma aba do editor, o painel, a janela solta
         // ou a de um agente vivo)
         let (fraca, sala_id) = (self.eu.clone(), sala.id.clone());
@@ -2165,7 +2199,7 @@ impl Principal {
             .flex_col()
             .flex_none()
             .h(px(ALTURA_FEED))
-            .when(self.lateral_aberta, |d| d.ml(px(LARGURA_LATERAL)))
+            .when(self.lateral_aberta, |d| d.ml(px(self.lateral_px())))
             .border_t_1()
             .border_color(t.linha)
             .overflow_y_scroll()
@@ -2246,6 +2280,8 @@ impl Render for Principal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.escala_tela = window.scale_factor();
         let janela = window.viewport_size();
+        self.largura_janela = f32::from(janela.width);
+        self.fim_do_arrasto_lateral(cx);
         let t = Tema::global(cx).clone();
         let (snap, agora) = {
             let e = self.escritorio.read(cx);
@@ -2292,7 +2328,7 @@ impl Render for Principal {
             } else if let Some(b) = solta {
                 crate::janela_movel::limitar(b, largura, altura, ALTURA_TOPO)
             } else {
-                let lateral = if self.lateral_aberta { LARGURA_LATERAL } else { 0. };
+                let lateral = if self.lateral_aberta { self.lateral_px() } else { 0. };
                 let gaveta = if self.gaveta.is_some() || self.gaveta_sala.is_some() { crate::gaveta::LARGURA } else { 0. };
                 let livre_w = (largura - lateral - gaveta).max(320.);
                 let livre_h = (altura - ALTURA_TOPO - ALTURA_RODAPE).max(240.);
@@ -2317,6 +2353,8 @@ impl Render for Principal {
                 });
                 cx.notify();
             }))
+            // puxando a borda direita da barra lateral
+            .on_drag_move::<larguras::ArrastoLateral>(cx.listener(|this, e: &gpui::DragMoveEvent<larguras::ArrastoLateral>, _, cx| this.puxar_lateral(e, cx)))
             // puxando a borda de cima do terminal encaixado
             .on_drag_move::<crate::painel::ArrastoPainel>(cx.listener(|this, e: &gpui::DragMoveEvent<crate::painel::ArrastoPainel>, _, cx| {
                 let Some((y0, h0)) = this.pegada_painel else { return };
