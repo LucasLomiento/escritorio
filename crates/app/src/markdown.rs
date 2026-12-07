@@ -709,6 +709,9 @@ fn tabela(t: &MdTable, cores: &CoresMd) -> AnyElement {
 }
 
 #[cfg(test)]
+mod testes_links;
+
+#[cfg(test)]
 mod testes {
     use super::*;
 

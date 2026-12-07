@@ -14,7 +14,7 @@ traducao = { path = "../traducao" }
 gpui-kit = { version = "0.12", default-features = false, features = ["gpui-pre", "component"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # só o exemplo abre janela: a plataforma (Wayland e X11) entra aqui, a lib não depende dela

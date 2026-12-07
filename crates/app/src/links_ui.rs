@@ -67,12 +67,26 @@ pub fn caminho_valido(texto: &str, cwd: &Path) -> Option<(PathBuf, Option<(u32, 
 /// Abre o que foi clicado: endereço no navegador; caminho na IDE.
 pub fn abrir(texto: &str, web: bool, cwd: Option<&Path>, cx: &mut App) {
     if web {
-        terminal::links::abrir_url(texto);
+        abrir_endereco(texto);
         return;
     }
     if let Some((abs, pos)) = cwd.and_then(|c| caminho_valido(texto, c)) {
         abrir_caminho(abs, pos, cx);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Nos testes, os endereços "abertos" ficam aqui: o navegador nunca abre.
+    pub static ABERTOS_NO_TESTE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Abre o endereço no navegador fora do clique (veja `terminal::links::abrir_url_em_fundo`).
+fn abrir_endereco(u: &str) {
+    #[cfg(test)]
+    ABERTOS_NO_TESTE.with(|a| a.borrow_mut().push(u.to_string()));
+    #[cfg(not(test))]
+    terminal::links::abrir_url_em_fundo(u);
 }
 
 pub fn sob_mouse() -> Option<(u64, usize)> {

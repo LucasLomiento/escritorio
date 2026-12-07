@@ -1485,7 +1485,7 @@ impl Principal {
             // fora de todas as salas: pasta no gerenciador de arquivos; arquivo numa aba avulsa da IDE aberta (ou da sala
             // do agente selecionado)
             if abs.is_dir() {
-                return terminal::links::abrir_no_sistema(abs.as_os_str());
+                return terminal::links::abrir_no_sistema_em_fundo(abs.as_os_str().to_owned());
             }
             if self.ide.is_none() {
                 let sala_do_agente = self.selecionado.as_ref().and_then(|id| snap.agents.iter().find(|a| &a.id == id)).and_then(|a| snap.rooms.iter().find(|r| r.id == a.room_id)).cloned();
