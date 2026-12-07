@@ -1,6 +1,6 @@
 # Créditos e licenças de terceiros
 
-O Escritório é licenciado sob a MIT (ver `LICENSE`). Ele inclui ou deriva de:
+O Bullpen é licenciado sob a MIT (ver `LICENSE`). Ele inclui ou deriva de:
 
 - **[Habblaud](https://github.com/marmottajr/habblaud)**, de Márcio Junior (MIT): o projeto original em TypeScript +
   Electron. A ideia, o desenho do escritório, os bonecos e a mobília em pixel art (aqui redesenhados por código, no
@@ -17,4 +17,4 @@ O Escritório é licenciado sob a MIT (ver `LICENSE`). Ele inclui ou deriva de:
 - **alacritty_terminal** (Apache-2.0) e as demais dependências do Rust listadas no `Cargo.lock`, cada uma com a sua
   licença.
 
-O Escritório não é afiliado à Anthropic. "Claude" e "Claude Code" são marcas da Anthropic.
+O Bullpen não é afiliado à Anthropic. "Claude" e "Claude Code" são marcas da Anthropic.

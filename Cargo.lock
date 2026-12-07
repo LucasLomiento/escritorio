@@ -357,6 +357,7 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 name = "arte"
 version = "0.1.21"
 dependencies = [
+ "image",
  "serde",
  "serde_json",
  "traducao",
@@ -1790,6 +1791,7 @@ dependencies = [
  "log",
  "modelo3d",
  "nucleo",
+ "raw-window-handle",
  "regex",
  "rustix",
  "serde",

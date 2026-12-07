@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::process::Command;
 
 /// Título da janela até ela estar no lugar (a regra do Hyprland casa por ele).
-pub const TITULO: &str = "Terminal · Escritório";
+pub const TITULO: &str = "Terminal · Bullpen";
 /// A classe (app_id) das janelas deste app.
 pub const CLASSE: &str = "escritorio-rs";
 

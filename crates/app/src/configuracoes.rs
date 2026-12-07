@@ -233,13 +233,43 @@ fn item_tema(t: &Tema, p: &Preferencias, cx: &App) -> Item {
     let dica = match e.origem {
         Some(Origem::VsCode(_)) => tr!("As cores da interface, do editor e do terminal, a fonte e a altura da linha do editor vêm do VS Code (com as personalizações do settings.json dele). Mudou lá, muda aqui."),
         Some(Origem::Zed) => tr!("As cores e as fontes vêm do settings.json do Zed. Mudou lá, muda aqui."),
-        _ => tr!("As cores do Escritório."),
+        _ => tr!("As cores do Bullpen."),
     };
     // o realce semântico (as cores do servidor de linguagem por cima do realce de sintaxe) segue o VS Code
     let s = s.when_some(e.semantico.filter(|_| matches!(e.origem, Some(Origem::VsCode(_)))), |s, texto| {
         s.child(pequeno(t, trf!("{texto} (as cores que o servidor de linguagem dá a parâmetros, propriedades, constantes…, como no VS Code).", texto)))
     });
     Item::novo(Categoria::Aparencia, tr!("Tema de cores"), dica, s)
+}
+
+/// Aparência: o logo do app (o campo ou o home plate), com o desenho de cada um no botão.
+fn item_logo(t: &Tema, p: &Preferencias) -> Item {
+    use crate::marca::Logo;
+    let atual = p.logo();
+    let opcoes = div().flex().gap(px(2.)).p(px(2.)).rounded(px(6.)).border_1().border_color(t.linha).children(Logo::TODOS.map(|l| {
+        let ativo = l == atual;
+        div()
+            .id(SharedString::from(format!("logo:{}", l.chave())))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .when(ativo, |d| d.bg(t.selecionado).font_weight(FontWeight::SEMIBOLD))
+            .hover(|d| d.bg(t.hover))
+            .text_color(if ativo { t.texto } else { t.apagado })
+            .on_click(move |_, _, cx| Preferencias::mudar(cx, move |p| p.logo = l.chave().to_string()))
+            .child(gpui::img(l.imagem()).flex_none().size(px(16.)))
+            .child(l.nome())
+    }));
+    Item::novo(
+        Categoria::Aparencia,
+        tr!("Logo do app"),
+        tr!("O desenho da barra de cima, da janela e das notificações. O ícone do programa e do instalador continua o campo."),
+        div().flex().child(opcoes),
+    )
 }
 
 /// Os servidores de linguagem (a procura roda numa thread; a tela mostra o último resultado) e o `linguagens.json`.
@@ -411,12 +441,26 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
         v.push(Item::sim_nao(
             C::BarraLateral,
             tr!("Mostrar sempre as sessões de fora"),
-            tr!("Sessões do Claude abertas fora do Escritório (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa."),
+            tr!("Sessões do Claude abertas fora do Bullpen (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa."),
             todas,
             move |w, cx| ao_mostrar_todas(w, cx),
         ));
     }
     v.push(item_tema(t, p, cx));
+    v.push(item_logo(t, p));
+    {
+        let opcoes = [("jogadores", tr!("Jogadores")), ("pessoas", tr!("Pessoas"))];
+        let atual = if p.jogadores() { "jogadores" } else { "pessoas" };
+        v.push(Item::novo(
+            C::Aparencia,
+            tr!("Estilo dos agentes"),
+            tr!("Como os agentes aparecem na barra lateral, no painel do agente e no editor do personagem. Jogadores: jogadores de beisebol com o boné na cor do estado e uma jogada para cada um (rebatendo trabalhando, correndo esperando o shell, pedindo tempo quando precisa de você, no banco parado). Pessoas: os bonecos do escritório. As peças escolhidas no editor valem nos dois."),
+            escolhas(t, "estilo-agentes", &opcoes, atual, |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.estilo_agentes = k)
+            }),
+        ));
+    }
     v.push(Item::sim_nao(
         C::Editor,
         tr!("Quebra de linha automática"),
@@ -460,7 +504,7 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
         v.push(Item::novo(
             C::Sessoes,
             tr!("Abrir sessões em"),
-            tr!("Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Escritório, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta."),
+            tr!("Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Bullpen, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta."),
             escolhas(t, "abrir-sessoes", &opcoes, atual, |k, cx| {
                 let k = k.to_string();
                 Preferencias::mudar(cx, move |p| p.abrir_sessoes = k)
@@ -528,14 +572,14 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
     v.push(Item::sim_nao(
         C::Celular,
         tr!("Acesso pelo celular (Remote Control)"),
-        tr!("Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Escritório. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Remote Control embaixo da caixa liga e desliga)."),
+        tr!("Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Bullpen. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Remote Control embaixo da caixa liga e desliga)."),
         p.controle_remoto,
         |_, cx| Preferencias::mudar(cx, |p| p.controle_remoto = !p.controle_remoto),
     ));
     v.push(Item::sim_nao(
         C::Avisos,
         tr!("Notificações do sistema"),
-        tr!("Avisa quando alguém precisa de você ou conclui e a janela do Escritório está em segundo plano."),
+        tr!("Avisa quando alguém precisa de você ou conclui e a janela do Bullpen está em segundo plano."),
         p.notificacoes,
         |_, cx| Preferencias::mudar(cx, |p| p.notificacoes = !p.notificacoes),
     ));
@@ -573,7 +617,7 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
     }
     v.push(Item {
         categoria: C::Sobre,
-        titulo: format!("Escritório v{}", env!("CARGO_PKG_VERSION")),
+        titulo: format!("Bullpen v{}", env!("CARGO_PKG_VERSION")),
         descricao: tr!("Uso pessoal: roda só neste computador e não fala com nenhum serviço de fora.").into(),
         controle: Controle::Nenhum,
     });

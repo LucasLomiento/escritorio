@@ -1,4 +1,4 @@
-# Escritório em Rust: como é feito
+# Bullpen (antes Escritório) em Rust: como é feito
 
 Reescrita, do zero e em Rust, de um app em TypeScript + Electron (baseado no Habblaud, de Márcio Junior). A ideia
 continua a mesma: um escritório em pixel art com os agentes do Claude Code, uma IDE e o terminal de cada sessão na mesma

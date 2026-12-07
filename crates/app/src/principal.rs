@@ -18,6 +18,8 @@ mod testes_restaurar;
 mod testes_salas_fixas;
 #[cfg(test)]
 mod testes_larguras;
+#[cfg(test)]
+mod testes_jogadores;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
@@ -38,7 +40,7 @@ use crate::modelo::{self, GrupoSala, No, TipoEstado};
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, px, svg, Animation, AnimationExt, AnyElement, AppContext, Context, Entity, FontWeight, Hsla, Image, ImageFormat, InteractiveElement, IntoElement,
+    div, img, px, svg, Animation, AnimationExt, AnyElement, AppContext, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
 };
 use gpui::KeyDownEvent;
@@ -46,7 +48,6 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable, Size};
 use nucleo::tipos::{AgentInfo, AgentKind, AgentStatus, OfficeSnapshot};
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::time::Duration;
 
 const ALTURA_TOPO: f32 = 40.0;
@@ -133,7 +134,6 @@ pub struct Principal {
     secoes_fechadas: HashSet<String>,
     selecionado: Option<String>,
     lateral_aberta: bool,
-    logo: Arc<Image>,
     avatares: crate::avatar::Avatares,
     /// O painel de baixo (as abas das sessões do Claude e dos terminais comuns, como o painel do VS Code) e a janela
     /// solta por cima da IDE (uma sessão), e se estão abertos. As sessões nas abas do editor ficam com a IDE
@@ -158,6 +158,10 @@ pub struct Principal {
     tarefas_urgentes: usize,
     /// O editor de personagem (lápis do painel do agente) aberto.
     personagem: Option<crate::personagem::EditorPersonagem>,
+    /// A jogada do jogador de corpo inteiro que a gaveta mostrou por último e quando (`animar_jogador`).
+    jogador_visto: Option<(arte::Jogada, std::time::Instant)>,
+    /// O timer que anda os quadros do jogador (some quando a gaveta para de aparecer).
+    animacao_jogador: Option<gpui::Task<()>>,
     /// A caixa guardada da janela da conversa solta (arrastada ou redimensionada).
     caixa_salva: Option<crate::janela_movel::Caixa>,
     /// O terminal encaixado embaixo da IDE: a altura escolhida, o arrasto da borda de cima (y do mouse e altura no
@@ -291,7 +295,6 @@ impl Principal {
             let _ = fraca.update(cx, |p: &mut Principal, cx| p.alternar_painel(window, cx));
             cx.stop_propagation();
         });
-        let logo = Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/brand/logo-mark@4x.png").to_vec()));
         let Interface { recolhidas, secoes_fechadas, feed_aberto, terminal_separado, .. } = interface.clone();
         let vol_inicial = crate::preferencias::Preferencias::global(cx).volume as f32;
         let volume = cx.new(|_| gpui_kit::component::slider::SliderState::new().min(0.).max(100.).step(5.).default_value(vol_inicial));
@@ -342,7 +345,6 @@ impl Principal {
             secoes_fechadas,
             selecionado: None,
             lateral_aberta: true,
-            logo,
             avatares: Default::default(),
             painel,
             painel_aberto: false,
@@ -367,6 +369,8 @@ impl Principal {
             arquivo_interface: Self::arquivo_interface_padrao(),
             projeto_ativo: None,
             personagem: None,
+            jogador_visto: None,
+            animacao_jogador: None,
             meu_dia: None,
             todas_tarefas: None,
             tarefas_urgentes: 0,
@@ -488,8 +492,8 @@ impl Principal {
                             .items_center()
                             .gap(px(8.))
                             .pr(px(2.))
-                            .child(img(self.logo.clone()).size(px(22.)))
-                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child("Escritório"))
+                            .child(img(crate::marca::atual(cx).imagem()).size(px(22.)))
+                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child("Bullpen"))
                             .child(div().size(px(7.)).rounded_full().bg(t.sucesso)),
                     ),
             )
@@ -753,7 +757,7 @@ impl Principal {
                     .px(px(14.))
                     .pt(px(12.))
                     .pb(px(8.))
-                    .child(div().font_weight(FontWeight::BOLD).child(tr!("Sessões abertas fora do Escritório")))
+                    .child(div().font_weight(FontWeight::BOLD).child(tr!("Sessões abertas fora do Bullpen")))
                     .child(div().text_size(px(12.)).text_color(t.apagado).child(tr!("Importar para a barra lateral? Elas aparecem lá como as abertas aqui."))),
             )
             .child(div().flex().flex_col().px(px(6.)).children(itens))
@@ -1430,7 +1434,7 @@ impl Principal {
                     .justify_center()
                     .bg(t.el_fundo)
                     .when(apagado, |d| d.opacity(0.6))
-                    .child(img(self.avatares.de(a, escala)).flex_none().size(px(40.)))
+                    .child(img(self.avatares.no_estado(a, status, escala)).flex_none().size(px(40.)))
             })
             .child(
                 div()
@@ -1885,6 +1889,12 @@ impl Principal {
         let a = snap.agents.iter().find(|a| &a.id == id)?;
         let t = Tema::global(cx).clone();
         let historia = self.escritorio.read(cx).historia.clone();
+        // o jogador de corpo inteiro na jogada do estado (o mesmo que a barra lateral mostra), animado
+        let status = if modelo::shell_wait_in(a, &snap.agents, agora).is_some() { AgentStatus::Shell } else { a.status };
+        let jogo = self.avatares.jogadores().then(|| (crate::avatar::jogada(status), crate::avatar::relogio_ms()));
+        if let Some((j, _)) = jogo {
+            self.animar_jogador(j, cx);
+        }
         let (id1, id2) = (a.id.clone(), a.id.clone());
         let acoes = crate::gaveta::AcoesGaveta {
             fechar: Box::new(self.agir(|this, _, cx| {
@@ -1916,7 +1926,7 @@ impl Principal {
                 self.agir(move |this, w, cx| this.alternar_personagem(&id, w, cx))
             }),
         };
-        let editor = self.personagem.as_ref().filter(|e| e.agente == a.id).map(|e| crate::personagem::render(e, a.custom, &t, self.acoes_personagem()));
+        let editor = self.personagem.as_ref().filter(|e| e.agente == a.id).map(|e| crate::personagem::render(e, a.custom, jogo, &t, self.acoes_personagem()));
         let a = a.clone();
         let caixa = self.caixa_mensagem(&a, window, cx);
         Some(crate::gaveta::render(&a, snap, &historia, agora, &self.estado_gaveta, &self.avatares, self.escala_tela, &t, acoes, editor, caixa))
@@ -2279,6 +2289,7 @@ fn cor_ciano(t: &Tema) -> Hsla {
 impl Render for Principal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.escala_tela = window.scale_factor();
+        self.avatares.definir_estilo(cx.try_global::<crate::preferencias::Preferencias>().is_none_or(|p| p.jogadores()));
         let janela = window.viewport_size();
         self.largura_janela = f32::from(janela.width);
         self.fim_do_arrasto_lateral(cx);

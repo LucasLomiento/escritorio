@@ -7,7 +7,7 @@ use crate::meu_dia as md;
 use nucleo::estatisticas::DayStats;
 
 const ATUALIZA_MS: u64 = 30_000;
-const NOTA: &str = tm!("Tempo de agentes é a soma de todos eles: dois agentes trabalhando por 1 hora contam 2 horas. “Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). O Escritório só conta o que acontece enquanto ele está rodando.");
+const NOTA: &str = tm!("Tempo de agentes é a soma de todos eles: dois agentes trabalhando por 1 hora contam 2 horas. “Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). O Bullpen só conta o que acontece enquanto ele está rodando.");
 
 /// Uma linha da dica: o status (nenhum no total), o tempo e o rótulo.
 type LinhaDaDica = (Option<usize>, String, String);
@@ -147,7 +147,7 @@ impl Principal {
                     div()
                         .py(px(20.))
                         .text_color(t.apagado)
-                        .child(if hoje { tr!("Ainda não há tempo registrado hoje. Os números aparecem assim que algum agente trabalhar com o Escritório aberto.") } else { tr!("Nada registrado neste dia.") })
+                        .child(if hoje { tr!("Ainda não há tempo registrado hoje. Os números aparecem assim que algum agente trabalhar com o Bullpen aberto.") } else { tr!("Nada registrado neste dia.") })
                         .into_any_element(),
                 );
             } else {
