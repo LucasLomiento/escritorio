@@ -193,7 +193,7 @@ impl Principal {
         }
         if confirmar {
             corpo = corpo.child(div().text_size(px(12.)).text_color(t.apagado).line_height(gpui::relative(1.4)).child(trf!(
-                "{sessoes}. O Escritório fecha para instalar e abre de novo sozinho; as sessões seguem rodando e voltam quando ele abrir. Se alguma não voltar, a conversa continua salva e dá para continuá-la depois.",
+                "{sessoes}. O Bullpen fecha para instalar e abre de novo sozinho; as sessões seguem rodando e voltam quando ele abrir. Se alguma não voltar, a conversa continua salva e dá para continuá-la depois.",
                 sessoes = at::sessoes_abertas(vivas)
             )));
         }

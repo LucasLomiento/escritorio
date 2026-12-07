@@ -1,4 +1,4 @@
 {
-  "description": "Módulo de hooks do mod do Escritório (uso do plano, aviso embaixo do prompt e /escritorio)",
+  "description": "Módulo de hooks do mod do Bullpen (uso do plano, aviso embaixo do prompt e /escritorio)",
   "modules": ["./register.ts"]
 }

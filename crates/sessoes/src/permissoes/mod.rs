@@ -484,7 +484,7 @@ impl Registro {
                     id: format!("{}#perm-answer:{}", p.agente, p.info.id),
                     kind: ActivityKind::Other,
                     icon: "💬".into(),
-                    text: tr!("Respondido no Escritório").into(),
+                    text: tr!("Respondido no Bullpen").into(),
                     detail: Some(answer_summary(&p.info.questions, &answers)),
                     tool: Some(FERRAMENTA_DO_PEDIDO.into()),
                     at: agora,
@@ -495,7 +495,7 @@ impl Registro {
                 (T::Responder(answers), a)
             }
             Decisao::Aprovar { sugestao } => {
-                let text = if sugestao.is_some() { tr!("Aprovado no Escritório (sempre permitir)") } else { tr!("Aprovado no Escritório") };
+                let text = if sugestao.is_some() { tr!("Aprovado no Bullpen (sempre permitir)") } else { tr!("Aprovado no Bullpen") };
                 let a = Activity {
                     id: format!("{}#perm-ok:{}", p.agente, p.info.id),
                     kind: ActivityKind::Other,
@@ -520,7 +520,7 @@ impl Registro {
                     id: format!("{}#perm-no:{}", p.agente, p.info.id),
                     kind: ActivityKind::Wait,
                     icon: "🚫".into(),
-                    text: tr!("Recusado no Escritório").into(),
+                    text: tr!("Recusado no Bullpen").into(),
                     detail: Some(detail),
                     tool: Some(FERRAMENTA_DO_PEDIDO.into()),
                     at: agora,

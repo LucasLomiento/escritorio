@@ -344,7 +344,7 @@ impl Conversa {
                     }
                     Opcao::AbrirNaConversa { esperar } => ItemMenu::novo(tr!("Abrir na conversa"), com(|c, id, _, cx| c.trocar_modo_do_agente(id, sessoes::ModoSessao::Nativo, cx)))
                         .desativado(esperar)
-                        .dica(Some(if esperar { tr!("Espere ele terminar o turno para trocar") } else { tr!("Continua esta conversa na conversa do Escritório, como a extensão do VS Code") }.to_string())),
+                        .dica(Some(if esperar { tr!("Espere ele terminar o turno para trocar") } else { tr!("Continua esta conversa na conversa do Bullpen, como a extensão do VS Code") }.to_string())),
                     Opcao::AbrirNoTerminal { esperar } => ItemMenu::novo(tr!("Abrir no terminal"), com(|c, id, _, cx| c.trocar_modo_do_agente(id, sessoes::ModoSessao::Terminal, cx)))
                         .desativado(esperar)
                         .dica(esperar.then(|| tr!("Espere ele terminar o turno para trocar").to_string())),

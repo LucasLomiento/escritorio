@@ -44,7 +44,7 @@
 "há {n} d" = "{n} d ago"
 "há {n} h" = "{n} h ago"
 "há {n} min" = "{n} min ago"
-"o Escritório não respondeu" = "Escritório didn't respond"
+"o Bullpen não respondeu" = "Bullpen didn't respond"
 "pendente" = "pending"
 "removida" = "deleted"
 "responder no terminal" = "reply in the terminal"

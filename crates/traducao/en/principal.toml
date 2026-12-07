@@ -30,7 +30,7 @@
 "pronto" = "ready"
 "Importar" = "Import"
 "Não importar" = "Don't import"
-"Sessões abertas fora do Escritório" = "Sessions opened outside Escritório"
+"Sessões abertas fora do Bullpen" = "Sessions opened outside Bullpen"
 "Importar para a barra lateral? Elas aparecem lá como as abertas aqui." = "Import them into the sidebar? They'll show up there like the ones opened here."
 "Importar todas" = "Import all"
 "Mostrar sempre (sem perguntar)" = "Always show (don't ask)"
@@ -144,11 +144,11 @@
 "Entregue ✓ (se o agente estiver ocupado, entra quando ele terminar)" = "Delivered ✓ (if the agent is busy, it goes in when it finishes)"
 "Não foi entregue: {erro}" = "Not delivered: {erro}"
 "Não foi possível mandar: {erro}" = "Couldn't send: {erro}"
-"Para mandar mensagens daqui, a sessão precisa ter sido aberta pelo Escritório e ter o plugin escritorio-mensagens do Claude Code (o instalador oferece: instalar.sh --plugins)." = "To send messages from here, the session must have been opened by Escritório and have the escritorio-mensagens Claude Code plugin (the installer offers it: instalar.sh --plugins)."
+"Para mandar mensagens daqui, a sessão precisa ter sido aberta pelo Bullpen e ter o plugin escritorio-mensagens do Claude Code (o instalador oferece: instalar.sh --plugins)." = "To send messages from here, the session must have been opened by Bullpen and have the escritorio-mensagens Claude Code plugin (the installer offers it: instalar.sh --plugins)."
 "Escreva para o agente…" = "Write to the agent…"
 "Entra na sessão como se você tivesse digitado. Enter manda; Shift+Enter quebra a linha." = "Goes into the session as if you had typed it. Enter sends; Shift+Enter adds a line."
 "a fila está indisponível" = "the queue is unavailable"
-"o Escritório não conhece mais esta mensagem" = "Escritório no longer knows this message"
+"o Bullpen não conhece mais esta mensagem" = "Bullpen no longer knows this message"
 "sem notícia da entrega: confira no terminal do Claude Code" = "no word on delivery: check the Claude Code terminal"
 
 [atualizacao_ui]
@@ -158,7 +158,7 @@
 "Versão {versao} disponível" = "Version {versao} available"
 "Depois" = "Later"
 "Instalar" = "Install"
-"{sessoes}. O Escritório fecha para instalar e abre de novo sozinho; as sessões seguem rodando e voltam quando ele abrir. Se alguma não voltar, a conversa continua salva e dá para continuá-la depois." = "{sessoes}. Escritório closes to install and reopens on its own; sessions keep running and come back when it opens. If one doesn't come back, its conversation is still saved and you can continue it later."
+"{sessoes}. O Bullpen fecha para instalar e abre de novo sozinho; as sessões seguem rodando e voltam quando ele abrir. Se alguma não voltar, a conversa continua salva e dá para continuá-la depois." = "{sessoes}. Bullpen closes to install and reopens on its own; sessions keep running and come back when it opens. If one doesn't come back, its conversation is still saved and you can continue it later."
 "Fechar e instalar" = "Close and Install"
 "Tentar de novo" = "Try Again"
 

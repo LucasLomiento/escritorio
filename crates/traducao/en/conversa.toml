@@ -45,13 +45,13 @@
 "{qtd} tarefas concluídas" = "{qtd} tasks done"
 
 [principal/meu_dia_ui]
-"Tempo de agentes é a soma de todos eles: dois agentes trabalhando por 1 hora contam 2 horas. “Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). O Escritório só conta o que acontece enquanto ele está rodando." = "Agent time is the sum across all agents: two agents working for 1 hour count as 2 hours. “Waiting for you” is the time spent with a hand raised in the office (permission, question or choice). Escritório only counts what happens while it's running."
+"Tempo de agentes é a soma de todos eles: dois agentes trabalhando por 1 hora contam 2 horas. “Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). O Bullpen só conta o que acontece enquanto ele está rodando." = "Agent time is the sum across all agents: two agents working for 1 hour count as 2 hours. “Waiting for you” is the time spent with a hand raised in the office (permission, question or choice). Bullpen only counts what happens while it's running."
 "dia inválido" = "invalid day"
 "as estatísticas só existem com o app lendo o ~/.claude" = "stats are only available while the app reads ~/.claude"
 "Não foi possível carregar as estatísticas ({e})." = "Couldn't load the stats ({e})."
 "Carregando…" = "Loading…"
 "Atualizado às {hora} · atualiza a cada 30 s" = "Updated at {hora} · refreshes every 30 s"
-"Ainda não há tempo registrado hoje. Os números aparecem assim que algum agente trabalhar com o Escritório aberto." = "No time recorded today yet. Numbers show up as soon as an agent works while Escritório is open."
+"Ainda não há tempo registrado hoje. Os números aparecem assim que algum agente trabalhar com o Bullpen aberto." = "No time recorded today yet. Numbers show up as soon as an agent works while Bullpen is open."
 "Nada registrado neste dia." = "Nothing recorded on this day."
 "Maiores esperas" = "Longest waits"
 "Quanto tempo cada agente ficou de mão levantada esperando você" = "How long each agent had its hand raised waiting for you"
@@ -87,12 +87,12 @@
 "{parte}% do trabalho do dia" = "{parte}% of the day's work"
 
 [janela_conversa]
-"Terminal de {n} · Escritório" = "{n}'s Terminal · Escritório"
+"Terminal de {n} · Bullpen" = "{n}'s Terminal · Bullpen"
 
 [novo_agente]
 "não deu para ler {arquivo}: {e}" = "couldn't read {arquivo}: {e}"
-"Anexo enviado pelo Escritório (leia antes de começar):" = "Attachment sent by Escritório (read it before you start):"
-"Anexos enviados pelo Escritório (leia antes de começar):" = "Attachments sent by Escritório (read them before you start):"
+"Anexo enviado pelo Bullpen (leia antes de começar):" = "Attachment sent by Bullpen (read it before you start):"
+"Anexos enviados pelo Bullpen (leia antes de começar):" = "Attachments sent by Bullpen (read them before you start):"
 "No máximo {n} anexos por pedido." = "At most {n} attachments per prompt."
 "{nome} passa de 15 MB." = "{nome} is over 15 MB."
 "Caminho da pasta" = "Folder path"
@@ -107,7 +107,7 @@
 "Anexar" = "Attach"
 "Acesso pelo celular (Remote Control)" = "Phone access (Remote Control)"
 "Continue a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code." = "Continue the conversation in the Claude app on your phone or at claude.ai/code. Claude Code handles the connection."
-"Abre o Claude Code no Escritório (no terminal ou na conversa, como escolhido nas Configurações), na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos." = "Opens Claude Code in Escritório (in the terminal or in the conversation, as chosen in Settings), in the chosen folder, with your prompt. Attachments go to ~/.local/share/escritorio-rs/anexos and the prompt includes their paths."
+"Abre o Claude Code no Bullpen (no terminal ou na conversa, como escolhido nas Configurações), na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos." = "Opens Claude Code in Bullpen (in the terminal or in the conversation, as chosen in Settings), in the chosen folder, with your prompt. Attachments go to ~/.local/share/escritorio-rs/anexos and the prompt includes their paths."
 "Começar" = "Start"
 
 [conversa]
@@ -125,7 +125,7 @@
 "Subagente concluído · sessão encerrada" = "Subagent finished · session ended"
 "Esperando o shell: {rotulo}" = "Waiting on shell: {rotulo}"
 "Esperando você: {w}" = "Waiting for you: {w}"
-"{t} · responda no Claude Code: este pedido não chegou ao Escritório ou passou do tempo de espera" = "{t} · answer in Claude Code: this request didn't reach Escritório or timed out"
+"{t} · responda no Claude Code: este pedido não chegou ao Bullpen ou passou do tempo de espera" = "{t} · answer in Claude Code: this request didn't reach Bullpen or timed out"
 "Aguardando o próximo prompt" = "Waiting for the next prompt"
 "Sessão encerrada às {hora}" = "Session ended at {hora}"
 "Sessão encerrada ontem às {hora}" = "Session ended yesterday at {hora}"
@@ -160,7 +160,7 @@
 "Dividir o terminal: escolha a aba de um terminal comum" = "Split terminal: pick the tab of a regular terminal"
 "Fechar o terminal ativo do grupo (encerra o shell)" = "Close the group's active terminal (ends the shell)"
 "Maximizar" = "Maximize"
-"Voltar para dentro do Escritório" = "Move back into Escritório"
+"Voltar para dentro do Bullpen" = "Move back into Bullpen"
 "Levar para uma janela separada" = "Move to a separate window"
 "Mover para: aba do editor, painel de baixo ou janela solta" = "Move to: editor tab, bottom panel or floating window"
 "Mover para" = "Move to"
@@ -177,7 +177,7 @@
 "Abrir no terminal" = "Open in terminal"
 "Abrir na conversa" = "Open in conversation"
 "Espere ele terminar o turno para trocar" = "Wait for the turn to finish to switch"
-"Continua esta conversa na conversa do Escritório, como a extensão do VS Code" = "Continues this conversation in Escritório's chat, like the VS Code extension"
+"Continua esta conversa na conversa do Bullpen, como a extensão do VS Code" = "Continues this conversation in Bullpen's chat, like the VS Code extension"
 "Buscar na conversa" = "Search conversation"
 "Trocando…" = "Switching…"
 "Para responder, use o terminal do Claude Code" = "To reply, use the Claude Code terminal"
@@ -207,7 +207,7 @@
 "Cancelar a gravação" = "Cancel recording"
 "Copiado" = "Copied"
 "Para ditar, falta instalar:" = "To dictate, you still need to install:"
-"O Escritório não baixa nem instala nada: o ditado roda neste computador e a voz não sai dele. Depois de instalar, \"Procurar de novo\" (não precisa reabrir o app)." = "Escritório doesn't download or install anything: dictation runs on this computer and your voice never leaves it. After installing, click \"Search again\" (no need to reopen the app)."
+"O Bullpen não baixa nem instala nada: o ditado roda neste computador e a voz não sai dele. Depois de instalar, \"Procurar de novo\" (não precisa reabrir o app)." = "Bullpen doesn't download or install anything: dictation runs on this computer and your voice never leaves it. After installing, click \"Search again\" (no need to reopen the app)."
 "Procurei de novo: ainda falta o que está acima." = "Searched again: what's listed above is still missing."
 "Achei o Whisper: clique no microfone (ou Ctrl+D) para ditar." = "Found Whisper: click the microphone (or Ctrl+D) to dictate."
 "Clique de novo para compactar a conversa agora (/compact)" = "Click again to compact the conversation now (/compact)"

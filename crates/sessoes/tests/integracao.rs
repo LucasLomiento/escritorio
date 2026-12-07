@@ -333,7 +333,7 @@ fn conversa_nativa_mensagem_resposta_permissao_pergunta_recusa_e_interrupcao() {
     let p = s.pedidos()[0].clone();
     assert_eq!(s.responder(&p.id, Decisao::Recusar { motivo: Some("agora não".into()), interromper: false }), ResultadoDecisao::Ok);
     assert!(parado(&s, &info.id, 10_000));
-    assert!(amb.transcripts().contains("Entendido, não rodei. (Recusado pelo usuário no Escritório: agora não)"));
+    assert!(amb.transcripts().contains("Entendido, não rodei. (Recusado pelo usuário no Bullpen: agora não)"));
 
     // interromper uma resposta longa
     s.nativo_enviar(&info.id, "um texto longo", vec![]).unwrap();

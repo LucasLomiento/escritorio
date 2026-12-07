@@ -55,12 +55,14 @@ pub struct Preferencias {
     /// `python.analysis.typeCheckingMode` do settings.json dele; sem a chave, "off", o padrão do Pylance), ou "off",
     /// "basic", "standard", "strict".
     pub rigor_python: String,
+    /// O logo do app (`marca::Logo`): vazio ou "campo" (o campo de beisebol, o padrão) ou "homeplate".
+    pub logo: String,
 }
 
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), logo: String::new() }
     }
 }
 
@@ -86,6 +88,11 @@ impl Preferencias {
         }
     }
 
+    /// O logo escolhido (o campo, se vazio ou desconhecido).
+    pub fn logo(&self) -> crate::marca::Logo {
+        crate::marca::Logo::da_chave(&self.logo)
+    }
+
     /// As sessões novas abrem na conversa nativa (e não no terminal)?
     pub fn sessoes_na_conversa(&self) -> bool {
         self.abrir_sessoes == "conversa"
@@ -106,17 +113,21 @@ impl Preferencias {
         cx.global::<Preferencias>()
     }
 
-    /// Muda e grava. Mudar o idioma troca o texto de todas as janelas na hora.
+    /// Muda e grava. Mudar o idioma troca o texto de todas as janelas na hora; mudar o logo, a marca e os ícones.
     pub fn mudar(cx: &mut App, f: impl FnOnce(&mut Preferencias)) {
         let mut p = cx.global::<Preferencias>().clone();
-        let idioma = p.idioma.clone();
+        let (idioma, logo) = (p.idioma.clone(), p.logo());
         f(&mut p);
         p.gravar();
         let mudou_idioma = p.idioma != idioma;
+        let mudou_logo = p.logo() != logo;
         cx.set_global(p);
         if mudou_idioma {
             aplicar_idioma(cx);
             cx.refresh_windows();
+        }
+        if mudou_logo {
+            crate::marca::aplicar(cx);
         }
     }
 }
