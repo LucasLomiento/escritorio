@@ -1,7 +1,8 @@
 //! O servidor MCP de ponta a ponta: o binário `escritorio-ias` aberto como o Claude Code abre (stdio), com programas
-//! falsos no lugar do `codex` e do `gemini` (um `.cmd` no Windows, um script sh nos outros), que respondem fixo, anotam
-//! os argumentos e a entrada e falham quando é para falhar. O PATH dos testes tem só a pasta dos falsos e a do sistema:
-//! os programas de verdade nunca rodam. Os dados ficam em `target/teste`.
+//! falsos no lugar do `codex`, do `agy` e do `gemini` (um `.cmd` no Windows, um script sh nos outros), que respondem
+//! fixo, anotam os argumentos e a entrada e falham quando é para falhar. O PATH dos testes tem só a pasta dos falsos e a
+//! do sistema, e as pastas padrão do `agy` (o `LOCALAPPDATA` e o `HOME`) ficam na pasta do teste: os programas de
+//! verdade nunca rodam. Os dados ficam em `target/teste`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,12 @@ enum Falso {
     Falha,
     SemLogin,
     Demora,
+    /// O `agy`: no `-p`, o JSON; senão lê a linha do `stream-json` da entrada e devolve os eventos.
+    AgyResponde,
+    /// O `agy` sem login (o erro no stderr).
+    AgySemLogin,
+    /// O `agy` antigo, que saía sem escrever nada.
+    AgyMudo,
 }
 
 #[cfg(windows)]
@@ -31,6 +38,12 @@ fn script(f: Falso) -> &'static str {
         Falso::SemLogin => "@echo off\r\nfindstr \"^\" > nul\r\necho Please set an Auth method in your settings.json 1>&2\r\nexit /b 1\r\n",
         // o ping (um filho) segura a saída: se ele não for encerrado junto, a chamada demora a voltar
         Falso::Demora => "@echo off\r\nping -n 30 127.0.0.1\r\nexit /b 0\r\n",
+        // o .cmd passa pelo cmd.exe: o executor manda o pedido pela entrada (stream-json), nunca no -p
+        Falso::AgyResponde => {
+            "@echo off\r\necho %*> \"%~dp0args.txt\"\r\nfindstr \"^\" > \"%~dp0entrada.txt\"\r\necho {\"event\":\"assistant\",\"message\":{\"content\":\"resposta do agy\"}}\r\necho {\"event\":\"result\",\"status\":\"SUCCESS\"}\r\nexit /b 0\r\n"
+        }
+        Falso::AgySemLogin => "@echo off\r\nfindstr \"^\" > nul\r\necho Error: authentication required 1>&2\r\nexit /b 1\r\n",
+        Falso::AgyMudo => "@echo off\r\nfindstr \"^\" > nul\r\nexit /b 0\r\n",
     }
 }
 
@@ -43,6 +56,11 @@ fn script(f: Falso) -> &'static str {
         Falso::Falha => "#!/bin/sh\ncat > /dev/null\necho 'deu ruim' >&2\nexit 3\n",
         Falso::SemLogin => "#!/bin/sh\ncat > /dev/null\necho 'Please set an Auth method in your settings.json' >&2\nexit 1\n",
         Falso::Demora => "#!/bin/sh\nsleep 30\n",
+        Falso::AgyResponde => {
+            "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$d/args.txt\"\ncat > \"$d/entrada.txt\"\nfor a in \"$@\"; do\n  if [ \"$a\" = \"-p\" ]; then echo '{\"status\":\"SUCCESS\",\"response\":\"resposta do agy\"}'; exit 0; fi\ndone\necho '{\"event\":\"assistant\",\"message\":{\"content\":\"resposta do agy\"}}'\necho '{\"event\":\"result\",\"status\":\"SUCCESS\"}'\n"
+        }
+        Falso::AgySemLogin => "#!/bin/sh\ncat > /dev/null\necho 'Error: authentication required' >&2\nexit 1\n",
+        Falso::AgyMudo => "#!/bin/sh\ncat > /dev/null\n",
     }
 }
 
@@ -76,10 +94,23 @@ impl Cena {
         self.raiz.join("dados")
     }
 
+    /// A pasta "pessoal" do servidor (o `LOCALAPPDATA` e o `HOME` dele), onde ficam as pastas padrão do `agy`.
+    fn casa(&self) -> PathBuf {
+        self.raiz.join("casa")
+    }
+
+    /// A pasta padrão do `agy` dentro da [`Cena::casa`].
+    fn pasta_padrao_do_agy(&self) -> PathBuf {
+        if cfg!(windows) { self.casa().join("agy").join("bin") } else { self.casa().join(".local").join("bin") }
+    }
+
     /// Põe um programa falso em `bin/` (cada um na sua pasta, para os arquivos anotados não se misturarem).
     fn falso(&self, nome: &str, f: Falso) -> PathBuf {
-        let d = self.bin().join(format!("{nome}-falso"));
-        std::fs::create_dir_all(&d).unwrap();
+        self.falso_em(&self.bin().join(format!("{nome}-falso")), nome, f)
+    }
+
+    fn falso_em(&self, d: &Path, nome: &str, f: Falso) -> PathBuf {
+        std::fs::create_dir_all(d).unwrap();
         let arq = d.join(if cfg!(windows) { format!("{nome}.cmd") } else { nome.to_string() });
         std::fs::write(&arq, script(f)).unwrap();
         #[cfg(unix)]
@@ -121,6 +152,8 @@ impl Servidor {
             .current_dir(cena.proj())
             .env(ponte_ias::VAR_AJUSTES, serde_json::to_string(ajustes).unwrap())
             .env("PATH", cena.path(path_extra))
+            .env("LOCALAPPDATA", cena.casa())
+            .env("HOME", cena.casa())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -376,4 +409,81 @@ fn cancelar_encerra_sem_resposta_e_fechar_a_entrada_tambem() {
     let reg = ponte_ias::registro::ler(&cena.dados());
     assert_eq!(reg.len(), 2);
     assert!(reg.iter().all(|e| e.erro.as_deref() == Some("cancelado")));
+}
+
+#[test]
+fn o_gemini_pelo_agy_que_ganha_do_gemini_cli() {
+    let cena = Cena::nova();
+    let gemini = cena.falso("gemini", Falso::Responde);
+    let agy = cena.falso_em(gemini.parent().unwrap(), "agy", Falso::AgyResponde);
+    std::fs::create_dir_all(cena.proj().join("docs")).unwrap();
+    let mut a = cena.ajustes();
+    a.gemini = ligada(Modo::Auto, 0, None);
+    // os dois no PATH: o agy
+    let mut s = Servidor::abrir(&cena, &a, agy.parent());
+    let (texto, erro) = s.chamar(1, "pedir_ao_gemini", json!({"prompt": "Resuma \"o\" repositório", "paths": ["docs"]}));
+    assert_eq!((texto.as_str(), erro), ("resposta do agy", false));
+    s.fechar();
+    let args = std::fs::read_to_string(agy.parent().unwrap().join("args.txt")).unwrap();
+    for x in ["--mode", "plan", "--sandbox", "--disable-slash-commands", "--print-timeout", "570s"] {
+        assert!(args.contains(x), "{x}: {args}");
+    }
+    assert!(!args.contains("dangerously") && !args.contains("approval-mode") && !args.contains("yolo"), "{args}");
+    let entrada = std::fs::read_to_string(agy.parent().unwrap().join("entrada.txt")).unwrap();
+    if cfg!(windows) {
+        // o .cmd: o pedido pela entrada, numa linha de stream-json
+        assert!(args.contains("--input-format stream-json --output-format stream-json"), "{args}");
+        let v: Value = serde_json::from_str(entrada.trim()).unwrap();
+        assert_eq!(v["event"], "user");
+        let pedido = v["message"]["content"].as_str().unwrap();
+        assert!(pedido.contains("Resuma \"o\" repositório") && pedido.contains("(folder)"), "{pedido}");
+    } else {
+        // o programa direto: o pedido no -p e a entrada fechada
+        assert!(args.contains("--output-format\njson\n-p\n") && args.contains("Resuma \"o\" repositório"), "{args}");
+        assert!(entrada.is_empty());
+    }
+    let reg = ponte_ias::registro::ler(&cena.dados());
+    assert_eq!((reg.len(), reg[0].ia, reg[0].resposta), (1, Ia::Gemini, "resposta do agy".len()));
+
+    // só o gemini: ele, como antes
+    std::fs::remove_file(&agy).unwrap();
+    let mut s = Servidor::abrir(&cena, &a, gemini.parent());
+    assert_eq!(s.chamar(1, "pedir_ao_gemini", json!({"prompt": "oi"})), ("resposta da saida".to_string(), false));
+    s.fechar();
+}
+
+#[test]
+fn o_agy_fora_do_path_na_pasta_padrao() {
+    let cena = Cena::nova();
+    let agy = cena.falso_em(&cena.pasta_padrao_do_agy(), "agy", Falso::AgyResponde);
+    let mut a = cena.ajustes();
+    a.gemini = ligada(Modo::Pedir, 0, None);
+    // o PATH sem nenhum falso: o agy da pasta padrão
+    let mut s = Servidor::abrir(&cena, &a, None);
+    assert_eq!(s.ferramentas(1), ["pedir_ao_gemini"]);
+    assert_eq!(s.chamar(2, "pedir_ao_gemini", json!({"prompt": "oi"})), ("resposta do agy".to_string(), false));
+    s.fechar();
+    assert!(agy.parent().unwrap().join("args.txt").is_file());
+}
+
+#[test]
+fn o_agy_sem_login_e_o_agy_antigo_que_nao_escreve_nada() {
+    let cena = Cena::nova();
+    let sem = cena.falso("agy", Falso::AgySemLogin);
+    let mudo = cena.falso_em(&cena.bin().join("mudo"), "agy", Falso::AgyMudo);
+    let mut a = cena.ajustes();
+    a.gemini = ligada(Modo::Auto, 0, Some(sem));
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let (texto, erro) = s.chamar(1, "pedir_ao_gemini", json!({"prompt": "oi"}));
+    assert_eq!((texto.as_str(), erro), ("o Antigravity CLI não está conectado: abra um terminal e rode `agy` para entrar com a sua conta do Google", true));
+    assert!(s.ferramentas(2).is_empty());
+    s.fechar();
+
+    a.gemini.programa = Some(mudo);
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let (texto, erro) = s.chamar(1, "pedir_ao_gemini", json!({"prompt": "oi"}));
+    assert!(erro && texto.contains("agy update"), "{texto}");
+    // continua na lista: pode ter sido uma vez
+    assert_eq!(s.ferramentas(2), ["pedir_ao_gemini"]);
+    s.fechar();
 }

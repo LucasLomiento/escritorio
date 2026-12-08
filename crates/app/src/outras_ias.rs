@@ -1,6 +1,7 @@
-//! Outras IAs no Claude Code (o ChatGPT pelo Codex CLI e o Gemini pelo Gemini CLI do usuário): o que o app passa ao
-//! `claude` ao abrir cada sessão (o servidor MCP `escritorio-ias` pelo `--mcp-config` e o guia pelo
-//! `--append-system-prompt`; ver o crate `ponte-ias`), os programas achados para as Configurações e os campos delas.
+//! Outras IAs no Claude Code (o ChatGPT pelo Codex CLI e o Gemini pelo Antigravity CLI do usuário ou, sem ele, pelo
+//! Gemini CLI): o que o app passa ao `claude` ao abrir cada sessão (o servidor MCP `escritorio-ias` pelo `--mcp-config`
+//! e o guia pelo `--append-system-prompt`; ver o crate `ponte-ias`), os programas achados para as Configurações e os
+//! campos delas.
 //! Tudo desligado (o padrão) ou sem os programas: nenhum argumento, e o Claude Code abre como sempre.
 
 use std::path::PathBuf;
@@ -26,17 +27,17 @@ pub fn servidor() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.join(ponte_ias::EXECUTAVEL))
 }
 
-/// Onde procurar o `codex` e o `gemini`: o PATH do app e, no Windows, a pasta global do npm (o app aberto antes de a
-/// pessoa instalar um deles ainda tem o PATH de antes).
+/// Onde procurar o `codex`, o `agy` e o `gemini`: o PATH do app, a pasta onde o instalador deixa o `agy` (que pode não
+/// estar no PATH) e, no Windows, a pasta global do npm (o app aberto antes de a pessoa instalar um deles ainda tem o
+/// PATH de antes).
 pub fn path_de_busca() -> Option<std::ffi::OsString> {
-    let mut pastas: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut extras = ponte_ias::ajustes::pastas_padrao();
     if cfg!(windows)
         && let Some(npm) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("npm"))
-        && !pastas.contains(&npm)
     {
-        pastas.push(npm);
+        extras.push(npm);
     }
-    std::env::join_paths(pastas).ok()
+    ponte_ias::ajustes::path_com(std::env::var_os("PATH").as_deref(), extras)
 }
 
 /// Os argumentos das outras IAs para uma sessão (o `Config::outras_ias` das sessões): lidos das Configurações a cada
@@ -53,7 +54,7 @@ pub fn achado(ia: Ia) -> Option<PathBuf> {
     let mut g = ACHADOS.lock().unwrap_or_else(|e| e.into_inner());
     if g.as_ref().is_none_or(|(quando, _)| quando.elapsed() > Duration::from_secs(5)) {
         let path = path_de_busca();
-        *g = Some((Instant::now(), Ia::TODAS.map(|i| ponte_ias::ajustes::procurar(i.programa(), path.as_deref()))));
+        *g = Some((Instant::now(), Ia::TODAS.map(|i| ponte_ias::ajustes::achar(i, path.as_deref()))));
     }
     let i = Ia::TODAS.iter().position(|x| *x == ia).unwrap_or(0);
     g.as_ref().and_then(|(_, v)| v[i].clone())

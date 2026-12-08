@@ -453,6 +453,7 @@ fn item_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) ->
 
 /// Outras IAs: como funciona, cada IA (o programa achado, o modo e o limite do dia) e o guia de quando delegar.
 fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Campos) -> Vec<Item> {
+    use ponte_ias::ajustes::Cli;
     use ponte_ias::{Ia, Modo};
     let registro = ponte_ias::registro::arquivo(&crate::outras_ias::pasta_de_dados());
     let mut v = vec![Item::novo(
@@ -464,16 +465,50 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
     for ia in Ia::TODAS {
         let descricao = match ia {
             Ia::Chatgpt => tr!("Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar. O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only)."),
-            Ia::Gemini => tr!("Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender imagem e vídeo e buscar informação atual na web. O Claude Code chama o gemini -p do seu Gemini CLI, com a sua conta, sem poder editar arquivos."),
+            Ia::Gemini => tr!("Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender imagem e vídeo e buscar informação atual na web. O Claude Code chama o agy -p do seu Antigravity CLI, com a sua conta do Google, no modo plan (só lendo: sem editar arquivos nem rodar comandos). Para entrar, rode agy uma vez no terminal. Sem o agy, vai pelo gemini -p do Gemini CLI, que hoje só funciona com uma chave da API."),
         };
-        let estado = match crate::outras_ias::achado(ia) {
-            Some(caminho) => div().flex().gap(px(6.)).text_size(px(12.)).child(div().flex_none().text_color(t.destaque).child(tr!("Pronto"))).child(div().min_w_0().truncate().text_color(t.apagado).child(caminho.display().to_string())),
+        let achado = crate::outras_ias::achado(ia);
+        // o programa que vai rodar (sem nenhum, o principal da IA)
+        let cli = achado.as_deref().map(|c| Cli::do_caminho(ia, c)).unwrap_or(ia.clis()[0]);
+        let estado = match achado {
+            Some(caminho) => {
+                let qual = match cli {
+                    Cli::GeminiCli => tr!("Gemini CLI (só com chave da API)").to_string(),
+                    _ => format!("{} ({})", cli.nome(), cli.programa()),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .text_size(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .child(div().flex_none().text_color(t.destaque).child(tr!("Pronto")))
+                            .child(div().flex_none().text_color(t.texto).child(qual))
+                            .child(div().min_w_0().truncate().text_color(t.apagado).child(caminho.display().to_string())),
+                    )
+                    .when(cli == Cli::GeminiCli, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(div().text_color(t.aviso).child(tr!("O Gemini CLI não aceita mais a conta pessoal do Google. Com ela, instale o Antigravity CLI (agy), que passa a ser usado no lugar.")))
+                                .child(botao(t, "instalar-agy", tr!("Como instalar")).on_click(|_, _, cx| crate::links_ui::abrir(Cli::Antigravity.pagina_de_instalacao(), true, None, cx))),
+                        )
+                    })
+            }
             None => div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .text_size(px(12.))
-                .child(div().text_color(t.aviso).child(trf!("Não instalado: o {programa} não está no PATH.", programa = ia.programa())))
+                .child(div().text_color(t.aviso).child(match ia {
+                    Ia::Gemini => tr!("Não instalado: não achei o agy (Antigravity CLI) no PATH nem na pasta padrão dele.").to_string(),
+                    Ia::Chatgpt => trf!("Não instalado: o {programa} não está no PATH.", programa = cli.programa()),
+                }))
                 .child(botao(t, &format!("instalar-{}", ia.chave()), tr!("Como instalar")).on_click(move |_, _, cx| crate::links_ui::abrir(ia.pagina_de_instalacao(), true, None, cx))),
         };
         let opcoes = [(Modo::Desligado.chave(), tr!("Desligado")), (Modo::Pedir.chave(), tr!("Só quando eu pedir")), (Modo::Auto.chave(), tr!("Automático"))];
@@ -492,7 +527,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
         };
         v.push(Item::novo(
             Categoria::OutrasIas,
-            format!("{} ({})", ia.nome(), ia.nome_do_cli()),
+            format!("{} ({})", ia.nome(), cli.nome()),
             descricao,
             div()
                 .flex()

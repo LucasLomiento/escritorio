@@ -70,8 +70,8 @@ pub struct Preferencias {
     /// Na caixa da conversa nativa, o Ctrl+Enter envia e o Enter quebra a linha (como o `useCtrlEnterToSend` da extensão
     /// do VS Code). Desligado (o padrão): o Enter envia e o Shift+Enter quebra a linha; o Ctrl+Enter também envia.
     pub enviar_com_ctrl_enter: bool,
-    /// Outras IAs no Claude Code (o ChatGPT pelo Codex CLI e o Gemini pelo Gemini CLI do usuário, pelas ferramentas do
-    /// servidor MCP do app; ver `outras_ias` e o crate `ponte-ias`). Desligadas por padrão. Valem para as sessões
+    /// Outras IAs no Claude Code (o ChatGPT pelo Codex CLI e o Gemini pelo Antigravity CLI do usuário, pelas ferramentas
+    /// do servidor MCP do app; ver `outras_ias` e o crate `ponte-ias`). Desligadas por padrão. Valem para as sessões
     /// abertas depois.
     pub outras_ias: OutrasIas,
 }

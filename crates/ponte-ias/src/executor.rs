@@ -1,8 +1,13 @@
-//! Roda o programa de uma IA: o `codex exec` (o sandbox read-only do Codex) ou o `gemini -p` (o modo de aprovação
-//! padrão, que fora do modo interativo não deixa editar nem rodar comandos), na pasta da sessão. O pedido vai pela
-//! entrada padrão (o `.cmd` do npm passa pelo cmd.exe, que não aceita quebra de linha num argumento); os argumentos vão
-//! numa lista, sem shell. No tempo máximo (ou cancelado pelo Claude Code), o programa e os filhos dele são encerrados
-//! pelo PID: o grupo do processo no Linux e no macOS, o Job Object em que ele entrou no Windows.
+//! Roda o programa de uma IA na pasta da sessão: o `codex exec` (o sandbox read-only do Codex), o `agy -p` do
+//! Antigravity CLI (o modo `plan`, só de busca e leitura) ou o `gemini -p` do Gemini CLI (o modo de aprovação padrão,
+//! que fora do modo interativo não deixa editar nem rodar comandos). Os argumentos vão numa lista, sem shell. O pedido
+//! vai pela entrada padrão (o `.cmd` do npm passa pelo cmd.exe, que não aceita quebra de linha num argumento); no `agy`,
+//! que só lê a entrada no formato `stream-json`, vai no próprio `-p` quando cabe na linha de comando, e pela entrada
+//! nesse formato quando não cabe. No tempo máximo (ou cancelado pelo Claude Code), o programa e os filhos dele são
+//! encerrados pelo PID: o grupo do processo no Linux e no macOS, o Job Object em que ele entrou no Windows.
+//!
+//! As opções do `agy` seguem a documentação dele (antigravity.google/docs/cli/headless e /docs/cli/reference); não
+//! foram conferidas com o programa de verdade.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,13 +17,20 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
+
 use crate::Ia;
+use crate::ajustes::Cli;
 
 /// O tamanho máximo da resposta devolvida ao Claude, em caracteres (passando, vai cortada e com aviso).
 pub const MAX_RESPOSTA: usize = 40_000;
 
 /// O máximo guardado de cada saída do programa (o resto é lido e jogado fora).
 const MAX_SAIDA: usize = 8 * 1024 * 1024;
+
+/// O tamanho máximo da linha de comando do `agy` com o pedido no `-p` (em unidades UTF-16, contando as aspas e as barras
+/// que o escape pode dobrar). O Windows aceita 32.767; passando disto, o pedido vai pela entrada (`stream-json`).
+pub const MAX_LINHA_DE_COMANDO: usize = 24_000;
 
 /// O que o Claude pediu.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -32,13 +44,28 @@ pub struct Pedido {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comando {
     pub programa: PathBuf,
+    /// O programa que é (dá os nomes das mensagens e o jeito de ler a saída).
+    pub cli: Cli,
     pub args: Vec<String>,
-    /// O que vai na entrada padrão (o pedido inteiro).
-    pub entrada: String,
+    /// O que vai na entrada padrão (o pedido inteiro); `None`: a entrada fica fechada (o `agy -p`, que com uma entrada
+    /// aberta e sem terminal podia ficar esperando, nas versões antigas).
+    pub entrada: Option<String>,
     pub pasta: PathBuf,
     pub env: Vec<(String, String)>,
     /// O arquivo onde o programa deixa a resposta final (o `--output-last-message` do Codex).
     pub saida_em: Option<PathBuf>,
+    pub formato: Formato,
+}
+
+/// Como a resposta vem na saída padrão.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Formato {
+    /// O texto da resposta (o Codex e o Gemini CLI).
+    Texto,
+    /// Um objeto JSON com `status` e `response` (o `agy --output-format json`); se não for JSON, o texto.
+    Json,
+    /// Um evento JSON por linha (o `agy --output-format stream-json`).
+    StreamJson,
 }
 
 /// Como terminou.
@@ -58,8 +85,9 @@ const PREAMBULO: &str = "You are helping another AI assistant (Claude Code) that
 /// O texto do `-p` do Gemini: ele junta o que veio pela entrada padrão antes deste texto.
 pub const PROMPT_GEMINI: &str = "Answer the request given above.";
 
-/// Monta o comando de uma chamada. Os caminhos que não existem são recusados (o Claude pode corrigir).
-pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path) -> Result<Comando, String> {
+/// Monta o comando de uma chamada (`tempo_maximo`: o da chamada, que o `agy` também recebe, um pouco menor). Os
+/// caminhos que não existem são recusados (o Claude pode corrigir).
+pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path, tempo_maximo: Duration) -> Result<Comando, String> {
     let prompt = pedido.prompt.trim();
     if prompt.is_empty() {
         return Err(tr!("o pedido (prompt) está vazio").into());
@@ -83,41 +111,88 @@ pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path
         }
     }
     let texto = |p: &Path| p.to_string_lossy().into_owned();
-    let (args, env, saida_em) = match ia {
-        Ia::Chatgpt => {
+    // o Gemini (pelos dois programas) só lê dentro da pasta e das incluídas: as pastas de fora (a de um arquivo de fora)
+    // entram com a opção de cada um
+    let de_fora = || {
+        let base = std::fs::canonicalize(pasta).unwrap_or_else(|_| pasta.to_path_buf());
+        let mut v: Vec<PathBuf> = Vec::new();
+        for c in &caminhos {
+            if std::fs::canonicalize(c).unwrap_or_else(|_| c.clone()).starts_with(&base) {
+                continue;
+            }
+            let d = if c.is_dir() { c.clone() } else { c.parent().map(Path::to_path_buf).unwrap_or_else(|| c.clone()) };
+            if !v.contains(&d) {
+                v.push(d);
+            }
+        }
+        v
+    };
+    let cli = Cli::do_caminho(ia, programa);
+    let mut c = Comando { programa: programa.to_path_buf(), cli, args: Vec::new(), entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Texto };
+    match cli {
+        Cli::Codex => {
             static SEQ: AtomicU64 = AtomicU64::new(0);
             let _ = std::fs::create_dir_all(tmp);
             let saida = tmp.join(format!("codex-{}-{}.txt", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
             let mut a = vec!["exec".to_string()];
             // as imagens vão anexadas; o --image aceita vários valores, então vem antes das outras opções
-            for c in caminhos.iter().filter(|c| eh_imagem(c)) {
-                a.extend(["--image".to_string(), texto(c)]);
+            for img in caminhos.iter().filter(|c| eh_imagem(c)) {
+                a.extend(["--image".to_string(), texto(img)]);
             }
             a.extend(["--sandbox", "read-only", "--skip-git-repo-check"].map(String::from));
             a.extend(["--cd".to_string(), texto(pasta), "--output-last-message".to_string(), texto(&saida), "-".to_string()]);
-            (a, Vec::new(), Some(saida))
+            (c.args, c.entrada, c.saida_em) = (a, Some(entrada), Some(saida));
         }
-        Ia::Gemini => {
-            // o Gemini só lê dentro da pasta e das incluídas: as de fora entram com --include-directories
-            let dentro = |c: &Path| {
-                let base = std::fs::canonicalize(pasta).unwrap_or_else(|_| pasta.to_path_buf());
-                std::fs::canonicalize(c).unwrap_or_else(|_| c.to_path_buf()).starts_with(base)
-            };
-            let mut a = Vec::new();
-            let mut incluidas: Vec<PathBuf> = Vec::new();
-            for c in caminhos.iter().filter(|c| !dentro(c)) {
-                let d = if c.is_dir() { c.clone() } else { c.parent().map(Path::to_path_buf).unwrap_or_else(|| c.clone()) };
-                if !incluidas.contains(&d) {
-                    a.extend(["--include-directories".to_string(), texto(&d)]);
-                    incluidas.push(d);
-                }
+        Cli::GeminiCli => {
+            for d in de_fora() {
+                c.args.extend(["--include-directories".to_string(), texto(&d)]);
             }
-            a.extend(["--approval-mode", "default", "-p", PROMPT_GEMINI].map(String::from));
+            c.args.extend(["--approval-mode", "default", "-p", PROMPT_GEMINI].map(String::from));
+            c.entrada = Some(entrada);
             // sem login, o Gemini CLI abriria o navegador sozinho: assim ele só falha (e a ferramenta avisa)
-            (a, vec![("NO_BROWSER".to_string(), "true".to_string())], None)
+            c.env.push(("NO_BROWSER".to_string(), "true".to_string()));
         }
-    };
-    Ok(Comando { programa: programa.to_path_buf(), args, entrada, pasta: pasta.to_path_buf(), env, saida_em })
+        Cli::Antigravity => {
+            for d in de_fora() {
+                c.args.extend(["--add-dir".to_string(), texto(&d)]);
+            }
+            // o plan só busca e lê (sem ele, o agy fora do terminal entra no auto, que edita e roda comandos), e o
+            // --sandbox restringe o terminal; nunca o --dangerously-skip-permissions: o que pedir aprovação é negado e
+            // o agy segue. Sem expandir comandos de barra nem skills do pedido. O tempo do agy acaba um pouco antes do
+            // daqui (que é quem garante: encerra pelo PID)
+            c.args.extend(["--mode", "plan", "--sandbox", "--disable-slash-commands", "--print-timeout"].map(String::from));
+            c.args.push(format!("{}s", tempo_do_agy(tempo_maximo)));
+            if pedido_no_argumento(programa, &c.args, &entrada) {
+                c.args.extend(["--output-format", "json", "-p"].map(String::from));
+                c.args.push(entrada);
+                c.formato = Formato::Json;
+            } else {
+                c.args.extend(["--input-format", "stream-json", "--output-format", "stream-json"].map(String::from));
+                c.entrada = Some(format!("{}\n", serde_json::json!({"event": "user", "message": {"content": entrada}})));
+                c.formato = Formato::StreamJson;
+            }
+            // sem se atualizar no meio da chamada e sem as cores do terminal
+            c.env.extend([("AGY_CLI_DISABLE_AUTO_UPDATE", "true"), ("NO_COLOR", "1")].map(|(k, v)| (k.to_string(), v.to_string())));
+        }
+    }
+    Ok(c)
+}
+
+/// O `--print-timeout` do `agy`, em segundos: um pouco menos que o tempo máximo da chamada (nunca 0, que é sem limite).
+pub fn tempo_do_agy(tempo_maximo: Duration) -> u64 {
+    let s = tempo_maximo.as_secs();
+    s.saturating_sub((s / 20).max(5)).max(1)
+}
+
+/// O pedido do `agy` pode ir no `-p`? Só se a linha de comando inteira couber no [`MAX_LINHA_DE_COMANDO`] e se o
+/// programa abrir direto: um `.cmd`/`.bat` passa pelo cmd.exe (que não aceita quebra de linha num argumento) e um
+/// `.ps1` pelo PowerShell.
+pub fn pedido_no_argumento(programa: &Path, args: &[String], pedido: &str) -> bool {
+    let script = programa.extension().is_some_and(|e| ["cmd", "bat", "ps1"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+    // cada aspa e cada barra pode virar duas no escape; mais as aspas e o espaço de cada argumento
+    let custo = |t: &str| t.encode_utf16().count() + t.chars().filter(|c| *c == '"' || *c == '\\').count() + 3;
+    let linha = custo(&programa.to_string_lossy()) + args.iter().map(|a| custo(a)).sum::<usize>() + custo("-p") + custo(pedido);
+    !script && linha <= MAX_LINHA_DE_COMANDO
 }
 
 fn eh_imagem(p: &Path) -> bool {
@@ -161,10 +236,10 @@ fn ler_em_fundo(r: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>
 }
 
 /// Roda o comando até o fim, o tempo máximo ou o cancelamento.
-pub fn rodar(c: &Comando, ia: Ia, limite: Duration, cancelado: &AtomicBool) -> Fim {
+pub fn rodar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Fim {
     let inicio = Instant::now();
     let mut cmd = processo(&c.programa, &c.args);
-    cmd.current_dir(&c.pasta).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.current_dir(&c.pasta).stdin(if c.entrada.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     for (k, v) in &c.env {
         cmd.env(k, v);
     }
@@ -174,8 +249,7 @@ pub fn rodar(c: &Comando, ia: Ia, limite: Duration, cancelado: &AtomicBool) -> F
         Err(e) => return Fim::Erro(trf!("não consegui abrir o {programa}: {e}", programa = c.programa.display(), e)),
     };
     let g = grupo::Grupo::novo(&filho);
-    if let Some(mut si) = filho.stdin.take() {
-        let entrada = c.entrada.clone();
+    if let (Some(mut si), Some(entrada)) = (filho.stdin.take(), c.entrada.clone()) {
         // fechar a entrada (o fim da thread) é o que diz ao programa que o pedido acabou
         thread::spawn(move || {
             let _ = si.write_all(entrada.as_bytes());
@@ -214,20 +288,136 @@ pub fn rodar(c: &Comando, ia: Ia, limite: Duration, cancelado: &AtomicBool) -> F
         let _ = std::fs::remove_file(s);
         t
     });
-    let resposta = do_arquivo.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| stdout.trim().to_string());
     let ok = status.is_some_and(|s| s.success());
+    let lida = match c.formato {
+        Formato::Texto => Lida::Resposta(do_arquivo.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| stdout.trim().to_string())),
+        Formato::Json => ler_json(&stdout),
+        Formato::StreamJson => ler_stream_json(&stdout),
+    };
+    let (resposta, erro_do_programa) = match lida {
+        Lida::Resposta(t) => (t, None),
+        Lida::Erro(e) => (String::new(), Some(e)),
+    };
     if ok && !resposta.is_empty() {
         return Fim::Resposta(resposta);
     }
-    if parece_sem_login(ia, &format!("{stdout}\n{stderr}")) {
+    // a saída em JSON pode repetir o pedido (que pode falar de login): só o erro que o programa deu e o stderr
+    let texto_da_saida = if c.formato == Formato::Texto { stdout.as_str() } else { "" };
+    let tudo = format!("{}\n{texto_da_saida}\n{stderr}", erro_do_programa.as_deref().unwrap_or(""));
+    if parece_sem_login(c.cli, &tudo) {
         return Fim::SemLogin;
     }
-    let detalhe = cauda(if stderr.trim().is_empty() { &stdout } else { &stderr });
-    if ok {
+    let detalhe = cauda(match &erro_do_programa {
+        Some(e) if !e.trim().is_empty() => e,
+        _ if !stderr.trim().is_empty() => &stderr,
+        // os eventos do stream-json (com o pedido de volta) não dizem nada à pessoa
+        _ if c.formato != Formato::StreamJson => &stdout,
+        _ => "",
+    });
+    if ok && erro_do_programa.is_none() {
+        if c.cli == Cli::Antigravity && stdout.trim().is_empty() && stderr.trim().is_empty() {
+            // as versões antigas do agy, sem terminal, saíam sem escrever nada
+            return Fim::Erro(tr!("o Antigravity CLI terminou sem escrever nada; atualize o agy (rode `agy update` ou o instalador de novo)").to_string());
+        }
         return Fim::Erro(if detalhe.is_empty() { tr!("o programa terminou sem resposta").to_string() } else { trf!("o programa terminou sem resposta: {detalhe}", detalhe) });
     }
+    if ok {
+        return Fim::Erro(trf!("o {cli} não conseguiu responder: {detalhe}", cli = c.cli.nome(), detalhe));
+    }
     let codigo = status.and_then(|s| s.code()).map(|c| c.to_string()).unwrap_or_else(|| "?".into());
-    Fim::Erro(trf!("o {cli} saiu com erro ({codigo}): {detalhe}", cli = ia.nome_do_cli(), codigo, detalhe))
+    Fim::Erro(trf!("o {cli} saiu com erro ({codigo}): {detalhe}", cli = c.cli.nome(), codigo, detalhe))
+}
+
+/// O que se leu da saída JSON do `agy`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lida {
+    /// A resposta (vazia se não veio nenhuma).
+    Resposta(String),
+    /// O `agy` disse que não deu certo (o `error` dele, ou o `status`).
+    Erro(String),
+}
+
+/// Os `status` do `agy` que querem dizer que a chamada não deu certo (o `RUNNING` e o `WAITING` são de quem ainda não
+/// acabou).
+const STATUS_DE_ERRO: [&str; 4] = ["ERROR", "CANCELED", "INTERRUPTED", "INVALID"];
+
+/// O texto do `error` de um objeto (um texto, ou um objeto com `message`).
+fn erro_do_objeto(v: &Value) -> Option<String> {
+    match v.get("error")? {
+        Value::String(t) if !t.trim().is_empty() => Some(t.trim().to_string()),
+        Value::Object(o) => o.get("message").and_then(Value::as_str).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).or_else(|| Some(Value::Object(o.clone()).to_string())),
+        _ => None,
+    }
+}
+
+/// O resultado de um objeto com `status` (o JSON do `agy -p`, ou o último evento do `stream-json`).
+fn do_status(v: &Value) -> Option<Lida> {
+    let status = v.get("status").and_then(Value::as_str)?.to_ascii_uppercase();
+    if STATUS_DE_ERRO.contains(&status.as_str()) {
+        return Some(Lida::Erro(erro_do_objeto(v).unwrap_or_else(|| trf!("o agy terminou com o status {status}", status))));
+    }
+    if status == "SUCCESS" {
+        return Some(Lida::Resposta(v.get("response").or_else(|| v.get("result")).and_then(Value::as_str).unwrap_or("").trim().to_string()));
+    }
+    None
+}
+
+/// A saída do `agy --output-format json`: o `response` se o `status` for `SUCCESS`; senão o `error`. Se não for JSON
+/// (uma versão que não conhece a opção), a saída é a resposta.
+pub fn ler_json(saida: &str) -> Lida {
+    let t = saida.trim();
+    // o objeto inteiro, ou a última linha que é um objeto (se algo veio antes dele)
+    let objeto = serde_json::from_str::<Value>(t).ok().filter(Value::is_object).or_else(|| t.lines().rev().find_map(|l| serde_json::from_str::<Value>(l.trim()).ok().filter(Value::is_object)));
+    match objeto {
+        Some(v) => do_status(&v).unwrap_or_else(|| match erro_do_objeto(&v) {
+            Some(e) => Lida::Erro(e),
+            None => Lida::Resposta(v.get("response").and_then(Value::as_str).unwrap_or("").trim().to_string()),
+        }),
+        None => Lida::Resposta(t.to_string()),
+    }
+}
+
+/// O texto de uma mensagem: um texto, ou uma lista de partes (`{"type": "text", "text": …}` ou textos).
+fn texto_da_mensagem(v: &Value) -> Option<String> {
+    let t = match v {
+        Value::String(t) => t.clone(),
+        Value::Array(partes) => partes.iter().filter_map(|p| p.as_str().or_else(|| p.get("text").and_then(Value::as_str))).collect::<Vec<_>>().join(""),
+        Value::Object(_) => return v.get("content").or_else(|| v.get("text")).and_then(texto_da_mensagem),
+        _ => return None,
+    };
+    Some(t).filter(|t| !t.trim().is_empty())
+}
+
+/// A saída do `agy --output-format stream-json` (um evento por linha; o formato dos eventos não está documentado em
+/// detalhe, então a leitura é cuidadosa): o último evento com `status` (de quem acabou) decide; sem o texto nele, o
+/// último `response`/`result`; senão a última mensagem inteira que não é do usuário; senão os pedaços (`delta`) juntos;
+/// senão o último `error`. Nada disso: a resposta vazia.
+pub fn ler_stream_json(saida: &str) -> Lida {
+    let eventos: Vec<Value> = saida.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).filter(Value::is_object).collect();
+    if let Some(l) = eventos.iter().rev().find_map(do_status) {
+        // um SUCCESS sem o texto: a resposta pode estar nos eventos de antes
+        if !matches!(&l, Lida::Resposta(t) if t.is_empty()) {
+            return l;
+        }
+    }
+    if let Some(t) = eventos.iter().rev().find_map(|v| v.get("response").or_else(|| v.get("result")).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty())) {
+        return Lida::Resposta(t.to_string());
+    }
+    let tipo = |v: &Value| ["event", "type", "role"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+    let do_usuario = |v: &Value| tipo(v).contains("user") || v.get("message").and_then(|m| m.get("role")).and_then(Value::as_str) == Some("user");
+    let pedaco = |v: &Value| tipo(v).contains("delta") || tipo(v).contains("chunk");
+    let mensagem = |v: &Value| v.get("message").or_else(|| v.get("content")).or_else(|| v.get("text")).and_then(texto_da_mensagem);
+    if let Some(t) = eventos.iter().rev().filter(|v| !do_usuario(v) && !pedaco(v)).find_map(mensagem) {
+        return Lida::Resposta(t.trim().to_string());
+    }
+    let pedacos: String = eventos.iter().filter(|v| !do_usuario(v) && pedaco(v)).filter_map(|v| v.get("delta").or_else(|| v.get("text")).or_else(|| v.get("content")).and_then(texto_da_mensagem)).collect();
+    if !pedacos.trim().is_empty() {
+        return Lida::Resposta(pedacos.trim().to_string());
+    }
+    match eventos.iter().rev().find_map(erro_do_objeto) {
+        Some(e) => Lida::Erro(e),
+        None => Lida::Resposta(String::new()),
+    }
 }
 
 /// O fim de uma saída (o erro costuma estar nas últimas linhas).
@@ -261,7 +451,7 @@ pub fn limpar(s: &str) -> String {
 }
 
 /// A saída diz que falta o login? (Só olhada quando o programa falhou ou não respondeu.)
-pub fn parece_sem_login(ia: Ia, texto: &str) -> bool {
+pub fn parece_sem_login(cli: Cli, texto: &str) -> bool {
     let t = texto.to_lowercase();
     let comuns = [
         "not logged in",
@@ -276,9 +466,10 @@ pub fn parece_sem_login(ia: Ia, texto: &str) -> bool {
         "re-authenticate",
         "reauthenticate",
     ];
-    let proprios: &[&str] = match ia {
-        Ia::Chatgpt => &["codex login", "openai_api_key"],
-        Ia::Gemini => &["auth method", "gemini_api_key", "google_genai_use", "authorization code", "authorize this app"],
+    let proprios: &[&str] = match cli {
+        Cli::Codex => &["codex login", "openai_api_key"],
+        Cli::Antigravity => &["sign in", "signed in", "sign-in", "auth required"],
+        Cli::GeminiCli => &["auth method", "gemini_api_key", "google_genai_use", "authorization code", "authorize this app"],
     };
     comuns.iter().chain(proprios).any(|a| t.contains(a))
 }
@@ -404,17 +595,19 @@ mod testes {
         std::fs::create_dir_all(pasta.join("src")).unwrap();
         std::fs::write(pasta.join("tela.png"), "x").unwrap();
         let p = Pedido { prompt: "  Revise o diff  ".into(), caminhos: vec!["src".into(), "tela.png".into(), "src".into(), " ".into()] };
-        let c = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp")).unwrap();
+        let c = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp"), Duration::from_secs(600)).unwrap();
         let img = pasta.join("tela.png").to_string_lossy().into_owned();
         let saida = c.saida_em.clone().unwrap().to_string_lossy().into_owned();
         let pasta_s = pasta.to_string_lossy().into_owned();
         assert_eq!(c.args, ["exec", "--image", &img, "--sandbox", "read-only", "--skip-git-repo-check", "--cd", &pasta_s, "--output-last-message", &saida, "-"]);
-        assert!(c.entrada.contains("\n\nRevise o diff\n"));
-        assert!(c.entrada.contains(&format!("- {} (folder)\n", pasta.join("src").display())));
-        assert_eq!(c.entrada.matches("(folder)").count(), 1);
+        let entrada = c.entrada.clone().unwrap();
+        assert!(entrada.contains("\n\nRevise o diff\n"));
+        assert!(entrada.contains(&format!("- {} (folder)\n", pasta.join("src").display())));
+        assert_eq!(entrada.matches("(folder)").count(), 1);
         assert!(c.env.is_empty());
+        assert_eq!((c.cli, c.formato), (Cli::Codex, Formato::Texto));
         // dois comandos, dois arquivos de saída
-        let d = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp")).unwrap();
+        let d = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp"), Duration::from_secs(600)).unwrap();
         assert_ne!(c.saida_em, d.saida_em);
     }
 
@@ -428,20 +621,175 @@ mod testes {
         std::fs::write(fora.join("a.log"), "x").unwrap();
         std::fs::write(fora.join("b.log"), "x").unwrap();
         let p = Pedido { prompt: "Resuma".into(), caminhos: vec!["docs".into(), fora.join("a.log").to_string_lossy().into(), fora.join("b.log").to_string_lossy().into()] };
-        let c = montar(Ia::Gemini, Path::new("gemini"), &p, &pasta, dir.path()).unwrap();
+        let c = montar(Ia::Gemini, Path::new("gemini"), &p, &pasta, dir.path(), Duration::from_secs(600)).unwrap();
         let fora_s = fora.to_string_lossy().into_owned();
+        assert_eq!(c.cli, Cli::GeminiCli);
         assert_eq!(c.args, ["--include-directories", &fora_s, "--approval-mode", "default", "-p", PROMPT_GEMINI]);
         assert_eq!(c.env, [("NO_BROWSER".to_string(), "true".to_string())]);
         assert!(c.saida_em.is_none());
+        assert!(c.entrada.unwrap().contains("\n\nResuma\n"));
         assert!(!c.args.iter().any(|a| a == "-y" || a == "--yolo" || a == "yolo" || a == "auto_edit"));
+    }
+
+    /// Um pedido com aspas, barras, acentos e quebras de linha (o que o escape do Windows tem de aguentar).
+    fn pedido_dificil(n: usize) -> String {
+        "Leia \"src\\main.rs\" e diga: é seguro?\n- linha 2\n".repeat(n)
+    }
+
+    #[test]
+    fn monta_o_agy_curto_no_argumento_em_modo_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let pasta = dir.path().join("proj");
+        let fora = dir.path().join("logs");
+        std::fs::create_dir_all(pasta.join("docs")).unwrap();
+        std::fs::create_dir_all(&fora).unwrap();
+        std::fs::write(fora.join("a.log"), "x").unwrap();
+        let agy = dir.path().join(if cfg!(windows) { "agy.exe" } else { "agy" });
+        let prompt = pedido_dificil(3);
+        let p = Pedido { prompt: prompt.clone(), caminhos: vec!["docs".into(), fora.join("a.log").to_string_lossy().into()] };
+        let c = montar(Ia::Gemini, &agy, &p, &pasta, dir.path(), Duration::from_secs(600)).unwrap();
+        let fora_s = fora.to_string_lossy().into_owned();
+        assert_eq!((c.cli, c.formato), (Cli::Antigravity, Formato::Json));
+        assert_eq!(&c.args[..12], ["--add-dir", &fora_s, "--mode", "plan", "--sandbox", "--disable-slash-commands", "--print-timeout", "570s", "--output-format", "json", "-p", &c.args[11]]);
+        assert_eq!(c.args.len(), 12);
+        // o pedido inteiro no -p (o preâmbulo, o pedido e os caminhos), e a entrada fechada
+        assert!(c.args[11].starts_with(PREAMBULO) && c.args[11].contains(prompt.trim()));
+        assert!(c.args[11].contains(&format!("- {} (folder)
+", pasta.join("docs").display())));
+        assert!(c.args[11].contains(&fora.join("a.log").display().to_string()));
+        assert_eq!(c.entrada, None);
+        assert_eq!(c.pasta, pasta);
+        assert!(c.saida_em.is_none());
+        assert_eq!(c.env, [("AGY_CLI_DISABLE_AUTO_UPDATE".to_string(), "true".to_string()), ("NO_COLOR".to_string(), "1".to_string())]);
+        assert!(!c.args.iter().any(|a| a.contains("dangerously") || a == "auto" || a == "accept-edits" || a == "--approval-mode"));
+    }
+
+    #[test]
+    fn monta_o_agy_longo_pela_entrada_em_stream_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let agy = dir.path().join(if cfg!(windows) { "agy.exe" } else { "agy" });
+        // um pouco abaixo do limite cabe; acima, vai pela entrada
+        let caber = |n: usize| montar(Ia::Gemini, &agy, &Pedido { prompt: pedido_dificil(n), caminhos: vec![] }, dir.path(), dir.path(), Duration::from_secs(600)).unwrap();
+        let unidades = pedido_dificil(1).encode_utf16().count() + 3;
+        assert_eq!(caber(MAX_LINHA_DE_COMANDO / unidades / 2).formato, Formato::Json);
+        let c = caber(MAX_LINHA_DE_COMANDO / unidades + 1);
+        assert_eq!(c.formato, Formato::StreamJson);
+        assert_eq!(c.args, ["--mode", "plan", "--sandbox", "--disable-slash-commands", "--print-timeout", "570s", "--input-format", "stream-json", "--output-format", "stream-json"]);
+        assert!(!c.args.iter().any(|a| a == "-p" || a == "--print" || a == "--prompt"));
+        // uma linha de NDJSON com o pedido inteiro, e o fim de linha
+        let entrada = c.entrada.unwrap();
+        assert!(entrada.ends_with('\n') && entrada.trim_end().lines().count() == 1);
+        let v: Value = serde_json::from_str(entrada.trim_end()).unwrap();
+        assert_eq!(v["event"], "user");
+        let texto = v["message"]["content"].as_str().unwrap();
+        assert!(texto.starts_with(PREAMBULO) && texto.contains(pedido_dificil(2).trim()));
+        // um programa que passa pelo cmd.exe ou pelo PowerShell: sempre pela entrada (o .cmd não aceita quebra de linha)
+        for nome in ["agy.cmd", "agy.BAT", "agy.ps1"] {
+            let c = montar(Ia::Gemini, &dir.path().join(nome), &Pedido { prompt: "curto".into(), caminhos: vec![] }, dir.path(), dir.path(), Duration::from_secs(600)).unwrap();
+            assert_eq!((c.cli, c.formato), (Cli::Antigravity, Formato::StreamJson), "{nome}");
+        }
+    }
+
+    #[test]
+    fn o_tempo_do_agy_fica_abaixo_do_tempo_maximo() {
+        assert_eq!(tempo_do_agy(Duration::from_secs(600)), 570);
+        assert_eq!(tempo_do_agy(Duration::from_secs(60)), 55);
+        assert_eq!(tempo_do_agy(Duration::from_secs(3)), 1);
+        assert_eq!(tempo_do_agy(Duration::ZERO), 1);
+    }
+
+    #[test]
+    fn le_a_saida_json_do_agy() {
+        assert_eq!(ler_json(r#"{"status":"SUCCESS","response":"  a resposta \n","conversation_id":"c1","num_turns":2}"#), Lida::Resposta("a resposta".into()));
+        assert_eq!(ler_json(r#"{"status":"ERROR","error":"quota exceeded"}"#), Lida::Erro("quota exceeded".into()));
+        assert_eq!(ler_json(r#"{"status":"ERROR","error":{"code":7,"message":"Authentication required"}}"#), Lida::Erro("Authentication required".into()));
+        assert_eq!(ler_json(r#"{"status":"CANCELED"}"#), Lida::Erro("o agy terminou com o status CANCELED".into()));
+        // algo antes do objeto; e uma versão sem a opção: o texto é a resposta
+        assert_eq!(ler_json("aviso qualquer\n{\"status\":\"SUCCESS\",\"response\":\"ok\"}"), Lida::Resposta("ok".into()));
+        assert_eq!(ler_json("  só texto \n"), Lida::Resposta("só texto".into()));
+        assert_eq!(ler_json(""), Lida::Resposta(String::new()));
+    }
+
+    #[test]
+    fn le_a_saida_stream_json_do_agy() {
+        let com_status = r#"{"event":"user","message":{"content":"pedido"}}
+{"event":"tool","name":"view_file","status":"RUNNING"}
+{"event":"tool","name":"run_command","error":"denied in headless mode"}
+{"event":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"parcial"}]}}
+{"event":"result","status":"SUCCESS","response":"a resposta final"}"#;
+        assert_eq!(ler_stream_json(com_status), Lida::Resposta("a resposta final".into()));
+        // sem o texto no fim: a última mensagem que não é do usuário (o erro de uma ferramenta negada não conta)
+        let sem = "{\"event\":\"user\",\"message\":{\"content\":\"pedido\"}}\n{\"event\":\"tool\",\"error\":\"denied\"}\nlixo\n{\"event\":\"assistant\",\"message\":{\"content\":\"a mensagem\"}}\n{\"event\":\"done\",\"status\":\"SUCCESS\"}";
+        assert_eq!(ler_stream_json(sem), Lida::Resposta("a mensagem".into()));
+        // só pedaços
+        let pedacos = "{\"type\":\"text_delta\",\"delta\":\"Olá, \"}\n{\"type\":\"text_delta\",\"delta\":\"mundo\"}";
+        assert_eq!(ler_stream_json(pedacos), Lida::Resposta("Olá, mundo".into()));
+        // o fim com erro
+        assert_eq!(ler_stream_json("{\"event\":\"result\",\"status\":\"ERROR\",\"error\":\"authentication required\"}"), Lida::Erro("authentication required".into()));
+        // só o pedido de volta, ou nada: vazia
+        assert_eq!(ler_stream_json("{\"event\":\"user\",\"message\":{\"content\":\"pedido\"}}"), Lida::Resposta(String::new()));
+        assert_eq!(ler_stream_json(""), Lida::Resposta(String::new()));
     }
 
     #[test]
     fn recusa_pedido_vazio_e_caminho_que_nao_existe() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(montar(Ia::Gemini, Path::new("g"), &Pedido { prompt: " \n".into(), caminhos: vec![] }, dir.path(), dir.path()).unwrap_err(), "o pedido (prompt) está vazio");
-        let e = montar(Ia::Gemini, Path::new("g"), &Pedido { prompt: "x".into(), caminhos: vec!["nao-existe.pdf".into()] }, dir.path(), dir.path()).unwrap_err();
+        let t = Duration::from_secs(600);
+        assert_eq!(montar(Ia::Gemini, Path::new("agy"), &Pedido { prompt: " \n".into(), caminhos: vec![] }, dir.path(), dir.path(), t).unwrap_err(), "o pedido (prompt) está vazio");
+        let e = montar(Ia::Gemini, Path::new("g"), &Pedido { prompt: "x".into(), caminhos: vec!["nao-existe.pdf".into()] }, dir.path(), dir.path(), t).unwrap_err();
         assert!(e.starts_with("não achei o caminho ") && e.ends_with("nao-existe.pdf"), "{e}");
+    }
+
+    /// Um programa falso (um `.cmd` no Windows, um script sh nos outros) com as linhas dadas para cada sistema.
+    fn falso(dir: &Path, nome: &str, cmd: &[&str], sh: &[&str]) -> PathBuf {
+        let arq = dir.join(if cfg!(windows) { format!("{nome}.cmd") } else { nome.to_string() });
+        let corpo = if cfg!(windows) { format!("@echo off\r\n{}\r\n", cmd.join("\r\n")) } else { format!("#!/bin/sh\n{}\n", sh.join("\n")) };
+        std::fs::write(&arq, corpo).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&arq, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        arq
+    }
+
+    /// O comando do `agy -p` (o formato JSON e a entrada fechada) com um programa qualquer no lugar.
+    fn agy_com_p(programa: PathBuf, pasta: &Path) -> Comando {
+        let args = ["--mode", "plan", "--output-format", "json", "-p", "curto"].map(String::from).to_vec();
+        Comando { programa, cli: Cli::Antigravity, args, entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Json }
+    }
+
+    #[test]
+    fn roda_o_agy_com_p_e_a_entrada_fechada() {
+        let dir = tempfile::tempdir().unwrap();
+        let nao = AtomicBool::new(false);
+        let t = Duration::from_secs(20);
+        // a entrada fechada: o programa que lê a entrada não fica esperando
+        let json_ok = r#"{"status":"SUCCESS","response":"resposta do agy"}"#;
+        let ok = falso(dir.path(), "ok", &["findstr \"^\" > nul", &format!("echo {json_ok}"), "exit /b 0"], &["cat > /dev/null", &format!("echo '{json_ok}'")]);
+        let inicio = Instant::now();
+        assert_eq!(rodar(&agy_com_p(ok, dir.path()), t, &nao), Fim::Resposta("resposta do agy".into()));
+        assert!(inicio.elapsed() < Duration::from_secs(10));
+        // sem login (no stderr)
+        let sem = falso(dir.path(), "sem", &["echo Error: authentication required 1>&2", "exit /b 1"], &["echo 'Error: authentication required' >&2", "exit 1"]);
+        assert_eq!(rodar(&agy_com_p(sem, dir.path()), t, &nao), Fim::SemLogin);
+        // o status de erro com saída 0
+        let json_erro = r#"{"status":"ERROR","error":"weekly quota exceeded"}"#;
+        let erro = falso(dir.path(), "erro", &[&format!("echo {json_erro}"), "exit /b 0"], &[&format!("echo '{json_erro}'")]);
+        assert_eq!(rodar(&agy_com_p(erro, dir.path()), t, &nao), Fim::Erro("o Antigravity CLI não conseguiu responder: weekly quota exceeded".into()));
+        // saiu bem sem escrever nada: atualizar o agy
+        let mudo = falso(dir.path(), "mudo", &["exit /b 0"], &["exit 0"]);
+        let Fim::Erro(e) = rodar(&agy_com_p(mudo, dir.path()), t, &nao) else { panic!("devia ser erro") };
+        assert!(e.contains("agy update"), "{e}");
+        // um texto que não é JSON (uma versão sem a opção): é a resposta
+        let texto = falso(dir.path(), "texto", &["echo resposta em texto", "exit /b 0"], &["echo 'resposta em texto'"]);
+        assert_eq!(rodar(&agy_com_p(texto, dir.path()), t, &nao), Fim::Resposta("resposta em texto".into()));
+        // no stream-json, o pedido de volta que fala de login não é falta de login
+        let eco = r#"{"event":"user","message":{"content":"revise a tela de sign in"}}"#;
+        let falhou = falso(dir.path(), "eco", &["findstr \"^\" > nul", &format!("echo {eco}"), "echo travou 1>&2", "exit /b 2"], &["cat > /dev/null", &format!("echo '{eco}'"), "echo travou >&2", "exit 2"]);
+        let mut c = agy_com_p(falhou, dir.path());
+        (c.formato, c.entrada) = (Formato::StreamJson, Some(format!("{eco}\n")));
+        assert_eq!(rodar(&c, t, &nao), Fim::Erro("o Antigravity CLI saiu com erro (2): travou".into()));
     }
 
     #[test]
@@ -456,9 +804,13 @@ mod testes {
 
     #[test]
     fn reconhece_a_falta_de_login() {
-        assert!(parece_sem_login(Ia::Gemini, "Please set an Auth method in your settings.json or specify GEMINI_API_KEY"));
-        assert!(parece_sem_login(Ia::Chatgpt, "Error: Not logged in. Run `codex login`."));
-        assert!(parece_sem_login(Ia::Chatgpt, "unexpected status 401 Unauthorized"));
-        assert!(!parece_sem_login(Ia::Gemini, "Error: quota exceeded"));
+        assert!(parece_sem_login(Cli::GeminiCli, "Please set an Auth method in your settings.json or specify GEMINI_API_KEY"));
+        assert!(parece_sem_login(Cli::Codex, "Error: Not logged in. Run `codex login`."));
+        assert!(parece_sem_login(Cli::Codex, "unexpected status 401 Unauthorized"));
+        assert!(!parece_sem_login(Cli::GeminiCli, "Error: quota exceeded"));
+        assert!(parece_sem_login(Cli::Antigravity, "Error: Authentication required. Run agy to sign in."));
+        assert!(parece_sem_login(Cli::Antigravity, "You are not signed in"));
+        assert!(parece_sem_login(Cli::Antigravity, "LOGIN REQUIRED"));
+        assert!(!parece_sem_login(Cli::Antigravity, "Error: weekly quota exceeded"));
     }
 }

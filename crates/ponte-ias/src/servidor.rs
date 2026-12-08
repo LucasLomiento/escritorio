@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::ajustes::Cli;
 use crate::executor::{self, Fim, Pedido};
 use crate::registro::{self, Entrada};
 use crate::{Ajustes, Ia, Modo, contagem};
@@ -22,7 +23,7 @@ use crate::{Ajustes, Ia, Modo, contagem};
 /// As versões do protocolo MCP que este servidor conhece (a pedida pelo cliente, se for uma delas; senão a última).
 pub const VERSOES: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 
-const DESCRICAO_GEMINI: &str = "Ask Google Gemini (the user's Gemini CLI, on the user's account) to do a read-only task in this project folder and return its answer. Best for reading a lot at once (a whole repository, huge logs, long PDFs), understanding images and video, and current information from the web. It cannot edit files or run commands. Give a self-contained prompt and list the files or folders it should read in `paths`. It can take minutes.";
+const DESCRICAO_GEMINI: &str = "Ask Google Gemini (the user's Antigravity CLI or Gemini CLI, on the user's account) to do a read-only task in this project folder and return its answer. Best for reading a lot at once (a whole repository, huge logs, long PDFs), understanding images and video, and current information from the web. It cannot edit files or run commands. Give a self-contained prompt and list the files or folders it should read in `paths`. It can take minutes.";
 
 const DESCRICAO_CHATGPT: &str = "Ask OpenAI ChatGPT (the user's Codex CLI, on the user's account, read-only sandbox) for its view and return its answer. Best for a second opinion on a code review or a hard decision, or another solution to compare with yours. It cannot edit files. Give a self-contained prompt with the context it needs and list the files or folders to read in `paths`. It can take minutes.";
 
@@ -211,7 +212,7 @@ impl Servidor {
             anotar(0, Some(msg.clone()));
             Some(resultado(&msg, true))
         };
-        let comando = match executor::montar(ia, &programa, &pedido, &self.pasta, &dados.join("tmp")) {
+        let comando = match executor::montar(ia, &programa, &pedido, &self.pasta, &dados.join("tmp"), self.ajustes.tempo_maximo()) {
             Ok(c) => c,
             Err(e) => return falhou(e),
         };
@@ -224,7 +225,8 @@ impl Servidor {
                 ia = ia.nome()
             ));
         }
-        match executor::rodar(&comando, ia, self.ajustes.tempo_maximo(), cancelado) {
+        let cli = comando.cli;
+        match executor::rodar(&comando, self.ajustes.tempo_maximo(), cancelado) {
             Fim::Resposta(t) => {
                 anotar(t.chars().count(), None);
                 Some(resultado(&executor::cortar_resposta(&t), false))
@@ -232,10 +234,13 @@ impl Servidor {
             Fim::SemLogin => {
                 trava(&self.sem_login).insert(ia);
                 self.enviar(&json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
-                falhou(trf!("o {cli} não está conectado; rode `{comando}` no terminal para entrar", cli = ia.nome_do_cli(), comando = ia.comando_de_login()))
+                falhou(match cli {
+                    Cli::Antigravity => tr!("o Antigravity CLI não está conectado: abra um terminal e rode `agy` para entrar com a sua conta do Google").to_string(),
+                    _ => trf!("o {cli} não está conectado; rode `{comando}` no terminal para entrar", cli = cli.nome(), comando = cli.comando_de_login()),
+                })
             }
             Fim::Erro(e) => falhou(e),
-            Fim::TempoEsgotado => falhou(trf!("o {cli} não respondeu em {tempo} e foi encerrado", cli = ia.nome_do_cli(), tempo = duracao(self.ajustes.tempo_maximo()))),
+            Fim::TempoEsgotado => falhou(trf!("o {cli} não respondeu em {tempo} e foi encerrado", cli = cli.nome(), tempo = duracao(self.ajustes.tempo_maximo()))),
             Fim::Cancelado => {
                 anotar(0, Some("cancelado".into()));
                 None
