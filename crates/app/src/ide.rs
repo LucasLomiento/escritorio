@@ -266,6 +266,7 @@ pub mod busca;
 pub mod escrita;
 pub mod git;
 pub mod git_acoes;
+pub mod github;
 pub mod icones;
 pub mod visor3d;
 mod vista;

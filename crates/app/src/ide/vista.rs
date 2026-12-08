@@ -16,6 +16,9 @@ mod espelho;
 mod fechadas;
 mod git_desenho;
 mod git_painel;
+// o GitHub pelo gh do usuário: a aba (pull requests e issues) e o que fica no painel do git
+mod github_aba;
+mod github_lateral;
 mod grupos;
 mod lado;
 mod lembrar;
@@ -72,6 +75,8 @@ pub enum Vista {
     /// A sessão de um agente (o terminal do Claude ou a conversa nativa) numa aba, como a extensão do Claude no VS Code
     /// (`conversa_aba.rs`). Uma aba por agente, nunca nos dois grupos ao mesmo tempo.
     Conversa(Entity<crate::conversa::Conversa>),
+    /// A aba GitHub (pull requests e issues, `github_aba`) ou o log de um check.
+    GitHub(github_aba::ConteudoGitHub),
 }
 
 pub struct Aba {
@@ -248,6 +253,8 @@ pub struct Ide {
     reler_git_depois: bool,
     /// O painel do git (a aba Alterações; `git_painel.rs`).
     gp: git_painel::PainelGit,
+    /// O GitHub (a aba e o que fica no painel do git; `github_aba`).
+    gh: github_aba::EstadoGitHub,
     /// Abas que mudaram no disco sem nada digitado aqui: recarregam no próximo desenho (precisa da janela).
     pendente_recarga: Vec<String>,
     /// As tarefas do projeto (a aba Tarefas).
@@ -456,6 +463,7 @@ impl Ide {
             lendo_git: false,
             reler_git_depois: false,
             gp: Default::default(),
+            gh: Default::default(),
             pendente_recarga: Vec::new(),
             tarefas,
             _subs_tarefas: subs_tarefas,
@@ -589,7 +597,7 @@ impl Ide {
         let raiz = self.raiz.clone();
         // as versões no disco das abas de arquivo (para ver se um agente mexeu nelas)
         // (os modelos 3D ficam de fora: são grandes para ler inteiros a cada vez; o visor confere tamanho e data)
-        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none() && !matches!(a.vista, Vista::Modelo3d(_) | Vista::Conversa(_))).map(|a| a.caminho.clone()).collect();
+        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none() && !matches!(a.vista, Vista::Modelo3d(_) | Vista::Conversa(_) | Vista::GitHub(_))).map(|a| a.caminho.clone()).collect();
         for a in &self.abas {
             if let Vista::Modelo3d(v) = &a.vista {
                 v.update(cx, |v, cx| v.conferir_disco(cx));
@@ -1220,6 +1228,12 @@ impl Ide {
             self.fechar_conversa(i, cx);
             return;
         }
+        // a do GitHub (e a de um log) só sai: não é arquivo para reabrir
+        if matches!(self.abas[i].vista, Vista::GitHub(_)) {
+            self.tirar_aba(i);
+            cx.notify();
+            return;
+        }
         // o mesmo arquivo continua aberto no outro grupo (com o texto): fecha sem perguntar, como no VS Code
         let gemea = self.abas[i].diff.is_none() && self.abas.iter().enumerate().any(|(j, b)| j != i && b.diff.is_none() && b.caminho == self.abas[i].caminho);
         if self.abas[i].sujo && !sem_perguntar && !gemea {
@@ -1817,6 +1831,7 @@ impl Ide {
             itens.push(ItemMenu::Sep);
             itens.push(ItemMenu::novo(tr!("Mandar para o terminal"), acao(Box::new(move |ide, w, cx| ide.mencionar(&c7, None, w, cx)))));
             itens.push(ItemMenu::novo(tr!("Mostrar na pasta"), acao(Box::new(move |ide, _, _| ide.mostrar_na_pasta(&c8)))));
+            itens.extend(self.item_github_arquivo(&caminhos[0], None, cx));
         }
         self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();
@@ -1862,33 +1877,35 @@ impl Ide {
         let fraca = cx.entity().downgrade();
         let (f1, f2, f3) = (fraca.clone(), fraca.clone(), fraca);
         let r2 = referencia.clone();
-        self.menu = Some(Menu::novo(
-            x,
-            y,
-            vec![
-                ItemMenu::novo(tr!("Mandar para o terminal"), move |w, cx| {
-                    let _ = f1.update(cx, |ide: &mut Ide, cx| ide.mencionar(&caminho, Some((ini, fim)), w, cx));
-                })
-                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::MencionarSelecao)),
-                ItemMenu::novo(tr!("Rodar no terminal"), move |w, cx| {
-                    if let Some(t) = rodar.clone() {
-                        let _ = f3.update(cx, |ide: &mut Ide, cx| ide.rodar_no_terminal(t, w, cx));
-                    }
-                })
-                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::RodarSelecao))
-                .desativado(sem_rodar),
-                ItemMenu::novo(tr!("Copiar referência"), move |_, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(r2.clone()));
-                    let _ = f2.update(cx, |ide: &mut Ide, cx| {
-                        ide.nota(trf!("Copiado: {r2}", r2));
-                        cx.notify();
-                    });
-                })
-                .dica(Some(referencia)),
-                ItemMenu::Sep,
-                ItemMenu::novo(tr!("Copiar"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()))).atalho("Ctrl+C"),
-            ],
-        ));
+        let github = self.item_github_arquivo(&caminho, Some((ini, fim)), cx);
+        let mut itens = vec![
+            ItemMenu::novo(tr!("Mandar para o terminal"), move |w, cx| {
+                let _ = f1.update(cx, |ide: &mut Ide, cx| ide.mencionar(&caminho, Some((ini, fim)), w, cx));
+            })
+            .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::MencionarSelecao)),
+            ItemMenu::novo(tr!("Rodar no terminal"), move |w, cx| {
+                if let Some(t) = rodar.clone() {
+                    let _ = f3.update(cx, |ide: &mut Ide, cx| ide.rodar_no_terminal(t, w, cx));
+                }
+            })
+            .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::RodarSelecao))
+            .desativado(sem_rodar),
+            ItemMenu::novo(tr!("Copiar referência"), move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(r2.clone()));
+                let _ = f2.update(cx, |ide: &mut Ide, cx| {
+                    ide.nota(trf!("Copiado: {r2}", r2));
+                    cx.notify();
+                });
+            })
+            .dica(Some(referencia)),
+            ItemMenu::Sep,
+            ItemMenu::novo(tr!("Copiar"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()))).atalho("Ctrl+C"),
+        ];
+        if let Some(g) = github {
+            itens.push(ItemMenu::Sep);
+            itens.push(g);
+        }
+        self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();
     }
 
@@ -2094,6 +2111,8 @@ impl Ide {
         self.lembrar_abas(window, cx);
         // as conversas pedidas pela principal entram; a que passou a outro agente muda o id da aba
         self.sincronizar_conversas(cx);
+        // os campos da aba GitHub e as abas de log que chegaram (precisam da janela)
+        self.github_antes_de_desenhar(window, cx);
         // o arrasto acabou (soltou em outro lugar, no painel de baixo por exemplo): nada fica marcado
         if !cx.has_active_drag() && (self.arrasto.is_some() || self.alvo.is_some() || self.alvo_embaixo) {
             self.arrasto = None;

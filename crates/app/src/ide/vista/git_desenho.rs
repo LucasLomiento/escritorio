@@ -109,6 +109,8 @@ impl Ide {
                     .child(ico(if seletor { "chevron-up" } else { "chevron-down" }).flex_none().size(px(13.)).text_color(t.apagado)),
             )
             .children(self.sincronia_el(t, cx))
+            // o GitHub (só com remoto do github.com): a aba, os checks, criar pull request, abrir no site
+            .children(self.github_lateral_el(t, cx))
             .children(self.ocupado_el(t))
             .children(self.erro_git_el(t, cx))
             .children(self.operacao_el(t, &g, info.as_ref(), cx));
