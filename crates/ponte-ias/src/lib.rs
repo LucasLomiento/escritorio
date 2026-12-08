@@ -1,10 +1,10 @@
-//! Outras IAs no Claude Code: o ChatGPT (o Codex CLI do usuário) e o Gemini (o Gemini CLI do usuário), pelas ferramentas
-//! de um servidor MCP do próprio app.
+//! Outras IAs no Claude Code: o ChatGPT (o Codex CLI do usuário) e o Gemini (o Antigravity CLI do usuário ou, sem ele, o
+//! Gemini CLI), pelas ferramentas de um servidor MCP do próprio app.
 //!
 //! - [`servidor`]: o servidor MCP (stdio, JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`), o binário
 //!   `escritorio-ias`. O Claude Code o abre a cada sessão e cada chamada passa pela permissão dele;
-//! - [`executor`]: roda o `codex exec` (sandbox read-only) ou o `gemini -p` (sem poder editar) na pasta da sessão, com o
-//!   pedido pela entrada padrão, sem shell, e encerra pelo PID (o grupo do processo) no tempo máximo;
+//! - [`executor`]: roda o `codex exec` (sandbox read-only), o `agy -p` (o modo plan, só leitura) ou o `gemini -p` (sem
+//!   poder editar) na pasta da sessão, sem shell, e encerra pelo PID (o grupo do processo) no tempo máximo;
 //! - [`contagem`] e [`registro`]: o limite de chamadas por dia e o `registro.jsonl`, na pasta de dados do app;
 //! - [`config`]: o que o app passa ao Claude Code (`--mcp-config` com o arquivo do servidor e `--append-system-prompt`
 //!   com o [`guia`]). Sem nenhuma IA ligada e instalada, nada: o Claude Code abre como sempre.

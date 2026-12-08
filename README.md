@@ -81,9 +81,11 @@ digitar do Claude.
   próprio Claude Code dá a ela (ou o nome que você deu ao agente no app). Quem conecta é o Claude Code, na sua conta;
   o Bullpen só passa a opção.
 - **Outras IAs (opcional):** em Configurações > Outras IAs, o Claude Code pode pedir ajuda ao ChatGPT (o seu Codex
-  CLI) e ao Gemini (o seu Gemini CLI), se estiverem instalados: o Gemini para ler muita coisa de uma vez (um
-  repositório inteiro, logs enormes, PDFs longos), imagem e vídeo e informação atual da web; o ChatGPT para uma segunda
-  opinião numa revisão ou decisão difícil. Cada IA fica Desligada (o padrão), "Só quando eu pedir" ou Automática, com
+  CLI) e ao Gemini (o seu Antigravity CLI, o `agy`; sem ele, o Gemini CLI, que desde junho de 2026 só funciona com uma
+  chave da API), se estiverem instalados: o Gemini para ler muita coisa de uma vez (um repositório inteiro, logs
+  enormes, PDFs longos), imagem e vídeo e informação atual da web; o ChatGPT para uma segunda opinião numa revisão ou
+  decisão difícil. Para o Gemini com a conta pessoal do Google, instale o Antigravity CLI
+  (https://antigravity.google/docs/install/) e rode `agy` uma vez no terminal para entrar. Cada IA fica Desligada (o padrão), "Só quando eu pedir" ou Automática, com
   um limite de chamadas por dia; elas só leem os arquivos do projeto, cada chamada passa pela permissão do Claude Code
   e fica anotada num registro. O Bullpen entrega ao Claude Code um servidor MCP próprio (`--mcp-config`) e um guia de
   quando delegar, sem mexer no `~/.claude`.
@@ -265,8 +267,9 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 - A única porta aberta é a dos plugins, só em `127.0.0.1`, e recusa pedidos vindos de navegador. No Windows, o clique
   numa notificação chega ao app aberto por um cano local (named pipe) que recusa conexões de outras máquinas.
 - O acesso pelo celular (Remote Control) vem desligado. Ligado, quem fala com a Anthropic é o próprio Claude Code.
-- As outras IAs vêm desligadas. Ligadas, quem fala com a OpenAI e o Google são o Codex CLI e o Gemini CLI instalados
-  por você, com as suas contas, e só quando o Claude Code chama a ferramenta (com a permissão dele).
+- As outras IAs vêm desligadas. Ligadas, quem fala com a OpenAI e o Google são o Codex CLI e o Antigravity CLI (ou o
+  Gemini CLI) instalados por você, com as suas contas, e só quando o Claude Code chama a ferramenta (com a permissão
+  dele).
 
 ## Compilar
 

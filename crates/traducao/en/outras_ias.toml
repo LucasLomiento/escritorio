@@ -14,6 +14,10 @@
 "limite do dia atingido: {n} chamadas ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Bullpen." = "daily limit reached: {n} calls to {ia} per day. To change it: Settings > Other AIs, in Bullpen."
 "o {cli} não está conectado; rode `{comando}` no terminal para entrar" = "{cli} is not signed in; run `{comando}` in a terminal to sign in"
 "o {cli} não respondeu em {tempo} e foi encerrado" = "{cli} didn't answer within {tempo} and was stopped"
+"o Antigravity CLI não está conectado: abra um terminal e rode `agy` para entrar com a sua conta do Google" = "Antigravity CLI is not signed in: open a terminal and run `agy` to sign in with your Google account"
+"o Antigravity CLI terminou sem escrever nada; atualize o agy (rode `agy update` ou o instalador de novo)" = "Antigravity CLI finished without writing anything; update agy (run `agy update` or the installer again)"
+"o {cli} não conseguiu responder: {detalhe}" = "{cli} couldn't answer: {detalhe}"
+"o agy terminou com o status {status}" = "agy finished with status {status}"
 
 # a atividade do agente (crates/nucleo)
 [atividade]
@@ -26,9 +30,12 @@
 "O Claude Code ganha as ferramentas pedir_ao_chatgpt e pedir_ao_gemini, de um servidor do Bullpen. Elas rodam os programas instalados neste computador, com as suas contas: o Bullpen não guarda senha nem chave e não fala com nenhum serviço. Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam." = "Claude Code gets the tools pedir_ao_chatgpt and pedir_ao_gemini from a Bullpen server. They run the programs installed on this computer, with your accounts: Bullpen keeps no password or key and talks to no service. Every call goes through Claude Code's permission. When they're off or the program is missing, Claude Code opens as always. Changes apply to sessions opened afterwards; the ones already open stay as they were."
 "Cada chamada fica anotada em {arquivo}." = "Every call is logged in {arquivo}."
 "Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar. O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only)." = "A second opinion on a code review or a hard decision, or another solution to compare. Claude Code calls codex exec from your Codex CLI, with your account, only reading files (the read-only sandbox)."
-"Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender imagem e vídeo e buscar informação atual na web. O Claude Code chama o gemini -p do seu Gemini CLI, com a sua conta, sem poder editar arquivos." = "Reading a lot at once (a whole repository, huge logs, long PDFs), understanding images and video, and looking up current information on the web. Claude Code calls gemini -p from your Gemini CLI, with your account, without being able to edit files."
+"Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender imagem e vídeo e buscar informação atual na web. O Claude Code chama o agy -p do seu Antigravity CLI, com a sua conta do Google, no modo plan (só lendo: sem editar arquivos nem rodar comandos). Para entrar, rode agy uma vez no terminal. Sem o agy, vai pelo gemini -p do Gemini CLI, que hoje só funciona com uma chave da API." = "Reading a lot at once (a whole repository, huge logs, long PDFs), understanding images and video, and looking up current information on the web. Claude Code calls agy -p from your Antigravity CLI, with your Google account, in plan mode (read-only: no editing files or running commands). To sign in, run agy once in a terminal. Without agy, it goes through gemini -p from the Gemini CLI, which now only works with an API key."
 "Pronto" = "Ready"
+"Gemini CLI (só com chave da API)" = "Gemini CLI (API key only)"
+"O Gemini CLI não aceita mais a conta pessoal do Google. Com ela, instale o Antigravity CLI (agy), que passa a ser usado no lugar." = "The Gemini CLI no longer accepts personal Google accounts. With one, install the Antigravity CLI (agy), which will then be used instead."
 "Não instalado: o {programa} não está no PATH." = "Not installed: {programa} isn't on the PATH."
+"Não instalado: não achei o agy (Antigravity CLI) no PATH nem na pasta padrão dele." = "Not installed: agy (Antigravity CLI) wasn't found on the PATH or in its default folder."
 "Como instalar" = "How to install"
 "Só quando eu pedir" = "Only when I ask"
 "Chamadas por dia" = "Calls per day"

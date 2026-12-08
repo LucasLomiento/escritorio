@@ -1,6 +1,6 @@
 //! As IAs, o modo de cada uma e os ajustes que o app passa ao servidor (pela variável [`crate::VAR_AJUSTES`]).
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub enum Ia {
     /// O ChatGPT, pelo Codex CLI (`codex exec`).
     Chatgpt,
-    /// O Gemini, pelo Gemini CLI (`gemini -p`).
+    /// O Gemini, pelo Antigravity CLI (`agy -p`) ou, sem ele, pelo Gemini CLI (`gemini -p`).
     Gemini,
 }
 
@@ -35,27 +35,13 @@ impl Ia {
         }
     }
 
-    /// O programa procurado no PATH.
-    pub fn programa(self) -> &'static str {
+    /// Os programas que atendem a IA, na ordem de preferência: o ChatGPT pelo Codex CLI; o Gemini pelo Antigravity CLI
+    /// (o `agy`, o que vale com a conta pessoal do Google desde que o Gemini CLI deixou de aceitá-la) e, sem ele, pelo
+    /// Gemini CLI (que ainda serve a quem usa uma chave da API).
+    pub fn clis(self) -> &'static [Cli] {
         match self {
-            Ia::Chatgpt => "codex",
-            Ia::Gemini => "gemini",
-        }
-    }
-
-    /// O nome do programa (marca).
-    pub fn nome_do_cli(self) -> &'static str {
-        match self {
-            Ia::Chatgpt => "Codex CLI",
-            Ia::Gemini => "Gemini CLI",
-        }
-    }
-
-    /// O comando que faz o login (rodado pela pessoa, no terminal).
-    pub fn comando_de_login(self) -> &'static str {
-        match self {
-            Ia::Chatgpt => "codex login",
-            Ia::Gemini => "gemini",
+            Ia::Chatgpt => &[Cli::Codex],
+            Ia::Gemini => &[Cli::Antigravity, Cli::GeminiCli],
         }
     }
 
@@ -79,9 +65,68 @@ impl Ia {
 
     /// A página oficial de instalação (aberta no navegador só quando a pessoa clica).
     pub fn pagina_de_instalacao(self) -> &'static str {
+        self.clis()[0].pagina_de_instalacao()
+    }
+}
+
+/// O programa (de linha de comando) que atende uma IA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cli {
+    /// O Codex CLI (`codex exec`), do ChatGPT.
+    Codex,
+    /// O Antigravity CLI (`agy -p`), do Gemini: entra com a conta do Google (rodando `agy` uma vez no terminal).
+    Antigravity,
+    /// O Gemini CLI (`gemini -p`): desde junho de 2026 não aceita mais a conta pessoal do Google, só a chave da API
+    /// (ou o Code Assist Standard/Enterprise).
+    GeminiCli,
+}
+
+impl Cli {
+    /// O nome do programa (o procurado no PATH).
+    pub fn programa(self) -> &'static str {
         match self {
-            Ia::Chatgpt => "https://developers.openai.com/codex/cli",
-            Ia::Gemini => "https://github.com/google-gemini/gemini-cli",
+            Cli::Codex => "codex",
+            Cli::Antigravity => "agy",
+            Cli::GeminiCli => "gemini",
+        }
+    }
+
+    /// O nome que aparece (marca).
+    pub fn nome(self) -> &'static str {
+        match self {
+            Cli::Codex => "Codex CLI",
+            Cli::Antigravity => "Antigravity CLI",
+            Cli::GeminiCli => "Gemini CLI",
+        }
+    }
+
+    /// O comando que faz o login (rodado pela pessoa, no terminal).
+    pub fn comando_de_login(self) -> &'static str {
+        match self {
+            Cli::Codex => "codex login",
+            Cli::Antigravity => "agy",
+            Cli::GeminiCli => "gemini",
+        }
+    }
+
+    /// A página oficial de instalação.
+    pub fn pagina_de_instalacao(self) -> &'static str {
+        match self {
+            Cli::Codex => "https://developers.openai.com/codex/cli",
+            Cli::Antigravity => "https://antigravity.google/docs/install/",
+            Cli::GeminiCli => "https://github.com/google-gemini/gemini-cli",
+        }
+    }
+
+    /// O programa de um caminho achado para a IA (pelo nome do arquivo: `agy` é o Antigravity; no Gemini, o resto é o
+    /// Gemini CLI, como era antes do `agy`).
+    pub fn do_caminho(ia: Ia, programa: &Path) -> Cli {
+        match ia {
+            Ia::Chatgpt => Cli::Codex,
+            Ia::Gemini => {
+                let nome = programa.file_stem().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                if nome == Cli::Antigravity.programa() { Cli::Antigravity } else { Cli::GeminiCli }
+            }
         }
     }
 }
@@ -187,8 +232,40 @@ impl Ajustes {
         if !a.modo.ligado() {
             return None;
         }
-        a.programa.clone().filter(|p| p.is_file()).or_else(|| procurar(ia.programa(), path))
+        a.programa.clone().filter(|p| p.is_file()).or_else(|| achar(ia, path))
     }
+}
+
+/// O programa de uma IA nas pastas do `path`: o primeiro dos [`Ia::clis`] achado (o `agy` em qualquer pasta ganha do
+/// `gemini`). Quem chama junta ao PATH as [`pastas_padrao`] (ver [`path_com_padrao`]).
+pub fn achar(ia: Ia, path: Option<&OsStr>) -> Option<PathBuf> {
+    ia.clis().iter().find_map(|c| procurar(c.programa(), path))
+}
+
+/// As pastas onde os instaladores oficiais deixam os programas e que podem não estar no PATH: a do `agy` (no Windows,
+/// `%LOCALAPPDATA%gyin`; nos outros, `~/.local/bin`).
+pub fn pastas_padrao() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(|l| PathBuf::from(l).join("agy").join("bin")).into_iter().collect()
+    } else {
+        std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".local").join("bin")).into_iter().collect()
+    }
+}
+
+/// O `path` com as `extras` no fim (as que ele ainda não tem).
+pub fn path_com(path: Option<&OsStr>, extras: impl IntoIterator<Item = PathBuf>) -> Option<OsString> {
+    let mut pastas: Vec<PathBuf> = path.map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
+    for e in extras {
+        if !pastas.contains(&e) {
+            pastas.push(e);
+        }
+    }
+    std::env::join_paths(pastas).ok()
+}
+
+/// O `path` com as [`pastas_padrao`] no fim.
+pub fn path_com_padrao(path: Option<&OsStr>) -> Option<OsString> {
+    path_com(path, pastas_padrao())
 }
 
 /// Os nomes que valem para um programa numa pasta do PATH. No Windows, o `.exe` e os do npm (`.cmd`, o `.bat` de
@@ -228,6 +305,52 @@ mod testes {
         }
         assert_eq!(Modo::da_chave("bobagem"), Modo::Desligado);
         assert_eq!(serde_json::to_value(Modo::Pedir).unwrap(), "pedir");
+    }
+
+    #[test]
+    fn o_programa_de_cada_ia() {
+        assert_eq!(Ia::Gemini.clis(), [Cli::Antigravity, Cli::GeminiCli]);
+        assert_eq!(Ia::Chatgpt.clis(), [Cli::Codex]);
+        assert_eq!(Ia::Gemini.pagina_de_instalacao(), "https://antigravity.google/docs/install/");
+        assert_eq!(Cli::do_caminho(Ia::Gemini, Path::new("/home/x/.local/bin/agy")), Cli::Antigravity);
+        assert_eq!(Cli::do_caminho(Ia::Gemini, Path::new(r"C:\Users\x\AppData\Local\agy\bin\AGY.exe")), Cli::Antigravity);
+        assert_eq!(Cli::do_caminho(Ia::Gemini, Path::new("/usr/bin/gemini")), Cli::GeminiCli);
+        assert_eq!(Cli::do_caminho(Ia::Gemini, Path::new(r"C:\npm\gemini.cmd")), Cli::GeminiCli);
+        assert_eq!(Cli::do_caminho(Ia::Chatgpt, Path::new("/usr/bin/codex")), Cli::Codex);
+        assert_eq!((Cli::Antigravity.programa(), Cli::Antigravity.comando_de_login(), Cli::Antigravity.nome()), ("agy", "agy", "Antigravity CLI"));
+    }
+
+    #[test]
+    fn o_agy_ganha_do_gemini_e_as_pastas_padrao_vao_no_fim() {
+        let raiz = tempfile::tempdir().unwrap();
+        let (a, b) = (raiz.path().join("a"), raiz.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let pronto = |f: PathBuf| {
+            std::fs::write(&f, "x").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            f
+        };
+        let ext = if cfg!(windows) { ".exe" } else { "" };
+        let gemini = pronto(a.join(format!("gemini{ext}")));
+        let so_a = std::env::join_paths([&a]).unwrap();
+        // só o gemini: ele (quem usa a chave da API)
+        assert_eq!(achar(Ia::Gemini, Some(&so_a)), Some(gemini.clone()));
+        // o agy fora do PATH, numa pasta padrão: entra no fim e ganha
+        let agy = pronto(b.join(format!("agy{ext}")));
+        let com = path_com(Some(&so_a), [b.clone(), a.clone()]).unwrap();
+        assert_eq!(std::env::split_paths(&com).collect::<Vec<_>>(), [a.clone(), b.clone()]);
+        assert_eq!(achar(Ia::Gemini, Some(&com)), Some(agy.clone()));
+        assert_eq!(achar(Ia::Chatgpt, Some(&com)), None);
+        // sem PATH, só as pastas padrão
+        assert_eq!(path_com(None, [b.clone()]).unwrap(), b.clone().into_os_string());
+        let mut aj = Ajustes::default();
+        aj.gemini.modo = Modo::Auto;
+        assert_eq!(aj.programa(Ia::Gemini, Some(&com)), Some(agy));
     }
 
     #[test]

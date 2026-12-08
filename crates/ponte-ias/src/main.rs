@@ -8,11 +8,12 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("escritorio-ias: MCP server (stdio) of Bullpen with the tools pedir_ao_chatgpt (Codex CLI) and pedir_ao_gemini (Gemini CLI). Started by Claude Code; the settings come in the ESCRITORIO_IAS variable.");
+        println!("escritorio-ias: MCP server (stdio) of Bullpen with the tools pedir_ao_chatgpt (Codex CLI) and pedir_ao_gemini (Antigravity CLI, or Gemini CLI without it). Started by Claude Code; the settings come in the ESCRITORIO_IAS variable.");
         return;
     }
     let ajustes = ponte_ias::Ajustes::do_ambiente().unwrap_or_default();
     let pasta = std::env::current_dir().unwrap_or_default();
-    let path = std::env::var_os("PATH");
+    // o PATH e as pastas onde os instaladores deixam os programas (o agy pode não estar no PATH)
+    let path = ponte_ias::ajustes::path_com_padrao(std::env::var_os("PATH").as_deref());
     ponte_ias::servidor::rodar(ajustes, pasta, path.as_deref(), std::io::stdin().lock(), std::io::stdout());
 }
