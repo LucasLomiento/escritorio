@@ -556,13 +556,18 @@ impl Ide {
         }
     }
 
-    /// Relê as pastas abertas (a raiz e as expandidas).
-    pub fn recarregar(&mut self, cx: &mut Context<Self>) {
+    /// As pastas que a árvore mostra: a raiz, as expandidas e a do projeto em foco.
+    fn pastas_a_vista(&self) -> Vec<String> {
         let mut pastas: Vec<String> = std::iter::once(String::new()).chain(self.abertas.iter().cloned()).collect();
         if let Some((p, _)) = &self.foco_proj {
             pastas.push(p.clone());
         }
-        for p in pastas {
+        pastas
+    }
+
+    /// Relê as pastas abertas (a raiz e as expandidas).
+    pub fn recarregar(&mut self, cx: &mut Context<Self>) {
+        for p in self.pastas_a_vista() {
             if p.is_empty() || self.listas.contains_key(&p) || self.abertas.contains(&p) {
                 self.carregar_pasta(&p, cx);
             }
@@ -590,14 +595,21 @@ impl Ide {
                 v.update(cx, |v, cx| v.conferir_disco(cx));
             }
         }
+        // as pastas à vista, para comparar com o disco: o status do git nem sempre muda quando um agente cria arquivos
+        // (dentro de uma pasta já nova ou ignorada, ou fora de um repositório)
+        let vistas: Vec<String> = self.pastas_a_vista().into_iter().filter(|p| self.listas.contains_key(p)).collect();
         cx.spawn(async move |this, cx| {
             let raiz2 = raiz.clone();
-            let (st, versoes) = cx
+            let (st, versoes, listadas) = cx
                 .background_executor()
                 .spawn(async move {
                     let st = git::status(&raiz2);
                     let v: Vec<(String, Option<String>)> = abas.into_iter().map(|c| (c.clone(), escrita::versao_no_disco(&raiz2, &c))).collect();
-                    (st, v)
+                    let l: Vec<(String, Option<Vec<Entrada>>)> = vistas.into_iter().map(|p| {
+                        let lista = listar(&raiz2, &p).map(|(l, _)| l);
+                        (p, lista)
+                    }).collect();
+                    (st, v, l)
                 })
                 .await;
             let _ = this.update(cx, |ide: &mut Ide, cx| {
@@ -605,6 +617,14 @@ impl Ide {
                 let mudou_git = ide.git != st;
                 let primeira = !ide.git_lido;
                 ide.git_lido = true;
+                // uma pasta à vista mudou no disco sem o git mudar: relê só ela
+                if !mudou_git || primeira {
+                    for (p, lista) in listadas {
+                        if ide.listas.get(&p).is_some_and(|atual| *atual != lista.unwrap_or_default()) {
+                            ide.carregar_pasta(&p, cx);
+                        }
+                    }
+                }
                 if mudou_git {
                     ide.git = st;
                     if !primeira {

@@ -27,7 +27,7 @@ pub enum Tipo {
     Link,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Entrada {
     pub nome: String,
     /// Caminho relativo à raiz, com "/".

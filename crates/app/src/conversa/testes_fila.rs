@@ -121,8 +121,13 @@ fn parado_o_enter_nao_segura(cx: &mut TestAppContext) {
     let (c, vcx) = janela(cx, false);
     escrever(&c, vcx, "oi");
     enter(&c, vcx, false);
+    vcx.run_until_parked();
+    redesenhar(vcx);
+    // foi direto para o Claude Code, sem passar pela fila do app; a sessão de teste não existe no gerente, então o
+    // envio falha e o texto fica na caixa, com o erro (a caixa só se limpa quando a mensagem sai)
     assert!(na_fila(&c, vcx).is_empty());
-    assert_eq!(na_caixa(&c, vcx), "");
+    assert_eq!(na_caixa(&c, vcx), "oi");
+    assert!(c.read_with(vcx, |c, _| c.erro.is_some()));
 }
 
 #[gpui::test]

@@ -139,6 +139,21 @@ pub fn resposta_de_controle(id: &str, response: Value) -> Value {
     json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": response}})
 }
 
+/// A resposta de erro a um pedido do Claude que o Escritório não atende (o CLI não fica esperando).
+pub fn erro_de_controle(id: &str, erro: &str) -> Value {
+    json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": erro}})
+}
+
+/// Um uuid v4 aleatório (o da mensagem mandada: o replay volta com ele).
+pub fn uuid_novo() -> String {
+    let mut b = js::aleatorio(16);
+    b.resize(16, 0);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
 /// Pedido de permissão (can_use_tool) que o Claude mandou e espera resposta.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PedidoNativo {
@@ -159,11 +174,17 @@ pub enum Efeito {
     FimDoTurno,
     /// Pedir as configurações em uso (o esforço): depois do initialize, de trocar o modelo ou o esforço.
     PedirAjustes,
+    /// O Claude Code aceitou o `set_model` ou a mudança de esforço com este id: agora dá para lembrar (e pedir as
+    /// configurações em uso, como o [`Efeito::PedirAjustes`]).
+    AjusteAceito(String),
+    /// Mandar esta resposta ao Claude (um pedido que o Escritório não atende: recusado na hora, para ele não esperar).
+    Mandar(Value),
 }
 
 /// Texto mais longo guardado da resposta ao vivo (o resto chega pelo transcript).
 const AO_VIVO_MAX: usize = 200_000;
-const FILA_MAX: usize = 50;
+/// Mensagens na fila (mandadas e ainda não lidas); com ela cheia, a sessão não manda mais.
+pub const FILA_MAX: usize = 50;
 
 // as fases aparecem na conversa: traduzidas ao entrar (`traducao::traduzir`)
 const PENSANDO: &str = tm!("Pensando");
@@ -196,6 +217,9 @@ pub struct Leitor {
     pub iniciado: bool,
     /// Pedidos `set_permission_mode` sem resposta: o id e o modo de antes (recusado, volta a ele).
     modos_pedidos: Vec<(String, String)>,
+    /// Pedidos `set_model` e de esforço sem resposta: o id e o que valia antes (recusado, a tela volta a ele).
+    modelos_pedidos: Vec<(String, Option<String>, Option<String>)>,
+    esforcos_pedidos: Vec<(String, Option<String>)>,
     pub modelo: Option<String>,
     pub modelos: Vec<NativoModelo>,
     pub comandos: Vec<NativoComando>,
@@ -226,6 +250,8 @@ pub struct Leitor {
     seq_fila: u64,
     /// Mensagens que abriram um turno (mandadas com ele parado): um comando local (/context) não volta como replay.
     abriram: HashSet<String>,
+    /// O uuid com que cada mensagem da fila foi mandada (pelo id do item): o replay volta com ele.
+    uuids_fila: HashMap<String, String>,
     agora: Box<dyn Fn() -> Ms + Send>,
 }
 
@@ -247,6 +273,8 @@ impl Leitor {
             modo: "default".into(),
             iniciado: false,
             modos_pedidos: Vec::new(),
+            modelos_pedidos: Vec::new(),
+            esforcos_pedidos: Vec::new(),
             modelo: None,
             modelos: Vec::new(),
             comandos: Vec::new(),
@@ -269,6 +297,7 @@ impl Leitor {
             ferramentas: Vec::new(),
             seq_fila: 0,
             abriram: HashSet::new(),
+            uuids_fila: HashMap::new(),
             agora,
         }
     }
@@ -302,17 +331,29 @@ impl Leitor {
 
     /// O Escritório mandou uma mensagem: com ele trabalhando, ela fica na fila até ele ler.
     pub fn enviada(&mut self, texto: &str, imagens: u32) -> NativoNaFila {
+        self.enviada_com_uuid(texto, imagens, None)
+    }
+
+    /// Como [`Leitor::enviada`], com o uuid com que a mensagem foi mandada (o replay dela volta com ele). Passando de
+    /// [`FILA_MAX`], a mais antiga sai da lista (o Claude ainda vai lê-la) e o erro avisa.
+    pub fn enviada_com_uuid(&mut self, texto: &str, imagens: u32, uuid: Option<&str>) -> NativoNaFila {
         self.seq_fila += 1;
         let item = NativoNaFila { id: format!("f{}", self.seq_fila), texto: texto.to_string(), imagens };
         self.fila.push(item.clone());
-        if self.fila.len() > FILA_MAX {
-            self.fila.remove(0);
+        if let Some(u) = uuid.filter(|u| !u.is_empty()) {
+            self.uuids_fila.insert(item.id.clone(), u.to_string());
+        }
+        let transbordou = self.fila.len() > FILA_MAX;
+        if transbordou {
+            let saiu = self.fila.remove(0);
+            self.uuids_fila.remove(&saiu.id);
+            self.abriram.remove(&saiu.id);
         }
         if !self.ocupado {
             self.abriram.insert(item.id.clone());
             self.comecar(None);
         }
-        self.erro = None;
+        self.erro = transbordou.then(|| trf!("A fila passou de {n} mensagens: a mais antiga saiu da lista (o Claude ainda vai lê-la).", n = FILA_MAX));
         super::avisos::ao_enviar(&mut self.aviso);
         self.anotar_pedido();
         item
@@ -347,6 +388,8 @@ impl Leitor {
     pub fn mensagem(&mut self, m: &Map<String, Value>) -> Vec<Efeito> {
         match m.get("type").and_then(Value::as_str) {
             Some("system") => self.sistema(m),
+            // os pedaços de um subagente (com parent_tool_use_id) não são a resposta da conversa principal
+            Some("stream_event") if verdadeiro(m.get("parent_tool_use_id")) => {}
             Some("stream_event") => {
                 if let Some(e) = objeto(m.get("event")) {
                     self.trecho(e);
@@ -435,14 +478,28 @@ impl Leitor {
                     self.comandos = comandos_de(cmds);
                 }
             }
-            // a ponte do Remote Control: caiu (ou a organização desligou) a conexão ligada agora
+            // a ponte do Remote Control: caiu (ou a organização desligou) a conexão ligada agora, ou falhou ainda
+            // conectando (antes da resposta ao pedido)
             Some("bridge_state") => {
                 let epoca = numero(m.get("bridge_epoch")).map(|n| n.max(0.0) as u64);
                 let desta = epoca.is_none() || self.epoca_remoto.is_none() || epoca == self.epoca_remoto;
                 let ligado = self.remoto.as_ref().is_some_and(|r| r.url.is_some());
+                let conectando = self.remoto.as_ref().is_some_and(|r| r.conectando);
+                let motivo = texto(m.get("error")).or_else(|| texto(m.get("message"))).map(|e| corta(e, 300));
                 match m.get("state").and_then(Value::as_str) {
                     Some("failed") if ligado && desta => {
-                        self.remoto = Some(NativoRemoto { conectando: false, url: None, erro: Some(tr!("a conexão com claude.ai/code caiu").into()) });
+                        let e = match motivo {
+                            Some(e) => trf!("a conexão com claude.ai/code caiu ({e})", e),
+                            None => tr!("a conexão com claude.ai/code caiu").into(),
+                        };
+                        self.remoto = Some(NativoRemoto { conectando: false, url: None, erro: Some(e) });
+                    }
+                    Some("failed") if conectando => {
+                        let e = match motivo {
+                            Some(e) => trf!("não conectou com claude.ai/code ({e})", e),
+                            None => tr!("não conectou com claude.ai/code").into(),
+                        };
+                        self.remoto = Some(NativoRemoto { conectando: false, url: None, erro: Some(e) });
                     }
                     Some("policy_disabled") if desta => {
                         self.remoto = Some(NativoRemoto { conectando: false, url: None, erro: Some(tr!("o Remote Control foi desligado pela organização").into()) });
@@ -475,7 +532,7 @@ impl Leitor {
         }
     }
 
-    /// Pedaço da resposta chegando (só o principal: subagentes vêm com parent_tool_use_id).
+    /// Pedaço da resposta chegando (só o principal: os de subagentes, com parent_tool_use_id, nem chegam aqui).
     fn trecho(&mut self, e: &Map<String, Value>) {
         match e.get("type").and_then(Value::as_str) {
             Some("message_start") => {
@@ -560,7 +617,8 @@ impl Leitor {
                         if m.contains_key("local_command_source")
                             && let Some(k) = self.fila.iter().position(|f| f.texto.starts_with('/') && !self.abriram.contains(&f.id))
                         {
-                            self.fila.remove(k);
+                            let item = self.fila.remove(k);
+                            self.uuids_fila.remove(&item.id);
                         }
                         continue;
                     }
@@ -619,20 +677,28 @@ impl Leitor {
         if m.get("isCompactSummary") == Some(&Value::Bool(true)) {
             self.compactou();
         }
-        // O Claude leu uma mensagem: ela sai da fila (a com o mesmo texto; um replay sem par tira a mais antiga). Outras
-        // mensagens de "usuário" (avisos de tarefas, comandos) não mexem na fila.
+        // O Claude leu uma mensagem: ela sai da fila. O replay volta com o uuid com que ela foi mandada; sem ele (uma
+        // mandada sem uuid), vale o mesmo texto, e um replay sem uuid e sem par tira a mais antiga. Um replay com um
+        // uuid que não é de nenhuma da fila (de outro cliente, como o Remote Control) não mexe nela, nem as outras
+        // mensagens de "usuário" (avisos de tarefas, comandos).
         let t = texto_de(content);
-        let k = match self.fila.iter().position(|f| f.texto == t) {
-            Some(i) => i,
-            None if m.get("isReplay") == Some(&Value::Bool(true)) && !self.fila.is_empty() => 0,
-            None => return,
+        let replay = m.get("isReplay") == Some(&Value::Bool(true));
+        let k = match texto(m.get("uuid")) {
+            Some(u) => self
+                .fila
+                .iter()
+                .position(|f| self.uuids_fila.get(&f.id).is_some_and(|x| x == u))
+                .or_else(|| self.fila.iter().position(|f| f.texto == t && !self.uuids_fila.contains_key(&f.id))),
+            None => self.fila.iter().position(|f| f.texto == t).or_else(|| (replay && !self.fila.is_empty()).then_some(0)),
         };
+        let Some(k) = k else { return };
         let at = texto(m.get("timestamp")).and_then(js::data_iso_ms);
         if !self.ocupado {
             self.comecar(at);
         }
         let item = self.fila.remove(k);
         self.abriram.remove(&item.id);
+        self.uuids_fila.remove(&item.id);
         self.anotar_pedido();
     }
 
@@ -672,6 +738,8 @@ impl Leitor {
         // A mensagem que abriu o turno e não voltou como replay era um comando local (/context, /compact): já rodou.
         let abriram = std::mem::take(&mut self.abriram);
         self.fila.retain(|f| !abriram.contains(&f.id));
+        let fila = &self.fila;
+        self.uuids_fila.retain(|id, _| fila.iter().any(|f| f.id == *id));
         // O que continuou na fila depois do fim do turno vira o próximo turno (o Claude manda o replay quando ler).
         if !self.fila.is_empty() {
             self.comecar(None);
@@ -682,10 +750,19 @@ impl Leitor {
         let vazio = Map::new();
         let r = objeto(m.get("request")).unwrap_or(&vazio);
         let Some(request_id) = texto(m.get("request_id")) else { return Vec::new() };
-        if r.get("subtype").and_then(Value::as_str) != Some("can_use_tool") {
-            return Vec::new();
+        // Todo pedido tem resposta (o Claude fica esperando até ela vir): o MCP pedindo dados (elicitation) é recusado;
+        // o resto que o Escritório não atende (request_user_dialog, hook_callback, mcp_message…) volta com erro.
+        match r.get("subtype").and_then(Value::as_str) {
+            Some("can_use_tool") => {}
+            Some("elicitation") => return vec![Efeito::Mandar(resposta_de_controle(request_id, json!({"action": "decline"})))],
+            outro => {
+                let erro = format!("unsupported control request in Bullpen: {}", outro.unwrap_or("?"));
+                return vec![Efeito::Mandar(erro_de_controle(request_id, &erro))];
+            }
         }
-        let Some(tool) = texto(r.get("tool_name")) else { return Vec::new() };
+        let Some(tool) = texto(r.get("tool_name")) else {
+            return vec![Efeito::Mandar(resposta_de_controle(request_id, json!({"behavior": "deny", "message": tr!("O Bullpen não conseguiu mostrar este pedido.")})))];
+        };
         let pedido = PedidoNativo {
             request_id: request_id.to_string(),
             tool: tool.to_string(),
@@ -758,15 +835,35 @@ impl Leitor {
                 return None;
             }
             if i.starts_with(ID_ESFORCO) {
-                if erro {
-                    let e = texto(r.get("error")).map(|e| corta(e, 300)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into());
-                    self.erro = Some(trf!("Não deu para mudar o esforço: {e}", e));
+                let pos = self.esforcos_pedidos.iter().position(|(x, _)| x == i);
+                let ultimo = pos.is_some_and(|p| p + 1 == self.esforcos_pedidos.len());
+                let antes = pos.map(|p| self.esforcos_pedidos.remove(p).1);
+                if !erro {
+                    // aceito: dá para lembrar, e o que vale de verdade vem pelas configurações em uso
+                    return Some(Efeito::AjusteAceito(i.to_string()));
                 }
-                // de volta ao que vale de verdade (com erro, o de antes)
+                let e = texto(r.get("error")).map(|e| corta(e, 300)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into());
+                self.erro = Some(trf!("Não deu para mudar o esforço: {e}", e));
+                // recusado: o chip volta ao de antes (se não veio outro pedido depois); o que vale de verdade vem depois
+                if let Some(a) = antes.filter(|_| ultimo) {
+                    self.esforco = a;
+                }
                 return Some(Efeito::PedirAjustes);
             }
-            if i.starts_with(ID_MODELO) && !erro {
-                return Some(Efeito::PedirAjustes);
+            if i.starts_with(ID_MODELO) {
+                let pos = self.modelos_pedidos.iter().position(|(x, _, _)| x == i);
+                let ultimo = pos.is_some_and(|p| p + 1 == self.modelos_pedidos.len());
+                let antes = pos.map(|p| self.modelos_pedidos.remove(p));
+                if !erro {
+                    return Some(Efeito::AjusteAceito(i.to_string()));
+                }
+                let e = texto(r.get("error")).map(|e| corta(e, 300)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into());
+                self.erro = Some(trf!("Não deu para trocar o modelo: {e}", e));
+                if let Some((_, modelo, servido)) = antes.filter(|_| ultimo) {
+                    self.modelo = modelo;
+                    self.modelo_servido = servido;
+                }
+                return None;
             }
             if i.starts_with(ID_MODO) {
                 self.resposta_modo(i, r, erro);
@@ -774,9 +871,9 @@ impl Leitor {
             }
         }
         if erro {
-            if id != Some(ID_INICIO) {
-                self.erro = Some(texto(r.get("error")).map(|e| corta(e, 600)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into()));
-            }
+            let e = texto(r.get("error")).map(|e| corta(e, 600)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into());
+            // sem o initialize, faltam os comandos, os modelos e o modo de verdade: a conversa diz por quê
+            self.erro = Some(if id == Some(ID_INICIO) { trf!("O Claude Code não começou a sessão direito (sem comandos nem modelos): {e}", e) } else { e });
             return None;
         }
         let corpo = objeto(r.get("response"))?;
@@ -850,13 +947,22 @@ impl Leitor {
         }
     }
 
-    /// O Escritório mudou o esforço (até a resposta, já mostra o novo).
-    pub fn esforco_pedido(&mut self, nivel: &str) {
+    /// O Escritório mudou o esforço (pedido com o id `id`): até a resposta, já mostra o novo; recusado, volta.
+    pub fn esforco_pedido(&mut self, id: &str, nivel: &str) {
+        self.esforcos_pedidos.push((id.to_string(), self.esforco.clone()));
+        if self.esforcos_pedidos.len() > 16 {
+            self.esforcos_pedidos.remove(0);
+        }
         self.esforco = Some(nivel.to_string());
     }
 
-    /// O Escritório trocou o modelo: o "de verdade" volta a ser o escolhido até a próxima resposta.
-    pub fn modelo_pedido(&mut self, modelo: &str) {
+    /// O Escritório trocou o modelo (`set_model` com o id `id`): o "de verdade" volta a ser o escolhido até a próxima
+    /// resposta; recusado, volta ao de antes.
+    pub fn modelo_pedido(&mut self, id: &str, modelo: &str) {
+        self.modelos_pedidos.push((id.to_string(), self.modelo.clone(), self.modelo_servido.clone()));
+        if self.modelos_pedidos.len() > 16 {
+            self.modelos_pedidos.remove(0);
+        }
         self.modelo = Some(modelo.to_string());
         self.modelo_servido = None;
     }
@@ -904,7 +1010,7 @@ impl Leitor {
             Some("user") => {
                 let content = objeto(msg.get("message")).and_then(|m| m.get("content"));
                 let imagens = content.and_then(Value::as_array).map(|a| a.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("image")).count()).unwrap_or(0);
-                self.enviada(&texto_de(content), imagens as u32);
+                self.enviada_com_uuid(&texto_de(content), imagens as u32, texto(msg.get("uuid")));
             }
             Some("control_response") => {
                 if let Some(id) = texto(objeto(msg.get("response")).and_then(|r| r.get("request_id"))) {
@@ -919,6 +1025,7 @@ impl Leitor {
     pub fn saiu(&mut self, code: i32) {
         self.terminar();
         self.fila.clear();
+        self.uuids_fila.clear();
         self.pedidos.clear();
         self.remoto = None;
         self.encerrado = Some(code);
@@ -973,6 +1080,8 @@ pub fn texto_de(content: Option<&Value>) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DecisaoTomada {
     Aprovar { sugestao: Option<usize> },
+    /// O plano (ExitPlanMode) aprovado, já passando para o modo `modo` na mesma resposta.
+    AprovarPlano { modo: String },
     Recusar { motivo: Option<String>, interromper: bool },
     Responder(Vec<Resposta>),
 }
@@ -1027,6 +1136,11 @@ pub fn resposta_da_decisao(d: &DecisaoTomada, pedido: &PedidoNativo) -> Value {
                 r["updatedPermissions"] = json!([s]);
             }
             r
+        }
+        // o modo vai junto (`setMode` na sessão), como no Claude Code: nada de um set_permission_mode separado correndo
+        // com a resposta
+        DecisaoTomada::AprovarPlano { modo } => {
+            json!({"behavior": "allow", "updatedInput": pedido.input, "updatedPermissions": [{"type": "setMode", "mode": modo, "destination": "session"}]})
         }
         DecisaoTomada::Recusar { motivo, interromper } => {
             let motivo = motivo.as_deref().map(|m| corta(js::trim(m), 1_000)).filter(|m| !m.is_empty());

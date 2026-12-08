@@ -366,7 +366,7 @@ pub fn abriga_subprojetos(pasta: &str, casa: Option<&str>) -> bool {
     !casa.is_some_and(|c| !c.is_empty() && nucleo::modelo::salas::mesma_pasta(pasta, c))
 }
 
-fn maes(snap: &OfficeSnapshot, casa: Option<&str>, soltas: &HashSet<String>) -> HashMap<String, String> {
+pub(crate) fn maes(snap: &OfficeSnapshot, casa: Option<&str>, soltas: &HashSet<String>) -> HashMap<String, String> {
     let todas: Vec<(&str, &str)> = snap.rooms.iter().map(|r| (r.id.as_str(), r.path.as_str())).collect();
     nucleo::modelo::salas::maes_por_pasta(&todas, soltas, |p| abriga_subprojetos(p, casa))
 }

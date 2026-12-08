@@ -26,6 +26,8 @@ mod testes_jogadores;
 mod testes_atalhos;
 #[cfg(test)]
 mod testes_historico_pasta;
+#[cfg(test)]
+mod testes_vazios;
 mod avisos_ui;
 // os atalhos de qualquer lugar para a conversa: o foco na caixa e a sessão nova
 mod atalhos_conversa;
@@ -44,6 +46,7 @@ mod mensagem_ui;
 mod meu_dia_ui;
 mod tarefas_ui;
 mod personagem_ui;
+mod vazios;
 
 use crate::escritorio::Escritorio;
 use crate::janela_movel::Caixa;
@@ -147,6 +150,8 @@ pub struct Principal {
     /// Os subprojetos mostrados como projeto separado (no primeiro nível, mesmo com a pasta dentro da de outro projeto;
     /// `salasSoltas` no interface.json).
     soltas: HashSet<String>,
+    /// Os projetos vazios (só nome, sem pasta) com os projetos postos neles (`projetos-vazios.json`, `vazios.rs`).
+    vazios: Vec<crate::vazios::Vazio>,
     /// Projetos fechados dentro das salas ("<sala>\n<projeto>").
     secoes_fechadas: HashSet<String>,
     selecionado: Option<String>,
@@ -389,6 +394,7 @@ impl Principal {
             consulta: String::new(),
             recolhidas,
             soltas,
+            vazios: crate::vazios::ler(&Self::arquivo_interface_padrao().with_file_name(crate::vazios::ARQUIVO)),
             secoes_fechadas,
             selecionado: None,
             lateral_aberta: true,
@@ -866,9 +872,9 @@ impl Principal {
     fn lateral(&self, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tema::global(cx).clone();
         let filtro = modelo::Filtro { consulta: self.consulta.clone(), ..Default::default() };
-        // os subprojetos (as salas com a pasta dentro da de outra) ficam dentro dela
-        let arvore = modelo::arvore_de_salas(snap, &filtro, Self::casa(snap).as_deref(), &self.soltas);
-        let salas: Vec<AnyElement> = arvore.iter().map(|s| self.sala(s, snap, agora, cx)).collect();
+        // os subprojetos (as salas com a pasta dentro da de outra) ficam dentro dela; os projetos vazios em cima
+        let itens = self.itens_da_lateral(snap, &filtro);
+        let salas: Vec<AnyElement> = itens.iter().map(|i| self.item_da_lateral(i, snap, agora, cx)).collect();
         div()
             .flex()
             .flex_col()
@@ -893,7 +899,8 @@ impl Principal {
                     .child(
                         div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.busca).appearance(false).bordered(false).with_size(Size::Size(px(13. / 0.875)))),
                     )
-                    // "Adicionar projeto…": uma pasta qualquer vira sala fixa (fica mesmo sem sessão)
+                    // o "+": Adicionar projeto… (uma pasta qualquer vira sala fixa, que fica mesmo sem sessão) e Adicionar
+                    // projeto vazio… (só o nome, para juntar projetos)
                     .child(
                         div()
                             .id("adicionar-sala")
@@ -905,7 +912,10 @@ impl Principal {
                             .justify_center()
                             .rounded(px(4.))
                             .hover(|d| d.bg(t.el_hover))
-                            .on_click(cx.listener(|this, _, window, cx| this.adicionar_sala(window, cx)))
+                            .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
+                                let p = e.position();
+                                this.menu_da_lateral(f32::from(p.x) - 10., f32::from(p.y) + 12., cx);
+                            }))
                             .tooltip(crate::dica::dica(tr!("Adicionar projeto…")))
                             .child(icone("plus").size(px(14.)).text_color(t.apagado)),
                     )
@@ -941,13 +951,17 @@ impl Principal {
                             .flex_col()
                             .min_h_full()
                             .child(div().flex().flex_col().gap(px(6.)).children(salas))
-                            // o espaço vazio embaixo das salas: o botão direito oferece Adicionar projeto…
+                            // o espaço vazio embaixo das salas: o botão direito oferece Adicionar projeto…; soltar um
+                            // projeto arrastado aqui o tira do projeto vazio
                             .child(
                                 div()
                                     .id("lateral-vazio")
                                     .debug_selector(|| "lateral-vazio".into())
                                     .flex_1()
                                     .min_h(px(36.))
+                                    .rounded(px(6.))
+                                    .drag_over::<vazios::ArrastoSala>(move |s, _, _, _| s.bg(t.selecionado))
+                                    .on_drop(cx.listener(|this, a: &vazios::ArrastoSala, _, cx| this.mover_sala_para_vazio(a.id.clone(), None, cx)))
                                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
                                         this.menu_da_lateral(f32::from(e.position.x), f32::from(e.position.y), cx);
                                     })),
@@ -1123,6 +1137,7 @@ impl Principal {
         }
         let (alternar, alternar2) = (id.clone(), id.clone());
         let (menu_sala, novo_proj) = (id.clone(), id.clone());
+        let (arrasto, nome_arrasto) = (vazios::ArrastoSala { id: id.clone() }, g.sala.name.clone());
         let grupo = SharedString::from(format!("sala-g:{id}"));
         div()
             .flex()
@@ -1140,6 +1155,8 @@ impl Principal {
                     .pr(px(8.))
                     .rounded(px(6.))
                     .hover(|d| d.bg(t.hover))
+                    // arrastar o cabeçalho leva o projeto para dentro de um projeto vazio (`vazios.rs`)
+                    .on_drag(arrasto, move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome_arrasto.clone() }))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                         if ev.click_count() >= 2 {
                             this.alternar_sala(&alternar);
@@ -1292,8 +1309,18 @@ impl Principal {
         }
     }
 
+    #[cfg(not(test))]
     fn arquivo_interface_padrao() -> std::path::PathBuf {
         nucleo::Config::padrao().dados.join("interface.json")
+    }
+
+    /// Nos testes, cada janela com o seu arquivo numa pasta temporária: os testes rodam juntos e um não pode ler o que
+    /// o outro gravou (nem os dados de verdade, se faltar o `XDG_DATA_HOME`).
+    #[cfg(test)]
+    fn arquivo_interface_padrao() -> std::path::PathBuf {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::env::temp_dir().join(format!("escritorio-teste-{}-{n}", std::process::id())).join("interface.json")
     }
 
     fn ler_interface(arq: &std::path::Path) -> Interface {

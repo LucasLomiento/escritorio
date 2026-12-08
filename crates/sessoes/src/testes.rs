@@ -216,7 +216,11 @@ fn abre_no_modo_estruturado_com_o_hook_de_lado_e_manda_o_pedido() {
     assert_eq!(msgs[0]["type"], "control_request");
     assert_eq!(msgs[0]["request_id"], ID_INICIO);
     assert_eq!(msgs[0]["request"]["subtype"], "initialize");
-    assert_eq!(msgs[1], mensagem_do_usuario("Arrume o README", &[]));
+    // com o uuid que volta no replay
+    let mut esperada = mensagem_do_usuario("Arrume o README", &[]);
+    esperada["uuid"] = msgs[1]["uuid"].clone();
+    assert_eq!(msgs[1], esperada);
+    assert_eq!(msgs[1]["uuid"].as_str().map(str::len), Some(36));
     let e = b.sessoes.estado(&info.id).unwrap();
     assert!(e.ocupado);
     assert_eq!(e.fila[0].texto, "Arrume o README");
@@ -315,6 +319,39 @@ fn pedido_aparece_sem_janela_sem_prazo_e_aprovar_com_a_sugestao_responde_ao_clau
     assert!(b.sessoes.pedidos().is_empty());
     assert_eq!(b.sessoes.responder(&perm.id, Decisao::Aprovar { sugestao: None }), ResultadoDecisao::NaoAchado);
     assert!(eventos.try_iter().any(|e| matches!(e, Evento::Atividade { atividade, .. } if atividade.text == "Aprovado no Bullpen (sempre permitir)")));
+}
+
+#[test]
+fn plano_aprovado_vai_com_o_modo_e_pedido_desconhecido_tem_resposta() {
+    let b = banco(|_| {});
+    let info = b.sessoes.criar(nova(&b)).unwrap();
+    let p = b.proc(0);
+    p.out(init());
+    p.out(json!({"type": "control_request", "request_id": "x1", "request": {"subtype": "hook_callback", "callback_id": "h"}}));
+    assert_eq!(p.msgs().last().unwrap()["response"], json!({"subtype": "error", "request_id": "x1", "error": "unsupported control request in Bullpen: hook_callback"}));
+    p.out(json!({"type": "control_request", "request_id": "pl1", "request": {"subtype": "can_use_tool", "tool_name": "ExitPlanMode", "input": {"plan": "1. fazer"}}}));
+    let plano = b.sessoes.pedidos()[0].clone();
+    // só no plano, e nunca para o próprio plan nem para o bypass
+    assert_eq!(b.sessoes.responder(&plano.id, Decisao::AprovarPlano { modo: "bypassPermissions".into() }), ResultadoDecisao::RespostaInvalida);
+    assert_eq!(b.sessoes.responder(&plano.id, Decisao::AprovarPlano { modo: "plan".into() }), ResultadoDecisao::RespostaInvalida);
+    let antes = p.msgs().len();
+    assert_eq!(b.sessoes.responder(&plano.id, Decisao::AprovarPlano { modo: "acceptEdits".into() }), ResultadoDecisao::Ok);
+    // uma resposta só, com o modo junto (nada de set_permission_mode separado)
+    let msgs = p.msgs();
+    assert_eq!(msgs.len(), antes + 1);
+    assert_eq!(msgs[antes]["response"]["response"], json!({"behavior": "allow", "updatedInput": {"plan": "1. fazer"}, "updatedPermissions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]}));
+    assert_eq!(b.sessoes.estado(&info.id).unwrap().modo, "acceptEdits");
+    // a fila cheia: a mensagem não sai
+    for i in 0..sessoes_fila_max() {
+        b.sessoes.nativo_enviar(&info.id, &format!("m{i}"), Vec::new()).unwrap();
+    }
+    let n = p.msgs().len();
+    assert_eq!(b.sessoes.nativo_enviar(&info.id, "mais uma", Vec::new()).unwrap_err().status, 429);
+    assert_eq!(p.msgs().len(), n);
+}
+
+fn sessoes_fila_max() -> usize {
+    crate::nativo::protocolo::FILA_MAX
 }
 
 #[test]
@@ -800,6 +837,15 @@ fn sem_data(a: Option<crate::AjustesDaConversa>) -> Option<crate::AjustesDaConve
     a.map(|a| crate::AjustesDaConversa { em: 0, ..a })
 }
 
+/// O Claude Code responde ao último pedido deste tipo (`set_model`, `apply_flag_settings`): aceito ou com erro.
+fn responder_ultimo(p: &Falso, subtipo: &str, erro: Option<&str>) {
+    let id = p.msgs().iter().rev().find(|m| m["request"]["subtype"] == subtipo).unwrap()["request_id"].as_str().unwrap().to_string();
+    match erro {
+        None => p.out(json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": {}}})),
+        Some(e) => p.out(json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": e}})),
+    }
+}
+
 #[test]
 fn modo_inicial_das_configuracoes_so_nas_conversas_novas() {
     let modo = Arc::new(Mutex::new(String::new()));
@@ -840,6 +886,17 @@ fn a_conversa_nativa_lembra_modo_remote_control_modelo_e_esforco_e_volta_com_ele
     b.sessoes.mudar_modo(&a.id, "auto").unwrap();
     b.sessoes.mudar_modelo(&a.id, "sonnet").unwrap();
     b.sessoes.mudar_esforco(&a.id, "low").unwrap();
+    // o modelo e o esforço só são lembrados quando o Claude Code aceita
+    assert_eq!(sem_data(b.sessoes.ajustes_da_conversa(SID)), Some(ajustes(Some("auto"), Some(false), None, None)));
+    responder_ultimo(&p, "set_model", None);
+    responder_ultimo(&p, "apply_flag_settings", None);
+    // recusado: a tela volta e nada muda na memória
+    b.sessoes.mudar_modelo(&a.id, "opus").unwrap();
+    b.sessoes.mudar_esforco(&a.id, "max").unwrap();
+    responder_ultimo(&p, "set_model", Some("não"));
+    responder_ultimo(&p, "apply_flag_settings", Some("não"));
+    let e = b.sessoes.estado(&a.id).unwrap();
+    assert_eq!((e.modelo.as_deref(), e.esforco.as_deref()), (Some("sonnet"), Some("low")));
     b.sessoes.controle_remoto(&a.id, true).unwrap();
     // conectando: ainda não
     assert_eq!(sem_data(b.sessoes.ajustes_da_conversa(SID)), Some(ajustes(Some("auto"), Some(false), Some("sonnet"), Some("low"))));
@@ -882,6 +939,7 @@ fn remote_control_desligado_na_conversa_ganha_da_preferencia_e_o_modelo_padrao_a
     let p = b.proc(0);
     p.out(init());
     b.sessoes.mudar_modelo(&a.id, "haiku").unwrap();
+    responder_ultimo(&p, "set_model", None);
     assert_eq!(b.sessoes.ajustes_da_conversa(SID).unwrap().modelo.as_deref(), Some("haiku"));
     // o "default" do seletor (ou o /model default digitado) volta ao padrão do Claude Code
     b.sessoes.nativo_enviar(&a.id, "/model default", Vec::new()).unwrap();
@@ -913,6 +971,7 @@ fn bifurcar_herda_da_conversa_de_origem() {
     b.proc(0).out(init());
     b.sessoes.mudar_modo(&a.id, "acceptEdits").unwrap();
     b.sessoes.mudar_esforco(&a.id, "high").unwrap();
+    responder_ultimo(&b.proc(0), "apply_flag_settings", None);
     // copiar no terminal: a cópia abre igual
     b.sessoes.bifurcar("acc:1", Abrir::default()).unwrap();
     assert_eq!(b.spec(1).args, ["--permission-mode", "acceptEdits", "--effort", "high", "--resume", SID, "--fork-session"]);

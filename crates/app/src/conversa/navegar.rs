@@ -60,7 +60,7 @@ impl Conversa {
         match self.caixa.clone() {
             Some(c) => c.update(cx, |c, cx| c.focus(window, cx)),
             // a caixa nasce no próximo desenho: o texto vazio "colado" leva o foco para ela
-            None => self.colar_pendente = Some(String::new()),
+            None => self.colar_pendente.push(String::new()),
         }
         cx.notify();
         true
