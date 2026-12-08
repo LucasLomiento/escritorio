@@ -179,15 +179,19 @@ impl Principal {
         div().flex().flex_col().child(cabecalho).children(corpo).into_any_element()
     }
 
-    /// Botão direito (ou clique) num projeto vazio: Adicionar projeto aqui…, Recolher, Renomear…, Remover.
+    /// Botão direito (ou clique) num projeto vazio: Adicionar projeto aqui…, Clonar repositório aqui…, Recolher,
+    /// Renomear…, Remover.
     pub(super) fn menu_do_vazio(&mut self, vazio_id: &str, x: f32, y: f32, cx: &mut Context<Self>) {
         if !self.vazios.iter().any(|v| v.id == vazio_id) {
             return;
         }
         let recolhido = self.recolhidas.contains(vazio_id);
         let (id1, id2, id3, id4) = (vazio_id.to_string(), vazio_id.to_string(), vazio_id.to_string(), vazio_id.to_string());
+        let id5 = vazio_id.to_string();
         let itens = vec![
             ItemMenu::novo(tr!("Adicionar projeto aqui…"), self.agir(move |p, w, cx| p.adicionar_projeto_no_vazio(&id1, w, cx))),
+            // o clone entra neste projeto vazio (`principal/clonar.rs`)
+            ItemMenu::novo(tr!("Clonar repositório aqui…"), self.agir(move |p, w, cx| p.abrir_clonar(Some(id5), w, cx))),
             ItemMenu::novo(if recolhido { tr!("Mostrar os projetos") } else { tr!("Recolher") }, self.agir(move |p, _, cx| {
                 p.alternar_sala(&id2);
                 cx.notify();

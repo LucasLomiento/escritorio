@@ -15,7 +15,13 @@ mod diff_pela_conversa;
 mod espelho;
 mod fechadas;
 mod git_desenho;
+mod git_extra;
+mod git_forcar;
 mod git_painel;
+mod git_remotos_ui;
+mod git_selecao;
+mod git_tags;
+mod git_trocar;
 mod grupos;
 mod lado;
 mod lembrar;
@@ -30,6 +36,8 @@ pub(crate) mod testes_arrasto;
 mod testes_arvore;
 #[cfg(test)]
 mod testes_git;
+#[cfg(test)]
+mod testes_git_mais;
 
 pub use conversa_aba::{agente_do_id, id_da_conversa, id_do_terminal, terminal_do_id, AoConversa, NovaConversa, NovoTerminal, PedidoConversa, DE_FORA, DE_PAINEL};
 pub use fechadas::Fechada;
@@ -1957,6 +1965,10 @@ impl Ide {
 
     fn teclas(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        // o Esc do formulário e da caixa dos remotos do git (`git_extra.rs`)
+        if self.teclas_git_extra(k, window, cx) {
+            return;
+        }
         if self.gp.pedido.is_some() {
             if k.key == "escape" {
                 self.responder_pedido(false, cx);

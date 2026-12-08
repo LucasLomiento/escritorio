@@ -83,7 +83,7 @@ fn projeto_vazio_criar_por_dentro_recolher_renomear_e_remover(cx: &mut TestAppCo
 
     // o "+" ao lado da busca abre o menu com as duas opções; o botão direito no espaço vazio também
     clicar(vcx, "adicionar-sala");
-    assert_eq!(rotulos(&p, vcx), ["Adicionar projeto…", "Adicionar projeto vazio…"]);
+    assert_eq!(rotulos(&p, vcx), ["Adicionar projeto…", "Adicionar projeto vazio…", "Clonar repositório…"]);
     clicar(vcx, "menu:Adicionar projeto vazio…");
     assert!(p.read_with(vcx, |p, _| matches!(p.form, Some(menus::Form::Renomear(_)))), "o campo do nome abre");
     vcx.simulate_input("Clientes");
@@ -130,7 +130,7 @@ fn projeto_vazio_criar_por_dentro_recolher_renomear_e_remover(cx: &mut TestAppCo
     });
     redesenhar(vcx);
     clique_direito(vcx, &format!("vazio:{id}"));
-    assert_eq!(rotulos(&p, vcx), ["Adicionar projeto aqui…", "Mostrar os projetos", "Renomear…", "Remover projeto vazio"]);
+    assert_eq!(rotulos(&p, vcx), ["Adicionar projeto aqui…", "Clonar repositório aqui…", "Mostrar os projetos", "Renomear…", "Remover projeto vazio"]);
     clicar(vcx, "menu:Adicionar projeto aqui…");
     assert!(vcx.did_prompt_for_paths());
     let novo = base.path().join("c/Novo");

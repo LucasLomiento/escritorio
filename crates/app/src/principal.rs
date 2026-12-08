@@ -28,9 +28,13 @@ mod testes_atalhos;
 mod testes_historico_pasta;
 #[cfg(test)]
 mod testes_vazios;
+#[cfg(test)]
+mod testes_clonar;
 mod avisos_ui;
 // os atalhos de qualquer lugar para a conversa: o foco na caixa e a sessão nova
 mod atalhos_conversa;
+// "Clonar repositório…" no "+" da barra lateral e no menu do projeto vazio
+mod clonar;
 // os pedidos da IDE para o Claude (corrigir um erro, resolver os conflitos)
 mod pedidos_claude;
 // o clique numa edição da conversa: o diff do arquivo na IDE
@@ -252,6 +256,8 @@ pub struct Principal {
     /// O menu de contexto aberto e o campo flutuante (renomear, projeto).
     menu: Option<crate::menu::Menu>,
     form: Option<menus::Form>,
+    /// A caixa de clonar um repositório (`principal/clonar.rs`).
+    clonar: Option<clonar::Clonar>,
     /// Os avisos no canto, o agendador dos sons e o título da janela.
     toasts: crate::avisos::Toasts,
     agendador: crate::avisos::Agendador,
@@ -456,6 +462,7 @@ impl Principal {
             eu: cx.entity().downgrade(),
             menu: None,
             form: None,
+            clonar: None,
             toasts: Default::default(),
             agendador: Default::default(),
             limite_notificacoes: Default::default(),
@@ -2430,6 +2437,7 @@ impl Render for Principal {
         self.limpar_notificacoes(window.is_window_active(), cx);
         let toasts = self.render_toasts(&snap, cx);
         let form = self.render_form(window, cx);
+        let clonar = self.render_clonar(window, cx);
         let menu = self.render_menu(window, cx);
         let meu_dia = self.render_meu_dia(window, cx);
         let todas_tarefas = self.render_todas_tarefas(window, cx);
@@ -2750,6 +2758,7 @@ impl Render for Principal {
             .children(self.historico_pasta.as_ref().map(|(h, _)| h.clone()))
             .children(toasts)
             .children(form)
+            .children(clonar)
             .children(menu)
     }
 }
