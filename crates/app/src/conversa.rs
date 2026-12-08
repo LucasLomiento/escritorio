@@ -34,6 +34,10 @@ mod terminal_editor;
 mod setas;
 // "Tentando de novo…" e "Limite de uso…" em cima da caixa da conversa nativa
 mod avisos;
+// a fila do app: o que vai com o Claude trabalhando espera aqui (mandar agora, editar, tirar)
+mod fila;
+#[cfg(test)]
+mod testes_fila;
 #[cfg(test)]
 mod testes_setas;
 // os terminais guardados que voltam ao reabrir o app (o mesmo shell ou um novo igual) e a cor e o ícone das abas
@@ -638,6 +642,8 @@ pub struct Conversa {
     pub sessao_historico: Option<SessaoHistorico>,
     /// Imagens coladas ou soltas para a próxima mensagem (o envio e a miniatura).
     anexos: Vec<(sessoes::Imagem, std::sync::Arc<gpui::Image>)>,
+    /// As mensagens mandadas com o Claude trabalhando, seguras no app até o turno acabar (`conversa/fila.rs`).
+    fila_local: fila::FilaLocal,
     /// Separar (na principal) / voltar para dentro (na separada).
     pub ao_separar: Option<AoSeparar>,
     /// Abrir este agente em mais uma janela.
@@ -1022,6 +1028,7 @@ impl Conversa {
             arquivos_sessao: None,
             lendo_arquivos: false,
             anexos: Vec::new(),
+            fila_local: Default::default(),
             ao_separar: None,
             ao_outra_janela: None,
             ao_mudar_caixa: None,
@@ -2035,6 +2042,9 @@ impl Conversa {
                 }
             }
             cx.notify();
+            return;
+        }
+        if self.segurar_se_ocupado(&texto, &caixa, window, cx) {
             return;
         }
         let imagens: Vec<sessoes::Imagem> = std::mem::take(&mut self.anexos).into_iter().map(|(i, _)| i).collect();
@@ -3335,6 +3345,7 @@ impl Conversa {
             )
         });
         let fila: Vec<String> = est.fila.iter().map(|f| if f.imagens > 0 { format!("{} {}", f.texto, trn!(f.imagens, "[{n} imagem]", "[{n} imagens]")) } else { f.texto.clone() }).collect();
+        let fila_local = self.fila_local_el(t, c, cx);
         let microfone = (!fim).then(|| self.microfone(t, cx));
         let cartao_ditado = self.cartao_ditado(t, cx);
         let barra = self.barra_da_caixa(t, &est, cx);
@@ -3360,6 +3371,7 @@ impl Conversa {
             .children(fila.into_iter().map(|f| {
                 div().px(px(16.)).pt(px(4.)).flex().gap(px(8.)).text_color(c.dim).child("⏳").child(div().min_w_0().truncate().child(f))
             }))
+            .children(fila_local)
             .when(!self.anexos.is_empty(), |d| {
                 d.child(div().flex().flex_wrap().gap(px(8.)).pt(px(6.)).pr(px(16.)).pl(px(34.)).children(self.anexos.iter().enumerate().map(|(i, (_, im))| {
                     div()

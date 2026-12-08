@@ -333,3 +333,9 @@
 "limite semanal do Sonnet" = "weekly Sonnet limit"
 "uso extra" = "extra usage"
 
+[conversa/fila]
+"Na fila do Bullpen: vai para o Claude quando ele terminar o turno" = "Queued in Bullpen: goes to Claude when it finishes the turn"
+"Mandar agora (ele lê no meio do trabalho)" = "Send now (Claude reads it mid-task)"
+"Editar (volta para a caixa)" = "Edit (back to the input box)"
+"Tirar da fila" = "Remove from queue"
+
