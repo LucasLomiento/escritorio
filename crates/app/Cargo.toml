@@ -18,6 +18,8 @@ sessoes = { path = "../sessoes" }
 terminal = { path = "../terminal" }
 modelo3d = { path = "../modelo3d" }
 linguagens = { path = "../linguagens" }
+# as outras IAs (o servidor MCP do app e o que ele precisa nos argumentos do claude)
+ponte-ias = { path = "../ponte-ias" }
 anyhow = "1"
 futures = "0.3"
 similar = "2.7"

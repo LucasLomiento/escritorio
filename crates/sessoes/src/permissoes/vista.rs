@@ -310,6 +310,10 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> V
         }
         _ => {}
     }
+    // as outras IAs do app: "Gemini(pedido)" em vez do nome cru da ferramenta
+    if let Some(ia) = nucleo::conversa::outra_ia(name) {
+        return com(titled(ia, s("prompt")), text_input(Some(&nucleo::conversa::pedido_a_outra_ia(input)), InputKind::Text));
+    }
     if name.starts_with("mcp__") {
         let partes: Vec<&str> = name.split("__").collect();
         let server = partes.get(1).copied().unwrap_or("");
@@ -352,6 +356,10 @@ mod testes {
         assert_eq!(g.input.as_deref(), Some("{\n  \"path\": \"src\"\n}"));
         let m = tool_view("mcp__claude_ai_Google_Drive__search_files", &v(json!({"q": "x"})), None);
         assert_eq!(m.title, "Google Drive - search_files (MCP)");
+        let ia = tool_view("mcp__bullpen__pedir_ao_gemini", &v(json!({"prompt": "Resuma o log", "paths": ["logs/a.log"]})), None);
+        assert_eq!(ia.title, "Gemini(Resuma o log)");
+        assert_eq!(ia.input.as_deref(), Some("Resuma o log\n\nlogs/a.log"));
+        assert_eq!(tool_view("mcp__bullpen__pedir_ao_chatgpt", &v(json!({"prompt": "Revise"})), None).title, "ChatGPT(Revise)");
         let p = tool_view("Qualquer", &v(json!({"alvo": "x", "n": 3})), None);
         assert_eq!(p.title, "Qualquer(x)");
         assert_eq!(p.input.as_deref(), Some("{\n  \"n\": 3\n}"));

@@ -1,6 +1,6 @@
 //! As Configurações (port de `client/src/ui/settings.ts` e `settings-sound.ts`), no jeito das do VS Code: uma janela
 //! grande no meio, com a busca em cima, as categorias à esquerda (Barra de cima, Barra lateral, Aparência, Editor,
-//! Sessões, Terminal, Atalhos de teclado, Celular, Avisos, Sons, Idioma, Servidores de linguagem, Atualizações (só no
+//! Sessões, Outras IAs, Terminal, Atalhos de teclado, Celular, Avisos, Sons, Idioma, Servidores de linguagem, Atualizações (só no
 //! Windows) e Sobre) e, à direita,
 //! os itens da categoria escolhida: "Categoria: **Título**", a descrição e o controle. Com a busca preenchida, os itens
 //! que batem (no título, na descrição ou no nome da categoria) de todas as categorias, agrupados.
@@ -9,7 +9,7 @@ use crate::preferencias::Preferencias;
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
 use gpui::{div, px, relative, svg, AnyElement, App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputState, Textarea};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::component::{Sizable, Size};
@@ -24,6 +24,7 @@ pub enum Categoria {
     Aparencia,
     Editor,
     Sessoes,
+    OutrasIas,
     Terminal,
     Atalhos,
     Celular,
@@ -36,12 +37,13 @@ pub enum Categoria {
 }
 
 impl Categoria {
-    pub const TODAS: [Categoria; 14] = [
+    pub const TODAS: [Categoria; 15] = [
         Categoria::BarraDeCima,
         Categoria::BarraLateral,
         Categoria::Aparencia,
         Categoria::Editor,
         Categoria::Sessoes,
+        Categoria::OutrasIas,
         Categoria::Terminal,
         Categoria::Atalhos,
         Categoria::Celular,
@@ -61,6 +63,7 @@ impl Categoria {
             Categoria::Aparencia => tr!("Aparência"),
             Categoria::Editor => tr!("Editor"),
             Categoria::Sessoes => tr!("Sessões"),
+            Categoria::OutrasIas => tr!("Outras IAs"),
             Categoria::Terminal => tr!("Terminal"),
             Categoria::Atalhos => tr!("Atalhos de teclado"),
             Categoria::Celular => tr!("Celular"),
@@ -448,6 +451,89 @@ fn item_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) ->
     )
 }
 
+/// Outras IAs: como funciona, cada IA (o programa achado, o modo e o limite do dia) e o guia de quando delegar.
+fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Campos) -> Vec<Item> {
+    use ponte_ias::{Ia, Modo};
+    let registro = ponte_ias::registro::arquivo(&crate::outras_ias::pasta_de_dados());
+    let mut v = vec![Item::novo(
+        Categoria::OutrasIas,
+        tr!("Como funciona"),
+        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt e pedir_ao_gemini, de um servidor do Bullpen. Elas rodam os programas instalados neste computador, com as suas contas: o Bullpen não guarda senha nem chave e não fala com nenhum serviço. Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam."),
+        pequeno(t, trf!("Cada chamada fica anotada em {arquivo}.", arquivo = registro.display())),
+    )];
+    for ia in Ia::TODAS {
+        let descricao = match ia {
+            Ia::Chatgpt => tr!("Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar. O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only)."),
+            Ia::Gemini => tr!("Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender imagem e vídeo e buscar informação atual na web. O Claude Code chama o gemini -p do seu Gemini CLI, com a sua conta, sem poder editar arquivos."),
+        };
+        let estado = match crate::outras_ias::achado(ia) {
+            Some(caminho) => div().flex().gap(px(6.)).text_size(px(12.)).child(div().flex_none().text_color(t.destaque).child(tr!("Pronto"))).child(div().min_w_0().truncate().text_color(t.apagado).child(caminho.display().to_string())),
+            None => div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .child(div().text_color(t.aviso).child(trf!("Não instalado: o {programa} não está no PATH.", programa = ia.programa())))
+                .child(botao(t, &format!("instalar-{}", ia.chave()), tr!("Como instalar")).on_click(move |_, _, cx| crate::links_ui::abrir(ia.pagina_de_instalacao(), true, None, cx))),
+        };
+        let opcoes = [(Modo::Desligado.chave(), tr!("Desligado")), (Modo::Pedir.chave(), tr!("Só quando eu pedir")), (Modo::Auto.chave(), tr!("Automático"))];
+        let modo = p.outras_ias.modo(ia);
+        let limite = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(div().flex_none().text_color(t.texto).child(tr!("Chamadas por dia")))
+            .child(div().w(px(80.)).child(Input::new(campos.limite(ia))))
+            .child(pequeno(t, trf!("hoje: {n} · 0 = sem limite", n = crate::outras_ias::usadas_hoje(ia))));
+        let dica_do_modo = match modo {
+            Modo::Desligado => tr!("Desligado: a ferramenta nem aparece para o Claude."),
+            Modo::Pedir => tr!("Só quando eu pedir: o Claude chama só quando você pedir explicitamente (\"pergunte ao Gemini…\")."),
+            Modo::Auto => tr!("Automático: o Claude chama quando achar que ajuda, seguindo o guia abaixo."),
+        };
+        v.push(Item::novo(
+            Categoria::OutrasIas,
+            format!("{} ({})", ia.nome(), ia.nome_do_cli()),
+            descricao,
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(estado)
+                .child(escolhas(t, &format!("outras-ias-{}", ia.chave()), &opcoes, modo.chave(), move |k, cx| {
+                    let k = k.to_string();
+                    Preferencias::mudar(cx, move |p| p.outras_ias.da_mut(ia).modo = k)
+                }))
+                .child(pequeno(t, format!("{dica_do_modo} {}", tr!("Vale para as sessões abertas depois."))))
+                .when(modo.ligado(), |d| d.child(limite)),
+        ));
+    }
+    let guia = campos.guia.clone();
+    let ao_padrao = Rc::new(move |w: &mut Window, cx: &mut App| {
+        guia.update(cx, |c, cx| c.set_value(ponte_ias::guia::GUIA_PADRAO, w, cx));
+        Preferencias::mudar(cx, |p| p.outras_ias.guia = String::new());
+    });
+    v.push(Item::novo(
+        Categoria::OutrasIas,
+        tr!("Guia de quando delegar"),
+        tr!("O texto que vai para o Claude Code em cada sessão com uma IA ligada, dizendo para que serve cada uma e quando vale a pena chamar. Fica em inglês, porque é para o Claude. Depois dele vão as regras do modo de cada IA (no Só quando eu pedir, chamar só quando você pedir)."),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .max_w(px(760.))
+            .child(div().px(px(8.)).py(px(4.)).rounded(px(6.)).border_1().border_color(t.linha_forte).bg(t.el_fundo).child(Textarea::new(&campos.guia).appearance(false).bordered(false)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(botao(t, "outras-ias-guia-padrao", tr!("Voltar ao padrão")).on_click(move |_, w, cx| ao_padrao(w, cx)))
+                    .when(p.outras_ias.guia.trim().is_empty(), |d| d.child(pequeno(t, tr!("Este é o guia padrão.")))),
+            ),
+    ));
+    v
+}
+
 /// Todos os itens, na ordem das categorias. Sem `mostrar_todas` (o núcleo não respondeu), sem a Barra lateral.
 #[allow(clippy::too_many_arguments)]
 fn itens(
@@ -456,6 +542,7 @@ fn itens(
     mostrar_todas: Option<bool>,
     volume: &Entity<SliderState>,
     comando_editor: &Entity<InputState>,
+    outras_ias: &crate::outras_ias::Campos,
     editor_atalhos: &Entity<crate::atalhos::editor::EditorAtalhos>,
     ao_mostrar_todas: Acao,
     ao_instalar: Acao,
@@ -570,6 +657,7 @@ fn itens(
             }),
         ));
     }
+    v.extend(itens_outras_ias(t, p, outras_ias));
     {
         use crate::lugar_conversa::Lugar;
         let opcoes: Vec<(&str, &str)> = Lugar::TODOS.iter().map(|l| (l.chave(), l.nome())).collect();
@@ -729,6 +817,7 @@ pub fn render(
     busca: &Entity<InputState>,
     volume: &Entity<SliderState>,
     comando_editor: &Entity<InputState>,
+    outras_ias: &crate::outras_ias::Campos,
     editor_atalhos: &Entity<crate::atalhos::editor::EditorAtalhos>,
     ao_fechar: impl Fn(&mut Window, &mut App) + 'static,
     ao_categoria: impl Fn(Categoria, &mut Window, &mut App) + 'static,
@@ -739,7 +828,7 @@ pub fn render(
     let consulta = busca.read(cx).value().to_string();
     let termos = termos(&consulta);
     let buscando = !termos.is_empty();
-    let todos = itens(t, p, mostrar_todas, volume, comando_editor, editor_atalhos, Rc::new(ao_mostrar_todas), Rc::new(ao_instalar), cx);
+    let todos = itens(t, p, mostrar_todas, volume, comando_editor, outras_ias, editor_atalhos, Rc::new(ao_mostrar_todas), Rc::new(ao_instalar), cx);
     // as categorias que têm itens (a Barra lateral some sem o núcleo; Atualizações, fora do Windows)
     let visiveis: Vec<Categoria> = Categoria::TODAS.into_iter().filter(|c| todos.iter().any(|i| i.categoria == *c)).collect();
     let categoria = if visiveis.contains(&categoria) { categoria } else { visiveis.first().copied().unwrap_or_default() };

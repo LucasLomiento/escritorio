@@ -69,6 +69,8 @@ $numeros = @((($versao -split '[-+]')[0] -split '\.') | ForEach-Object { [int]$_
 while ($numeros.Count -lt 4) { $numeros += 0 }
 $versaoNumerica = ($numeros[0..3] -join '.')
 $exe = Join-Path $meta.target_directory "$alvo\$perfil\escritorio-rs.exe"
+# o servidor MCP das outras IAs (crates/ponte-ias), que vai ao lado do programa
+$exeIas = Join-Path $meta.target_directory "$alvo\$perfil\escritorio-ias.exe"
 $saida = Join-Path $meta.target_directory 'pacote'
 if (-not $SubirVersao -and (Test-Path (Join-Path $saida "Escritorio-$versao-setup.exe"))) {
     Write-Host ("aviso: já existe um instalador da versão $versao em $saida. Se o app instalado já é a $versao, ele não " +
@@ -103,7 +105,7 @@ if (-not $SemCompilar) {
     $antes = $env:RUSTFLAGS
     $env:RUSTFLAGS = (@($antes, '-C target-feature=+crt-static') | Where-Object { $_ }) -join ' '
     try {
-        $argumentos = @('build', '--profile', $perfil, '-p', 'escritorio', '--target', $alvo, '--manifest-path', (Join-Path $raiz 'Cargo.toml'))
+        $argumentos = @('build', '--profile', $perfil, '-p', 'escritorio', '-p', 'ponte-ias', '--target', $alvo, '--manifest-path', (Join-Path $raiz 'Cargo.toml'))
         # com a versão nova, o Cargo.lock muda junto (a versão dos crates do workspace): sem --locked só nesse caso
         if (-not $SubirVersao) { $argumentos += '--locked' }
         if ($Jobs -gt 0) { $argumentos += @('-j', "$Jobs") }
@@ -114,11 +116,12 @@ if (-not $SemCompilar) {
     }
 }
 if (-not (Test-Path $exe)) { Sair "não achei $exe (compile sem -SemCompilar)" }
+if (-not (Test-Path $exeIas)) { Sair "não achei $exeIas (compile sem -SemCompilar)" }
 
 # --- instalador -----------------------------------------------------------------------------------------------------
 New-Item -ItemType Directory -Force $saida | Out-Null
 Write-Host "Gerando o instalador com $iscc…"
-& $iscc /Qp "/DVersao=$versao" "/DVersaoNumerica=$versaoNumerica" "/DExe=$exe" "/DRaiz=$raiz" "/O$saida" (Join-Path $PSScriptRoot 'escritorio.iss')
+& $iscc /Qp "/DVersao=$versao" "/DVersaoNumerica=$versaoNumerica" "/DExe=$exe" "/DExeIas=$exeIas" "/DRaiz=$raiz" "/O$saida" (Join-Path $PSScriptRoot 'escritorio.iss')
 if ($LASTEXITCODE -ne 0) { Sair 'o ISCC falhou' }
 
 $setup = Join-Path $saida "Escritorio-$versao-setup.exe"

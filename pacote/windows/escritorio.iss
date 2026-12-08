@@ -1,9 +1,12 @@
 ﻿; Instalador do Bullpen para Windows (Inno Setup 6). Gere com pacote\windows\gerar.ps1, que compila o programa e
 ; chama o ISCC com:
-;   /DVersao=0.1.2 /DVersaoNumerica=0.1.2.0 /DExe=<escritorio-rs.exe> /DRaiz=<raiz do repositório> /O<pasta de saída>
+;   /DVersao=0.1.2 /DVersaoNumerica=0.1.2.0 /DExe=<escritorio-rs.exe> /DExeIas=<escritorio-ias.exe> /DRaiz=<raiz do repositório>
+;   /O<pasta de saída>
 ;
 ; Instala só para o usuário (sem administrador) em %LOCALAPPDATA%\Programs\Escritorio: o programa (um executável só:
-; fontes, ícones e imagens vão embutidos nele), as licenças e, se a pessoa quiser, os plugins do Claude Code. Não
+; fontes, ícones e imagens vão embutidos nele), o servidor das outras IAs (escritorio-ias.exe, que o app passa ao
+; Claude Code quando o ChatGPT ou o Gemini estão ligados nas Configurações; roda de uma cópia na pasta de dados, então
+; não prende a atualização), as licenças e, se a pessoa quiser, os plugins do Claude Code. Não
 ; escreve nada no ~\.claude: os plugins só são copiados, e a última página diz como instalá-los com o próprio claude.
 
 #ifndef Raiz
@@ -17,6 +20,9 @@
 #endif
 #ifndef Exe
   #define Exe Raiz + "\target\x86_64-pc-windows-msvc\release\escritorio-rs.exe"
+#endif
+#ifndef ExeIas
+  #define ExeIas ExtractFilePath(Exe) + "escritorio-ias.exe"
 #endif
 ; o mesmo AppUserModelID que o programa usa nas notificações: sem ele no atalho do menu Iniciar, o Windows não as mostra
 #define Aumid "Escritorio.EscritorioRs"
@@ -120,6 +126,7 @@ Type: filesandordirs; Name: "{app}\plugins"
 
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; DestName: "escritorio-rs.exe"; Flags: ignoreversion
+Source: "{#ExeIas}"; DestDir: "{app}"; DestName: "escritorio-ias.exe"; Flags: ignoreversion
 ; o ícone dos atalhos num arquivo de nome novo: o Windows guarda o ícone pelo caminho, e o do exe (o mesmo caminho de
 ; antes do Bullpen) ficava com o logo antigo no cache da barra de tarefas e do menu Iniciar
 Source: "{#Raiz}\crates\app\assets\brand\escritorio.ico"; DestDir: "{app}"; DestName: "bullpen.ico"; Flags: ignoreversion

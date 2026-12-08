@@ -1,0 +1,32 @@
+[package]
+name = "ponte-ias"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# O servidor MCP do app (stdio, JSON-RPC 2.0) que dá ao Claude Code as ferramentas pedir_ao_chatgpt (o Codex CLI do
+# usuário) e pedir_ao_gemini (o Gemini CLI do usuário). Um programa pequeno, sem a interface: o Claude Code o abre a
+# cada sessão. A biblioteca também monta, para o app, o arquivo --mcp-config e o guia do --append-system-prompt.
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "escritorio-ias"
+path = "src/main.rs"
+
+[dependencies]
+traducao = { path = "../traducao" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# o Job Object que junta o programa e os filhos dele (o .cmd do npm abre o node, que abre o codex): o tempo esgotado
+# encerra todos
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
+
+[dev-dependencies]
+tempfile = "3"

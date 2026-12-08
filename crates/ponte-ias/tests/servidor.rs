@@ -1,0 +1,379 @@
+//! O servidor MCP de ponta a ponta: o binário `escritorio-ias` aberto como o Claude Code abre (stdio), com programas
+//! falsos no lugar do `codex` e do `gemini` (um `.cmd` no Windows, um script sh nos outros), que respondem fixo, anotam
+//! os argumentos e a entrada e falham quando é para falhar. O PATH dos testes tem só a pasta dos falsos e a do sistema:
+//! os programas de verdade nunca rodam. Os dados ficam em `target/teste`.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use ponte_ias::{Ajustes, AjustesIa, Ia, Modo};
+use serde_json::{Value, json};
+
+/// Como o programa falso se comporta.
+#[derive(Clone, Copy)]
+enum Falso {
+    Responde,
+    Falha,
+    SemLogin,
+    Demora,
+}
+
+#[cfg(windows)]
+fn script(f: Falso) -> &'static str {
+    match f {
+        Falso::Responde => {
+            "@echo off\r\necho %*> \"%~dp0args.txt\"\r\nfindstr \"^\" > \"%~dp0entrada.txt\"\r\n:laco\r\nif \"%~1\"==\"\" goto fim\r\nif \"%~1\"==\"--output-last-message\" echo resposta do arquivo> \"%~2\"\r\nshift\r\ngoto laco\r\n:fim\r\necho resposta da saida\r\nexit /b 0\r\n"
+        }
+        Falso::Falha => "@echo off\r\nfindstr \"^\" > nul\r\necho deu ruim 1>&2\r\nexit /b 3\r\n",
+        Falso::SemLogin => "@echo off\r\nfindstr \"^\" > nul\r\necho Please set an Auth method in your settings.json 1>&2\r\nexit /b 1\r\n",
+        // o ping (um filho) segura a saída: se ele não for encerrado junto, a chamada demora a voltar
+        Falso::Demora => "@echo off\r\nping -n 30 127.0.0.1\r\nexit /b 0\r\n",
+    }
+}
+
+#[cfg(unix)]
+fn script(f: Falso) -> &'static str {
+    match f {
+        Falso::Responde => {
+            "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/entrada.txt\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--output-last-message\" ]; then echo \"resposta do arquivo\" > \"$2\"; fi\n  shift\ndone\necho \"resposta da saida\"\n"
+        }
+        Falso::Falha => "#!/bin/sh\ncat > /dev/null\necho 'deu ruim' >&2\nexit 3\n",
+        Falso::SemLogin => "#!/bin/sh\ncat > /dev/null\necho 'Please set an Auth method in your settings.json' >&2\nexit 1\n",
+        Falso::Demora => "#!/bin/sh\nsleep 30\n",
+    }
+}
+
+/// Uma pasta de teste: os programas falsos em `bin/`, o projeto em `proj/` e os dados em `dados/`.
+struct Cena {
+    _dir: tempfile::TempDir,
+    raiz: PathBuf,
+}
+
+impl Cena {
+    fn nova() -> Cena {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(Path::parent).unwrap().join("target").join("teste").join("ponte-ias");
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = tempfile::tempdir_in(&base).unwrap();
+        let raiz = dir.path().to_path_buf();
+        for d in ["bin", "proj", "dados"] {
+            std::fs::create_dir_all(raiz.join(d)).unwrap();
+        }
+        Cena { _dir: dir, raiz }
+    }
+
+    fn bin(&self) -> PathBuf {
+        self.raiz.join("bin")
+    }
+
+    fn proj(&self) -> PathBuf {
+        self.raiz.join("proj")
+    }
+
+    fn dados(&self) -> PathBuf {
+        self.raiz.join("dados")
+    }
+
+    /// Põe um programa falso em `bin/` (cada um na sua pasta, para os arquivos anotados não se misturarem).
+    fn falso(&self, nome: &str, f: Falso) -> PathBuf {
+        let d = self.bin().join(format!("{nome}-falso"));
+        std::fs::create_dir_all(&d).unwrap();
+        let arq = d.join(if cfg!(windows) { format!("{nome}.cmd") } else { nome.to_string() });
+        std::fs::write(&arq, script(f)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&arq, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        arq
+    }
+
+    /// O PATH do servidor: a pasta dada e as do sistema (nunca a do npm da pessoa).
+    fn path(&self, extra: Option<&Path>) -> std::ffi::OsString {
+        let mut v: Vec<PathBuf> = extra.into_iter().map(Path::to_path_buf).collect();
+        if cfg!(windows) {
+            let raiz = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+            v.extend([raiz.join("System32"), raiz]);
+        } else {
+            v.extend([PathBuf::from("/usr/bin"), PathBuf::from("/bin")]);
+        }
+        std::env::join_paths(v).unwrap()
+    }
+
+    fn ajustes(&self) -> Ajustes {
+        Ajustes { dados: self.dados(), idioma: "pt".into(), ..Default::default() }
+    }
+}
+
+/// O servidor aberto, como o Claude Code abre.
+struct Servidor {
+    filho: Child,
+    entrada: Option<ChildStdin>,
+    linhas: mpsc::Receiver<Value>,
+    avisos: Vec<Value>,
+}
+
+impl Servidor {
+    fn abrir(cena: &Cena, ajustes: &Ajustes, path_extra: Option<&Path>) -> Servidor {
+        let mut filho = Command::new(env!("CARGO_BIN_EXE_escritorio-ias"))
+            .current_dir(cena.proj())
+            .env(ponte_ias::VAR_AJUSTES, serde_json::to_string(ajustes).unwrap())
+            .env("PATH", cena.path(path_extra))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let saida = filho.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for l in BufReader::new(saida).lines().map_while(Result::ok) {
+                if tx.send(serde_json::from_str::<Value>(&l).unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        let entrada = filho.stdin.take();
+        let mut s = Servidor { filho, entrada, linhas: rx, avisos: Vec::new() };
+        let r = s.pedir(0, "initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "teste", "version": "0"}}));
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
+        s.mandar(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        s
+    }
+
+    fn mandar(&mut self, v: Value) {
+        let e = self.entrada.as_mut().unwrap();
+        writeln!(e, "{v}").unwrap();
+        e.flush().unwrap();
+    }
+
+    /// A resposta ao pedido `id` (as notificações no caminho ficam em `avisos`).
+    fn esperar(&mut self, id: u64, ate: Duration) -> Option<Value> {
+        let limite = Instant::now() + ate;
+        while let Some(falta) = limite.checked_duration_since(Instant::now()) {
+            let Ok(m) = self.linhas.recv_timeout(falta) else { return None };
+            if m["id"] == json!(id) {
+                return Some(m);
+            }
+            self.avisos.push(m);
+        }
+        None
+    }
+
+    fn pedir(&mut self, id: u64, metodo: &str, params: Value) -> Value {
+        self.mandar(json!({"jsonrpc": "2.0", "id": id, "method": metodo, "params": params}));
+        self.esperar(id, Duration::from_secs(30)).unwrap_or_else(|| panic!("sem resposta ao {metodo}"))
+    }
+
+    fn ferramentas(&mut self, id: u64) -> Vec<String> {
+        let r = self.pedir(id, "tools/list", json!({}));
+        r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// Chama uma ferramenta: (o texto, se é erro).
+    fn chamar(&mut self, id: u64, nome: &str, args: Value) -> (String, bool) {
+        let r = self.pedir(id, "tools/call", json!({"name": nome, "arguments": args}));
+        let res = &r["result"];
+        (res["content"][0]["text"].as_str().unwrap_or_default().to_string(), res["isError"].as_bool().unwrap())
+    }
+
+    /// Fecha a entrada (o Claude Code saiu) e espera o servidor acabar.
+    fn fechar(mut self) {
+        drop(self.entrada.take());
+        let limite = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < limite {
+            if self.filho.try_wait().unwrap().is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.filho.kill();
+        panic!("o servidor não saiu com a entrada fechada");
+    }
+}
+
+fn ligada(modo: Modo, limite: u32, programa: Option<PathBuf>) -> AjustesIa {
+    AjustesIa { modo, limite_diario: limite, programa }
+}
+
+#[test]
+fn lista_so_as_ias_ligadas_e_instaladas() {
+    let cena = Cena::nova();
+    // nada ligado: nenhuma ferramenta (mesmo com os programas no PATH)
+    let gemini = cena.falso("gemini", Falso::Responde);
+    let codex = cena.falso("codex", Falso::Responde);
+    let mut s = Servidor::abrir(&cena, &cena.ajustes(), gemini.parent());
+    assert!(s.ferramentas(1).is_empty());
+    let r = s.pedir(2, "ping", json!({}));
+    assert_eq!(r["result"], json!({}));
+    let r = s.pedir(3, "resources/list", json!({}));
+    assert_eq!(r["error"]["code"], -32601);
+    s.fechar();
+
+    // ligadas, mas sem programa (o PATH não tem nenhum)
+    let mut a = cena.ajustes();
+    a.gemini = ligada(Modo::Auto, 0, None);
+    a.chatgpt = ligada(Modo::Pedir, 0, None);
+    let mut s = Servidor::abrir(&cena, &a, None);
+    assert!(s.ferramentas(1).is_empty());
+    s.fechar();
+
+    // o Gemini achado no PATH; o ChatGPT pelo caminho que o app achou
+    a.chatgpt.programa = Some(codex.clone());
+    let mut s = Servidor::abrir(&cena, &a, gemini.parent());
+    let r = s.pedir(1, "tools/list", json!({}));
+    let tools = r["result"]["tools"].as_array().unwrap();
+    let nomes: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(nomes, ["pedir_ao_chatgpt", "pedir_ao_gemini"]);
+    // no "Só quando eu pedir", a descrição diz isso; as duas dizem para que servem
+    let desc = |n: usize| tools[n]["description"].as_str().unwrap().to_string();
+    assert!(desc(0).contains("second opinion") && desc(0).ends_with("Only call this tool when the user explicitly asks for ChatGPT."));
+    assert!(desc(1).contains("huge logs") && desc(1).contains("images and video") && !desc(1).contains("Only call"));
+    assert_eq!(tools[1]["inputSchema"]["required"], json!(["prompt"]));
+    s.fechar();
+
+    // desligada não entra, mesmo instalada
+    a.gemini.modo = Modo::Desligado;
+    let mut s = Servidor::abrir(&cena, &a, gemini.parent());
+    assert_eq!(s.ferramentas(1), ["pedir_ao_chatgpt"]);
+    s.fechar();
+}
+
+#[test]
+fn chamadas_com_sucesso_registro_e_contagem() {
+    let cena = Cena::nova();
+    let codex = cena.falso("codex", Falso::Responde);
+    let gemini = cena.falso("gemini", Falso::Responde);
+    std::fs::create_dir_all(cena.proj().join("src")).unwrap();
+    let mut a = cena.ajustes();
+    a.chatgpt = ligada(Modo::Auto, 0, Some(codex.clone()));
+    a.gemini = ligada(Modo::Auto, 0, Some(gemini.clone()));
+    let mut s = Servidor::abrir(&cena, &a, None);
+
+    // o Codex: a resposta do --output-last-message, o sandbox só leitura, o pedido pela entrada
+    let (texto, erro) = s.chamar(1, "pedir_ao_chatgpt", json!({"prompt": "Revise a função soma", "paths": ["src"]}));
+    assert_eq!((texto.as_str(), erro), ("resposta do arquivo", false));
+    let args = std::fs::read_to_string(codex.parent().unwrap().join("args.txt")).unwrap();
+    for a in ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--output-last-message"] {
+        assert!(args.contains(a), "{a}: {args}");
+    }
+    assert!(args.trim_end().ends_with(" -"), "{args}");
+    let entrada = std::fs::read_to_string(codex.parent().unwrap().join("entrada.txt")).unwrap();
+    assert!(entrada.contains("Revise a função soma"));
+    assert!(entrada.contains(&cena.proj().join("src").display().to_string()));
+    // o arquivo da resposta não fica para trás
+    assert!(std::fs::read_dir(cena.dados().join("tmp")).unwrap().next().is_none());
+
+    // o Gemini: a saída padrão, sem poder editar
+    let (texto, erro) = s.chamar(2, "pedir_ao_gemini", json!({"prompt": "Resuma o repositório"}));
+    assert_eq!((texto.as_str(), erro), ("resposta da saida", false));
+    let args = std::fs::read_to_string(gemini.parent().unwrap().join("args.txt")).unwrap();
+    assert!(args.contains("--approval-mode default -p") || args.contains("--approval-mode default \"-p\""), "{args}");
+    assert!(!args.contains("yolo"));
+
+    // um caminho que não existe: erro, sem rodar e sem contar
+    let (texto, erro) = s.chamar(3, "pedir_ao_gemini", json!({"prompt": "x", "paths": ["nao-existe.pdf"]}));
+    assert!(erro && texto.starts_with("não achei o caminho"), "{texto}");
+    // ferramenta que não existe
+    let (texto, erro) = s.chamar(4, "pedir_ao_claude", json!({"prompt": "x"}));
+    assert!(erro && texto.contains("ferramenta desconhecida"));
+    s.fechar();
+
+    let hoje = ponte_ias::contagem::hoje();
+    assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), Ia::Chatgpt, &hoje), 1);
+    assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), Ia::Gemini, &hoje), 1);
+    // a ferramenta que não existe não chega a ser uma chamada: fica fora do registro
+    let reg = ponte_ias::registro::ler(&cena.dados());
+    assert_eq!(reg.len(), 3);
+    assert_eq!((reg[0].ia, reg[0].pedido.as_str(), reg[0].resposta, reg[0].erro.as_deref()), (Ia::Chatgpt, "Revise a função soma", "resposta do arquivo".len(), None));
+    assert_eq!(reg[0].pasta, cena.proj().display().to_string());
+    assert!(reg[2].erro.as_deref().unwrap().starts_with("não achei o caminho"));
+}
+
+#[test]
+fn erro_do_programa_e_falta_de_login() {
+    let cena = Cena::nova();
+    let codex = cena.falso("codex", Falso::Falha);
+    let gemini = cena.falso("gemini", Falso::SemLogin);
+    let mut a = cena.ajustes();
+    a.chatgpt = ligada(Modo::Auto, 0, Some(codex));
+    a.gemini = ligada(Modo::Pedir, 0, Some(gemini));
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let (texto, erro) = s.chamar(1, "pedir_ao_chatgpt", json!({"prompt": "oi"}));
+    assert!(erro);
+    assert!(texto.starts_with("o Codex CLI saiu com erro (3): deu ruim"), "{texto}");
+
+    // sem login: o erro curto e a ferramenta sai da lista (com o aviso ao cliente) até a próxima sessão
+    let (texto, erro) = s.chamar(2, "pedir_ao_gemini", json!({"prompt": "oi"}));
+    assert_eq!((texto.as_str(), erro), ("o Gemini CLI não está conectado; rode `gemini` no terminal para entrar", true));
+    assert_eq!(s.ferramentas(3), ["pedir_ao_chatgpt"]);
+    assert!(s.avisos.iter().any(|m| m["method"] == "notifications/tools/list_changed"));
+    let (texto, erro) = s.chamar(4, "pedir_ao_gemini", json!({"prompt": "oi"}));
+    assert!(erro && texto.contains("ferramenta desconhecida"));
+    s.fechar();
+    let reg = ponte_ias::registro::ler(&cena.dados());
+    assert_eq!(reg.len(), 2);
+    assert!(reg[1].erro.as_deref().unwrap().contains("não está conectado"));
+}
+
+#[test]
+fn tempo_esgotado_encerra_o_programa_e_os_filhos() {
+    let cena = Cena::nova();
+    let gemini = cena.falso("gemini", Falso::Demora);
+    let mut a = cena.ajustes();
+    a.gemini = ligada(Modo::Auto, 0, Some(gemini));
+    a.tempo_maximo_s = 1;
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let inicio = Instant::now();
+    let (texto, erro) = s.chamar(1, "pedir_ao_gemini", json!({"prompt": "demore"}));
+    assert_eq!((texto.as_str(), erro), ("o Gemini CLI não respondeu em 1 s e foi encerrado", true));
+    // o filho (que segura a saída) saiu junto: nada de esperar os 30 s dele nem os 3 s da leitura
+    assert!(inicio.elapsed() < Duration::from_millis(3500), "{:?}", inicio.elapsed());
+    s.fechar();
+}
+
+#[test]
+fn limite_do_dia() {
+    let cena = Cena::nova();
+    let gemini = cena.falso("gemini", Falso::Responde);
+    let mut a = cena.ajustes();
+    a.gemini = ligada(Modo::Auto, 2, Some(gemini));
+    let mut s = Servidor::abrir(&cena, &a, None);
+    assert!(!s.chamar(1, "pedir_ao_gemini", json!({"prompt": "um"})).1);
+    assert!(!s.chamar(2, "pedir_ao_gemini", json!({"prompt": "dois"})).1);
+    let (texto, erro) = s.chamar(3, "pedir_ao_gemini", json!({"prompt": "três"}));
+    assert!(erro);
+    assert_eq!(texto, "limite do dia atingido: 2 chamadas ao Gemini por dia. Para mudar: Configurações > Outras IAs, no Bullpen.");
+    s.fechar();
+    // outro servidor (outra sessão) divide a mesma conta
+    let mut s = Servidor::abrir(&cena, &a, None);
+    assert!(s.chamar(1, "pedir_ao_gemini", json!({"prompt": "quatro"})).1);
+    s.fechar();
+    assert_eq!(ponte_ias::registro::ler(&cena.dados()).len(), 4);
+}
+
+#[test]
+fn cancelar_encerra_sem_resposta_e_fechar_a_entrada_tambem() {
+    let cena = Cena::nova();
+    let gemini = cena.falso("gemini", Falso::Demora);
+    let mut a = cena.ajustes();
+    a.gemini = ligada(Modo::Auto, 0, Some(gemini));
+    let mut s = Servidor::abrir(&cena, &a, None);
+    s.mandar(json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "pedir_ao_gemini", "arguments": {"prompt": "demore"}}}));
+    std::thread::sleep(Duration::from_millis(300));
+    s.mandar(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 7, "reason": "teste"}}));
+    // cancelada: o cliente não espera resposta; o servidor continua atendendo
+    assert!(s.esperar(7, Duration::from_millis(1500)).is_none());
+    assert_eq!(s.pedir(8, "ping", json!({}))["result"], json!({}));
+    let inicio = Instant::now();
+    s.mandar(json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "pedir_ao_gemini", "arguments": {"prompt": "demore de novo"}}}));
+    std::thread::sleep(Duration::from_millis(300));
+    // o Claude Code saiu no meio: a chamada é encerrada e o servidor sai logo
+    s.fechar();
+    assert!(inicio.elapsed() < Duration::from_secs(10));
+    let reg = ponte_ias::registro::ler(&cena.dados());
+    assert_eq!(reg.len(), 2);
+    assert!(reg.iter().all(|e| e.erro.as_deref() == Some("cancelado")));
+}
