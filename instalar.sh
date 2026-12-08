@@ -94,10 +94,10 @@ if [ "$COMPILAR" = 1 ]; then
   [ -f "$AQUI/Cargo.toml" ] && [ -d "$AQUI/crates/app" ] || erro "--compilar roda de dentro do repositório (git clone https://github.com/$REPO)."
   tem cargo || erro "precisa do Rust (cargo): https://rustup.rs"
   info "Compilando (alguns minutos na primeira vez)…"
-  (cd "$AQUI" && cargo build --release -p escritorio)
+  (cd "$AQUI" && cargo build --release -p escritorio -p ponte-ias)
   ORIGEM="$TEMP/escritorio-rs"
   mkdir -p "$ORIGEM/bin" "$ORIGEM/libexec" "$ORIGEM/share"
-  cp "$AQUI/target/release/escritorio-rs" "$ORIGEM/libexec/"
+  cp "$AQUI/target/release/escritorio-rs" "$AQUI/target/release/escritorio-ias" "$ORIGEM/libexec/"
   cp "$AQUI/bin/escritorio-rs" "$AQUI/bin/abrir-escritorio" "$ORIGEM/bin/"
   cp "$AQUI/crates/app/assets/brand/icon-512.png" "$ORIGEM/share/escritorio-rs.png"
   cp -r "$AQUI/plugins" "$ORIGEM/plugins"
@@ -140,6 +140,8 @@ if [ "$ORIGEM" != "$DESTINO" ]; then
   mv "$DESTINO.novo" "$DESTINO"
 fi
 chmod 755 "$DESTINO/bin/escritorio-rs" "$DESTINO/bin/abrir-escritorio" "$DESTINO/libexec/escritorio-rs"
+# o servidor das outras IAs (um pacote antigo não tem)
+[ -f "$DESTINO/libexec/escritorio-ias" ] && chmod 755 "$DESTINO/libexec/escritorio-ias"
 mkdir -p "$BINARIOS" "$(dirname "$ATALHO")" "$(dirname "$ICONE")"
 ln -sf "$DESTINO/bin/escritorio-rs" "$BINARIOS/escritorio-rs"
 cp "$DESTINO/share/escritorio-rs.png" "$ICONE"
