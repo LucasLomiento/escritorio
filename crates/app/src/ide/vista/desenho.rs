@@ -172,31 +172,6 @@ impl Ide {
         let mut ordem = Vec::new();
         let raiz = self.pasta_foco();
         self.desenhar_pasta(&raiz, 0, &mud, &pastas_mudadas, t, cx, &mut linhas, &mut ordem);
-        // arquivos apagados não estão no disco: aparecem no fim da raiz para não sumirem da vista
-        let apagados: Vec<Mudanca> = mud.values().filter(|c| c.tipo == TipoGit::Apagado && na_pasta(&raiz, &c.caminho)).cloned().collect();
-        if !apagados.is_empty() {
-            linhas.push(div().mx(px(12.)).mt(px(12.)).mb(px(4.)).text_size(px(12.)).text_color(t.apagado).child(tr!("APAGADOS")).into_any_element());
-            for c in apagados {
-                let c2 = c.clone();
-                linhas.push(
-                    div()
-                        .id(SharedString::from(format!("apagado:{}", c.caminho)))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .h(px(26.))
-                        .pl(px(12.))
-                        .pr(px(8.))
-                        .text_color(t.vc_apagado)
-                        .hover(|d| d.bg(t.hover))
-                        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.abrir_diff(&c2, None, ev.click_count() < 2, cx)))
-                        .child(icones::de_arquivo(&c.caminho, 16., t.escuro).opacity(0.6))
-                        .child(div().min_w_0().truncate().line_through().child(c.caminho.clone()))
-                        .child(div().ml_auto().pl(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child("D"))
-                        .into_any_element(),
-                );
-            }
-        }
         self.ordem = ordem;
         linhas
     }
