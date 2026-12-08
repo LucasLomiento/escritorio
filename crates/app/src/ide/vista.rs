@@ -14,6 +14,8 @@ mod desenho;
 mod diff_pela_conversa;
 mod espelho;
 mod fechadas;
+// a aba Git (o grafo, comparar branches, o histórico do arquivo, o blame, juntar e reescrever)
+mod git_aba;
 mod git_desenho;
 mod git_painel;
 mod grupos;
@@ -72,6 +74,8 @@ pub enum Vista {
     /// A sessão de um agente (o terminal do Claude ou a conversa nativa) numa aba, como a extensão do Claude no VS Code
     /// (`conversa_aba.rs`). Uma aba por agente, nunca nos dois grupos ao mesmo tempo.
     Conversa(Entity<crate::conversa::Conversa>),
+    /// A aba Git (`git_aba.rs`): uma por sala; o estado fica em `Ide::ga`.
+    Git,
 }
 
 pub struct Aba {
@@ -248,6 +252,8 @@ pub struct Ide {
     reler_git_depois: bool,
     /// O painel do git (a aba Alterações; `git_painel.rs`).
     gp: git_painel::PainelGit,
+    /// A aba Git (`git_aba.rs`).
+    ga: git_aba::EstadoGit,
     /// Abas que mudaram no disco sem nada digitado aqui: recarregam no próximo desenho (precisa da janela).
     pendente_recarga: Vec<String>,
     /// As tarefas do projeto (a aba Tarefas).
@@ -456,6 +462,7 @@ impl Ide {
             lendo_git: false,
             reler_git_depois: false,
             gp: Default::default(),
+            ga: Default::default(),
             pendente_recarga: Vec::new(),
             tarefas,
             _subs_tarefas: subs_tarefas,
@@ -589,7 +596,7 @@ impl Ide {
         let raiz = self.raiz.clone();
         // as versões no disco das abas de arquivo (para ver se um agente mexeu nelas)
         // (os modelos 3D ficam de fora: são grandes para ler inteiros a cada vez; o visor confere tamanho e data)
-        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none() && !matches!(a.vista, Vista::Modelo3d(_) | Vista::Conversa(_))).map(|a| a.caminho.clone()).collect();
+        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none() && !matches!(a.vista, Vista::Modelo3d(_) | Vista::Conversa(_) | Vista::Git)).map(|a| a.caminho.clone()).collect();
         for a in &self.abas {
             if let Vista::Modelo3d(v) = &a.vista {
                 v.update(cx, |v, cx| v.conferir_disco(cx));
@@ -639,6 +646,8 @@ impl Ide {
                         for i in diffs {
                             ide.preencher_diff(i, cx);
                         }
+                        // a aba Git relê o grafo
+                        ide.aba_git_ao_mudar(cx);
                     }
                 }
                 // arquivo mudou no disco: sem nada digitado aqui, acompanha; com mudança sem salvar, avisa
@@ -1817,6 +1826,10 @@ impl Ide {
             itens.push(ItemMenu::Sep);
             itens.push(ItemMenu::novo(tr!("Mandar para o terminal"), acao(Box::new(move |ide, w, cx| ide.mencionar(&c7, None, w, cx)))));
             itens.push(ItemMenu::novo(tr!("Mostrar na pasta"), acao(Box::new(move |ide, _, _| ide.mostrar_na_pasta(&c8)))));
+            // o histórico e o blame do arquivo (na aba Git)
+            if resolver_dentro(&self.raiz, &caminhos[0]).is_some_and(|p| p.is_file()) {
+                itens.extend(self.itens_git_do_arquivo(&caminhos[0], cx));
+            }
         }
         self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();
@@ -1857,6 +1870,7 @@ impl Ide {
         let referencia = if ini == fim { format!("{}:{ini}", a.caminho) } else { format!("{}:{ini}-{fim}", a.caminho) };
         let texto = ed.read(cx).selected_text().to_string();
         let caminho = a.caminho.clone();
+        let a_caminho = a.caminho.clone();
         let rodar = self.texto_do_editor_para_rodar(cx);
         let sem_rodar = rodar.is_none();
         let fraca = cx.entity().downgrade();
@@ -1889,6 +1903,11 @@ impl Ide {
                 ItemMenu::novo(tr!("Copiar"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()))).atalho("Ctrl+C"),
             ],
         ));
+        // o autor das linhas, o histórico e o blame do arquivo (a aba Git)
+        let extra = self.itens_git_do_editor(&a_caminho, cx);
+        if let Some(m) = self.menu.as_mut() {
+            m.itens.extend(extra);
+        }
         cx.notify();
     }
 
@@ -2026,6 +2045,12 @@ impl Ide {
         } else if bate(cx, Acao::QuebraDeLinha, k) {
             crate::preferencias::Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha);
             cx.stop_propagation();
+        } else if bate(cx, Acao::AbrirGit, k) {
+            self.abrir_aba_git(cx);
+            cx.stop_propagation();
+        } else if bate(cx, Acao::AutorDasLinhas, k) {
+            self.alternar_autor_das_linhas(cx);
+            cx.stop_propagation();
         }
         cx.notify();
     }
@@ -2106,6 +2131,8 @@ impl Ide {
         self.fim_do_arrasto_do_lado(cx);
         // o arquivo de "Reabrir aba fechada"
         self.reabrir_o_pendente(window, cx);
+        // a aba Git (os campos, a primeira leitura) e o autor das linhas no editor
+        self.preparar_aba_git(window, cx);
         if let Some((p, ir)) = self.pendente.take() {
             self.painel = Painel::Arquivos;
             // links do terminal, F12, tarefas: abrem como o clique na árvore (na aba provisória)
@@ -2273,7 +2300,7 @@ impl Ide {
     /// Itens da barra de status: o caminho, o cursor, as linhas, o tipo e se falta salvar.
     pub fn status(&self, cx: &App) -> Option<Status> {
         // a aba da conversa não tem arquivo: a barra de status fica sem nada da IDE
-        let a = self.ativa().and_then(|i| self.abas.get(i)).filter(|a| !a.eh_conversa())?;
+        let a = self.ativa().and_then(|i| self.abas.get(i)).filter(|a| !a.eh_conversa() && !matches!(a.vista, Vista::Git))?;
         let nome = a.caminho.clone();
         let (linhas, cursor) = match (&a.vista, &a.diff) {
             (Vista::Editor(e), None) => {
