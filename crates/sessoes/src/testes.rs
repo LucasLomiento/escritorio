@@ -1011,3 +1011,87 @@ fn sem_nada_lembrado_vale_o_modo_do_transcript() {
     b.sessoes.continuar_ultima(&b.cwd(), None, Abrir::default()).unwrap();
     assert_eq!(b.spec(1).args, ["--permission-mode", "default", "--resume", SID]);
 }
+
+// ---------------------------------------------------------------- outras IAs
+
+/// Os argumentos das outras IAs aparecem uma vez só, em qualquer ordem relativa ao resto.
+fn tem_outras_ias(args: &[String], guia: &str) -> bool {
+    args.iter().filter(|a| a.starts_with("--mcp-config=")).count() == 1
+        && args.iter().any(|a| a == "--mcp-config=/dados/outras-ias/mcp.json")
+        && args.iter().filter(|a| *a == "--append-system-prompt").count() == 1
+        && args.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1] == guia)
+}
+
+#[test]
+fn outras_ias_em_toda_abertura_no_terminal_e_na_nativa() {
+    let ligadas = Arc::new(AtomicBool::new(true));
+    let l2 = ligadas.clone();
+    let b = banco(move |c| {
+        c.nativo = false;
+        // o contexto das tarefas também usa o --append-system-prompt: o guia se junta a ele
+        c.args_claude = Some(Arc::new(|_cwd: &str| vec!["--add-dir".into(), "/tarefas".into(), "--append-system-prompt".into(), "tarefas".into()]));
+        c.outras_ias = Some(Arc::new(move |_cwd: &str| {
+            if l2.load(Ordering::SeqCst) { vec!["--mcp-config=/dados/outras-ias/mcp.json".into(), "--append-system-prompt".into(), "guia".into()] } else { Vec::new() }
+        }));
+    });
+    b.agentes.lock().unwrap().insert("acc:1".into(), AgenteRef { id: "acc:1".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
+    let proj = b.conta_dir().join("projects").join(crate::ultima::pasta_do_projeto(&b.cwd()));
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join(format!("{SID}.jsonl")), "{}\n").unwrap();
+
+    // conversa nova no terminal: o pedido continua no fim, depois do `--`
+    b.sessoes.criar(NovaSessao { prompt: Some("oi".into()), ..nova(&b) }).unwrap();
+    assert_eq!(b.spec(0).args, ["--add-dir", "/tarefas", "--append-system-prompt", "tarefas\n\nguia", "--mcp-config=/dados/outras-ias/mcp.json", "--", "oi"]);
+    // conversa nova na nativa (sem o contexto das tarefas): o guia sozinho
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), ..nova(&b) }).unwrap();
+    assert!(tem_outras_ias(&b.spec(1).args, "guia"), "{:?}", b.spec(1).args);
+    // continuar, retomar, bifurcar e retomar o agente, nos dois modos
+    let mut n = 2;
+    for modo in [ModoSessao::Terminal, ModoSessao::Nativo] {
+        let guia = if modo == ModoSessao::Terminal { "tarefas\n\nguia" } else { "guia" };
+        let abrir = || Abrir { modo: Some(modo), ..Default::default() };
+        let c = b.sessoes.continuar_ultima(&b.cwd(), None, abrir()).unwrap();
+        assert!(tem_outras_ias(&b.spec(n).args, guia), "{:?}", b.spec(n).args);
+        assert!(b.spec(n).args.windows(2).any(|w| w == ["--resume", SID]));
+        b.sessoes.fechar(&c.id).unwrap();
+        assert!(esperar(2000, || b.sessoes.listar().iter().find(|p| p.id == c.id).unwrap().exited_at.is_some()));
+        n += 1;
+        let f = b.sessoes.bifurcar_sessao(&b.cwd(), None, SID, abrir()).unwrap();
+        assert!(tem_outras_ias(&b.spec(n).args, guia), "{:?}", b.spec(n).args);
+        assert!(b.spec(n).args.iter().any(|a| a == "--fork-session"));
+        b.sessoes.fechar(&f.id).unwrap();
+        n += 1;
+        let r = b.sessoes.retomar("acc:1", abrir()).unwrap();
+        assert!(tem_outras_ias(&b.spec(n).args, guia), "{:?}", b.spec(n).args);
+        b.sessoes.fechar(&r.id).unwrap();
+        assert!(esperar(2000, || b.sessoes.listar().iter().find(|p| p.id == r.id).unwrap().exited_at.is_some()));
+        n += 1;
+    }
+    // trocar uma sessão aberta de modo (abrir no terminal / na conversa) também leva
+    let t = b.sessoes.retomar_sessao(&b.cwd(), None, SID, Abrir { modo: Some(ModoSessao::Terminal), ..Default::default() }).unwrap();
+    assert!(tem_outras_ias(&b.spec(n).args, "tarefas\n\nguia"));
+    n += 1;
+    b.sessoes.trocar_modo(&t.id, Abrir::default()).unwrap();
+    assert!(b.spec(n).args.iter().any(|a| a == "stream-json"));
+    assert!(tem_outras_ias(&b.spec(n).args, "guia"), "{:?}", b.spec(n).args);
+    n += 1;
+
+    // sem nenhuma IA ligada: exatamente como antes
+    ligadas.store(false, Ordering::SeqCst);
+    b.sessoes.criar(NovaSessao { prompt: Some("oi".into()), ..nova(&b) }).unwrap();
+    assert_eq!(b.spec(n).args, ["--add-dir", "/tarefas", "--append-system-prompt", "tarefas", "--", "oi"]);
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), ..nova(&b) }).unwrap();
+    assert!(!b.spec(n + 1).args.iter().any(|a| a.starts_with("--mcp-config") || a == "--append-system-prompt"));
+}
+
+#[test]
+fn juntar_args_soma_o_append_system_prompt() {
+    use crate::gerente::juntar_args;
+    let mut a: Vec<String> = vec!["--add-dir".into(), "/t".into()];
+    juntar_args(&mut a, vec!["--append-system-prompt".into(), "um".into(), "--mcp-config=/m.json".into()]);
+    assert_eq!(a, ["--add-dir", "/t", "--append-system-prompt", "um", "--mcp-config=/m.json"]);
+    juntar_args(&mut a, vec!["--append-system-prompt".into(), "dois".into()]);
+    assert_eq!(a, ["--add-dir", "/t", "--append-system-prompt", "um\n\ndois", "--mcp-config=/m.json"]);
+    juntar_args(&mut a, Vec::new());
+    assert_eq!(a.len(), 5);
+}

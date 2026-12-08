@@ -1,0 +1,16 @@
+# Catálogo inglês: "português" = "English" (ver crates/traducao/src/lib.rs).
+
+# o servidor das outras IAs (crates/ponte-ias): o que as ferramentas devolvem ao Claude
+[ponte-ias]
+"o pedido (prompt) está vazio" = "the request (prompt) is empty"
+"não achei o caminho {caminho}" = "path not found: {caminho}"
+"não consegui abrir o {programa}: {e}" = "couldn't start {programa}: {e}"
+"o programa terminou sem resposta" = "the program finished without an answer"
+"o programa terminou sem resposta: {detalhe}" = "the program finished without an answer: {detalhe}"
+"o {cli} saiu com erro ({codigo}): {detalhe}" = "{cli} exited with an error ({codigo}): {detalhe}"
+"[resposta cortada: tinha {total} caracteres; aqui estão os primeiros {limite}]" = "[answer cut: it had {total} characters; here are the first {limite}]"
+"ferramenta desconhecida: {nome}" = "unknown tool: {nome}"
+"limite do dia atingido: {n} chamada ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Bullpen." = "daily limit reached: {n} call to {ia} per day. To change it: Settings > Other AIs, in Bullpen."
+"limite do dia atingido: {n} chamadas ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Bullpen." = "daily limit reached: {n} calls to {ia} per day. To change it: Settings > Other AIs, in Bullpen."
+"o {cli} não está conectado; rode `{comando}` no terminal para entrar" = "{cli} is not signed in; run `{comando}` in a terminal to sign in"
+"o {cli} não respondeu em {tempo} e foi encerrado" = "{cli} didn't answer within {tempo} and was stopped"

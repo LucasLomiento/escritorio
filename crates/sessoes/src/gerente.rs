@@ -157,6 +157,12 @@ pub struct Config {
     /// Argumentos a mais do `claude` nas sessões no terminal, pela pasta da sessão (ex.: o contexto das tarefas do
     /// projeto). Vão antes do resto (o `--resume` e o pedido).
     pub args_claude: Option<ArgsClaude>,
+    /// As outras IAs (o ChatGPT e o Gemini do usuário, pelo servidor MCP do app; ver `ponte-ias`): os argumentos a mais
+    /// do `claude` (`--mcp-config=<arquivo>` e `--append-system-prompt <guia>`), pela pasta da sessão, no terminal e na
+    /// conversa nativa, em toda abertura (nova, continuar, retomar, bifurcar, assumir, restaurar). Perguntado a cada
+    /// abertura; vazio (nenhuma IA ligada e instalada) não muda nada. O guia se junta ao `--append-system-prompt` que já
+    /// houver ([`juntar_args`]).
+    pub outras_ias: Option<ArgsClaude>,
     /// Remote Control do Claude Code nas sessões no terminal (`claude --remote-control <nome>`: dá para seguir a conversa
     /// pelo app Claude no celular ou em claude.ai/code; quem conecta é o Claude Code). Perguntado a cada abertura; o
     /// pedido de uma sessão nova pode dizer o contrário ([`NovaSessao::controle_remoto`]). Na conversa nativa, o mesmo
@@ -217,6 +223,7 @@ impl Config {
             nativo_padrao: None,
             env_extra: BTreeMap::new(),
             args_claude: None,
+            outras_ias: None,
             controle_remoto: None,
             nome_remoto: None,
             prefixo_remoto: None,
@@ -746,6 +753,7 @@ impl Sessoes {
         let ajustes = self.ajustes_da_abertura(&plano, &p);
         // o pedido vai depois de `--`: um pedido "doctor" ou "-x" continua sendo pedido
         let mut args: Vec<String> = self.int.cfg.args_claude.as_ref().map(|f| f(&plano.cwd)).unwrap_or_default();
+        juntar_args(&mut args, self.args_outras_ias(&plano.cwd));
         if ajustes.remoto == Some(true) {
             let nome = p.nome.clone().or_else(|| self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&plano.cwd, p.agente.as_deref())));
             args.push(arg_remoto(nome.as_deref()));
@@ -777,6 +785,11 @@ impl Sessoes {
         trava(&pty).abertura = Some(ajustes);
         self.int.eventos.emitir(Evento::Lista);
         Ok(info)
+    }
+
+    /// Os argumentos das outras IAs para uma sessão nesta pasta (vazio sem a função ou sem nenhuma ligada).
+    fn args_outras_ias(&self, cwd: &str) -> Vec<String> {
+        self.int.cfg.outras_ias.as_ref().map(|f| f(cwd)).unwrap_or_default()
     }
 
     /// Os ajustes com que a sessão abre: os lembrados da conversa (retomar, continuar, copiar, trocar de modo,
@@ -850,7 +863,8 @@ impl Sessoes {
         let ajustes = self.ajustes_da_abertura(&plano, &p);
         let remoto = ajustes.remoto == Some(true);
         let nome_remoto = if remoto { p.nome.clone().or_else(|| self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&plano.cwd, p.agente.as_deref()))) } else { None };
-        let args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref(), &ajustes);
+        let mut args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref(), &ajustes);
+        juntar_args(&mut args, self.args_outras_ias(&plano.cwd));
         let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: Some(MODO_TUBO.into()) };
         let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;
         let info = self.info_nova(&plano, proc.pid(), &p, true);
@@ -1390,6 +1404,30 @@ impl Drop for Vaga {
 }
 
 /// Espera `cond` ficar verdadeira por até `ate` (de 100 em 100 ms).
+/// Junta argumentos a mais do `claude` aos de uma sessão. O `--append-system-prompt` vale uma vez só na linha (o
+/// último ganharia): um segundo se junta ao texto do primeiro, separado por uma linha em branco.
+pub fn juntar_args(args: &mut Vec<String>, extra: Vec<String>) {
+    const APPEND: &str = "--append-system-prompt";
+    let mut it = extra.into_iter();
+    while let Some(a) = it.next() {
+        if a == APPEND
+            && let Some(texto) = it.next()
+        {
+            match args.iter().position(|x| x == APPEND).filter(|i| i + 1 < args.len()) {
+                Some(i) => {
+                    let antes = std::mem::take(&mut args[i + 1]);
+                    args[i + 1] = if antes.is_empty() { texto } else { format!("{antes}
+
+{texto}") };
+                }
+                None => args.extend([a, texto]),
+            }
+        } else {
+            args.push(a);
+        }
+    }
+}
+
 /// `--remote-control=<nome>` (com `=`: o valor é opcional na linha do Claude Code, e um nome começando com "-" ou um
 /// pedido logo depois não se confundem), ou só `--remote-control` sem um nome que preste. O nome vai numa linha só,
 /// sem caracteres de controle, com até 60 caracteres.

@@ -1,0 +1,43 @@
+//! Outras IAs no Claude Code: o ChatGPT (o Codex CLI do usuário) e o Gemini (o Gemini CLI do usuário), pelas ferramentas
+//! de um servidor MCP do próprio app.
+//!
+//! - [`servidor`]: o servidor MCP (stdio, JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`), o binário
+//!   `escritorio-ias`. O Claude Code o abre a cada sessão e cada chamada passa pela permissão dele;
+//! - [`executor`]: roda o `codex exec` (sandbox read-only) ou o `gemini -p` (sem poder editar) na pasta da sessão, com o
+//!   pedido pela entrada padrão, sem shell, e encerra pelo PID (o grupo do processo) no tempo máximo;
+//! - [`contagem`] e [`registro`]: o limite de chamadas por dia e o `registro.jsonl`, na pasta de dados do app;
+//! - [`config`]: o que o app passa ao Claude Code (`--mcp-config` com o arquivo do servidor e `--append-system-prompt`
+//!   com o [`guia`]). Sem nenhuma IA ligada e instalada, nada: o Claude Code abre como sempre.
+//!
+//! Nada aqui fala com a rede: quem fala é o programa do usuário, com a conta dele, quando o Claude Code chama.
+
+// os textos da interface: tr!, trf!, trn! e tm! (crates/traducao)
+#[macro_use]
+extern crate traducao;
+
+pub mod ajustes;
+pub mod config;
+pub mod contagem;
+pub mod executor;
+pub mod guia;
+pub mod registro;
+pub mod servidor;
+
+pub use ajustes::{Ajustes, AjustesIa, Ia, Modo};
+
+/// O nome do servidor no `--mcp-config`: as ferramentas chegam ao Claude como `mcp__bullpen__pedir_ao_gemini`.
+pub const SERVIDOR: &str = "bullpen";
+
+/// A variável com os ajustes do servidor (JSON de [`Ajustes`]), posta no `env` do arquivo do `--mcp-config`.
+pub const VAR_AJUSTES: &str = "ESCRITORIO_IAS";
+
+/// O nome do executável do servidor, ao lado do `escritorio-rs`.
+pub const EXECUTAVEL: &str = if cfg!(windows) { "escritorio-ias.exe" } else { "escritorio-ias" };
+
+/// Corta um texto em `max` caracteres (sem partir um caractere).
+pub fn cortar(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => s[..i].to_string(),
+        None => s.to_string(),
+    }
+}

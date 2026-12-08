@@ -95,6 +95,7 @@ pub const CATALOGOS: &[(&str, &str)] = &[
     ("configuracoes.toml", include_str!("../en/configuracoes.toml")),
     ("git_aba.toml", include_str!("../en/git_aba.toml")),
     ("github.toml", include_str!("../en/github.toml")),
+    ("outras_ias.toml", include_str!("../en/outras_ias.toml")),
 ];
 
 fn catalogo() -> &'static HashMap<&'static str, &'static str> {

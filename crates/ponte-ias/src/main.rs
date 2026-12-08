@@ -1,0 +1,18 @@
+//! `escritorio-ias`: o servidor MCP das outras IAs (ver a biblioteca `ponte_ias`). O Claude Code o abre pelo arquivo do
+//! `--mcp-config` que o app grava, na pasta da sessão, com os ajustes na variável `ESCRITORIO_IAS`.
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("escritorio-ias {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("escritorio-ias: MCP server (stdio) of Bullpen with the tools pedir_ao_chatgpt (Codex CLI) and pedir_ao_gemini (Gemini CLI). Started by Claude Code; the settings come in the ESCRITORIO_IAS variable.");
+        return;
+    }
+    let ajustes = ponte_ias::Ajustes::do_ambiente().unwrap_or_default();
+    let pasta = std::env::current_dir().unwrap_or_default();
+    let path = std::env::var_os("PATH");
+    ponte_ias::servidor::rodar(ajustes, pasta, path.as_deref(), std::io::stdin().lock(), std::io::stdout());
+}
