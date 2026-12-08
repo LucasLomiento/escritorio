@@ -1,6 +1,7 @@
 //! As Configurações (port de `client/src/ui/settings.ts` e `settings-sound.ts`), no jeito das do VS Code: uma janela
 //! grande no meio, com a busca em cima, as categorias à esquerda (Barra de cima, Barra lateral, Aparência, Editor,
-//! Sessões, Terminal, Celular, Avisos, Sons, Idioma, Servidores de linguagem, Atualizações (só no Windows) e Sobre) e, à direita,
+//! Sessões, Terminal, Atalhos de teclado, Celular, Avisos, Sons, Idioma, Servidores de linguagem, Atualizações (só no
+//! Windows) e Sobre) e, à direita,
 //! os itens da categoria escolhida: "Categoria: **Título**", a descrição e o controle. Com a busca preenchida, os itens
 //! que batem (no título, na descrição ou no nome da categoria) de todas as categorias, agrupados.
 
@@ -24,6 +25,7 @@ pub enum Categoria {
     Editor,
     Sessoes,
     Terminal,
+    Atalhos,
     Celular,
     Avisos,
     Sons,
@@ -34,13 +36,14 @@ pub enum Categoria {
 }
 
 impl Categoria {
-    pub const TODAS: [Categoria; 13] = [
+    pub const TODAS: [Categoria; 14] = [
         Categoria::BarraDeCima,
         Categoria::BarraLateral,
         Categoria::Aparencia,
         Categoria::Editor,
         Categoria::Sessoes,
         Categoria::Terminal,
+        Categoria::Atalhos,
         Categoria::Celular,
         Categoria::Avisos,
         Categoria::Sons,
@@ -59,6 +62,7 @@ impl Categoria {
             Categoria::Editor => tr!("Editor"),
             Categoria::Sessoes => tr!("Sessões"),
             Categoria::Terminal => tr!("Terminal"),
+            Categoria::Atalhos => tr!("Atalhos de teclado"),
             Categoria::Celular => tr!("Celular"),
             Categoria::Avisos => tr!("Avisos"),
             Categoria::Sons => tr!("Sons"),
@@ -86,15 +90,17 @@ struct Item {
     titulo: String,
     descricao: String,
     controle: Controle,
+    /// Mais texto onde a busca procura, sem aparecer (os nomes e as teclas dos atalhos).
+    extra: String,
 }
 
 impl Item {
     fn novo(categoria: Categoria, titulo: impl Into<String>, descricao: impl Into<String>, controle: impl IntoElement) -> Item {
-        Item { categoria, titulo: titulo.into(), descricao: descricao.into(), controle: Controle::Outro(controle.into_any_element()) }
+        Item { categoria, titulo: titulo.into(), descricao: descricao.into(), controle: Controle::Outro(controle.into_any_element()), extra: String::new() }
     }
 
     fn sim_nao(categoria: Categoria, titulo: &str, descricao: &str, ligado: bool, ao: impl Fn(&mut Window, &mut App) + 'static) -> Item {
-        Item { categoria, titulo: titulo.into(), descricao: descricao.into(), controle: Controle::Interruptor(ligado, Rc::new(ao)) }
+        Item { categoria, titulo: titulo.into(), descricao: descricao.into(), controle: Controle::Interruptor(ligado, Rc::new(ao)), extra: String::new() }
     }
 }
 
@@ -107,6 +113,18 @@ fn termos(consulta: &str) -> Vec<String> {
 fn bate(termos: &[String], texto: &str) -> bool {
     let texto = crate::modelo::normalize_search(texto);
     termos.iter().all(|t| texto.contains(t.as_str()))
+}
+
+/// O item de Atalhos de teclado (a tela dele é `atalhos::editor`).
+const TITULO_ATALHOS: &str = tm!("Teclas de cada ação");
+const DESCRICAO_ATALHOS: &str = tm!("Como o Keyboard Shortcuts do VS Code: troque a tecla de qualquer atalho do app. Vale na hora; só as teclas trocadas ficam gravadas, em atalhos.json na pasta de dados.");
+
+/// A busca das Configurações vista pela lista dos atalhos: se ela bate com a categoria, o título ou a descrição, a lista
+/// fica inteira (vazio); senão, filtra a lista ("ctrl+j" mostra só o atalho do painel).
+pub fn filtro_dos_atalhos(consulta: &str) -> String {
+    let termos = termos(consulta);
+    let cabeca = format!("{} {} {}", Categoria::Atalhos.nome(), traducao::traduzir(TITULO_ATALHOS), traducao::traduzir(DESCRICAO_ATALHOS));
+    if termos.is_empty() || bate(&termos, &cabeca) { String::new() } else { consulta.to_string() }
 }
 
 /// Texto pequeno e apagado, embaixo de um controle.
@@ -311,7 +329,7 @@ fn botao(t: &Tema, id: &str, texto: &str) -> gpui::Stateful<gpui::Div> {
 }
 
 /// Servidores de linguagem: os programas achados e o rigor da checagem de tipos do Python.
-fn itens_linguagens(t: &Tema, p: &Preferencias) -> Vec<Item> {
+fn itens_linguagens(t: &Tema, p: &Preferencias, renomear: &str) -> Vec<Item> {
     let achados = SERVIDORES.lock().ok().and_then(|s| s.clone());
     let lista = match achados {
         None => div().child(pequeno(t, tr!("Procurando…"))),
@@ -362,7 +380,7 @@ fn itens_linguagens(t: &Tema, p: &Preferencias) -> Vec<Item> {
         Item::novo(
             Categoria::Linguagens,
             tr!("Servidores instalados"),
-            tr!("Os erros sublinhados, o autocompletar, o ir para a definição e o renomear (F2) da IDE vêm destes programas, quando estão instalados no computador (o app não baixa nenhum)."),
+            trf!("Os erros sublinhados, o autocompletar, o ir para a definição e o renomear ({tecla}) da IDE vêm destes programas, quando estão instalados no computador (o app não baixa nenhum).", tecla = renomear),
             lista,
         ),
         Item::novo(
@@ -432,7 +450,17 @@ fn item_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) ->
 
 /// Todos os itens, na ordem das categorias. Sem `mostrar_todas` (o núcleo não respondeu), sem a Barra lateral.
 #[allow(clippy::too_many_arguments)]
-fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entity<SliderState>, comando_editor: &Entity<InputState>, ao_mostrar_todas: Acao, ao_instalar: Acao, cx: &App) -> Vec<Item> {
+fn itens(
+    t: &Tema,
+    p: &Preferencias,
+    mostrar_todas: Option<bool>,
+    volume: &Entity<SliderState>,
+    comando_editor: &Entity<InputState>,
+    editor_atalhos: &Entity<crate::atalhos::editor::EditorAtalhos>,
+    ao_mostrar_todas: Acao,
+    ao_instalar: Acao,
+    cx: &App,
+) -> Vec<Item> {
     use Categoria as C;
     let mut v = vec![Item::sim_nao(C::BarraDeCima, tr!("Mostrar uso das contas"), tr!("Cartões com o uso de 5 horas e da semana de cada conta, na barra de cima."), p.mostrar_uso, |_, cx| {
         Preferencias::mudar(cx, |p| p.mostrar_uso = !p.mostrar_uso)
@@ -464,7 +492,7 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
     v.push(Item::sim_nao(
         C::Editor,
         tr!("Quebra de linha automática"),
-        tr!("Linhas compridas continuam embaixo, no mesmo recuo, em vez de rolar para o lado. Alt+Z liga e desliga."),
+        &trf!("Linhas compridas continuam embaixo, no mesmo recuo, em vez de rolar para o lado. {tecla} liga e desliga.", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::QuebraDeLinha)),
         p.quebra_de_linha,
         |_, cx| Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha),
     ));
@@ -535,7 +563,7 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
         v.push(Item::novo(
             C::Terminal,
             tr!("Onde as conversas do Claude abrem"),
-            tr!("Como no VS Code. Na aba do editor, cada sessão numa aba ao lado dos arquivos, em qualquer grupo (sem projeto aberto na IDE, no painel de baixo). No painel de baixo, embaixo do editor, numa aba ao lado dos terminais. Na janela solta, por cima da IDE. Uma sessão já aberta em algum lugar volta para a frente ali; \"Mover para\", na barra da conversa, e o arrastar da aba levam só ela para outro lugar. Os terminais comuns ficam sempre no painel de baixo, que abre e fecha com Ctrl+` ou Ctrl+J."),
+            trf!("Como no VS Code. Na aba do editor, cada sessão numa aba ao lado dos arquivos, em qualquer grupo (sem projeto aberto na IDE, no painel de baixo). No painel de baixo, embaixo do editor, numa aba ao lado dos terminais. Na janela solta, por cima da IDE. Uma sessão já aberta em algum lugar volta para a frente ali; \"Mover para\", na barra da conversa, e o arrastar da aba levam só ela para outro lugar. Os terminais comuns ficam sempre no painel de baixo, que abre e fecha com {tecla}.", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::AlternarPainel)),
             escolhas(t, "lugar-conversa", &opcoes, p.lugar().chave(), |k, cx| {
                 if let Some(l) = Lugar::de_chave(k) {
                     Preferencias::mudar(cx, move |p| p.mudar_lugar(l));
@@ -569,6 +597,13 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
         p.restaurar_terminais,
         |_, cx| Preferencias::mudar(cx, |p| p.restaurar_terminais = !p.restaurar_terminais),
     ));
+    v.push(Item {
+        categoria: C::Atalhos,
+        titulo: traducao::traduzir(TITULO_ATALHOS).to_string(),
+        descricao: traducao::traduzir(DESCRICAO_ATALHOS).to_string(),
+        controle: Controle::Outro(editor_atalhos.clone().into_any_element()),
+        extra: crate::atalhos::editor::texto_para_as_configuracoes(crate::atalhos::de(cx)),
+    });
     v.push(Item::sim_nao(
         C::Celular,
         tr!("Acesso pelo celular (Remote Control)"),
@@ -611,7 +646,7 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
             Preferencias::mudar(cx, move |p| p.idioma = k)
         }),
     ));
-    v.extend(itens_linguagens(t, p));
+    v.extend(itens_linguagens(t, p, &crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::RenomearSimbolo)));
     if cfg!(windows) {
         v.push(item_atualizacoes(t, p, ao_instalar, cx));
     }
@@ -620,6 +655,7 @@ fn itens(t: &Tema, p: &Preferencias, mostrar_todas: Option<bool>, volume: &Entit
         titulo: format!("Bullpen v{}", env!("CARGO_PKG_VERSION")),
         descricao: tr!("Uso pessoal: roda só neste computador e não fala com nenhum serviço de fora.").into(),
         controle: Controle::Nenhum,
+        extra: String::new(),
     });
     v
 }
@@ -680,6 +716,7 @@ pub fn render(
     busca: &Entity<InputState>,
     volume: &Entity<SliderState>,
     comando_editor: &Entity<InputState>,
+    editor_atalhos: &Entity<crate::atalhos::editor::EditorAtalhos>,
     ao_fechar: impl Fn(&mut Window, &mut App) + 'static,
     ao_categoria: impl Fn(Categoria, &mut Window, &mut App) + 'static,
     ao_mostrar_todas: impl Fn(&mut Window, &mut App) + 'static,
@@ -689,13 +726,13 @@ pub fn render(
     let consulta = busca.read(cx).value().to_string();
     let termos = termos(&consulta);
     let buscando = !termos.is_empty();
-    let todos = itens(t, p, mostrar_todas, volume, comando_editor, Rc::new(ao_mostrar_todas), Rc::new(ao_instalar), cx);
+    let todos = itens(t, p, mostrar_todas, volume, comando_editor, editor_atalhos, Rc::new(ao_mostrar_todas), Rc::new(ao_instalar), cx);
     // as categorias que têm itens (a Barra lateral some sem o núcleo; Atualizações, fora do Windows)
     let visiveis: Vec<Categoria> = Categoria::TODAS.into_iter().filter(|c| todos.iter().any(|i| i.categoria == *c)).collect();
     let categoria = if visiveis.contains(&categoria) { categoria } else { visiveis.first().copied().unwrap_or_default() };
     let mostrados: Vec<Item> = todos
         .into_iter()
-        .filter(|i| if buscando { bate(&termos, &format!("{} {} {}", i.categoria.nome(), i.titulo, i.descricao)) } else { i.categoria == categoria })
+        .filter(|i| if buscando { bate(&termos, &format!("{} {} {} {}", i.categoria.nome(), i.titulo, i.descricao, i.extra)) } else { i.categoria == categoria })
         .collect();
     let total = mostrados.len();
     let contagem = |c: Categoria| mostrados.iter().filter(|i| i.categoria == c).count();
@@ -722,6 +759,7 @@ pub fn render(
             let ao = ao_categoria.clone();
             div()
                 .id(SharedString::from(format!("config-categoria:{c:?}")))
+                .debug_selector(move || format!("config-categoria:{c:?}"))
                 .flex()
                 .items_center()
                 .gap(px(6.))

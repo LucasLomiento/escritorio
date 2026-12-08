@@ -313,7 +313,7 @@ impl Conversa {
                     }
                     Opcao::Reabrir => {
                         let f = reabrir.clone()?;
-                        ItemMenu::novo(tr!("Reabrir aba fechada"), move |w, cx| f(w, cx)).atalho("Ctrl+Shift+T")
+                        ItemMenu::novo(tr!("Reabrir aba fechada"), move |w, cx| f(w, cx)).atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ReabrirAba))
                     }
                     _ => return None,
                 })

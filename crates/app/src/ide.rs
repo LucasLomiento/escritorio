@@ -272,7 +272,7 @@ mod vista;
 #[cfg(test)]
 pub(crate) use vista::testes_arrasto;
 
-pub use vista::{agente_do_id, id_da_conversa, iniciar_linguagens, mudar_rigor_python, pontuar, rigor_python_do_vscode, texto_da_mencao, ArrastoAba, Fechada, Ide, PedidoConversa, DE_FORA, DE_PAINEL};
+pub use vista::{agente_do_id, id_da_conversa, iniciar_linguagens, RenomearSimbolo, mudar_rigor_python, pontuar, rigor_python_do_vscode, texto_da_mencao, ArrastoAba, Fechada, Ide, PedidoConversa, DE_FORA, DE_PAINEL};
 
 /// Um arquivo da árvore sendo arrastado (para o terminal: o caminho vai colado nele).
 #[derive(Clone, Debug)]

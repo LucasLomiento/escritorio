@@ -386,13 +386,24 @@ impl Ide {
         if self.gp.resumo.is_none() {
             let resumo = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Resumo (obrigatório)")));
             let descricao = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).placeholder(tr!("Descrição")));
-            let ev = |this: &mut Ide, ev: &InputEvent, cx: &mut Context<Ide>| match ev {
-                InputEvent::PressEnter { secondary: true, .. } => this.commitar(cx),
-                InputEvent::Change => cx.notify(),
-                _ => {}
+            let ev = |_: &mut Ide, ev: &InputEvent, cx: &mut Context<Ide>| {
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
             };
             self.gp._subs.push(cx.subscribe_in(&resumo, window, move |this: &mut Ide, _, e: &InputEvent, _, cx| ev(this, e, cx)));
             self.gp._subs.push(cx.subscribe_in(&descricao, window, move |this: &mut Ide, _, e: &InputEvent, _, cx| ev(this, e, cx)));
+            // Ctrl+Enter (Configurações > Atalhos de teclado) com o teclado no resumo ou na descrição: o commit. Pego
+            // antes do campo, que faria da tecla uma quebra de linha
+            let focos = [gpui::Focusable::focus_handle(resumo.read(cx), cx), gpui::Focusable::focus_handle(descricao.read(cx), cx)];
+            let fraca = cx.entity().downgrade();
+            self.gp._subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
+                if !focos.iter().any(|f| f.is_focused(window)) || !crate::atalhos::bate(cx, crate::atalhos::Acao::Commit, &ev.keystroke) {
+                    return;
+                }
+                let _ = fraca.update(cx, |this: &mut Ide, cx| this.commitar(cx));
+                cx.stop_propagation();
+            }));
             self.gp.resumo = Some(resumo);
             self.gp.descricao = Some(descricao);
         }

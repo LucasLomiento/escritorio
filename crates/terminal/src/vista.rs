@@ -580,10 +580,15 @@ impl TerminalView {
     fn tecla(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let t = &e.keystroke;
         let m = &t.modifiers;
+        // os atalhos do terminal (os configurados no app; sem ele, os padrão)
+        let atalho = match cx.try_global::<crate::AtalhosDoTerminal>().map(|a| a.0.clone()) {
+            Some(f) => f(t, cx),
+            None => teclas::atalho(t),
+        };
         // Ctrl+F abre a busca, como no VS Code (que também toma o Ctrl+F do terminal: o programa não recebe o ^F; o
         // Ctrl+B, o Ctrl+→ e as setas andam igual no shell). Mostrando só a parte viva do Claude, a tela não aparece
         // inteira: o Ctrl+F segue para o dono (a busca da conversa filtrada, que está por cima)
-        if t.key == "f" && m.control && !m.shift && !m.alt && !m.platform {
+        if atalho == Some(Atalho::Buscar) {
             if self.faixa_viva().is_none() {
                 self.abrir_busca(window, cx);
                 cx.stop_propagation();
@@ -606,8 +611,9 @@ impl TerminalView {
             cx.notify();
             return;
         }
-        if let Some(a) = teclas::atalho(t) {
+        if let Some(a) = atalho {
             match a {
+                Atalho::Buscar => {}
                 Atalho::Copiar => {
                     if let Some(s) = self.texto_selecionado() {
                         cx.write_to_clipboard(ClipboardItem::new_string(s));

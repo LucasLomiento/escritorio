@@ -254,11 +254,11 @@ pub fn estado_microfone(achado: Option<&Result<Whisper, Vec<Falta>>>, gravando: 
 }
 
 /// A dica do microfone (como a da extensão: "Tap or hold to record  Ctrl+D").
-pub fn dica_microfone(e: &EstadoMic) -> String {
+pub fn dica_microfone(e: &EstadoMic, tecla: &str) -> String {
     match e {
-        EstadoMic::Pronto => tr!("Clique ou segure para gravar  Ctrl+D").into(),
+        EstadoMic::Pronto => trf!("Clique ou segure para gravar  {tecla}", tecla),
         EstadoMic::Falta(_) => tr!("Ditado: falta instalar o Whisper local (clique para ver como)").into(),
-        EstadoMic::Gravando(d) => trf!("Gravando {tempo}: clique (ou Ctrl+D) para parar e transcrever", tempo = tempo(*d)),
+        EstadoMic::Gravando(d) => trf!("Gravando {tempo}: clique (ou {tecla}) para parar e transcrever", tempo = tempo(*d), tecla),
         EstadoMic::Transcrevendo => tr!("Transcrevendo…").into(),
     }
 }
@@ -549,8 +549,8 @@ mod testes {
         assert_eq!(estado_microfone(Some(&falta), None, false), EstadoMic::Falta(vec![Falta::Ffmpeg]));
         assert_eq!(estado_microfone(Some(&Ok(w)), Some(Duration::from_secs(7)), false), EstadoMic::Gravando(Duration::from_secs(7)));
         assert_eq!(estado_microfone(Some(&falta), None, true), EstadoMic::Transcrevendo);
-        assert_eq!(dica_microfone(&EstadoMic::Pronto), "Clique ou segure para gravar  Ctrl+D");
-        assert!(dica_microfone(&EstadoMic::Gravando(Duration::from_secs(7))).contains("0:07"));
+        assert_eq!(dica_microfone(&EstadoMic::Pronto, "Ctrl+D"), "Clique ou segure para gravar  Ctrl+D");
+        assert!(dica_microfone(&EstadoMic::Gravando(Duration::from_secs(7)), "Ctrl+D").contains("0:07"));
         // as instruções: uma por falta, na ordem, com a pasta do app; o winget só com o id certo do ffmpeg
         let pasta = Path::new("/dados/whisper");
         let i = instrucoes(&[Falta::Whisper, Falta::Ffmpeg, Falta::Modelo], pasta);

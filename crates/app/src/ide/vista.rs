@@ -31,7 +31,7 @@ mod testes_git;
 
 pub use conversa_aba::{agente_do_id, id_da_conversa, id_do_terminal, terminal_do_id, AoConversa, NovaConversa, NovoTerminal, PedidoConversa, DE_FORA, DE_PAINEL};
 pub use fechadas::Fechada;
-pub use lsp::{iniciar as iniciar_linguagens, mudar_rigor_python, rigor_python_do_vscode, StatusLsp};
+pub use lsp::{iniciar as iniciar_linguagens, mudar_rigor_python, rigor_python_do_vscode, RenomearSimbolo, StatusLsp};
 use grupos::{Alvo, NoGrupo, MAX_GRUPOS};
 use provisoria::Destino;
 
@@ -1221,7 +1221,7 @@ impl Ide {
                             }
                         });
                     })
-                    .atalho("Ctrl+S"),
+                    .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::Salvar)),
                     ItemMenu::novo(tr!("Fechar sem salvar"), move |_, cx| {
                         let _ = f2.update(cx, |ide: &mut Ide, cx| {
                             if let Some(i) = ide.abas.iter().position(|a| a.id == id2 && a.grupo == g) {
@@ -1513,7 +1513,7 @@ impl Ide {
             return;
         }
         self.recortados = Some(caminhos);
-        self.nota(tr!("Recortado: escolha a pasta e use Colar (Ctrl+V).").into());
+        self.nota(trf!("Recortado: escolha a pasta e use Colar ({tecla}).", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::ArvoreColar)));
         cx.notify();
     }
 
@@ -1764,10 +1764,10 @@ impl Ide {
             itens.push(ItemMenu::Sep);
             itens.push(
                 ItemMenu::novo(tr!("Renomear…"), acao(Box::new(move |ide, w, cx| ide.iniciar_edicao(TipoEdicao::Renomear, pai(&c1[0]), Some(c1[0].clone()), w, cx))))
-                    .atalho("F2")
+                    .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ArvoreRenomear))
                     .desativado(!um),
             );
-            itens.push(ItemMenu::novo(tr!("Recortar"), acao(Box::new(move |ide, _, cx| ide.recortar(c2.clone(), cx)))).atalho("Ctrl+X"));
+            itens.push(ItemMenu::novo(tr!("Recortar"), acao(Box::new(move |ide, _, cx| ide.recortar(c2.clone(), cx)))).atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ArvoreRecortar)));
             let colar = self.o_que_colar(cx);
             let dica = colar.map(|c| match (c, dir.is_empty()) {
                 (ColarNaArvore::Mover, true) => tr!("Move para a pasta do projeto").to_string(),
@@ -1779,17 +1779,17 @@ impl Ide {
             });
             itens.push(
                 ItemMenu::novo(tr!("Colar"), acao(Box::new(move |ide, _, cx| ide.colar(d3.clone(), cx))))
-                    .atalho("Ctrl+V")
+                    .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ArvoreColar))
                     .desativado(colar.is_none())
                     .dica(dica),
             );
-            itens.push(ItemMenu::novo(tr!("Mandar para a lixeira"), acao(Box::new(move |ide, _, cx| ide.apagar_itens(c3.clone(), cx)))).atalho("Delete"));
+            itens.push(ItemMenu::novo(tr!("Mandar para a lixeira"), acao(Box::new(move |ide, _, cx| ide.apagar_itens(c3.clone(), cx)))).atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ArvoreLixeira)));
             itens.push(ItemMenu::Sep);
         }
         let (c4, c5, c6) = (caminhos.clone(), caminhos.clone(), caminhos.clone());
-        itens.push(ItemMenu::novo(if um { tr!("Copiar arquivo") } else { tr!("Copiar itens") }, acao(Box::new(move |ide, _, cx| ide.copiar_arquivos(&c4, cx)))).atalho("Ctrl+C"));
-        itens.push(ItemMenu::novo(tr!("Copiar caminho"), acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c5, false, cx)))).atalho("Ctrl+Alt+C"));
-        itens.push(ItemMenu::novo(tr!("Copiar caminho relativo"), acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c6, true, cx)))).atalho("Ctrl+Alt+Shift+C"));
+        itens.push(ItemMenu::novo(if um { tr!("Copiar arquivo") } else { tr!("Copiar itens") }, acao(Box::new(move |ide, _, cx| ide.copiar_arquivos(&c4, cx)))).atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ArvoreCopiar)));
+        itens.push(ItemMenu::novo(tr!("Copiar caminho"), acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c5, false, cx)))).atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ArvoreCopiarCaminho)));
+        itens.push(ItemMenu::novo(tr!("Copiar caminho relativo"), acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c6, true, cx)))).atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ArvoreCopiarRelativo)));
         if um {
             let (c7, c8) = (caminhos[0].clone(), caminhos[0].clone());
             itens.push(ItemMenu::Sep);
@@ -1820,7 +1820,7 @@ impl Ide {
                 ItemMenu::novo(tr!("Colar"), move |_, cx| {
                     let _ = f3.update(cx, |ide: &mut Ide, cx| ide.colar(d3.clone(), cx));
                 })
-                .atalho("Ctrl+V")
+                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ArvoreColar))
                 .desativado(!tem),
             ],
         ));
@@ -1847,13 +1847,13 @@ impl Ide {
                 ItemMenu::novo(tr!("Mandar para o terminal"), move |w, cx| {
                     let _ = f1.update(cx, |ide: &mut Ide, cx| ide.mencionar(&caminho, Some((ini, fim)), w, cx));
                 })
-                .atalho("Ctrl+>"),
+                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::MencionarSelecao)),
                 ItemMenu::novo(tr!("Rodar no terminal"), move |w, cx| {
                     if let Some(t) = rodar.clone() {
                         let _ = f3.update(cx, |ide: &mut Ide, cx| ide.rodar_no_terminal(t, w, cx));
                     }
                 })
-                .atalho("Ctrl+Shift+Enter")
+                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::RodarSelecao))
                 .desativado(sem_rodar),
                 ItemMenu::novo(tr!("Copiar referência"), move |_, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(r2.clone()));
@@ -1935,8 +1935,6 @@ impl Ide {
 
     fn teclas(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
-        let m = &k.modifiers;
-        let ctrl = m.control && !m.alt;
         if self.gp.pedido.is_some() {
             if k.key == "escape" {
                 self.responder_pedido(false, cx);
@@ -1979,30 +1977,31 @@ impl Ide {
             && self.teclas_arvore(e, window, cx) {
                 return;
             }
-        if ctrl && !m.shift && k.key == "s" {
+        use crate::atalhos::{bate, Acao};
+        if bate(cx, Acao::Salvar, k) {
             self.salvar(cx);
             cx.stop_propagation();
-        } else if ctrl && !m.shift && k.key == "w" {
+        } else if bate(cx, Acao::FecharAba, k) {
             // fecha a aba ativa do grupo em foco (a da conversa fecha a conversa; com mudança sem salvar, pergunta)
             if let Some(i) = self.ativa() {
                 let p = window.mouse_position();
                 self.fechar_aba(i, false, f32::from(p.x), f32::from(p.y), cx);
             }
             cx.stop_propagation();
-        } else if ctrl && !m.shift && k.key == "p" {
+        } else if bate(cx, Acao::BuscarArquivo, k) {
             self.abrir_busca(window, cx);
             cx.stop_propagation();
-        } else if ctrl && m.shift && k.key.eq_ignore_ascii_case("f") {
+        } else if bate(cx, Acao::BuscarNosArquivos, k) {
             self.abrir_procura(true, window, cx);
             cx.stop_propagation();
-        } else if m.control && m.shift && (k.key == ">" || k.key == "." || k.key_char.as_deref() == Some(">")) {
+        } else if bate(cx, Acao::MencionarSelecao, k) {
             self.mencionar_selecao(window, cx);
             cx.stop_propagation();
-        } else if m.control && m.shift && !m.alt && k.key == "enter" && self.editor_em_foco(window, cx) {
+        } else if bate(cx, Acao::RodarSelecao, k) && self.editor_em_foco(window, cx) {
             // Ctrl+Shift+Enter (só com o foco no editor): o trecho, ou a linha do cursor, roda no terminal do painel
             self.rodar_selecao(window, cx);
             cx.stop_propagation();
-        } else if m.alt && !m.control && !m.shift && k.key == "z" {
+        } else if bate(cx, Acao::QuebraDeLinha, k) {
             crate::preferencias::Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha);
             cx.stop_propagation();
         }
@@ -2020,11 +2019,13 @@ impl Ide {
             cx.notify();
             return;
         }
-        if k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift && (k.key == "\\" || k.key_char.as_deref() == Some("\\")) {
+        use crate::atalhos::{bate, Acao};
+        if bate(cx, Acao::DividirEditor, k) {
             self.dividir(window, cx);
             cx.stop_propagation();
-        } else if k.modifiers.control && !k.modifiers.alt && k.key == "tab" {
-            if let Some(i) = self.ativa().and_then(|i| grupos::vizinha_em_volta(&self.abas, i, !k.modifiers.shift)) {
+        } else if bate(cx, Acao::ProximaAba, k) || bate(cx, Acao::AbaAnterior, k) {
+            let frente = bate(cx, Acao::ProximaAba, k);
+            if let Some(i) = self.ativa().and_then(|i| grupos::vizinha_em_volta(&self.abas, i, frente)) {
                 self.ativar_aba(i, cx);
             }
             cx.stop_propagation();
@@ -2036,25 +2037,24 @@ impl Ide {
         if self.edicao.is_some() {
             return false;
         }
+        use crate::atalhos::{bate, Acao};
         let k = &e.keystroke;
-        let m = &k.modifiers;
-        let ctrl = m.control;
         let sel: Vec<String> = self.selecao.iter().cloned().collect();
-        if k.key == "f2" && !ctrl && sel.len() == 1 {
+        if bate(cx, Acao::ArvoreRenomear, k) && sel.len() == 1 {
             self.iniciar_edicao(TipoEdicao::Renomear, pai(&sel[0]), Some(sel[0].clone()), window, cx);
-        } else if k.key == "delete" && !ctrl && !sel.is_empty() {
+        } else if bate(cx, Acao::ArvoreLixeira, k) && !sel.is_empty() {
             self.apagar_itens(sel, cx);
-        } else if ctrl && !m.shift && k.key == "x" && !sel.is_empty() {
+        } else if bate(cx, Acao::ArvoreRecortar, k) && !sel.is_empty() {
             self.recortar(sel, cx);
-        } else if ctrl && !m.shift && !m.alt && k.key == "v" {
+        } else if bate(cx, Acao::ArvoreColar, k) {
             let dir = self.pasta_de(sel.first().map(|s| s.as_str()).filter(|_| sel.len() == 1));
             self.colar(dir, cx);
-        } else if ctrl && k.key == "c" && !sel.is_empty() {
-            if m.alt {
-                self.copiar_caminhos(&sel, m.shift, cx);
-            } else if !m.shift {
-                self.copiar_arquivos(&sel, cx);
-            }
+        } else if bate(cx, Acao::ArvoreCopiarCaminho, k) && !sel.is_empty() {
+            self.copiar_caminhos(&sel, false, cx);
+        } else if bate(cx, Acao::ArvoreCopiarRelativo, k) && !sel.is_empty() {
+            self.copiar_caminhos(&sel, true, cx);
+        } else if bate(cx, Acao::ArvoreCopiar, k) && !sel.is_empty() {
+            self.copiar_arquivos(&sel, cx);
         } else {
             return false;
         }

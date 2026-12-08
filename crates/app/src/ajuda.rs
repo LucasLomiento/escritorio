@@ -1,6 +1,7 @@
 //! A ajuda ("?"), port de `client/src/ui/help.ts`: o que a barra lateral mostra, as atividades, a IDE, o terminal, os
 //! atalhos e a privacidade. Os textos são os do app original; a privacidade diz o que vale aqui (não há servidor).
 
+use crate::atalhos::Acao;
 use crate::tema::Tema;
 use gpui::{div, px, svg, AnyElement, App, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window};
 
@@ -37,33 +38,33 @@ const INTRO: &str = tm!("À esquerda, os projetos (cada um uma pasta) e, dentro 
 const IDE: [&str; 14] = [
     tm!("Clique num projeto ou num agente para abrir a pasta no centro. Clicar num agente abre também o terminal dele; o botão direito mostra os detalhes à direita."),
     tm!("Arquivos: a árvore do projeto. Amarelo mudou, verde é novo, riscado em vermelho foi apagado; pastas com alteração ganham um ponto."),
-    tm!("Alterações: o painel do git, como o GitHub Desktop. Em cima, a branch (clique para trocar, criar, renomear ou apagar) e o botão de sincronizar (Publicar branch, Push, Pull ou Buscar; o app só fala com o remoto quando você clica). No meio, o que mudou desde o último commit: a caixa de cada arquivo o inclui no commit, o clique mostra o diff e o botão direito descarta (vai para a lixeira), ignora ou mostra na pasta. Embaixo, o resumo, a descrição e o botão de commit (ou Ctrl+Enter), com Amend e Desfazer."),
+    tm!("Alterações: o painel do git, como o GitHub Desktop. Em cima, a branch (clique para trocar, criar, renomear ou apagar) e o botão de sincronizar (Publicar branch, Push, Pull ou Buscar; o app só fala com o remoto quando você clica). No meio, o que mudou desde o último commit: a caixa de cada arquivo o inclui no commit, o clique mostra o diff e o botão direito descarta (vai para a lixeira), ignora ou mostra na pasta. Embaixo, o resumo, a descrição e o botão de commit (ou {git_commit}), com Amend e Desfazer."),
     tm!("Histórico: os branches, os stashes e os commits recentes. Clique num commit para ver os arquivos dele e o diff de cada um; o botão direito copia o SHA, reverte, cria uma branch a partir dele ou faz checkout."),
-    tm!("Ctrl+P busca um arquivo pelo nome; dentro de um arquivo, Ctrl+F procura no texto."),
-    tm!("Buscar (ou Ctrl+Shift+F, que já traz o texto selecionado no editor) procura em todos os arquivos do projeto, como no VS Code: Aa diferencia maiúsculas, ab só a palavra inteira, .* usa expressão regular; em “…”, os arquivos a incluir e a excluir (ex.: *.rs, src/**). O .gitignore vale, e binários e arquivos grandes ficam de fora. Clique num resultado para abrir o arquivo com o termo selecionado. A seta à esquerda mostra o Substituir ($1, $2… no modo regex): os arquivos abertos mudam no editor (Ctrl+Z desfaz) e os outros no disco, sempre depois de confirmar."),
-    tm!("Para mandar um arquivo para outro programa (Slack, gerenciador de arquivos), arraste da árvore para lá, ou selecione e use Ctrl+C e cole no outro programa. Ctrl+clique e Shift+clique selecionam vários; o botão direito tem Copiar caminho e Mostrar na pasta."),
-    tm!("O arquivo aberto é editável: Ctrl+S salva (a aba com ● tem mudança sem salvar). Se um agente mexer no arquivo enquanto você edita, a aba avisa e você escolhe com qual ficar. Sem mudança sua, ela acompanha o disco sozinha."),
-    tm!("Como no VS Code, um clique na árvore (ou o Ctrl+P, as Alterações e os links do terminal) abre o arquivo numa aba provisória, de nome em itálico, que o próximo clique reaproveita. Ela fica quando você edita ou salva, ou com clique duplo no arquivo ou na própria aba. O botão do meio do mouse numa aba a fecha, como o “×”."),
-    tm!("Na árvore, o botão direito cria arquivos e pastas, renomeia (F2), recorta e cola para mover (Ctrl+X, Ctrl+V) e manda para a lixeira (Delete). Nada é apagado de vez."),
+    tm!("{ide_quick_open} busca um arquivo pelo nome; dentro de um arquivo, {editor_find} procura no texto."),
+    tm!("Buscar (ou {ide_find_in_files}, que já traz o texto selecionado no editor) procura em todos os arquivos do projeto, como no VS Code: Aa diferencia maiúsculas, ab só a palavra inteira, .* usa expressão regular; em “…”, os arquivos a incluir e a excluir (ex.: *.rs, src/**). O .gitignore vale, e binários e arquivos grandes ficam de fora. Clique num resultado para abrir o arquivo com o termo selecionado. A seta à esquerda mostra o Substituir ($1, $2… no modo regex): os arquivos abertos mudam no editor (Ctrl+Z desfaz) e os outros no disco, sempre depois de confirmar."),
+    tm!("Para mandar um arquivo para outro programa (Slack, gerenciador de arquivos), arraste da árvore para lá, ou selecione e use {tree_copy} e cole no outro programa. Ctrl+clique e Shift+clique selecionam vários; o botão direito tem Copiar caminho e Mostrar na pasta."),
+    tm!("O arquivo aberto é editável: {ide_save} salva (a aba com ● tem mudança sem salvar). Se um agente mexer no arquivo enquanto você edita, a aba avisa e você escolhe com qual ficar. Sem mudança sua, ela acompanha o disco sozinha."),
+    tm!("Como no VS Code, um clique na árvore (ou o {ide_quick_open}, as Alterações e os links do terminal) abre o arquivo numa aba provisória, de nome em itálico, que o próximo clique reaproveita. Ela fica quando você edita ou salva, ou com clique duplo no arquivo ou na própria aba. O botão do meio do mouse numa aba a fecha, como o “×”."),
+    tm!("Na árvore, o botão direito cria arquivos e pastas, renomeia ({tree_rename}), recorta e cola para mover ({tree_cut}, {tree_paste}) e manda para a lixeira ({tree_delete}). Nada é apagado de vez."),
     tm!("Num .md, o botão Prévia, no canto das abas, mostra o texto formatado ao lado enquanto você escreve."),
-    tm!("Arraste as abas para mudar a ordem. O botão de colunas no canto das abas (ou Ctrl+\\) divide o editor: a aba ativa vai para um grupo à direita, cada um com as suas abas; arraste uma aba de um grupo para o outro, ou para a metade da direita do editor. Fechar a última aba de um grupo fecha o grupo; a árvore abre o arquivo no grupo em que você clicou por último."),
+    tm!("Arraste as abas para mudar a ordem. O botão de colunas no canto das abas (ou {ide_split_editor}) divide o editor: a aba ativa vai para um grupo à direita, cada um com as suas abas; arraste uma aba de um grupo para o outro, ou para a metade da direita do editor. Fechar a última aba de um grupo fecha o grupo; a árvore abre o arquivo no grupo em que você clicou por último."),
     tm!("Tarefas: cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). Escreva e aperte Enter; #seção agrupa por área, @sexta (ou @05/12, @amanhã, @+3) põe prazo e !semana repete (também !dia e !mes). Clique duplo edita, o + junta checkpoints, o botão direito tem o resto. O botão de lista na barra de cima mostra as de todos os projetos por prazo; em Feitas (lá e na aba), o que foi feito em cada dia: hoje, ontem e antes."),
     tm!("O Claude das sessões abertas pelo Bullpen recebe a lista do projeto: lê o que falta, anota quando você pedir (“anota como tarefa…”) e marca o que terminar (aparece com o ícone de robô). A lista é um Markdown em ~/.local/share/escritorio-rs/tarefas, fora do repositório."),
 ];
 
 const TERMINAL: [&str; 21] = [
     tm!("Nos detalhes de um projeto, “Nova sessão” abre um Claude Code novo na pasta e “Continuar conversa” retoma a última conversa dele."),
-    tm!("Nos detalhes de um agente, “Abrir terminal” (ou a tecla T) mostra o terminal. Nas sessões abertas aqui, ele é o Claude Code de verdade: dá para digitar e responder."),
+    tm!("Nos detalhes de um agente, “Abrir terminal” (ou a tecla {app_toggle_agent_terminal}) mostra o terminal. Nas sessões abertas aqui, ele é o Claude Code de verdade: dá para digitar e responder."),
     tm!("Sessão aberta em outro terminal: “Assumir daqui” fecha a sessão lá e continua a mesma conversa aqui."),
-    tm!("As teclas são as do foot: Shift+Enter quebra a linha, Ctrl+Shift+C e Ctrl+Shift+V (ou Ctrl+Insert e Shift+Insert) copiam e colam, Esc interrompe o Claude."),
+    tm!("As teclas são as do foot: Shift+Enter quebra a linha, {terminal_copy} copia, {terminal_paste} cola, Esc interrompe o Claude."),
     tm!("Fechar a janela do terminal não encerra a sessão; “Encerrar” encerra (a conversa fica salva)."),
     tm!("O terminal fica encaixado embaixo da IDE, como no VS Code: uma aba para cada terminal aberto (as sessões do Claude, com o boneco e o estado, e os terminais comuns). A borda de cima muda a altura; o botão de maximizar ocupa a área toda. O “×” de uma sessão do Claude (ou o botão do meio do mouse na aba) só a tira do painel (ela continua); o de um terminal comum o encerra. O “+” abre um terminal comum na pasta do projeto aberto na IDE, sem precisar de agente."),
-    tm!("Ctrl+` (no teclado ABNT2, Ctrl e a tecla à esquerda do 1) ou Ctrl+J abre e fecha o terminal de qualquer lugar, até de dentro dele. Sem terminal aberto, abre um terminal comum na pasta do projeto. O botão de soltar, na barra do terminal, volta à janela flutuante por cima da IDE (e o de encaixar, nela, traz de volta); fica gravado em Configurações > Terminal."),
+    tm!("{panel_toggle} (no teclado ABNT2, a tecla do ` é a da esquerda do 1) abre e fecha o terminal de qualquer lugar, até de dentro dele. Sem terminal aberto, abre um terminal comum na pasta do projeto. O botão de soltar, na barra do terminal, volta à janela flutuante por cima da IDE (e o de encaixar, nela, traz de volta); fica gravado em Configurações > Terminal."),
     tm!("Os agentes ficam no projeto depois que a sessão acaba (inclusive depois de reiniciar o computador), parados. Clique num deles: “Continuar conversa” retoma de onde parou. “Demitir”, no topo do painel do agente, tira do escritório (se ele estiver trabalhando, encerra a sessão antes; a conversa continua salva)."),
     tm!("Grupos: separe as conversas de trabalhos diferentes que partem do mesmo projeto. O ícone de pasta com + no nome do projeto (ou o botão direito nele) cria um, com uma subpasta opcional. Arraste um agente para o grupo (ou use o botão direito nele); o + do grupo abre uma sessão nova já dentro dele, na pasta do projeto. Clicar no grupo abre a IDE na subpasta dele; o ▾ recolhe. Apagar um grupo não apaga nenhuma conversa."),
     tm!("O botão com a seta para fora, na barra do terminal, leva o terminal para uma janela separada, que dá para arrastar pela barra para qualquer lugar (até outro monitor); as próximas conversas abrem lá também, até o botão de voltar para dentro."),
     tm!("Solte um arquivo no terminal (do gerenciador de arquivos ou da árvore) para mandar o caminho ao Claude; imagem vai anexada."),
-    tm!("No editor, selecione linhas e use Ctrl+> (ou o botão direito, Mandar para o terminal) para escrever a menção do trecho no terminal da sessão do projeto."),
+    tm!("No editor, selecione linhas e use {editor_mention_selection} (ou o botão direito, Mandar para o terminal) para escrever a menção do trecho no terminal da sessão do projeto."),
     tm!("Fechar o Bullpen não fecha os terminais abertos aqui: eles voltam sozinhos, com a tela."),
     tm!("No terminal interativo, um caminho de arquivo ou pasta do projeto (relativo, completo ou com :linha) vira link: clique para abrir na IDE, já na linha."),
     tm!("Endereços da web na conversa e no terminal (https://…, localhost:3000) também viram link: o clique abre no seu navegador."),
@@ -81,21 +82,23 @@ const PRIVACIDADE: [&str; 3] = [
     tm!("Sem conta, login, telemetria ou consulta de versão. A IDE não sai da pasta do projeto e nunca apaga de vez: o que sai vai para a lixeira."),
 ];
 
-const ATALHOS: [(&str, &str); 14] = [
-    ("/", tm!("Buscar agente, projeto, grupo ou conta")),
-    ("T", tm!("Abrir ou fechar o terminal do agente selecionado")),
-    (tm!("Ctrl+` ou Ctrl+J"), tm!("Abrir ou fechar o terminal (sem nenhum, abre um na pasta do projeto)")),
-    ("Ctrl+P", tm!("Buscar um arquivo do projeto aberto no centro")),
-    ("Ctrl+Shift+F", tm!("Buscar e substituir nos arquivos do projeto (com o texto selecionado)")),
-    ("Ctrl+F", tm!("Buscar no arquivo aberto ou, com o terminal em foco, na conversa")),
-    ("Alt+Z", tm!("Ligar ou desligar a quebra de linha do editor")),
-    ("Ctrl+>", tm!("Mandar o trecho selecionado no editor para o terminal da sessão")),
-    ("P", tm!("Ir até o próximo pedido de permissão ou pergunta")),
-    ("M", tm!("Meu dia: para onde foi o tempo (trabalhando, esperando você...)")),
-    ("Esc", tm!("Fechar a busca do terminal, depois o terminal flutuante; depois, a gaveta e a seleção")),
-    ("[", tm!("Mostrar ou ocultar o painel lateral")),
-    ("]", tm!("Mostrar ou ocultar o feed de atividade")),
-    ("?", tm!("Abrir esta ajuda")),
+/// Os atalhos da tabela, com a tecla configurada (Configurações > Atalhos de teclado); o Esc em cascata é fixo.
+const ATALHOS: [Option<Acao>; 15] = [
+    Some(Acao::BuscarAgente),
+    Some(Acao::TerminalDoAgente),
+    Some(Acao::AlternarPainel),
+    Some(Acao::BuscarArquivo),
+    Some(Acao::BuscarNosArquivos),
+    Some(Acao::BuscarNoArquivo),
+    Some(Acao::TerminalBuscar),
+    Some(Acao::QuebraDeLinha),
+    Some(Acao::MencionarSelecao),
+    Some(Acao::ProximoPedido),
+    Some(Acao::MeuDia),
+    None,
+    Some(Acao::AlternarLateral),
+    Some(Acao::AlternarFeed),
+    Some(Acao::Ajuda),
 ];
 
 fn cor_do_status(t: &Tema, s: &str) -> Hsla {
@@ -112,18 +115,19 @@ fn titulo(t: &Tema, s: &str) -> impl IntoElement {
     div().mb(px(10.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(s.to_string())
 }
 
-fn lista(t: &Tema, itens: &[&str]) -> impl IntoElement {
+/// Os parágrafos, com as `{id_da_acao}` trocadas pela tecla configurada.
+fn lista(t: &Tema, itens: &[&str], cx: &App) -> impl IntoElement {
     div().flex().flex_col().gap(px(8.)).children(itens.iter().map(|x| {
         div()
             .flex()
             .gap(px(8.))
             .child(div().flex_none().mt(px(7.)).size(px(4.)).bg(t.destaque))
-            .child(div().flex_1().min_w_0().text_color(t.texto).child(traducao::traduzir(x).to_string()))
+            .child(div().flex_1().min_w_0().text_color(t.texto).child(crate::atalhos::trocar_marcadores(traducao::traduzir(x), cx)))
     }))
 }
 
 /// O diálogo da ajuda, no meio da janela (com o fundo escurecido); `ao_fechar` fecha.
-pub fn render(t: &Tema, ao_fechar: impl Fn(&mut Window, &mut App) + Clone + 'static) -> AnyElement {
+pub fn render(t: &Tema, ao_fechar: impl Fn(&mut Window, &mut App) + Clone + 'static, cx: &App) -> AnyElement {
     let f2 = ao_fechar.clone();
     let status = div().flex().flex_col().gap(px(10.)).children(STATUS.iter().map(|(k, nome, texto)| {
         div()
@@ -136,18 +140,31 @@ pub fn render(t: &Tema, ao_fechar: impl Fn(&mut Window, &mut App) + Clone + 'sta
     let icones = div().flex().flex_wrap().children(ICONES.iter().map(|(i, x)| {
         div().w_1_2().flex().items_center().gap(px(10.)).h(px(24.)).child(div().w(px(18.)).child(i.to_string())).child(traducao::traduzir(x).to_string())
     }));
-    let atalhos = div().flex().flex_col().gap(px(6.)).children(ATALHOS.iter().map(|(k, x)| {
+    let atalhos = div().flex().flex_col().gap(px(6.)).children(ATALHOS.iter().map(|a| {
+        let (tecla, texto) = match a {
+            Some(a) => (crate::atalhos::rotulo(cx, *a), a.def().nome().to_string()),
+            None => ("Esc".to_string(), tr!("Fechar a busca do terminal, depois o terminal flutuante; depois, a gaveta e a seleção").to_string()),
+        };
         div()
             .flex()
             .items_center()
             .gap(px(12.))
             .child(
-                div().flex_none().w(px(80.)).child(
-                    div().px(px(6.)).rounded(px(4.)).border_1().border_color(t.linha).font_family("Lilex").text_size(px(11.5)).text_color(t.apagado).child(traducao::traduzir(k).to_string()),
+                div().flex_none().w(px(120.)).flex().child(
+                    div()
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(t.linha)
+                        .font_family("Lilex")
+                        .text_size(px(11.5))
+                        .text_color(t.apagado)
+                        .child(if tecla.is_empty() { tr!("sem tecla").to_string() } else { tecla }),
                 ),
             )
-            .child(div().text_color(t.texto).child(traducao::traduzir(x).to_string()))
-    }));
+            .child(div().flex_1().min_w_0().text_color(t.texto).child(texto))
+    }))
+    .child(div().pt(px(4.)).text_size(px(12.)).text_color(t.apagado).child(tr!("Para trocar as teclas: Configurações > Atalhos de teclado.")));
     let coluna = || div().flex_1().min_w_0().flex().flex_col();
     div()
         .id("ajuda-fundo")
@@ -214,8 +231,8 @@ pub fn render(t: &Tema, ao_fechar: impl Fn(&mut Window, &mut App) + Clone + 'sta
                         .gap(px(26.))
                         .child(div().max_w(px(560.)).text_size(px(13.5)).child(traducao::traduzir(INTRO)))
                         .child(div().flex().gap(px(28.)).child(coluna().child(titulo(t, tr!("Status dos agentes"))).child(status)).child(coluna().child(titulo(t, tr!("Atividades"))).child(icones)))
-                        .child(div().flex().gap(px(28.)).child(coluna().child(titulo(t, tr!("Arquivos do projeto"))).child(lista(t, &IDE))).child(coluna().child(titulo(t, tr!("Terminal"))).child(lista(t, &TERMINAL))))
-                        .child(div().flex().gap(px(28.)).child(coluna().child(titulo(t, tr!("Atalhos"))).child(atalhos)).child(coluna().child(titulo(t, tr!("Privacidade"))).child(lista(t, &PRIVACIDADE)))),
+                        .child(div().flex().gap(px(28.)).child(coluna().child(titulo(t, tr!("Arquivos do projeto"))).child(lista(t, &IDE, cx))).child(coluna().child(titulo(t, tr!("Terminal"))).child(lista(t, &TERMINAL, cx))))
+                        .child(div().flex().gap(px(28.)).child(coluna().child(titulo(t, tr!("Atalhos"))).child(atalhos)).child(coluna().child(titulo(t, tr!("Privacidade"))).child(lista(t, &PRIVACIDADE, cx)))),
                 ),
         )
         .into_any_element()

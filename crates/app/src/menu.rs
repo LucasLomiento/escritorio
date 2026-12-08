@@ -38,9 +38,10 @@ impl ItemMenu {
         self
     }
 
+    /// A tecla mostrada à direita (vazia: nenhuma, como a ação cujo atalho foi removido).
     pub fn atalho(mut self, a: impl Into<String>) -> Self {
         if let ItemMenu::Item { atalho, .. } = &mut self {
-            *atalho = Some(a.into());
+            *atalho = Some(a.into()).filter(|a: &String| !a.is_empty());
         }
         self
     }

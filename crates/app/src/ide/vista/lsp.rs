@@ -27,11 +27,11 @@ use super::Ide;
 use crate::tema::Tema;
 use gpui::{
     div, prelude::FluentBuilder, px, AnyElement, AnyWindowHandle, App, AppContext, Context, Entity, EntityId, Focusable, Global, InteractiveElement, IntoElement,
-    KeyBinding, KeyDownEvent, ParentElement, SharedString, Styled, Subscription, Task, WeakEntity, Window,
+    KeyDownEvent, ParentElement, SharedString, Styled, Subscription, Task, WeakEntity, Window,
 };
 use gpui_kit::component::input::{
-    CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, GoToDefinition, HoverProvider, Input, InputEditsEvent, InputEvent, InputState,
-    Rope, RopeExt, ShowCompletions, ShowHover, TextDecoration, TextDecorationCollection,
+    CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, HoverProvider, Input, InputEditsEvent, InputEvent, InputState,
+    Rope, RopeExt, TextDecoration, TextDecorationCollection,
 };
 use linguagens::edicao::{self, Operacao};
 use linguagens::lsp_types::{
@@ -159,13 +159,7 @@ pub fn iniciar(cx: &mut App) {
         async {}
     })
     .detach();
-    let ctx = Some("Input && mode == editor");
-    cx.bind_keys([
-        KeyBinding::new("f12", GoToDefinition, ctx),
-        KeyBinding::new("ctrl-space", ShowCompletions, ctx),
-        KeyBinding::new("ctrl-k ctrl-i", ShowHover, ctx),
-        KeyBinding::new("f2", RenomearSimbolo, ctx),
-    ]);
+    // as teclas (F12, Ctrl+Space, Ctrl+K Ctrl+I, F2) ficam no registro dos atalhos (`crate::atalhos`), que as liga
     cx.on_action(|_: &RenomearSimbolo, cx| pedir_renomear(cx));
     // Tab e Shift+Tab entre os campos do snippet (antes do recuo do editor), Esc sai do modo snippet
     cx.intercept_keystrokes(tecla_do_snippet).detach();

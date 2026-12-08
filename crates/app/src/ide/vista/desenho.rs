@@ -645,7 +645,7 @@ impl Ide {
                                 .justify_center()
                                 .rounded(px(6.))
                                 .hover(|d| d.bg(t.hover))
-                                .tooltip(crate::dica::dica(tr!("Dividir à direita (Ctrl+\\)")))
+                                .tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Dividir à direita"), crate::atalhos::Acao::DividirEditor)))
                                 .on_click(cx.listener(|this, _, window, cx| this.dividir(window, cx)))
                                 .child(ico("columns-2").size(px(15.)).text_color(t.apagado)),
                         )
@@ -775,7 +775,7 @@ impl Ide {
                 .p(px(40.))
                 .text_size(px(t.fontes.ui_tamanho))
                 .text_color(t.apagado)
-                .child(div().max_w(px(320.)).text_center().child(tr!("Abra um arquivo na árvore, uma alteração ou use Ctrl+P.")))
+                .child(div().max_w(px(320.)).text_center().child(trf!("Abra um arquivo na árvore, uma alteração ou use {tecla}.", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::BuscarArquivo))))
                 .into_any_element();
         };
         let a = &&self.abas[i];
@@ -886,7 +886,7 @@ impl Ide {
                         .child(botao_conflito(t, "conflito-comparar", tr!("Comparar")).on_click(cx.listener(move |this, _, _, cx| this.comparar_com_disco(i, cx))))
                         .child(
                             botao_conflito(t, "conflito-manter", tr!("Manter a minha"))
-                                .tooltip(crate::dica::dica(tr!("Fica com o texto daqui (o próximo Ctrl+S grava por cima do disco)")))
+                                .tooltip(crate::dica::dica(trf!("Fica com o texto daqui (o próximo {tecla} grava por cima do disco)", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::Salvar))))
                                 .on_click(cx.listener(move |this, _, _, cx| this.manter_a_minha(i, cx))),
                         )
                         .when(!a.recuperado, |d| d.child(botao_conflito(t, "conflito-meu", tr!("Salvar a minha por cima")).on_click(cx.listener(move |this, _, _, cx| this.salvar_aba(i, true, cx)))))

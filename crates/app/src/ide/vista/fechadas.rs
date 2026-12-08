@@ -9,7 +9,7 @@ use super::grupos;
 use super::{Aba, Ide, Vista};
 use crate::menu::{ItemMenu, Menu};
 use crate::painel::TerminalGuardado;
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 
 /// Uma aba fechada do editor. `grupo` e `posicao`: onde ela estava (a ordem entre as abas do grupo).
 #[derive(Clone, Debug, PartialEq)]
@@ -135,7 +135,7 @@ impl Ide {
                         }
                     });
                 })
-                .atalho("Ctrl+W"),
+                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::FecharAba)),
             );
         }
         if outras {
@@ -144,7 +144,7 @@ impl Ide {
                 let _ = f.update(cx, |ide: &mut Ide, cx| ide.fechar_outras_do_grupo(&id, g, cx));
             }));
         }
-        if let Some(r) = self.item_reabrir() {
+        if let Some(r) = self.item_reabrir(cx) {
             itens.push(ItemMenu::Sep);
             itens.push(r);
         }
@@ -154,7 +154,7 @@ impl Ide {
 
     /// "Reabrir aba fechada" para os menus das abas (só com alguma fechada): a principal reabre (a conversa e o
     /// terminal precisam dela).
-    pub(super) fn item_reabrir(&self) -> Option<ItemMenu> {
+    pub(super) fn item_reabrir(&self, cx: &App) -> Option<ItemMenu> {
         if self.fechadas.is_empty() {
             return None;
         }
@@ -164,7 +164,7 @@ impl Ide {
                 let f = f.clone();
                 cx.defer(move |cx| f(super::PedidoConversa::Reabrir, cx));
             })
-            .atalho("Ctrl+Shift+T"),
+            .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ReabrirAba)),
         )
     }
 }

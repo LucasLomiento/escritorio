@@ -9,6 +9,7 @@
 extern crate traducao;
 
 mod ajuda;
+mod atalhos;
 #[cfg(windows)]
 mod ativacao;
 mod atualizacao;
@@ -120,6 +121,8 @@ fn main() {
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
         terminal::registrar_teclas(cx);
+        // os atalhos de teclado (os trocados em Configurações > Atalhos de teclado, de <dados>/atalhos.json)
+        atalhos::iniciar(cx);
         fontes::carregar(cx);
         cx.set_global(preferencias::Preferencias::carregar());
         // o idioma da interface (o do app e o dos componentes do gpui-kit), antes de abrir qualquer janela

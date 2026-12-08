@@ -272,9 +272,7 @@ impl Conversa {
 
     /// O Ctrl+D com o foco na caixa: aperta (o repetido de segurar a tecla não conta) e solta o microfone.
     pub(super) fn tecla_do_microfone(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let k = &e.keystroke;
-        let m = &k.modifiers;
-        if !(m.control && !m.shift && !m.alt && !m.platform && k.key == "d") || self.estado.as_ref().is_some_and(|e| e.encerrado.is_some()) {
+        if !crate::atalhos::bate(cx, crate::atalhos::Acao::Microfone, &e.keystroke) || self.estado.as_ref().is_some_and(|e| e.encerrado.is_some()) {
             return false;
         }
         if !e.is_held {
@@ -288,7 +286,7 @@ impl Conversa {
     /// O microfone no canto de cima à direita da caixa; gravando, vermelho, com o tempo e o cancelar.
     pub(super) fn microfone(&self, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
         let estado = self.barra.estado_mic();
-        let dica = ditado::dica_microfone(&estado);
+        let dica = ditado::dica_microfone(&estado, &crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::Microfone));
         let soltar = |d: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>| {
             d.on_mouse_down(
                 MouseButton::Left,
@@ -496,7 +494,7 @@ impl Conversa {
                             this.barra.achado = Some(this.barra.procurar());
                             if matches!(this.barra.achado, Some(Ok(_))) {
                                 this.barra.cartao = false;
-                                this.barra.msg = Some((tr!("Achei o Whisper: clique no microfone (ou Ctrl+D) para ditar.").into(), false));
+                                this.barra.msg = Some((trf!("Achei o Whisper: clique no microfone (ou {tecla}) para ditar.", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::Microfone)), false));
                             } else {
                                 this.barra.procurou = true;
                             }
@@ -685,7 +683,7 @@ impl Conversa {
             direita = direita.child(
                 chip("nat-modo", t)
                     .text_color(cor_modo)
-                    .tooltip(crate::dica::dica(format!("{} · {}", nu::dica_modo(&modo), tr!("Shift+Tab troca"))))
+                    .tooltip(crate::dica::dica(format!("{} · {}", nu::dica_modo(&modo), trf!("{tecla} troca", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::TrocarModo)))))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.menu = if this.menu == Some("modo") { None } else { Some("modo") };
                         cx.notify();
@@ -697,9 +695,9 @@ impl Conversa {
         // enviar (o quadrado na cor do Claude com a seta branca), pôr na fila ou parar
         let botao = nu::botao_enviar(tem_texto, ocupado, fim);
         let dica = match botao {
-            nu::BotaoEnviar::Desligado | nu::BotaoEnviar::Enviar => tr!("Enviar (Enter) · Shift+Enter quebra a linha"),
-            nu::BotaoEnviar::NaFila => tr!("Pôr na fila (Enter): ele lê quando puder · Esc interrompe"),
-            nu::BotaoEnviar::Parar => tr!("Parar (Esc)"),
+            nu::BotaoEnviar::Desligado | nu::BotaoEnviar::Enviar => tr!("Enviar (Enter) · Shift+Enter quebra a linha").to_string(),
+            nu::BotaoEnviar::NaFila => trf!("Pôr na fila (Enter): ele lê quando puder · {tecla} interrompe", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::Interromper)),
+            nu::BotaoEnviar::Parar => crate::atalhos::com_tecla(cx, tr!("Parar"), crate::atalhos::Acao::Interromper),
         };
         let (fundo, fundo_hover, frente) = nu::cores_do_enviar(botao);
         direita = direita.child(

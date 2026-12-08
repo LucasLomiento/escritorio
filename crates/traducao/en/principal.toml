@@ -11,7 +11,7 @@
 
 [principal]
 "Agente, projeto, grupo ou conta" = "Agent, project, group or account"
-"Painel lateral ( [ )" = "Side panel ( [ )"
+"Painel lateral" = "Side panel"
 "Comando do editor, ex.: subl -n" = "Editor command, e.g. subl -n"
 "agente" = "agent"
 "agentes" = "agents"
@@ -21,11 +21,11 @@
 "precisa de você" = "needs you"
 "precisam de você" = "need you"
 "Tarefas de todos os projetos" = "Tasks from all projects"
-"Meu dia: para onde foi o tempo (D)" = "My day: where the time went (D)"
+"Meu dia: para onde foi o tempo" = "My day: where the time went"
 "Novo agente: começa uma sessão do Claude Code" = "New agent: start a Claude Code session"
-"Feed de atividade ( ] )" = "Activity feed ( ] )"
+"Feed de atividade" = "Activity feed"
 "Configurações" = "Settings"
-"Ajuda (?)" = "Help (?)"
+"Ajuda" = "Help"
 "esperando o shell" = "waiting on shell"
 "pronto" = "ready"
 "Importar" = "Import"
@@ -58,7 +58,7 @@
 "Clique num projeto ou num agente na barra lateral para ver os arquivos, as alterações e o histórico." = "Click a project or an agent in the sidebar to see its files, changes and history."
 "Os eventos dos agentes aparecem aqui assim que acontecem." = "Agent events show up here as they happen."
 "Atividade" = "Activity"
-"não salvo · Ctrl+S" = "unsaved · Ctrl+S"
+"não salvo · {tecla}" = "unsaved · {tecla}"
 "somente leitura" = "read-only"
 
 [modelo]

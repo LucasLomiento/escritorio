@@ -40,6 +40,16 @@ pub use vista::{EventoTerminal, Fonte, GravarImagem, TerminalView};
 
 gpui::actions!(terminal, [TabNoTerminal, TabParaTrasNoTerminal]);
 
+/// As teclas que o próprio terminal trata (buscar, copiar, colar, rolar), do jeito que o app as configurou: o app põe
+/// este global; sem ele, valem as padrão ([`teclas::atalho`]). O resto das teclas vai ao programa.
+#[derive(Clone)]
+pub struct AtalhosDoTerminal(pub std::rc::Rc<QualAtalho>);
+
+/// A pergunta do [`AtalhosDoTerminal`]: a tecla é de qual atalho do terminal (`None`: vai ao programa).
+pub type QualAtalho = dyn Fn(&gpui::Keystroke, &gpui::App) -> Option<teclas::Atalho>;
+
+impl gpui::Global for AtalhosDoTerminal {}
+
 static LARGURA_CELULA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// A largura de uma célula do último terminal desenhado (em pixels lógicos; 7,8 antes do primeiro): quem desenha texto

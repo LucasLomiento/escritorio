@@ -2119,11 +2119,11 @@ impl Conversa {
         if m.control && !m.shift && !m.alt && k.key == "v" {
             return self.colar_imagem(cx);
         }
-        if k.key == "escape" && !m.control && self.estado.as_ref().is_some_and(|e| e.ocupado) {
+        if crate::atalhos::bate(cx, crate::atalhos::Acao::Interromper, k) && self.estado.as_ref().is_some_and(|e| e.ocupado) {
             self.acao(cx, |s, id| s.interromper(id));
             return true;
         }
-        if k.key == "tab" && m.shift && !m.control {
+        if crate::atalhos::bate(cx, crate::atalhos::Acao::TrocarModo, k) {
             let prox = crate::nativo_ui::proximo_modo(self.estado.as_ref().map(|e| e.modo.as_str()).unwrap_or("default")).to_string();
             self.acao(cx, move |s, id| s.mudar_modo(id, &prox));
             return true;
@@ -2687,7 +2687,7 @@ impl Conversa {
                                     .w(px(24.))
                                     .ml(px(2.))
                                     .when(!pode, |d| d.opacity(0.4))
-                                    .tooltip(crate::dica::dica(if pode { tr!("Dividir o terminal (Ctrl+Shift+5)") } else { tr!("Dividir o terminal: escolha a aba de um terminal comum") }))
+                                    .tooltip(crate::dica::dica(if pode { crate::atalhos::com_tecla(cx, tr!("Dividir o terminal"), crate::atalhos::Acao::DividirTerminal) } else { tr!("Dividir o terminal: escolha a aba de um terminal comum").to_string() }))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.dividir(cx);
                                     }))
@@ -2847,7 +2847,7 @@ impl Conversa {
             .border_b_1()
             .border_color(t.linha)
             .child(alca)
-            .when(!self.claude_na_tela() && self.shell_atual.is_none() && !self.vazia(), |d| d.child(icone_btn("buscar", "search").tooltip(crate::dica::dica(tr!("Buscar na conversa (Ctrl+F)"))).on_click(cx.listener(|this, _, window, cx| {
+            .when(!self.claude_na_tela() && self.shell_atual.is_none() && !self.vazia(), |d| d.child(icone_btn("buscar", "search").tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Buscar na conversa"), crate::atalhos::Acao::ConversaBuscar))).on_click(cx.listener(|this, _, window, cx| {
                 if this.busca_aberta {
                     this.fechar_busca(cx);
                 } else {
@@ -2986,7 +2986,7 @@ impl Conversa {
                     cx.notify();
                 })))
             })
-            .child(icone_btn("fechar", "x").tooltip(crate::dica::dica(if self.encaixada() { tr!("Fechar o painel (as sessões continuam; Ctrl+` reabre)") } else { tr!("Fechar (a sessão continua)") })).on_click(cx.listener(|this, _, window, cx| {
+            .child(icone_btn("fechar", "x").tooltip(crate::dica::dica(if self.encaixada() { trf!("Fechar o painel (as sessões continuam; {tecla} reabre)", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::AlternarPainel)) } else { tr!("Fechar (a sessão continua)").to_string() })).on_click(cx.listener(|this, _, window, cx| {
                 if let Some(f) = &this.ao_fechar {
                     f(window, cx);
                 }
@@ -3306,7 +3306,7 @@ impl Conversa {
                         }
                     }))
                     .capture_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, window, cx| {
-                        if e.keystroke.key == "d" {
+                        if crate::atalhos::solta_a_do_microfone(cx, &e.keystroke.key) {
                             this.soltar_microfone(window, cx);
                         }
                     }))
@@ -4143,7 +4143,7 @@ impl Conversa {
         }
         self.copiar_selecao = Some(cx.intercept_keystrokes(|ev, window, cx| {
             let k = &ev.keystroke;
-            if k.key != "c" || !k.modifiers.control || k.modifiers.alt || k.modifiers.platform {
+            if k.key != "c" || !k.modifiers.control || k.modifiers.alt || k.modifiers.platform || crate::atalhos::de(cx).capturando {
                 return;
             }
             if !gpui_kit::base::TextSelection::has_selection(window, cx) {
@@ -4270,7 +4270,7 @@ impl Render for Conversa {
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
-                if k.modifiers.control && !k.modifiers.shift && k.key == "f" {
+                if crate::atalhos::bate(cx, crate::atalhos::Acao::ConversaBuscar, k) {
                     // o terminal à vista (um shell, a tela inteira do Claude em "Tudo") tem a busca dele: com o foco nele,
                     // ele mesmo a abre e a tecla nem chega aqui. A conversa lida, ou a filtrada por cima do Claude, busca aqui
                     let terminal = match &this.shell_atual {
