@@ -267,6 +267,7 @@ pub mod escrita;
 pub mod git;
 pub mod git_acoes;
 pub mod git_clonar;
+pub mod git_remotos;
 pub mod icones;
 pub mod visor3d;
 mod vista;

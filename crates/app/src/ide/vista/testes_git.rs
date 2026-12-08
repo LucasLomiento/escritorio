@@ -164,20 +164,62 @@ fn trocar_e_criar_branch() {
     clicar(vcx, "git-branch-botao");
     clicar(vcx, "git-branch:main");
     assert_eq!(g(&d, &["branch", "--show-current"]), "main");
-    // a troca que as alterações impedem: o erro oferece guardar (stash) e trocar
+    // com alterações, a troca pergunta antes (`git_trocar.rs`): levar para a outra branch ou deixar nesta
     g(&d, &["switch", "-q", "recurso"]);
-    escrever(&d, "a.txt", "na recurso\n");
+    escrever(&d, "a.txt", "na recurso
+");
     g(&d, &["commit", "-q", "-am", "Na recurso"]);
-    escrever(&d, "a.txt", "sem commit\n");
+    escrever(&d, "a.txt", "sem commit
+");
     ide.update(vcx, |i, cx| i.depois_de_operar(cx));
     redesenhar(vcx);
     clicar(vcx, "git-branch-botao");
     clicar(vcx, "git-branch:main");
-    assert!(erro(&ide, vcx).is_some_and(|e| e.contains("would be overwritten")), "{:?}", erro(&ide, vcx));
-    assert_eq!(g(&d, &["branch", "--show-current"]), "recurso");
-    clicar(vcx, "git-erro-acao");
+    let pergunta = ide.read_with(vcx, |i, _| i.confirmacao.as_ref().map(|c| (c.botao.clone(), c.outra.as_ref().map(|o| o.0.clone()))));
+    assert_eq!(pergunta, Some(("Levar as alterações para main".into(), Some("Deixar em recurso".into()))));
+    assert_eq!(g(&d, &["branch", "--show-current"]), "recurso", "nada muda antes da resposta");
+    // "Deixar em recurso": um stash marcado com a branch, e a troca
+    clicar(vcx, "conf-outra");
+    assert_eq!(erro(&ide, vcx), None);
     assert_eq!(g(&d, &["branch", "--show-current"]), "main");
-    assert_eq!(g(&d, &["stash", "list", "--format=%s"]), "On recurso: escritorio: antes de trocar para main");
+    assert_eq!(g(&d, &["stash", "list", "--format=%s"]), "On recurso: escritorio: deixadas em recurso");
+    assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "a
+");
+    assert!(vcx.debug_bounds("git-restaurar-deixadas").is_none(), "na main não há nada deixado");
+    // de volta à recurso (sem alterações, sem pergunta): "Restaurar as alterações deixadas aqui"
+    clicar(vcx, "git-branch-botao");
+    clicar(vcx, "git-branch:recurso");
+    assert_eq!(g(&d, &["branch", "--show-current"]), "recurso");
+    clicar(vcx, "git-restaurar-deixadas");
+    assert_eq!(erro(&ide, vcx), None);
+    assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "sem commit
+");
+    assert_eq!(g(&d, &["stash", "list"]), "");
+    // "Levar": as alterações vão junto (um arquivo novo)
+    g(&d, &["checkout", "--", "a.txt"]);
+    escrever(&d, "novo.txt", "vai junto
+");
+    ide.update(vcx, |i, cx| i.depois_de_operar(cx));
+    redesenhar(vcx);
+    clicar(vcx, "git-branch-botao");
+    clicar(vcx, "git-branch:main");
+    clicar(vcx, "conf-sim");
+    assert_eq!(erro(&ide, vcx), None);
+    assert_eq!(g(&d, &["branch", "--show-current"]), "main");
+    assert_eq!(std::fs::read_to_string(d.join("novo.txt")).unwrap(), "vai junto
+");
+    assert_eq!(g(&d, &["stash", "list"]), "");
+    // levar o que bate com a outra branch: troca, e o conflito do pop é avisado (o stash fica na lista)
+    escrever(&d, "a.txt", "mudado na main
+");
+    ide.update(vcx, |i, cx| i.depois_de_operar(cx));
+    redesenhar(vcx);
+    clicar(vcx, "git-branch-botao");
+    clicar(vcx, "git-branch:recurso");
+    clicar(vcx, "conf-sim");
+    assert_eq!(g(&d, &["branch", "--show-current"]), "recurso");
+    assert!(erro(&ide, vcx).is_some_and(|e| e.contains("deram conflito")), "{:?}", erro(&ide, vcx));
+    assert_eq!(g(&d, &["stash", "list", "--format=%s"]), "On main: escritorio: levando para recurso");
 }
 
 #[test]

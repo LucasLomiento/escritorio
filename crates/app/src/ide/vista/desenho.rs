@@ -408,6 +408,7 @@ impl Ide {
                     }),
             )
             .child(self.stashes_el(t, cx))
+            .child(self.tags_el(t, cx))
             .child(div().px(px(12.)).pt(px(6.)).pb(px(8.)).text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child(tr!("Commits recentes")))
             .children(commits.into_iter().map(|c| {
                 let aberto = commit_aberto.as_ref().is_some_and(|(s, _)| *s == c.sha);
@@ -1171,6 +1172,7 @@ impl Render for Ide {
             .children(self.busca_el(&t, cx))
             .children(lsp::renomear_el(&t, cx))
             .children(cartao::el(&t, window, cx))
+            .children(self.git_extra_el(&t, cx))
             .children(self.confirmacao_el(&t, cx))
             .children(self.pedido_el(&t, cx))
             .children(nota)
