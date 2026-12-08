@@ -619,24 +619,26 @@ fn sessao_daqui_que_ja_acabou_nao_vira_sessao_de_fora() {
 }
 
 #[test]
-fn remote_control_com_o_nome_da_sala_ou_do_agente_e_o_pedido_da_sessao_nova_ganha() {
+fn remote_control_so_com_o_nome_dado_pelo_usuario_e_o_projeto_no_nome_provisorio() {
+    use crate::gerente::VAR_PREFIXO_REMOTO;
     let padrao = Arc::new(AtomicBool::new(false));
     let p2 = padrao.clone();
     let b = banco(move |c| {
         c.nativo = false;
         c.controle_remoto = Some(Arc::new(move || p2.load(Ordering::SeqCst)));
-        c.nome_remoto = Some(Arc::new(|_cwd: &str, agente: Option<&str>| Some(match agente {
-            Some(a) => format!("Ana ({a})"),
-            None => "Loja".to_string(),
-        })));
+        // o app só dá nome ao agente renomeado nele; numa sessão nova, nenhum (o Claude Code dá o título)
+        c.nome_remoto = Some(Arc::new(|_cwd: &str, agente: Option<&str>| agente.map(|a| format!("Ana ({a})"))));
+        c.prefixo_remoto = Some(Arc::new(|_cwd: &str| Some("Loja do João".to_string())));
     });
     b.agentes.lock().unwrap().insert("acc:1".into(), AgenteRef { id: "acc:1".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
-    // desligado por padrão: nada muda
+    // desligado por padrão: nada muda (o começo do nome provisório vai no ambiente mesmo assim: o /remote-control
+    // digitado no terminal também o usa)
     b.sessoes.criar(NovaSessao { prompt: Some("oi".into()), ..nova(&b) }).unwrap();
     assert_eq!(b.spec(0).args, ["--", "oi"]);
-    // ligado no pedido (o interruptor do Novo agente): o nome da sala, antes do pedido
+    assert_eq!(b.spec(0).env.get(VAR_PREFIXO_REMOTO).map(String::as_str), Some("Loja-do-Joao"));
+    // ligado no pedido (o interruptor do Novo agente): sem nome, antes do pedido; o Claude Code dá o título pela mensagem
     b.sessoes.criar(NovaSessao { prompt: Some("-x".into()), controle_remoto: Some(true), ..nova(&b) }).unwrap();
-    assert_eq!(b.spec(1).args, ["--remote-control=Loja", "--", "-x"]);
+    assert_eq!(b.spec(1).args, ["--remote-control", "--", "-x"]);
     // com nome de sessão (`-n`), o mesmo nome
     b.sessoes.criar(NovaSessao { nome: Some("Carrinho".into()), controle_remoto: Some(true), ..nova(&b) }).unwrap();
     assert_eq!(b.spec(2).args, ["--remote-control=Carrinho", "-n", "Carrinho"]);
@@ -648,21 +650,57 @@ fn remote_control_com_o_nome_da_sala_ou_do_agente_e_o_pedido_da_sessao_nova_ganh
     assert_eq!(b.spec(4).args, ["--remote-control=Ana (acc:1)"]);
     b.sessoes.criar(NovaSessao { controle_remoto: Some(false), ..nova(&b) }).unwrap();
     assert!(b.spec(5).args.is_empty());
-    // a conversa nativa (`-p`, stream-json): sem o argumento, pelo pedido `remote_control` logo depois do initialize
+    // a conversa nativa (`-p`, stream-json): sem o argumento, pelo pedido `remote_control` logo depois do initialize;
+    // sessão nova, sem nome
     let n = b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), controle_remoto: Some(true), ..nova(&b) }).unwrap();
     assert!(!b.spec(6).args.iter().any(|a| a.starts_with("--remote-control")));
+    assert_eq!(b.spec(6).env.get(VAR_PREFIXO_REMOTO).map(String::as_str), Some("Loja-do-Joao"));
     let msgs = b.proc(6).msgs();
     assert_eq!(msgs[0]["request"]["subtype"], "initialize");
-    assert_eq!(msgs[1]["request"], json!({"subtype": "remote_control", "enabled": true, "name": "Loja"}));
+    assert_eq!(msgs[1]["request"], json!({"subtype": "remote_control", "enabled": true}));
     assert!(b.sessoes.estado(&n.id).unwrap().remoto.is_some_and(|r| r.conectando));
+    // renomeado no app com o Remote Control ligado: o nome vai ao Claude Code (rename_session, como o renameSession
+    // do SDK); vazio não vai; outro agente não recebe
+    assert_eq!(b.sessoes.renomear_remoto(&n.agent_id, " Arrumar
+o carrinho "), 1);
+    assert_eq!(b.proc(6).msgs()[2]["request"], json!({"subtype": "rename_session", "title": "Arrumar o carrinho", "source": "host"}));
+    assert_eq!(b.sessoes.renomear_remoto(&n.agent_id, "  "), 0);
+    assert_eq!(b.sessoes.renomear_remoto("acc:999", "Outro"), 0);
+    assert_eq!(b.proc(6).msgs().len(), 3);
     // desligar pelo botão da conversa
     b.sessoes.controle_remoto(&n.id, false).unwrap();
-    assert_eq!(b.proc(6).msgs()[2]["request"], json!({"subtype": "remote_control", "enabled": false}));
+    assert_eq!(b.proc(6).msgs()[3]["request"], json!({"subtype": "remote_control", "enabled": false}));
     assert!(b.sessoes.estado(&n.id).unwrap().remoto.is_none());
+    // desligado, renomear no app não manda nada (o nome vai quando ligar de novo)
+    assert_eq!(b.sessoes.renomear_remoto(&n.agent_id, "Carrinho"), 0);
+    assert_eq!(b.proc(6).msgs().len(), 4);
     // desligado na sessão nova: nenhum pedido
     padrao.store(false, Ordering::SeqCst);
     b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), ..nova(&b) }).unwrap();
     assert!(!b.proc(7).msgs().iter().any(|m| m["request"]["subtype"] == "remote_control"));
+}
+
+#[test]
+fn prefixo_do_remote_control_do_usuario_fica_e_o_do_projeto_sem_acentos() {
+    use crate::gerente::{VAR_PREFIXO_REMOTO, prefixo_limpo};
+    assert_eq!(prefixo_limpo("Escritório"), "Escritorio");
+    assert_eq!(prefixo_limpo("  Loja / Ação #2  "), "Loja-Acao-2");
+    assert_eq!(prefixo_limpo("日本"), "");
+    assert_eq!(prefixo_limpo(&"a".repeat(50)), "a".repeat(40));
+    // o que o usuário pôs no ambiente vale; prefixo vazio não entra
+    let b = banco(|c| {
+        c.nativo = false;
+        c.env.as_mut().unwrap().insert(VAR_PREFIXO_REMOTO.into(), "meu".into());
+        c.prefixo_remoto = Some(Arc::new(|_cwd: &str| Some("Loja".to_string())));
+    });
+    b.sessoes.criar(nova(&b)).unwrap();
+    assert_eq!(b.spec(0).env.get(VAR_PREFIXO_REMOTO).map(String::as_str), Some("meu"));
+    let b = banco(|c| {
+        c.nativo = false;
+        c.prefixo_remoto = Some(Arc::new(|_cwd: &str| Some("日本".to_string())));
+    });
+    b.sessoes.criar(nova(&b)).unwrap();
+    assert_eq!(b.spec(0).env.get(VAR_PREFIXO_REMOTO), None);
 }
 
 #[test]

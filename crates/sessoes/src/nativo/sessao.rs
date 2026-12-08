@@ -11,8 +11,8 @@ use nucleo::tipos::{Ms, NativoEstado, NativoNaFila};
 use serde_json::{Value, json};
 
 use super::protocolo::{
-    ESFORCOS, Efeito, ID_AJUSTES, ID_ESFORCO, ID_INICIO, ID_MODELO, ID_MODO, ID_REMOTO_DESLIGAR, ID_REMOTO_LIGAR, Imagem, Leitor, PedidoNativo, TIPOS_IMAGEM, mensagem_do_usuario, pedido_ajustes, pedido_de_controle,
-    pedido_esforco, pedido_remoto, resposta_da_decisao, resposta_de_controle,
+    ESFORCOS, Efeito, ID_AJUSTES, ID_ESFORCO, ID_INICIO, ID_MODELO, ID_MODO, ID_REMOTO_DESLIGAR, ID_REMOTO_LIGAR, ID_RENOMEAR, Imagem, Leitor, PedidoNativo, TIPOS_IMAGEM, mensagem_do_usuario, pedido_ajustes, pedido_de_controle,
+    pedido_esforco, pedido_remoto, pedido_renomear, resposta_da_decisao, resposta_de_controle,
 };
 use crate::eventos::{Evento, Eventos};
 use crate::js::{len16, trim};
@@ -234,6 +234,23 @@ impl SessaoNativa {
         self.leitor.remoto_pedido(ligar);
         self.anotar();
         self.avisar();
+        Ok(())
+    }
+
+    /// O Remote Control está ligado (ou ligando) e sem erro.
+    pub fn remoto_ligado(&self) -> bool {
+        self.leitor.remoto.as_ref().is_some_and(|r| r.erro.is_none())
+    }
+
+    /// Renomeia a conversa no Claude Code (`rename_session`): ele grava o nome e o leva ao Remote Control.
+    pub fn renomear(&mut self, titulo: &str) -> Result<(), Erro> {
+        self.vivo()?;
+        if trim(titulo).is_empty() {
+            return Err(Erro::novo(400, tr!("nome inválido")));
+        }
+        self.seq += 1;
+        let id = format!("{ID_RENOMEAR}{}", self.seq);
+        self.mandar(&pedido_renomear(&id, titulo));
         Ok(())
     }
 

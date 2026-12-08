@@ -125,6 +125,13 @@ pub type ArgsClaude = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
 /// O nome de uma sessão no Remote Control, pela pasta e pelo agente (retomar, bifurcar, assumir; `None` numa sessão nova).
 pub type NomeRemoto = Arc<dyn Fn(&str, Option<&str>) -> Option<String> + Send + Sync>;
 
+/// O começo dos nomes que o Claude Code inventa no Remote Control, pela pasta da sessão (ver [`Config::prefixo_remoto`]).
+pub type PrefixoRemoto = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// A variável do Claude Code com o começo dos nomes que ele inventa no Remote Control (`--remote-control-session-name-
+/// prefix`; o padrão é o nome do computador).
+pub const VAR_PREFIXO_REMOTO: &str = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX";
+
 /// O shell escolhido (programa e argumentos), ou `None` para o automático.
 pub type EscolhaDeShell = Arc<dyn Fn() -> Option<(PathBuf, Vec<String>)> + Send + Sync>;
 
@@ -155,8 +162,14 @@ pub struct Config {
     /// pedido de uma sessão nova pode dizer o contrário ([`NovaSessao::controle_remoto`]). Na conversa nativa, o mesmo
     /// pelo pedido `remote_control` logo depois do initialize.
     pub controle_remoto: Option<Fn0<bool>>,
-    /// O nome da sessão no Remote Control (sem ele, ou sem nome, o Claude Code inventa um).
+    /// O nome da sessão no Remote Control, só quando o usuário escolheu um (renomear no app). Sem nome, quem dá o título
+    /// é o Claude Code, como no `claude --remote-control` do shell: o nome da conversa (`/rename`, `-n`), senão o título
+    /// automático dela, senão a última mensagem, e ele mesmo atualiza o título nas primeiras mensagens. Com nome, o
+    /// título fica esse (o Claude Code para de dar título sozinho).
     pub nome_remoto: Option<NomeRemoto>,
+    /// O começo do nome provisório que o Claude Code dá à sessão no Remote Control antes da primeira mensagem (a
+    /// variável [`VAR_PREFIXO_REMOTO`]; o padrão dele é o nome do computador). Não troca a que o usuário já definiu.
+    pub prefixo_remoto: Option<PrefixoRemoto>,
     /// O modo de permissão das conversas novas (a preferência "Modo de permissão inicial", o `initialPermissionMode` da
     /// extensão do VS Code), perguntado a cada abertura: vazio (ou sem a função) = o padrão do Claude Code, sem
     /// `--permission-mode`. As conversas retomadas voltam no modo que tinham ([`Config::memoria`]).
@@ -206,6 +219,7 @@ impl Config {
             args_claude: None,
             controle_remoto: None,
             nome_remoto: None,
+            prefixo_remoto: None,
             modo_inicial: None,
             memoria: None,
             escolha_de_shell: None,
@@ -645,6 +659,16 @@ impl Sessoes {
         env
     }
 
+    /// O começo dos nomes provisórios do Remote Control (o projeto), se o usuário não pôs o dele no ambiente.
+    fn prefixo_remoto(&self, env: &mut BTreeMap<String, String>, cwd: &str) {
+        if env.keys().any(|k| k.eq_ignore_ascii_case(VAR_PREFIXO_REMOTO)) {
+            return;
+        }
+        if let Some(p) = self.int.cfg.prefixo_remoto.as_ref().and_then(|f| f(cwd)).map(|p| prefixo_limpo(&p)).filter(|p| !p.is_empty()) {
+            env.insert(VAR_PREFIXO_REMOTO.into(), p);
+        }
+    }
+
     #[cfg(unix)]
     fn shell_bin(&self, env: &BTreeMap<String, String>) -> Result<PathBuf, Erro> {
         let pedido = self.int.cfg.shell.clone().or_else(|| env.get("SHELL").map(PathBuf::from));
@@ -683,7 +707,8 @@ impl Sessoes {
         if p.nativo {
             return self.abrir_nativa(plano, p);
         }
-        let env = self.ambiente(&plano.conta);
+        let mut env = self.ambiente(&plano.conta);
+        self.prefixo_remoto(&mut env, &plano.cwd);
         let ajustes = self.ajustes_da_abertura(&plano, &p);
         // o pedido vai depois de `--`: um pedido "doctor" ou "-x" continua sendo pedido
         let mut args: Vec<String> = self.int.cfg.args_claude.as_ref().map(|f| f(&plano.cwd)).unwrap_or_default();
@@ -786,6 +811,7 @@ impl Sessoes {
     fn abrir_nativa(&self, plano: Plano, p: Abertura) -> Result<PtyInfo, Erro> {
         let mut env = self.ambiente(&plano.conta);
         env.insert(VAR_NATIVO.into(), "1".into());
+        self.prefixo_remoto(&mut env, &plano.cwd);
         // o Remote Control (do pedido, da conversa ou da preferência), como no terminal: pedido logo depois do initialize
         let ajustes = self.ajustes_da_abertura(&plano, &p);
         let remoto = ajustes.remoto == Some(true);
@@ -1049,7 +1075,8 @@ impl Sessoes {
     }
 
     /// Liga ou desliga o Remote Control de uma sessão nativa (o pedido `remote_control`; quem conecta é o Claude Code).
-    /// Ligando, o nome da sessão em claude.ai/code é o do agente (ou o da sala), como no terminal.
+    /// Ligando, o nome da sessão em claude.ai/code é o que o usuário deu ao agente; sem um, o Claude Code dá o título
+    /// (ver [`Config::nome_remoto`]), como no terminal.
     pub fn controle_remoto(&self, id: &str, ligar: bool) -> Result<(), Erro> {
         let (cwd, agente) = {
             let p = self.achar(id)?;
@@ -1058,6 +1085,30 @@ impl Sessoes {
         };
         let nome = if ligar { self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&cwd, Some(&agente))) } else { None };
         self.com_nativa(id, |n| n.controle_remoto(ligar, nome.as_deref()))
+    }
+
+    /// O agente foi renomeado no app: nas conversas nativas dele abertas aqui com o Remote Control ligado, o nome vai
+    /// para o Claude Code (`rename_session`), que troca o título no app do celular e em claude.ai/code (e grava o nome
+    /// na conversa, como o `/rename`). No terminal não há como: o título de lá segue o do Claude Code (o `/rename`
+    /// digitado nele vale) até a sessão ser reaberta com o nome novo. Devolve quantas sessões receberam o nome.
+    pub fn renomear_remoto(&self, agente: &str, titulo: &str) -> usize {
+        if js::trim(titulo).is_empty() {
+            return 0;
+        }
+        let ptys: Vec<Arc<Mutex<Pty>>> = trava(&self.int.lista).ptys.iter().map(|(_, p)| p.clone()).collect();
+        let mut n = 0;
+        for pty in ptys {
+            let mut p = trava(&pty);
+            if p.info.agent_id != agente || p.info.exited_at.is_some() {
+                continue;
+            }
+            if let Some(s) = p.nativa.as_mut().filter(|s| s.remoto_ligado())
+                && s.renomear(titulo).is_ok()
+            {
+                n += 1;
+            }
+        }
+        n
     }
 
     /// Troca a sessão de modo, continuando a mesma conversa: da nativa para o Claude Code de verdade num terminal (para o
@@ -1312,6 +1363,34 @@ pub fn arg_remoto(nome: Option<&str>) -> String {
     let limpo: String = nome.unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     let limpo: String = limpo.chars().take(60).collect::<String>().trim().to_string();
     if limpo.is_empty() { "--remote-control".into() } else { format!("--remote-control={limpo}") }
+}
+
+/// O começo dos nomes provisórios do Remote Control: o Claude Code deixa só letras e números ASCII (o resto vira "-"),
+/// então os acentos saem antes ("Escritório" fica "Escritorio", não "escrit-rio"). Até 40 caracteres.
+pub fn prefixo_limpo(nome: &str) -> String {
+    let sem: String = nome
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'Á' | 'À' | 'Â' | 'Ã' | 'Ä' | 'Å' => 'A',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'É' | 'È' | 'Ê' | 'Ë' => 'E',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'Í' | 'Ì' | 'Î' | 'Ï' => 'I',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'Ó' | 'Ò' | 'Ô' | 'Õ' | 'Ö' => 'O',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'Ú' | 'Ù' | 'Û' | 'Ü' => 'U',
+            'ç' => 'c',
+            'Ç' => 'C',
+            'ñ' => 'n',
+            'Ñ' => 'N',
+            c if c.is_ascii_alphanumeric() => c,
+            _ => '-',
+        })
+        .collect();
+    let partes: Vec<&str> = sem.split('-').filter(|p| !p.is_empty()).collect();
+    partes.join("-").chars().take(40).collect::<String>().trim_end_matches('-').to_string()
 }
 
 fn esperar(ate: Duration, cond: impl Fn() -> bool) -> bool {

@@ -358,9 +358,14 @@ fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, po
         sessoes::shells::escolher(&chave, &sessoes::shells::Sistema::deste_computador()).map(|o| (o.programa, o.args))
     }));
     let s0 = snap.clone();
-    cfg.nome_remoto = Some(Arc::new(move |cwd: &str, agente: Option<&str>| -> Option<String> {
+    cfg.nome_remoto = Some(Arc::new(move |_cwd: &str, agente: Option<&str>| -> Option<String> {
         let s = s0.lock().ok()?;
-        nome_remoto(&s, cwd, agente)
+        nome_remoto(&s, agente)
+    }));
+    let s3 = snap.clone();
+    cfg.prefixo_remoto = Some(Arc::new(move |cwd: &str| -> Option<String> {
+        let s = s3.lock().ok()?;
+        nome_do_projeto(&s, cwd)
     }));
     let s1 = snap.clone();
     cfg.agente = Some(Arc::new(move |id: &str| {
@@ -383,12 +388,19 @@ fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, po
     sessoes::Sessoes::novo(cfg)
 }
 
-/// O nome da sessão no Remote Control (o que aparece no app Claude do celular): o do agente (retomar, bifurcar, assumir)
-/// ou o da sala (sessão nova); sala que ainda não existe, o nome da pasta.
-fn nome_remoto(s: &OfficeSnapshot, cwd: &str, agente: Option<&str>) -> Option<String> {
-    if let Some(a) = agente.and_then(|id| s.agents.iter().find(|a| a.id == id)) {
-        return Some(a.name.clone());
-    }
+/// O nome da sessão no Remote Control (o que aparece no app Claude do celular): só o que o usuário deu ao agente
+/// (Renomear… no app). Sem ele, quem dá o título é o próprio Claude Code: o nome da conversa (`/rename`, `-n`), o
+/// título automático dela ou a última mensagem, e ele atualiza o título nas primeiras mensagens. Mandar o nome que o
+/// app mostra (o título, ou "Nova conversa" numa conversa que ainda não tem) prendia a sessão nesse nome: com um nome
+/// dado, o Claude Code não troca mais o título sozinho (por isso o celular mostrava "Nova conversa" em tudo).
+fn nome_remoto(s: &OfficeSnapshot, agente: Option<&str>) -> Option<String> {
+    let a = s.agents.iter().find(|a| Some(a.id.as_str()) == agente)?;
+    (a.nome_proprio && !a.name.trim().is_empty()).then(|| a.name.clone())
+}
+
+/// O nome do projeto da pasta (o começo do nome provisório que o Claude Code dá à sessão no Remote Control antes da
+/// primeira mensagem); projeto que ainda não existe, o nome da pasta.
+fn nome_do_projeto(s: &OfficeSnapshot, cwd: &str) -> Option<String> {
     let id = nucleo::modelo::salas::normalize_cwd(cwd);
     s.rooms
         .iter()
@@ -518,5 +530,34 @@ mod testes {
         importar_do_app_atual(&dados, &casa);
         assert_eq!(std::fs::read_to_string(dados.join("names.json")).unwrap(), "{\"b\":2}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn agente(id: &str, nome: &str, proprio: bool) -> nucleo::tipos::AgentInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "kind": "main", "roomId": "/x/loja", "name": nome, "nomeProprio": proprio, "look": "f", "role": "Agente principal",
+            "sessionId": "s", "account": "acc", "status": "idle", "statusSince": 0, "startedAt": 0, "lastEventAt": 0,
+            "recent": [], "tasks": [], "stats": { "toolCalls": 0, "tokensIn": 0, "tokensOut": 0, "subagents": 0 }, "seed": 1
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn remote_control_so_leva_o_nome_dado_no_app_e_o_projeto_vai_no_nome_provisorio() {
+        let mut s = OfficeSnapshot {
+            agents: vec![agente("acc:1", "Nova conversa", false), agente("acc:2", "Arrumar o carrinho", false), agente("acc:3", "Carrinho", true), agente("acc:4", "  ", true)],
+            ..Default::default()
+        };
+        // "Nova conversa" (sem título ainda) e o título do Claude Code não vão: o Claude Code dá o título e o atualiza
+        assert_eq!(nome_remoto(&s, Some("acc:1")), None);
+        assert_eq!(nome_remoto(&s, Some("acc:2")), None);
+        // o nome escolhido no app vai
+        assert_eq!(nome_remoto(&s, Some("acc:3")).as_deref(), Some("Carrinho"));
+        assert_eq!(nome_remoto(&s, Some("acc:4")), None);
+        assert_eq!(nome_remoto(&s, Some("acc:9")), None);
+        assert_eq!(nome_remoto(&s, None), None);
+        // o projeto da pasta (o nome dado a ele), senão o nome da pasta
+        s.rooms = vec![serde_json::from_value(serde_json::json!({"id": nucleo::modelo::salas::normalize_cwd("/x/loja"), "name": "Loja da Ana", "path": "/x/loja"})).unwrap()];
+        assert_eq!(nome_do_projeto(&s, "/x/loja").as_deref(), Some("Loja da Ana"));
+        assert_eq!(nome_do_projeto(&s, "/x/outra").as_deref(), Some("outra"));
     }
 }

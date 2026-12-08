@@ -493,7 +493,17 @@ impl Principal {
                     }
                     AlvoNome::Conversa(id) => {
                         let (id, n) = (id.clone(), nome.clone());
-                        self.escritorio.read(cx).com_nucleo(cx, move |e| e.renomear(&id, &n))
+                        // o nome novo vai também ao Remote Control das conversas nativas dele (o rename_session)
+                        let sessoes = self.escritorio.read(cx).sessoes();
+                        self.escritorio.read(cx).com_nucleo(cx, move |e| {
+                            let r = e.renomear(&id, &n);
+                            if r.is_ok()
+                                && let Some(s) = sessoes
+                            {
+                                s.renomear_remoto(&id, &n);
+                            }
+                            r
+                        })
                     }
                     AlvoNome::Terminal(_) => return,
                 };
