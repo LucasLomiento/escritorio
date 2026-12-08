@@ -29,6 +29,8 @@ mod testes_historico_pasta;
 mod avisos_ui;
 // os atalhos de qualquer lugar para a conversa: o foco na caixa e a sessão nova
 mod atalhos_conversa;
+// os pedidos da IDE para o Claude (corrigir um erro, resolver os conflitos)
+mod pedidos_claude;
 // o clique numa edição da conversa: o diff do arquivo na IDE
 mod abrir_diff;
 mod fechar_ui;
@@ -371,6 +373,13 @@ impl Principal {
         {
             let f = cx.entity().downgrade();
             cx.set_global(crate::links_ui::AbrirDiffNaIde(std::rc::Rc::new(move |abs, pos, cx| f.update(cx, |p: &mut Principal, cx| p.abrir_diff_na_ide(&abs, pos, cx)).unwrap_or(false))));
+        }
+        // "Corrigir com o Claude" e "Resolver conflitos com o Claude" da IDE vão para a conversa nativa da pasta
+        {
+            let f = cx.entity().downgrade();
+            cx.set_global(crate::pedir_ao_claude::PedirAoClaude(std::rc::Rc::new(move |pedido, cx| {
+                f.update(cx, |p: &mut Principal, cx| p.pedir_ao_claude(pedido, cx)).unwrap_or_else(|_| Err(String::new()))
+            })));
         }
         // desenvolvimento: abre a conversa de um agente ao iniciar (para as fotos de comparação)
         let abrir = std::env::var("ESCRITORIO_RS_ABRIR").ok();

@@ -1440,7 +1440,7 @@ impl HoverProvider for Provedor {
             self.enviar(text);
             self.doc.hover(pos)
         });
-        super::cartao::abrir(self.ide.entity_id(), &ed, text, offset, &diags, pedido, cx);
+        super::cartao::abrir(self.ide.entity_id(), &ed, text, offset, &diags, pedido, &self.caminho, cx);
         Task::ready(Ok(None))
     }
 }

@@ -50,3 +50,9 @@
 "responder no terminal" = "reply in the terminal"
 "Sessões" = "Sessions"
 "Celular" = "Phone"
+
+[pedir_ao_claude.rs]
+"Nenhuma conversa nativa aberta neste projeto: abra uma (Abrir sessões em: Conversa) e tente de novo." = "No native conversation open in this project: open one (Open sessions in: Conversation) and try again."
+"Corrija este erro em {mencao} (linha {linha}, coluna {coluna}):" = "Fix this error in {mencao} (line {linha}, column {coluna}):"
+"Corrija este aviso em {mencao} (linha {linha}, coluna {coluna}):" = "Fix this warning in {mencao} (line {linha}, column {coluna}):"
+"O {operacao} parou com conflitos. Resolva os conflitos destes arquivos: tire os marcadores (<<<<<<<, =======, >>>>>>>) ficando com o que faz sentido das duas versões, confira que o código continua certo e marque cada arquivo como resolvido com git add. Não faça o commit.\n\n{lista}" = "The {operacao} stopped with conflicts. Resolve the conflicts in these files: remove the markers (<<<<<<<, =======, >>>>>>>) keeping what makes sense from both versions, check that the code is still correct and mark each file as resolved with git add. Don't commit.\n\n{lista}"

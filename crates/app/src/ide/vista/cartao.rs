@@ -44,6 +44,9 @@ pub(super) struct Diag {
     pub mensagem: String,
     /// `fonte(código)`, como o VS Code: `pyright(reportCallIssue)`.
     pub fonte: Option<String>,
+    /// Onde começa (a partir de 1), para o "Corrigir com o Claude".
+    pub linha: u32,
+    pub coluna: u32,
 }
 
 impl Diag {
@@ -58,7 +61,7 @@ impl Diag {
             (None, Some(c)) => Some(format!("({c})")),
             (None, None) => None,
         };
-        Diag { severidade: d.severity.unwrap_or(DiagnosticSeverity::ERROR), mensagem: d.message.trim_end().to_string(), fonte }
+        Diag { severidade: d.severity.unwrap_or(DiagnosticSeverity::ERROR), mensagem: d.message.trim_end().to_string(), fonte, linha: d.range.start.line + 1, coluna: d.range.start.character + 1 }
     }
 
     /// O texto da linha (a mensagem e, depois de dois espaços, a fonte) e onde começa a fonte.
@@ -107,6 +110,8 @@ struct Cartao {
     faixa: Range<usize>,
     diags: Vec<Diag>,
     hover: Option<SharedString>,
+    /// O arquivo do editor (absoluto), para o "Corrigir com o Claude".
+    arquivo: std::path::PathBuf,
 }
 
 #[derive(Default)]
@@ -154,6 +159,7 @@ fn na_linha(texto: &Rope, faixa: &Range<usize>, offset: usize) -> Range<usize> {
 /// Abre a caixa no ponto `offset` do editor: os diagnósticos dali (com as faixas em caracteres, como o app guarda) já,
 /// e o hover quando o servidor responder (`pedido`). Sem diagnóstico e sem hover, não abre. `texto` é o do editor (que
 /// pode estar no meio de uma atualização: não dá para lê-lo aqui).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn abrir(
     ide: EntityId,
     editor: &gpui::Entity<EditorState>,
@@ -161,8 +167,10 @@ pub(super) fn abrir(
     offset: usize,
     diags: &[Diagnostic],
     pedido: Option<linguagens::Recebe<Option<Hover>>>,
+    arquivo: &std::path::Path,
     cx: &mut App,
 ) {
+    let arquivo = arquivo.to_path_buf();
     if !cx.has_global::<Cartoes>() {
         cx.set_global(Cartoes::default());
     }
@@ -180,7 +188,7 @@ pub(super) fn abrir(
     let fraco = editor.downgrade();
     let c = cx.global_mut::<Cartoes>();
     c.pedido = None;
-    c.atual = faixa_diags.as_ref().map(|f| Cartao { ide, editor: fraco.clone(), gatilho: na_linha(&texto, f, offset), faixa: f.clone(), diags: diags.clone(), hover: None });
+    c.atual = faixa_diags.as_ref().map(|f| Cartao { ide, editor: fraco.clone(), gatilho: na_linha(&texto, f, offset), faixa: f.clone(), diags: diags.clone(), hover: None, arquivo: arquivo.clone() });
     if c.atual.is_some() {
         cx.refresh_windows();
     }
@@ -205,7 +213,7 @@ pub(super) fn abrir(
                         .filter(|r| r.start < r.end)
                         .or_else(|| texto.word_range(offset))
                         .unwrap_or(offset..(offset + 1).min(texto.len()));
-                    c.atual = Some(Cartao { ide, editor: fraco.clone(), gatilho: na_linha(&texto, &faixa, offset), faixa, diags: Vec::new(), hover: Some(md.into()) });
+                    c.atual = Some(Cartao { ide, editor: fraco.clone(), gatilho: na_linha(&texto, &faixa, offset), faixa, diags: Vec::new(), hover: Some(md.into()), arquivo: arquivo.clone() });
                 }
                 // a caixa do diagnóstico já fechou: o hover que chegou depois não abre outra
                 None => return,
@@ -239,7 +247,7 @@ pub(super) fn el(t: &Tema, window: &mut Window, cx: &mut Context<Ide>) -> Option
     let c = cx.try_global::<Cartoes>()?.atual.as_ref().filter(|c| c.ide == cx.entity_id())?;
     let editor = c.editor.upgrade()?;
     let gatilho = editor.read(cx).range_to_bounds(&c.gatilho)?;
-    let (diags, hover) = (c.diags.clone(), c.hover.clone());
+    let (diags, hover, arquivo) = (c.diags.clone(), c.hover.clone(), c.arquivo.clone());
     if diags.is_empty() && hover.is_none() {
         return None;
     }
@@ -278,8 +286,17 @@ pub(super) fn el(t: &Tema, window: &mut Window, cx: &mut Context<Ide>) -> Option
             .py(px(RESPIRO_Y))
             .when(i > 0, |d| d.border_t_1().border_color(k.borda))
             .child(div().flex_none().h(px(TAMANHO * 1.4)).flex().items_center().child(gpui::svg().path(icone).size(px(ICONE)).text_color(cor)))
-            .child(div().flex_1().min_w_0().line_height(gpui::relative(1.4)).child(StyledText::new(texto).with_highlights(realces)))
-    });
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(div().line_height(gpui::relative(1.4)).child(StyledText::new(texto).with_highlights(realces)))
+                    .children(corrigir_el(i, d, &arquivo, k, cx)),
+            )
+    }).collect::<Vec<_>>();
     let corpo_hover = hover.map(|md| {
         let estilo = TextViewStyle::default()
             .paragraph_gap(gpui::rems(0.5))
@@ -315,6 +332,48 @@ pub(super) fn el(t: &Tema, window: &mut Window, cx: &mut Context<Ide>) -> Option
         .children(corpo_hover)
         .into_any_element();
     Some(deferred(Flutuante { gatilho, conteudo: Some(conteudo) }).with_priority(1).into_any_element())
+}
+
+/// "Corrigir com o Claude" embaixo de um erro ou aviso (como o "Fix with Claude" da extensão do VS Code): manda à
+/// conversa nativa da pasta o arquivo, a linha e a mensagem (`pedir_ao_claude`).
+fn corrigir_el(i: usize, d: &Diag, arquivo: &std::path::Path, k: &CoresCaixa, cx: &mut Context<Ide>) -> Option<AnyElement> {
+    if !matches!(d.severidade, DiagnosticSeverity::ERROR | DiagnosticSeverity::WARNING) || arquivo.as_os_str().is_empty() {
+        return None;
+    }
+    let pedido = crate::pedir_ao_claude::Pedido::Diagnostico {
+        arquivo: arquivo.to_path_buf(),
+        linha: d.linha,
+        coluna: d.coluna,
+        mensagem: d.mensagem.clone(),
+        fonte: d.fonte.clone(),
+        erro: d.severidade == DiagnosticSeverity::ERROR,
+    };
+    let id = format!("lsp-corrigir:{i}");
+    let sel = id.clone();
+    Some(
+        div()
+            .id(SharedString::from(id))
+            .debug_selector(move || sel.clone())
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .text_size(px(TAMANHO - 1.))
+            .text_color(k.fraco)
+            .hover(|d| d.text_color(k.texto))
+            .child(gpui::svg().path("icons/sparkles.svg").size(px(12.)).text_color(k.fraco))
+            .child(tr!("Corrigir com o Claude"))
+            .on_click(cx.listener(move |ide: &mut Ide, _, _, cx| {
+                match crate::pedir_ao_claude::pedir(pedido.clone(), cx) {
+                    Ok(()) => {
+                        fechar(None, cx);
+                        ide.nota(tr!("Pedido mandado para a conversa do Claude.").into());
+                    }
+                    Err(e) => ide.aviso(e),
+                }
+                cx.notify();
+            }))
+            .into_any_element(),
+    )
 }
 
 /// A caixa posta junto do trecho (em coordenadas da janela): embaixo, ou em cima se não couber.

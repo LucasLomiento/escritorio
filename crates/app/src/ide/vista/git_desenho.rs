@@ -290,6 +290,18 @@ impl Ide {
                         .child(botao("git-abortar", t).debug_selector(|| "git-abortar".into()).text_color(t.erro).when(ocupado, |d| d.opacity(0.6)).on_click(cx.listener(move |this, _, _, cx| this.pedir_abortar(op, cx))).child(tr!("Abortar")))
                         .when(op != Operacao::Merge && conflitos == 0, |d| {
                             d.child(botao("git-continuar", t).text_color(t.texto).on_click(cx.listener(move |this, _, _, cx| this.continuar_operacao(op, cx))).child(tr!("Continuar")))
+                        })
+                        // como o da extensão do VS Code: a lista dos arquivos em conflito vai para a conversa do Claude
+                        .when(conflitos > 0, |d| {
+                            let arquivos: Vec<String> = g.mudancas.iter().filter(|m| m.tipo == TipoGit::Conflito).map(|m| m.caminho.clone()).collect();
+                            d.child(
+                                botao("git-conflitos-claude", t)
+                                    .debug_selector(|| "git-conflitos-claude".into())
+                                    .text_color(t.texto)
+                                    .tooltip(crate::dica::dica(tr!("Manda a lista dos arquivos em conflito para a conversa nativa do Claude neste projeto")))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.resolver_conflitos_com_o_claude(op, arquivos.clone(), cx)))
+                                    .child(tr!("Resolver conflitos com o Claude")),
+                            )
                         }),
                 )
                 .into_any_element(),

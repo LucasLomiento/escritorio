@@ -434,3 +434,9 @@
 "Abortando…" = "Aborting…"
 "Iniciando o repositório…" = "Initializing the repository…"
 "Repositório git criado." = "Git repository created."
+
+[pedir ao Claude: o cartão do LSP e o merge parado]
+"Corrigir com o Claude" = "Fix with Claude"
+"Pedido mandado para a conversa do Claude." = "Request sent to the Claude conversation."
+"Resolver conflitos com o Claude" = "Resolve conflicts with Claude"
+"Manda a lista dos arquivos em conflito para a conversa nativa do Claude neste projeto" = "Sends the list of conflicted files to the native Claude conversation in this project"

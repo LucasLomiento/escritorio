@@ -306,6 +306,45 @@ fn conflito_resolver_e_concluir_o_merge() {
 }
 
 #[test]
+fn resolver_conflitos_com_o_claude_manda_a_lista() {
+    let d = repo("conflito-claude", &[("a.txt", "base\n"), ("b.txt", "base\n")]);
+    g(&d, &["switch", "-q", "-c", "outra"]);
+    escrever(&d, "a.txt", "outra\n");
+    escrever(&d, "b.txt", "outra\n");
+    g(&d, &["commit", "-q", "-am", "Na outra"]);
+    g(&d, &["switch", "-q", "main"]);
+    escrever(&d, "a.txt", "main\n");
+    escrever(&d, "b.txt", "main\n");
+    g(&d, &["commit", "-q", "-am", "Na main"]);
+    let _ = git::comando().args(["merge", "outra"]).current_dir(&d).env("GIT_EDITOR", ":").output().unwrap();
+    let mut cx = TestAppContext::single();
+    let (ide, vcx) = abrir_painel(&mut cx, &d);
+    // sem a janela principal (nenhuma conversa nativa), um aviso
+    clicar(vcx, "git-conflitos-claude");
+    assert!(ide.read_with(vcx, |i, _| i.nota.as_ref().is_some_and(|n| n.1)), "o aviso de sem conversa");
+    // com ela, o pedido leva a raiz, os arquivos em conflito e a operação
+    let pedidos: std::rc::Rc<std::cell::RefCell<Vec<crate::pedir_ao_claude::Pedido>>> = Default::default();
+    let guarda = pedidos.clone();
+    vcx.update(|_, cx| {
+        cx.set_global(crate::pedir_ao_claude::PedirAoClaude(std::rc::Rc::new(move |p, _| {
+            guarda.borrow_mut().push(p);
+            Ok(())
+        })))
+    });
+    clicar(vcx, "git-conflitos-claude");
+    let mut arquivos = match pedidos.borrow().first() {
+        Some(crate::pedir_ao_claude::Pedido::Conflitos { raiz, arquivos, operacao }) => {
+            assert_eq!((raiz.as_path(), *operacao), (d.as_path(), "merge"));
+            arquivos.clone()
+        }
+        outro => panic!("pedido errado: {outro:?}"),
+    };
+    arquivos.sort();
+    assert_eq!(arquivos, ["a.txt", "b.txt"]);
+    assert!(ide.read_with(vcx, |i, _| i.nota.as_ref().is_some_and(|n| !n.1)), "a nota de mandado");
+}
+
+#[test]
 fn abortar_o_merge() {
     let d = repo("abortar", &[("a.txt", "base\n")]);
     g(&d, &["switch", "-q", "-c", "outra"]);
