@@ -5,6 +5,7 @@
 "o pedido (prompt) está vazio" = "the request (prompt) is empty"
 "não achei o caminho {caminho}" = "path not found: {caminho}"
 "não consegui abrir o {programa}: {e}" = "couldn't start {programa}: {e}"
+"não consegui gravar as regras do agy: {e}" = "couldn't write the agy rules: {e}"
 "o programa terminou sem resposta" = "the program finished without an answer"
 "o programa terminou sem resposta: {detalhe}" = "the program finished without an answer: {detalhe}"
 "o {cli} saiu com erro ({codigo}): {detalhe}" = "{cli} exited with an error ({codigo}): {detalhe}"

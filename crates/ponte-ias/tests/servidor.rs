@@ -425,9 +425,10 @@ fn o_gemini_pelo_agy_que_ganha_do_gemini_cli() {
     assert_eq!((texto.as_str(), erro), ("resposta do agy", false));
     s.fechar();
     let args = std::fs::read_to_string(agy.parent().unwrap().join("args.txt")).unwrap();
-    for x in ["--mode", "plan", "--sandbox", "--disable-slash-commands", "--print-timeout", "570s"] {
+    for x in ["--mode", "plan", "--sandbox", "--settings", "--print-timeout", "570s"] {
         assert!(args.contains(x), "{x}: {args}");
     }
+    assert!(!args.contains("--disable-slash-commands"), "{args}");
     assert!(!args.contains("dangerously") && !args.contains("approval-mode") && !args.contains("yolo"), "{args}");
     let entrada = std::fs::read_to_string(agy.parent().unwrap().join("entrada.txt")).unwrap();
     if cfg!(windows) {

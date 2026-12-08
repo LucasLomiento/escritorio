@@ -6,8 +6,11 @@
 //! nesse formato quando não cabe. No tempo máximo (ou cancelado pelo Claude Code), o programa e os filhos dele são
 //! encerrados pelo PID: o grupo do processo no Linux e no macOS, o Job Object em que ele entrou no Windows.
 //!
-//! As opções do `agy` seguem a documentação dele (antigravity.google/docs/cli/headless e /docs/cli/reference); não
-//! foram conferidas com o programa de verdade.
+//! O `agy` (conferido com o 1.5.26): o `plan` é só um prefixo no pedido (o `/plan`, por isso sem o
+//! `--disable-slash-commands`, que o desliga), e fora do terminal ele só tem o `read_file` e o `run_command`; sem
+//! listar a pasta pelo terminal ele não acha nada. Então vai um `--settings` (só desta chamada, nunca gravado) com as
+//! regras: negar a escrita de arquivos, a web e o MCP, e liberar só comandos de listar e procurar, sem `|`, `;`, `>`,
+//! `$(...)` nem `(...)`. O resto pede aprovação, e fora do terminal o que pede aprovação é negado.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -55,6 +58,8 @@ pub struct Comando {
     /// O arquivo onde o programa deixa a resposta final (o `--output-last-message` do Codex).
     pub saida_em: Option<PathBuf>,
     pub formato: Formato,
+    /// O arquivo das regras do `agy` desta chamada (o `--settings`), apagado no fim.
+    pub regras: Option<PathBuf>,
 }
 
 /// Como a resposta vem na saída padrão.
@@ -81,6 +86,36 @@ pub enum Fim {
 
 /// O começo do que vai ao outro programa (em inglês: é para a outra IA).
 const PREAMBULO: &str = "You are helping another AI assistant (Claude Code) that is working in this folder. Answer its request below in plain text. Read whatever you need, but do not modify any files and do not run commands that change anything.";
+
+/// O que o `agy` precisa saber a mais: o que ele pode usar (o resto é negado).
+#[cfg(windows)]
+const PREAMBULO_AGY: &str = "Read files with read_file. Terminal access is limited to simple read-only listing and search commands, without pipes, redirection or subexpressions (for example: Get-ChildItem -Recurse -Name, or Select-String -Path *.rs -Pattern TODO); anything else is denied.";
+#[cfg(not(windows))]
+const PREAMBULO_AGY: &str = "Read files with read_file. Terminal access is limited to simple read-only listing and search commands, without redirection or subexpressions (for example: ls -R, or grep -rn TODO src); anything else is denied.";
+
+/// Os comandos que o `agy` pode rodar sem pedir: os de listar e procurar. No Windows a regra é a linha inteira (uma
+/// regex), sem os caracteres que encadeiam ou rodam outro comando; no Linux e no macOS a regra é o começo do comando,
+/// palavra por palavra (e o que vem depois de um `|` ou `;` é conferido de novo).
+#[cfg(windows)]
+fn comandos_liberados_do_agy() -> Vec<String> {
+    vec![r"command(regex:(Get-ChildItem|gci|dir|ls|tree|Get-Location|pwd|Select-String|findstr)( [^;&|<>`$(){}@
+]*)?)".to_string()]
+}
+#[cfg(not(windows))]
+fn comandos_liberados_do_agy() -> Vec<String> {
+    ["ls", "pwd", "tree", "grep"].iter().map(|c| format!("command({c})")).collect()
+}
+
+/// As regras do `agy` desta chamada (o `--settings`): a escrita de arquivos, os comandos fora do sandbox, a web e o MCP
+/// negados; só os comandos de listar e procurar liberados.
+pub fn permissoes_do_agy() -> Value {
+    serde_json::json!({
+        "permissions": {
+            "allow": comandos_liberados_do_agy(),
+            "deny": ["write_file(*)", "unsandboxed(*)", "read_url(*)", "execute_url(*)", "mcp(*)"],
+        }
+    })
+}
 
 /// O texto do `-p` do Gemini: ele junta o que veio pela entrada padrão antes deste texto.
 pub const PROMPT_GEMINI: &str = "Answer the request given above.";
@@ -128,7 +163,7 @@ pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path
         v
     };
     let cli = Cli::do_caminho(ia, programa);
-    let mut c = Comando { programa: programa.to_path_buf(), cli, args: Vec::new(), entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Texto };
+    let mut c = Comando { programa: programa.to_path_buf(), cli, args: Vec::new(), entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Texto, regras: None };
     match cli {
         Cli::Codex => {
             static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -156,12 +191,20 @@ pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path
             for d in de_fora() {
                 c.args.extend(["--add-dir".to_string(), texto(&d)]);
             }
-            // o plan só busca e lê (sem ele, o agy fora do terminal entra no auto, que edita e roda comandos), e o
-            // --sandbox restringe o terminal; nunca o --dangerously-skip-permissions: o que pedir aprovação é negado e
-            // o agy segue. Sem expandir comandos de barra nem skills do pedido. O tempo do agy acaba um pouco antes do
-            // daqui (que é quem garante: encerra pelo PID)
-            c.args.extend(["--mode", "plan", "--sandbox", "--disable-slash-commands", "--print-timeout"].map(String::from));
+            // o plan (sem ele, o agy fora do terminal entra no auto, que edita e roda comandos), o --sandbox (restringe
+            // o terminal) e as regras desta chamada (ver o começo do arquivo); nunca o --dangerously-skip-permissions: o
+            // que pedir aprovação é negado e o agy segue. O tempo do agy acaba um pouco antes do daqui (que é quem
+            // garante: encerra pelo PID)
+            static SEQ_AGY: AtomicU64 = AtomicU64::new(0);
+            let _ = std::fs::create_dir_all(tmp);
+            let regras = tmp.join(format!("agy-regras-{}-{}.json", std::process::id(), SEQ_AGY.fetch_add(1, Ordering::Relaxed)));
+            std::fs::write(&regras, permissoes_do_agy().to_string()).map_err(|e| trf!("não consegui gravar as regras do agy: {e}", e))?;
+            c.args.extend(["--mode", "plan", "--sandbox", "--settings"].map(String::from));
+            c.args.push(texto(&regras));
+            c.args.push("--print-timeout".to_string());
             c.args.push(format!("{}s", tempo_do_agy(tempo_maximo)));
+            entrada = entrada.replacen(PREAMBULO, &format!("{PREAMBULO} {PREAMBULO_AGY}"), 1);
+            c.regras = Some(regras);
             if pedido_no_argumento(programa, &c.args, &entrada) {
                 c.args.extend(["--output-format", "json", "-p"].map(String::from));
                 c.args.push(entrada);
@@ -264,6 +307,9 @@ pub fn rodar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Fim {
         if let Some(s) = &c.saida_em {
             let _ = std::fs::remove_file(s);
         }
+        if let Some(r) = &c.regras {
+            let _ = std::fs::remove_file(r);
+        }
         fim
     };
     let status = loop {
@@ -282,6 +328,9 @@ pub fn rodar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Fim {
     };
     // o programa saiu: o que ficou dele (um filho esquecido) sai também, e os tubos fecham
     g.encerrar_restos();
+    if let Some(r) = &c.regras {
+        let _ = std::fs::remove_file(r);
+    }
     let (stdout, stderr) = (limpar(&String::from_utf8_lossy(&receber(&out))), limpar(&String::from_utf8_lossy(&receber(&err))));
     let do_arquivo = c.saida_em.as_ref().and_then(|s| {
         let t = std::fs::read_to_string(s).ok();
@@ -394,7 +443,9 @@ fn texto_da_mensagem(v: &Value) -> Option<String> {
 /// senão o último `error`. Nada disso: a resposta vazia.
 pub fn ler_stream_json(saida: &str) -> Lida {
     let eventos: Vec<Value> = saida.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).filter(Value::is_object).collect();
-    if let Some(l) = eventos.iter().rev().find_map(do_status) {
+    // o 1.5.26 manda o fim como {"event":"result","result":{"status":…,"response":…}}
+    let dentro = |v: &Value| v.get("result").filter(|r| r.is_object()).and_then(do_status);
+    if let Some(l) = eventos.iter().rev().find_map(|v| dentro(v).or_else(|| do_status(v))) {
         // um SUCCESS sem o texto: a resposta pode estar nos eventos de antes
         if !matches!(&l, Lida::Resposta(t) if t.is_empty()) {
             return l;
@@ -650,13 +701,19 @@ mod testes {
         let c = montar(Ia::Gemini, &agy, &p, &pasta, dir.path(), Duration::from_secs(600)).unwrap();
         let fora_s = fora.to_string_lossy().into_owned();
         assert_eq!((c.cli, c.formato), (Cli::Antigravity, Formato::Json));
-        assert_eq!(&c.args[..12], ["--add-dir", &fora_s, "--mode", "plan", "--sandbox", "--disable-slash-commands", "--print-timeout", "570s", "--output-format", "json", "-p", &c.args[11]]);
-        assert_eq!(c.args.len(), 12);
-        // o pedido inteiro no -p (o preâmbulo, o pedido e os caminhos), e a entrada fechada
-        assert!(c.args[11].starts_with(PREAMBULO) && c.args[11].contains(prompt.trim()));
-        assert!(c.args[11].contains(&format!("- {} (folder)
+        let regras = c.regras.clone().expect("as regras do agy");
+        let regras_s = regras.to_string_lossy().into_owned();
+        assert_eq!(c.args, ["--add-dir", &fora_s, "--mode", "plan", "--sandbox", "--settings", &regras_s, "--print-timeout", "570s", "--output-format", "json", "-p", &c.args[12]]);
+        // o plan é um comando de barra: nada que desligue a expansão deles
+        assert!(!c.args.iter().any(|a| a == "--disable-slash-commands"));
+        // as regras gravadas na pasta temporária
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&regras).unwrap()).unwrap();
+        assert_eq!(v, permissoes_do_agy());
+        // o pedido inteiro no -p (o preâmbulo, o que o agy pode usar, o pedido e os caminhos), e a entrada fechada
+        assert!(c.args[12].starts_with(&format!("{PREAMBULO} {PREAMBULO_AGY}")) && c.args[12].contains(prompt.trim()));
+        assert!(c.args[12].contains(&format!("- {} (folder)
 ", pasta.join("docs").display())));
-        assert!(c.args[11].contains(&fora.join("a.log").display().to_string()));
+        assert!(c.args[12].contains(&fora.join("a.log").display().to_string()));
         assert_eq!(c.entrada, None);
         assert_eq!(c.pasta, pasta);
         assert!(c.saida_em.is_none());
@@ -674,7 +731,8 @@ mod testes {
         assert_eq!(caber(MAX_LINHA_DE_COMANDO / unidades / 2).formato, Formato::Json);
         let c = caber(MAX_LINHA_DE_COMANDO / unidades + 1);
         assert_eq!(c.formato, Formato::StreamJson);
-        assert_eq!(c.args, ["--mode", "plan", "--sandbox", "--disable-slash-commands", "--print-timeout", "570s", "--input-format", "stream-json", "--output-format", "stream-json"]);
+        let regras_s = c.regras.as_ref().unwrap().to_string_lossy().into_owned();
+        assert_eq!(c.args, ["--mode", "plan", "--sandbox", "--settings", &regras_s, "--print-timeout", "570s", "--input-format", "stream-json", "--output-format", "stream-json"]);
         assert!(!c.args.iter().any(|a| a == "-p" || a == "--print" || a == "--prompt"));
         // uma linha de NDJSON com o pedido inteiro, e o fim de linha
         let entrada = c.entrada.unwrap();
@@ -687,6 +745,23 @@ mod testes {
         for nome in ["agy.cmd", "agy.BAT", "agy.ps1"] {
             let c = montar(Ia::Gemini, &dir.path().join(nome), &Pedido { prompt: "curto".into(), caminhos: vec![] }, dir.path(), dir.path(), Duration::from_secs(600)).unwrap();
             assert_eq!((c.cli, c.formato), (Cli::Antigravity, Formato::StreamJson), "{nome}");
+        }
+    }
+
+    #[test]
+    fn as_regras_do_agy_negam_escrever_e_so_liberam_listar() {
+        let v = permissoes_do_agy();
+        let deny: Vec<&str> = v["permissions"]["deny"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        for d in ["write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)", "unsandboxed(*)"] {
+            assert!(deny.contains(&d), "{d}");
+        }
+        let allow: Vec<&str> = v["permissions"]["allow"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(!allow.is_empty() && allow.iter().all(|a| a.starts_with("command(")) && !allow.contains(&"command(*)"));
+        #[cfg(windows)]
+        {
+            // a linha inteira: nada que encadeie, redirecione ou rode outro comando
+            assert_eq!(allow.len(), 1);
+            assert!(allow[0].starts_with("command(regex:(") && allow[0].contains("( [^;&|<>`$(){}@"), "{}", allow[0]);
         }
     }
 
@@ -726,6 +801,12 @@ mod testes {
         assert_eq!(ler_stream_json(pedacos), Lida::Resposta("Olá, mundo".into()));
         // o fim com erro
         assert_eq!(ler_stream_json("{\"event\":\"result\",\"status\":\"ERROR\",\"error\":\"authentication required\"}"), Lida::Erro("authentication required".into()));
+        // o formato do 1.5.26: o fim dentro de "result" (e as ferramentas negadas no meio)
+        let real = r#"{"event":"init","conversation_id":"c1","init":{"cwd":"/proj","permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"step_index":2,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","error":{"type":"TOOL_ERROR","message":"denied"}}}}
+{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"A pasta tem um README.\n","num_turns":1}}"#;
+        assert_eq!(ler_stream_json(real), Lida::Resposta("A pasta tem um README.".into()));
+        assert_eq!(ler_stream_json(r#"{"event":"result","result":{"status":"ERROR","error":"quota exceeded"}}"#), Lida::Erro("quota exceeded".into()));
         // só o pedido de volta, ou nada: vazia
         assert_eq!(ler_stream_json("{\"event\":\"user\",\"message\":{\"content\":\"pedido\"}}"), Lida::Resposta(String::new()));
         assert_eq!(ler_stream_json(""), Lida::Resposta(String::new()));
@@ -756,7 +837,7 @@ mod testes {
     /// O comando do `agy -p` (o formato JSON e a entrada fechada) com um programa qualquer no lugar.
     fn agy_com_p(programa: PathBuf, pasta: &Path) -> Comando {
         let args = ["--mode", "plan", "--output-format", "json", "-p", "curto"].map(String::from).to_vec();
-        Comando { programa, cli: Cli::Antigravity, args, entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Json }
+        Comando { programa, cli: Cli::Antigravity, args, entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Json, regras: None }
     }
 
     #[test]
