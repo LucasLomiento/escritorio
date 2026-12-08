@@ -130,7 +130,7 @@ impl Conversa {
                     c.mostrar_aba_de_shell(id, cx);
                     c.dividir(cx);
                 }))
-                .atalho("Ctrl+Shift+5"),
+                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::DividirTerminal)),
                 Opcao::Limpar => ItemMenu::novo(tr!("Limpar terminal"), com(|c, id, _, cx| c.limpar_shell(id, cx))),
                 Opcao::CopiarPasta => ItemMenu::novo(tr!("Copiar caminho da pasta"), com(|c, id, _, cx| {
                     if let Some(p) = c.pasta_do_shell(id, cx) {
@@ -170,7 +170,7 @@ impl Conversa {
                 Opcao::Reabrir => ItemMenu::novo(tr!("Reabrir aba fechada"), com(|c, _, _, cx| {
                     c.reabrir_fechado(cx);
                 }))
-                .atalho("Ctrl+Shift+T"),
+                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ReabrirAba)),
                 _ => ItemMenu::Sep,
             })
             .collect();
@@ -430,7 +430,7 @@ impl Conversa {
                         c.reabrir_fechado(cx);
                     });
                 })
-                .atalho("Ctrl+Shift+T"),
+                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ReabrirAba)),
             );
         }
         self.abrir_menu_aba(x, y, itens, window, cx);

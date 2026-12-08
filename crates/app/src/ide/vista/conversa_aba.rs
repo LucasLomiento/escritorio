@@ -471,7 +471,7 @@ impl Ide {
             });
         });
         let mut itens = Conversa::itens_da_sessao(c.downgrade(), &agente, sessao, x, y, crate::painel::opcoes_da_sessao(&estado), fechar, Some(fechar_outras), reabrir);
-        if let Some(r) = self.item_reabrir() {
+        if let Some(r) = self.item_reabrir(cx) {
             itens.push(crate::menu::ItemMenu::Sep);
             itens.push(r);
         }

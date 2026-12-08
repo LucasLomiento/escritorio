@@ -621,7 +621,7 @@ impl Ide {
                     .text_color(if pode { gpui::white() } else { t.apagado })
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(pode, |d| d.hover(|d| d.opacity(0.9)).on_click(cx.listener(|this, _, _, cx| this.commitar(cx))))
-                    .tooltip(crate::dica::dica("Ctrl+Enter"))
+                    .tooltip(crate::dica::dica(crate::atalhos::rotulo(cx, crate::atalhos::Acao::Commit)))
                     .child(div().min_w_0().truncate().child(rotulo)),
             )
             .children(autor.map(|a| div().min_w_0().truncate().text_size(pequeno).text_color(t.apagado).child(trf!("Autor: {a}", a))))

@@ -20,6 +20,8 @@ mod testes_salas_fixas;
 mod testes_larguras;
 #[cfg(test)]
 mod testes_jogadores;
+#[cfg(test)]
+mod testes_atalhos;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
@@ -203,6 +205,8 @@ pub struct Principal {
     /// A categoria escolhida na barra lateral das Configurações e o campo de busca delas.
     config_categoria: crate::configuracoes::Categoria,
     config_busca: Entity<InputState>,
+    /// Configurações > Atalhos de teclado (a lista e a captura da tecla).
+    editor_atalhos: Entity<crate::atalhos::editor::EditorAtalhos>,
     /// O idioma dos textos de exemplo (placeholder) dos campos que vivem com a janela: trocar o idioma os refaz.
     idioma_campos: traducao::Idioma,
     /// O feed de atividade aberto (embaixo, acima da barra de atividade), a rolagem dele e quantos eventos tinha.
@@ -268,28 +272,27 @@ impl Principal {
         // no próprio terminal: a tecla não chega ao programa). No teclado ABNT2, a tecla à esquerda do 1 é a do apóstrofo.
         let janela = window.window_handle();
         let sub_teclas = cx.intercept_keystrokes(move |ev, window, cx| {
+            use crate::atalhos::{bate, Acao};
             let k = &ev.keystroke;
-            let m = &k.modifiers;
-            // Ctrl+` e Ctrl+J, os dois do VS Code (no ABNT2 a tecla do ` chega como ')
-            let tecla = matches!(k.key.as_str(), "`" | "'") || (k.key.eq_ignore_ascii_case("j") && !m.shift);
-            if !m.control || m.alt || m.platform || window.window_handle() != janela {
+            if window.window_handle() != janela {
                 return;
             }
             // Ctrl+Shift+T (o do VS Code): reabre a última aba fechada (do painel, com o teclado num terminal dele; senão
             // do editor), de qualquer foco: a tecla não chega ao programa
-            if m.shift && k.key.eq_ignore_ascii_case("t") {
+            if bate(cx, Acao::ReabrirAba, k) {
                 let _ = fraca.update(cx, |p: &mut Principal, cx| p.reabrir_aba_fechada(window, cx));
                 cx.stop_propagation();
                 return;
             }
             // Ctrl+Shift+5 (o do VS Code) com o teclado num terminal comum do painel: divide (senão a tecla segue)
-            if m.shift && matches!(k.key.as_str(), "5" | "%") {
+            if bate(cx, Acao::DividirTerminal, k) {
                 if fraca.update(cx, |p: &mut Principal, cx| p.dividir_terminal(window, cx)).unwrap_or(false) {
                     cx.stop_propagation();
                 }
                 return;
             }
-            if !tecla {
+            // Ctrl+` e Ctrl+J, os dois do VS Code (no ABNT2 a tecla do ` chega como ')
+            if !bate(cx, Acao::AlternarPainel, k) {
                 return;
             }
             let _ = fraca.update(cx, |p: &mut Principal, cx| p.alternar_painel(window, cx));
@@ -387,6 +390,7 @@ impl Principal {
             comando_editor,
             config_categoria: Default::default(),
             config_busca,
+            editor_atalhos: cx.new(|cx| crate::atalhos::editor::EditorAtalhos::novo(window, cx)),
             idioma_campos: traducao::idioma(),
             feed_aberto,
             feed_rolagem: gpui::ScrollHandle::new(),
@@ -458,6 +462,7 @@ impl Principal {
         let botao = |id: &'static str, nome: &str, ativo: bool| {
             div()
                 .id(id)
+                .debug_selector(move || id.into())
                 .size(px(28.))
                 .flex()
                 .items_center()
@@ -482,7 +487,7 @@ impl Principal {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(botao("lateral", "panel-left", self.lateral_aberta).tooltip(crate::dica::dica(tr!("Painel lateral ( [ )"))).on_click(cx.listener(|this, _, _, cx| {
+                    .child(botao("lateral", "panel-left", self.lateral_aberta).tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Painel lateral"), crate::atalhos::Acao::AlternarLateral))).on_click(cx.listener(|this, _, _, cx| {
                         this.lateral_aberta = !this.lateral_aberta;
                         cx.notify();
                     })))
@@ -576,7 +581,7 @@ impl Principal {
                                 )
                             }),
                     )
-                    .child(botao("estatisticas", "chart-column", self.meu_dia.is_some()).tooltip(crate::dica::dica(tr!("Meu dia: para onde foi o tempo (D)"))).on_click(cx.listener(|this, _, _, cx| this.alternar_meu_dia(cx))))
+                    .child(botao("estatisticas", "chart-column", self.meu_dia.is_some()).tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Meu dia: para onde foi o tempo"), crate::atalhos::Acao::MeuDia))).on_click(cx.listener(|this, _, _, cx| this.alternar_meu_dia(cx))))
                     .child(botao("historico", "rotate-ccw-clock", self.historico.is_some()).tooltip(crate::dica::dica(tr!("Histórico de sessões"))).on_click(cx.listener(|this, _, window, cx| this.alternar_historico(window, cx))))
                     .children(self.botao_externos(snap, &t, cx))
                     .child(botao("novo-agente", "user-plus", self.novo.is_some()).tooltip(crate::dica::dica(tr!("Novo agente: começa uma sessão do Claude Code"))).on_click(cx.listener(|this, _, _, cx| {
@@ -584,7 +589,7 @@ impl Principal {
                         this.externos_aberto = false;
                         cx.notify();
                     })))
-                    .child(botao("feed", "panel-bottom", self.feed_aberto).tooltip(crate::dica::dica(tr!("Feed de atividade ( ] )"))).on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx))))
+                    .child(botao("feed", "panel-bottom", self.feed_aberto).tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Feed de atividade"), crate::atalhos::Acao::AlternarFeed))).on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx))))
                     .child(botao("configuracoes", "settings", self.config_aberta).tooltip(crate::dica::dica(tr!("Configurações"))).on_click(cx.listener(|this, _, window, cx| {
                         this.config_aberta = !this.config_aberta;
                         if this.config_aberta {
@@ -596,7 +601,7 @@ impl Principal {
                         }
                         cx.notify();
                     })))
-                    .child(botao("ajuda", "circle-question-mark", self.ajuda_aberta).tooltip(crate::dica::dica(tr!("Ajuda (?)"))).on_click(cx.listener(|this, _, _, cx| {
+                    .child(botao("ajuda", "circle-question-mark", self.ajuda_aberta).tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Ajuda"), crate::atalhos::Acao::Ajuda))).on_click(cx.listener(|this, _, _, cx| {
                         this.ajuda_aberta = !this.ajuda_aberta;
                         cx.notify();
                     }))),
@@ -2042,13 +2047,11 @@ impl Principal {
     /// Os atalhos do app original: [ ] / ? T P e Esc em cascata.
     fn atalho(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         use gpui_kit::component::WindowExt;
+        use crate::atalhos::{bate, Acao};
         let k = &e.keystroke;
         let m = &k.modifiers;
-        if m.control || m.alt || m.platform {
-            return;
-        }
         let em_campo = window.focused_input(cx).is_some() || self.terminal_em_foco(window, cx);
-        if k.key == "escape" {
+        if k.key == "escape" && !m.control && !m.alt && !m.platform {
             // Esc em cascata: os painéis por cima, a conversa, o painel da direita, a seleção
             if self.menu.is_some() {
                 self.menu = None;
@@ -2073,11 +2076,13 @@ impl Principal {
             } else if self.ajuda_aberta {
                 self.ajuda_aberta = false;
             } else if self.config_aberta {
-                // com texto na busca, o Esc limpa a busca; o próximo fecha
-                if self.config_busca.read(cx).value().is_empty() {
-                    self.config_aberta = false;
-                } else {
-                    self.config_busca.update(cx, |c, cx| c.set_value("", window, cx));
+                // com texto na busca, o Esc limpa a busca; o próximo fecha (antes, o menu e a confirmação dos atalhos)
+                if !self.editor_atalhos.update(cx, |e, cx| e.fechar_por_cima(cx)) {
+                    if self.config_busca.read(cx).value().is_empty() {
+                        self.config_aberta = false;
+                    } else {
+                        self.config_busca.update(cx, |c, cx| c.set_value("", window, cx));
+                    }
                 }
             } else if em_campo {
                 window.focus(&self.foco, cx);
@@ -2096,38 +2101,37 @@ impl Principal {
         if em_campo {
             return;
         }
-        let ch = k.key_char.as_deref().unwrap_or(k.key.as_str());
-        match ch {
-            "[" => self.lateral_aberta = !self.lateral_aberta,
-            "]" => {
-                self.alternar_feed(cx);
-                return;
+        // as teclas da janela (Configurações > Atalhos de teclado), fora de campos e terminais
+        if bate(cx, Acao::AlternarLateral, k) {
+            self.lateral_aberta = !self.lateral_aberta;
+        } else if bate(cx, Acao::AlternarFeed, k) {
+            self.alternar_feed(cx);
+            return;
+        } else if bate(cx, Acao::BuscarAgente, k) {
+            self.busca.update(cx, |b, cx| b.focus(window, cx));
+        } else if bate(cx, Acao::Ajuda, k) {
+            self.ajuda_aberta = !self.ajuda_aberta;
+        } else if bate(cx, Acao::MeuDia, k) {
+            self.alternar_meu_dia(cx);
+            return;
+        } else if bate(cx, Acao::TerminalDoAgente, k) {
+            if let Some(id) = self.selecionado.clone() {
+                self.alternar_agente(id, cx);
             }
-            "/" => self.busca.update(cx, |b, cx| b.focus(window, cx)),
-            "?" => self.ajuda_aberta = !self.ajuda_aberta,
-            "d" | "D" => {
-                self.alternar_meu_dia(cx);
-                return;
+        } else if bate(cx, Acao::ProximoPedido, k) {
+            // o próximo pedido de permissão ou pergunta (o que espera há mais tempo)
+            let snap = self.escritorio.read(cx).snapshot.clone();
+            let mut esperando: Vec<_> = snap.agents.iter().filter(|a| a.status == AgentStatus::Waiting && a.kind == nucleo::tipos::AgentKind::Main).collect();
+            esperando.sort_by_key(|a| a.status_since);
+            let atual = self.selecionado.clone();
+            let prox = esperando.iter().position(|a| Some(&a.id) == atual.as_ref()).map(|i| (i + 1) % esperando.len()).unwrap_or(0);
+            if let Some(a) = esperando.get(prox) {
+                self.selecionado = Some(a.id.clone());
+                self.abrir_ide_do_selecionado(cx);
+                self.abrir_conversa(cx);
             }
-            "t" | "T" => {
-                if let Some(id) = self.selecionado.clone() {
-                    self.alternar_agente(id, cx);
-                }
-            }
-            "p" | "P" => {
-                // o próximo pedido de permissão ou pergunta (o que espera há mais tempo)
-                let snap = self.escritorio.read(cx).snapshot.clone();
-                let mut esperando: Vec<_> = snap.agents.iter().filter(|a| a.status == AgentStatus::Waiting && a.kind == nucleo::tipos::AgentKind::Main).collect();
-                esperando.sort_by_key(|a| a.status_since);
-                let atual = self.selecionado.clone();
-                let prox = esperando.iter().position(|a| Some(&a.id) == atual.as_ref()).map(|i| (i + 1) % esperando.len()).unwrap_or(0);
-                if let Some(a) = esperando.get(prox) {
-                    self.selecionado = Some(a.id.clone());
-                    self.abrir_ide_do_selecionado(cx);
-                    self.abrir_conversa(cx);
-                }
-            }
-            _ => return,
+        } else {
+            return;
         }
         cx.notify();
     }
@@ -2263,7 +2267,7 @@ impl Principal {
                     .children(st.linhas.map(|l| div().text_color(t.apagado).child(l)))
                     .child(div().text_color(t.apagado).child(st.info))
                     .children(st.lsp.map(|l| l.desenhar(&t)))
-                    .when(st.sujo, |d| d.child(div().text_color(t.vc_modificado).child(tr!("não salvo · Ctrl+S"))))
+                    .when(st.sujo, |d| d.child(div().text_color(t.vc_modificado).child(trf!("não salvo · {tecla}", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::Salvar)))))
                     .when(st.somente_leitura, |d| d.child(div().text_color(t.apagado).child(tr!("somente leitura"))))
                     .when(st.editor, |d| {
                         d.child(
@@ -2350,6 +2354,10 @@ impl Render for Principal {
             self.solta.update(cx, |c, _| c.caixa_atual = caixa);
             (caixa, max)
         });
+        // as Configurações fecharam com a captura de uma tecla (ou o menu dos atalhos) aberta: fecha junto
+        if !self.config_aberta {
+            self.editor_atalhos.update(cx, |e, cx| e.fechar_tudo(cx));
+        }
         div()
             .track_focus(&self.foco)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.atalho(e, window, cx)))
@@ -2490,6 +2498,11 @@ impl Render for Principal {
                 let (f1, f2, f3, f4) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
                 let prefs = crate::preferencias::Preferencias::global(cx).clone();
                 let todas = snap.meta.externos_mostrar_todas;
+                // a busca das Configurações filtra também a lista dos atalhos ("ctrl+j")
+                let de_fora = crate::configuracoes::filtro_dos_atalhos(self.config_busca.read(cx).value().as_ref());
+                if self.editor_atalhos.read(cx).de_fora != de_fora {
+                    self.editor_atalhos.update(cx, |e, _| e.de_fora = de_fora);
+                }
                 d.child(crate::configuracoes::render(
                     &t,
                     &prefs,
@@ -2498,6 +2511,7 @@ impl Render for Principal {
                     &self.config_busca,
                     &self.volume,
                     &self.comando_editor,
+                    &self.editor_atalhos,
                     move |_, cx| {
                         let _ = f1.update(cx, |p: &mut Principal, cx| {
                             p.config_aberta = false;
@@ -2532,12 +2546,16 @@ impl Render for Principal {
             // a ajuda, no meio da janela
             .when(self.ajuda_aberta, |d| {
                 let fraca = cx.entity().downgrade();
-                d.child(crate::ajuda::render(&t, move |_, cx| {
-                    let _ = fraca.update(cx, |p: &mut Principal, cx| {
-                        p.ajuda_aberta = false;
-                        cx.notify();
-                    });
-                }))
+                d.child(crate::ajuda::render(
+                    &t,
+                    move |_, cx| {
+                        let _ = fraca.update(cx, |p: &mut Principal, cx| {
+                            p.ajuda_aberta = false;
+                            cx.notify();
+                        });
+                    },
+                    cx,
+                ))
             })
             // o painel do Novo agente por cima de tudo; um clique fora dele fecha
             .when(self.novo.is_some(), |d| {
