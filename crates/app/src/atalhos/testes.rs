@@ -186,6 +186,28 @@ fn trocar_tirar_e_voltar_ao_padrao() {
 }
 
 #[test]
+fn atalhos_da_conversa_como_os_da_extensao() {
+    let mut a = padrao();
+    // Ctrl+Alt+↑/↓: os seus prompts, na conversa
+    assert!(a.bate(Acao::PromptAnterior, &ev("up", "ca", None)));
+    assert!(a.bate(Acao::ProximoPrompt, &ev("down", "ca", None)));
+    assert!(!a.bate(Acao::PromptAnterior, &ev("up", "", None)), "a seta sozinha é do histórico da caixa");
+    assert_eq!(Acao::PromptAnterior.def().contexto, Contexto::Conversa);
+    // a caixa e a sessão nova valem em qualquer lugar (até num terminal)
+    assert!(a.bate(Acao::FocarCaixa, &ev("k", "cs", None)));
+    assert!(a.bate(Acao::NovaSessao, &ev("n", "cs", None)));
+    assert_eq!((Acao::FocarCaixa.def().contexto, Acao::NovaSessao.def().contexto), (Contexto::Global, Contexto::Global));
+    assert_eq!(Acao::do_id("conversation.focus_input"), Some(Acao::FocarCaixa));
+    assert_eq!(Acao::do_id("session.new"), Some(Acao::NovaSessao));
+    // aparecem nas Configurações (categoria Conversa e Geral) e trocam como as outras
+    assert_eq!(Acao::ProximoPrompt.def().categoria, Categoria::Conversa);
+    a.definir(Acao::ProximoPrompt, vec![Tecla::ler("alt-pagedown").unwrap()]);
+    assert!(a.bate(Acao::ProximoPrompt, &ev("pagedown", "a", None)));
+    assert!(!a.bate(Acao::ProximoPrompt, &ev("down", "ca", None)));
+    assert_eq!(a.rotulo(Acao::PromptAnterior), "Ctrl+Alt+↑");
+}
+
+#[test]
 fn conflitos_no_mesmo_lugar() {
     let mut a = padrao();
     // Ctrl+J no lugar do Ctrl+S: o painel (em qualquer lugar) já usa

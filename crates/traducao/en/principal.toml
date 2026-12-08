@@ -176,3 +176,7 @@
 "Nada marcado como feito ainda" = "Nothing marked as done yet"
 "Nenhuma tarefa aberta" = "No open tasks"
 "Cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). As de todos aparecem aqui, por prazo." = "Each project has a Tasks tab in the IDE (next to Files). Tasks from all projects show up here, by due date."
+
+[atalhos_conversa]
+"Nenhuma sessão do Claude aberta: abra uma com Nova sessão." = "No Claude session open: start one with New session."
+"Abra um projeto (ou escolha um agente) para começar uma sessão." = "Open a project (or pick an agent) to start a session."

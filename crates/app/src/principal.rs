@@ -27,6 +27,8 @@ mod testes_atalhos;
 #[cfg(test)]
 mod testes_historico_pasta;
 mod avisos_ui;
+// os atalhos de qualquer lugar para a conversa: o foco na caixa e a sessão nova
+mod atalhos_conversa;
 mod fechar_ui;
 mod historico_ui;
 mod larguras;
@@ -295,6 +297,17 @@ impl Principal {
             // do editor), de qualquer foco: a tecla não chega ao programa
             if bate(cx, Acao::ReabrirAba, k) {
                 let _ = fraca.update(cx, |p: &mut Principal, cx| p.reabrir_aba_fechada(window, cx));
+                cx.stop_propagation();
+                return;
+            }
+            // a caixa da conversa e a sessão nova, de qualquer foco (`principal/atalhos_conversa.rs`)
+            if bate(cx, Acao::FocarCaixa, k) {
+                let _ = fraca.update(cx, |p: &mut Principal, cx| p.focar_caixa_da_conversa(window, cx));
+                cx.stop_propagation();
+                return;
+            }
+            if bate(cx, Acao::NovaSessao, k) {
+                let _ = fraca.update(cx, |p: &mut Principal, cx| p.nova_sessao_pelo_atalho(cx));
                 cx.stop_propagation();
                 return;
             }

@@ -40,6 +40,8 @@ mod fila;
 mod testes_fila;
 // Enter ou Ctrl+Enter para enviar (a preferência)
 mod enviar_tecla;
+// Ctrl+Alt+↑/↓ entre os seus prompts e o foco na caixa (os atalhos da conversa)
+mod navegar;
 #[cfg(test)]
 mod testes_setas;
 // os terminais guardados que voltam ao reabrir o app (o mesmo shell ou um novo igual) e a cor e o ícone das abas
@@ -2199,6 +2201,9 @@ impl Conversa {
                 }
                 _ => {}
             }
+        }
+        if self.atalho_de_navegacao(k, cx) {
+            return true;
         }
         if m.control && !m.shift && !m.alt && k.key == "v" {
             return self.colar_imagem(cx);
@@ -4411,6 +4416,10 @@ impl Render for Conversa {
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
+                if this.atalho_de_navegacao(k, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if crate::atalhos::bate(cx, crate::atalhos::Acao::ConversaBuscar, k) {
                     // o terminal à vista (um shell, a tela inteira do Claude em "Tudo") tem a busca dele: com o foco nele,
                     // ele mesmo a abre e a tecla nem chega aqui. A conversa lida, ou a filtrada por cima do Claude, busca aqui

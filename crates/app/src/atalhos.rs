@@ -73,6 +73,10 @@ pub enum Acao {
     TrocarModo,
     Microfone,
     Interromper,
+    PromptAnterior,
+    ProximoPrompt,
+    FocarCaixa,
+    NovaSessao,
 }
 
 /// Onde a tecla vale (o "When" do VS Code, em palavras).
@@ -243,6 +247,7 @@ pub const DEFS: &[Def] = &[
     def!(AlternarLateral, "app.toggle_sidebar", tm!("Mostrar ou ocultar o painel lateral"), Geral, Janela, [p("[")]),
     def!(AlternarFeed, "app.toggle_feed", tm!("Mostrar ou ocultar o feed de atividade"), Geral, Janela, [p("]")]),
     def!(Ajuda, "app.toggle_help", tm!("Abrir ou fechar a ajuda"), Geral, Janela, [p("?")]),
+    def!(NovaSessao, "session.new", tm!("Nova sessão do Claude no projeto aberto na IDE (ou na sala do agente selecionado)"), Geral, Global, [p("ctrl-shift-n")]),
     def!(
         AlternarPainel,
         "panel.toggle",
@@ -287,6 +292,9 @@ pub const DEFS: &[Def] = &[
     def!(TrocarModo, "conversation.cycle_mode", tm!("Trocar o modo de permissão (conversa nativa)"), Conversa, Conversa, [pt("shift-tab", "alt-cmd")]),
     def!(Microfone, "conversation.dictate", tm!("Ditar com o microfone (segurando, grava enquanto segura)"), Conversa, Conversa, [p("ctrl-d")]),
     def!(Interromper, "conversation.interrupt", tm!("Interromper o Claude (conversa nativa)"), Conversa, Conversa, [pt("escape", "shift-alt-cmd")]),
+    def!(PromptAnterior, "conversation.previous_prompt", tm!("Rolar a conversa até o seu prompt anterior"), Conversa, Conversa, [p("ctrl-alt-up")]),
+    def!(ProximoPrompt, "conversation.next_prompt", tm!("Rolar a conversa até o seu próximo prompt"), Conversa, Conversa, [p("ctrl-alt-down")]),
+    def!(FocarCaixa, "conversation.focus_input", tm!("Ir para a caixa da conversa (de qualquer lugar)"), Conversa, Global, [p("ctrl-shift-k")]),
 ];
 
 impl Acao {
