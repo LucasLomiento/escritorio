@@ -522,6 +522,8 @@ impl Ide {
             .filter(|a| match (&a.vista, a.terminal()) {
                 // o terminal novo que ainda não abriu (o id provisório) não tem o que guardar
                 (Vista::Conversa(c), Some(_)) => c.read(cx).terminal_do_editor().is_some(),
+                // a aba GitHub e os logs não voltam (nada do gh é guardado)
+                (Vista::GitHub(_), _) => false,
                 _ => true,
             })
             .map(|a| {

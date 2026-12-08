@@ -96,7 +96,7 @@ pub fn classificar(saida: &str) -> TipoFalha {
 }
 
 /// Roda o git (sem shell), com a saída toda. `rede`: o limite de tempo de push, pull e fetch.
-fn rodar_com(cwd: &Path, args: &[&str], entrada: Option<&str>, rede: bool) -> Result<String, Falha> {
+pub(crate) fn rodar_com(cwd: &Path, args: &[&str], entrada: Option<&str>, rede: bool) -> Result<String, Falha> {
     rodar_ambiente(cwd, args, entrada, rede, &[])
 }
 
@@ -160,12 +160,12 @@ pub(crate) fn rodar_ambiente(cwd: &Path, args: &[&str], entrada: Option<&str>, r
     }
 }
 
-fn rodar(cwd: &Path, args: &[&str]) -> Result<String, Falha> {
+pub(crate) fn rodar(cwd: &Path, args: &[&str]) -> Result<String, Falha> {
     rodar_com(cwd, args, None, false)
 }
 
 /// Uma linha de saída (sem o fim de linha), ou None se o git falhou.
-fn linha(cwd: &Path, args: &[&str]) -> Option<String> {
+pub(crate) fn linha(cwd: &Path, args: &[&str]) -> Option<String> {
     rodar(cwd, args).ok().map(|s| s.trim_end_matches(['\r', '\n']).to_string()).filter(|s| !s.is_empty())
 }
 
@@ -541,9 +541,10 @@ pub fn fetch(cwd: &Path, remoto: &str) -> Result<(), Falha> {
 
 // ---------------------------------------------------------------- stash, merge, init
 
-/// Guarda as alterações (também os arquivos novos) num stash.
+/// Guarda as alterações (também os arquivos novos) num stash. Sem os caminhos literais: o `stash -u` limpa os arquivos
+/// novos guardados com um `git clean` interno que, com `GIT_LITERAL_PATHSPECS`, não apagava nada (eles ficavam no disco).
 pub fn guardar(cwd: &Path, mensagem: &str) -> Result<(), Falha> {
-    let mut args = vec!["stash", "push", "--include-untracked"];
+    let mut args = vec!["--no-literal-pathspecs", "stash", "push", "--include-untracked"];
     if !mensagem.trim().is_empty() {
         args.push("-m");
         args.push(mensagem.trim());

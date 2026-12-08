@@ -266,6 +266,9 @@ pub mod busca;
 pub mod escrita;
 pub mod git;
 pub mod git_acoes;
+pub mod git_clonar;
+pub mod git_remotos;
+pub mod github;
 // a aba Git: as leituras (o grafo, a busca, comparar, o histórico do arquivo, o blame) e o que reescreve
 pub mod git_grafo;
 pub mod git_reescrever;

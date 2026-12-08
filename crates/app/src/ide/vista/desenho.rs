@@ -29,25 +29,56 @@ impl Ide {
         let foco = self.pasta_foco();
         let n = self.git.clone().map(|g| g.mudancas.iter().filter(|m| na_pasta(&foco, &m.caminho)).count()).unwrap_or(0);
         let (abertas, urgentes) = { let v = self.tarefas.read(cx); (v.abertas(), v.urgentes()) };
-        let painel = |id: &'static str, rotulo: &'static str, p: Painel, contador: Option<usize>, urgente: bool| {
+        // as abas do painel da esquerda: ícones, como a barra de atividades do VS Code, com o nome na dica, a ativa
+        // realçada (o fundo e a risca embaixo) e o número num selo pequeno
+        let painel = |id: &'static str, rotulo: &'static str, icone: &'static str, p: Painel, contador: Option<usize>, urgente: bool| {
             let on = self.painel == p;
+            let n = contador.filter(|n| *n > 0);
+            let dica = match n {
+                Some(n) => format!("{rotulo} ({n})"),
+                None => rotulo.to_string(),
+            };
             div()
                 .id(id)
                 .debug_selector(move || id.to_string())
+                .relative()
+                .flex_none()
+                .size(px(28.))
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .px(px(9.))
-                .py(px(3.))
+                .justify_center()
                 .rounded(px(6.))
-                .text_color(if on { t.texto } else { t.apagado })
                 .when(on, |d| d.bg(t.selecionado))
-                .when(!on, |d| d.hover(|d| d.bg(t.hover).text_color(t.texto)))
+                .when(!on, |d| d.hover(|d| d.bg(t.hover)))
+                .tooltip(crate::dica::dica(dica))
                 .on_click(cx.listener(move |this, _, _, cx| this.trocar_painel(p, cx)))
-                .child(rotulo)
-                .children(contador.filter(|n| *n > 0).map(|n| {
+                .child(ico(icone).size(px(16.)).text_color(if on { t.texto } else { t.apagado }))
+                .when(on, |d| d.child(div().absolute().bottom(px(-3.)).left(px(7.)).right(px(7.)).h(px(2.)).rounded(px(1.)).bg(t.foco)))
+                .children(n.map(|n| {
+                    // o fundo claro do selo vai sobre o da barra (não deixa o ícone aparecer por baixo)
                     let (fundo, cor) = if urgente { (t.erro.opacity(0.18), t.erro) } else { (t.vc_modificado_fundo, t.vc_modificado) };
-                    div().min_w(px(18.)).px(px(5.)).rounded(px(9.)).bg(fundo).text_color(cor).text_size(px(11.)).flex().justify_center().child(n.to_string())
+                    div()
+                        .absolute()
+                        .top(px(-4.))
+                        .right(px(-5.))
+                        .rounded(px(8.))
+                        .bg(t.titulo)
+                        .child(
+                            div()
+                                .min_w(px(15.))
+                                .h(px(15.))
+                                .px(px(3.))
+                                .rounded(px(8.))
+                                .bg(fundo)
+                                .text_color(cor)
+                                .text_size(px(9.5))
+                                .line_height(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(if n > 99 { "99+".to_string() } else { n.to_string() }),
+                        )
                 }))
         };
         let branch = self.git.clone().map(|g| {
@@ -75,13 +106,15 @@ impl Ide {
             .child(
                 div()
                     .flex()
-                    .gap(px(2.))
-                    .child(painel("ide-p-arquivos", tr!("Arquivos"), Painel::Arquivos, None, false))
-                    .child(painel("ide-p-buscar", tr!("Buscar"), Painel::Buscar, None, false).on_click(cx.listener(|this, _, window, cx| this.abrir_procura(false, window, cx))))
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(painel("ide-p-arquivos", tr!("Arquivos"), "files", Painel::Arquivos, None, false))
+                    .child(painel("ide-p-buscar", tr!("Buscar"), "search", Painel::Buscar, None, false).on_click(cx.listener(|this, _, window, cx| this.abrir_procura(false, window, cx))))
                     // as Alterações (o painel do git) aparecem também fora de um repositório: lá fica o "Iniciar repositório"
-                    .child(painel("ide-p-alteracoes", tr!("Alterações"), Painel::Alteracoes, Some(n), false))
-                    .when(repo, |d| d.child(painel("ide-p-historico", tr!("Histórico"), Painel::Historico, None, false)))
-                    .child(painel("ide-p-tarefas", tr!("Tarefas"), Painel::Tarefas, Some(if urgentes > 0 { urgentes } else { abertas }), urgentes > 0)),
+                    .child(painel("ide-p-alteracoes", tr!("Alterações"), "git-compare", Painel::Alteracoes, Some(n), false))
+                    .when(repo, |d| d.child(painel("ide-p-historico", tr!("Histórico"), "rotate-ccw-clock", Painel::Historico, None, false)))
+                    .child(painel("ide-p-tarefas", tr!("Tarefas"), "list-todo", Painel::Tarefas, Some(if urgentes > 0 { urgentes } else { abertas }), urgentes > 0)),
             )
             .child(
                 div()
@@ -375,6 +408,7 @@ impl Ide {
                     }),
             )
             .child(self.stashes_el(t, cx))
+            .child(self.tags_el(t, cx))
             .child(div().px(px(12.)).pt(px(6.)).pb(px(8.)).text_size(px(t.fontes.ui_tamanho * 0.8125)).text_color(t.apagado).child(tr!("Commits recentes")))
             .children(commits.into_iter().map(|c| {
                 let aberto = commit_aberto.as_ref().is_some_and(|(s, _)| *s == c.sha);
@@ -455,6 +489,10 @@ impl Ide {
                     Vista::Conversa(c) => Some(Ide::aba_da_conversa(c, on, t, cx)),
                     // a aba Git: o ícone do grafo
                     Vista::Git => Some((ico("git-graph").flex_none().size(px(15.)).text_color(if on { t.foco } else { t.apagado }).into_any_element(), tr!("Git").to_string(), None)),
+                    Vista::GitHub(c) => {
+                        let (icone, nome) = Ide::aba_do_github(c, &a.caminho, on, t);
+                        Some((icone, nome, None))
+                    }
                     _ => None,
                 };
                 let (icone_conversa, nome, risca) = match conversa {
@@ -829,6 +867,7 @@ impl Ide {
             // a conversa ocupa o grupo (a barra, o terminal ou a conversa nativa, como no painel)
             Vista::Conversa(c) => div().size_full().child(c.clone()).into_any_element(),
             Vista::Git => self.git_aba_el(t, cx),
+            Vista::GitHub(c) => self.github_aba_el(c, t, cx),
             Vista::Aviso(m) => div().size_full().flex().items_center().justify_center().p(px(40.)).text_color(t.apagado).text_center().child(m.clone()).into_any_element(),
         };
         let conflito = a.conflito.then(|| {
@@ -1144,9 +1183,11 @@ impl Render for Ide {
             .children(self.busca_el(&t, cx))
             .children(lsp::renomear_el(&t, cx))
             .children(cartao::el(&t, window, cx))
+            .children(self.git_extra_el(&t, cx))
             .children(self.confirmacao_el(&t, cx))
             .children(self.pedido_el(&t, cx))
             .children(self.reword_el(&t, cx))
+            .children(self.form_pr_el(&t, cx))
             .children(nota)
             .children(menu)
     }

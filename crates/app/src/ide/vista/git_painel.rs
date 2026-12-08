@@ -41,6 +41,8 @@ pub(super) struct ErroGit {
     pub titulo: String,
     pub saida: String,
     pub acao: Option<(String, AcaoConfirmada)>,
+    /// Um segundo botão (o push forçado, no push recusado por divergência).
+    pub outra: Option<(String, AcaoConfirmada)>,
 }
 
 #[derive(Default)]
@@ -67,6 +69,8 @@ pub(super) struct PainelGit {
     pub pedido: Option<PedidoNome>,
     /// A seção dos stashes aberta no Histórico.
     pub stashes_abertos: bool,
+    /// O que entrou depois (seleção de vários, remotos, tags; `git_extra.rs`).
+    pub extra: super::git_extra::Extra,
     _subs: Vec<Subscription>,
 }
 
@@ -152,6 +156,10 @@ impl Ide {
 
     /// Depois de cada leitura do status: com o painel do git (ou o histórico) à vista, relê o resto quando mudou.
     pub(super) fn depois_do_status(&mut self, mudou: bool, cx: &mut Context<Self>) {
+        // o remoto do GitHub, a branch e a base (local) para o "Abrir no GitHub" e o painel
+        if mudou || self.gh.local.is_none() {
+            self.ler_repo_github(cx);
+        }
         if mudou {
             self.gp.branches = None;
             if self.gp.seletor {
@@ -234,19 +242,21 @@ impl Ide {
         self.gp.branches = None;
         self.reler_git(cx);
         self.ler_info_git(cx);
+        self.ler_repo_github(cx);
         if self.painel == Painel::Historico {
             self.carregar_historico(cx);
         }
         if self.gp.seletor {
             self.carregar_branches(cx);
         }
+        self.esquecer_tags();
         // a aba Git relê o grafo (as branches podem ter mudado sem o status mudar)
         self.aba_git_ao_mudar(cx);
     }
 
     /// Mostra a falha no painel (o título legível e a saída do git).
     pub(super) fn mostrar_falha(&mut self, f: Falha) {
-        self.gp.erro = Some(ErroGit { titulo: f.titulo(), saida: f.saida, acao: None });
+        self.gp.erro = Some(ErroGit { titulo: f.titulo(), saida: f.saida, acao: None, outra: None });
     }
 
     /// Operação simples: dá certo (com uma nota) ou mostra o erro.
@@ -285,7 +295,7 @@ impl Ide {
         self.incluir(ms, entrar, cx);
     }
 
-    fn incluir(&mut self, ms: Vec<Mudanca>, entrar: bool, cx: &mut Context<Self>) {
+    pub(super) fn incluir(&mut self, ms: Vec<Mudanca>, entrar: bool, cx: &mut Context<Self>) {
         if self.gp.ocupado.is_some() {
             return;
         }
@@ -512,7 +522,8 @@ impl Ide {
         let (Some(s), Some(info)) = (self.sincronia(), self.gp.info.clone()) else { return };
         let branch = self.git.as_ref().and_then(|g| g.branch.clone()).unwrap_or_default();
         match s {
-            Sincronia::SemRemoto => self.aviso(tr!("Este repositório não tem remoto. Adicione um no terminal (git remote add origin <endereço>).").into()),
+            // sem remoto: a caixa dos remotos, para adicionar um (`git_remotos_ui.rs`)
+            Sincronia::SemRemoto => self.abrir_remotos(cx),
             Sincronia::Publicar(r) => {
                 let b = branch.clone();
                 self.operar_simples(trf!("Publicando {branch}…", branch), Some(tr!("Branch publicada.").into()), move |raiz| ga::publicar(raiz, &r, &b), cx)
@@ -524,10 +535,15 @@ impl Ide {
                     Ok(()) => ide.nota(tr!("Enviado.").into()),
                     Err(e) => {
                         let rejeitado = e.tipo == TipoFalha::Rejeitado;
+                        let divergiu = rejeitado && ide.divergiu(&e.saida);
                         ide.mostrar_falha(e);
                         // recusado por faltar commits do remoto: o próximo passo é o pull
                         if rejeitado && let Some(err) = ide.gp.erro.as_mut() {
                             err.acao = Some((tr!("Fazer pull").into(), Rc::new(|ide: &mut Ide, cx: &mut Context<Ide>| ide.puxar(cx))));
+                            // os dois lados andaram: o push forçado (com a confirmação) também serve
+                            if divergiu {
+                                err.outra = Some((tr!("Push forçado…").into(), Rc::new(|ide: &mut Ide, cx: &mut Context<Ide>| ide.pedir_push_forcado(cx))));
+                            }
                         }
                         cx.notify();
                     }
@@ -581,6 +597,11 @@ impl Ide {
             cx.notify();
             return;
         }
+        // com alterações, pergunta antes: levar para a outra branch ou deixar nesta (`git_trocar.rs`)
+        if self.tem_alteracoes() {
+            self.perguntar_troca(b, cx);
+            return;
+        }
         let locais: Vec<String> = self.gp.branches.clone().unwrap_or_default().into_iter().filter(|x| !x.remota).map(|x| x.nome).collect();
         let nome = b.nome.clone();
         self.gp.seletor = false;
@@ -590,34 +611,8 @@ impl Ide {
             move |raiz| ga::trocar_branch(raiz, &b2, &locais),
             move |ide, r, cx| match r {
                 Ok(()) => ide.nota(trf!("Agora em {nome}.", nome = b.nome)),
-                Err(e) if e.tipo == TipoFalha::AlteracoesImpedem => {
-                    // as alterações daqui impedem: guardar no stash e trocar, ou ficar
-                    let saida = e.saida.clone();
-                    ide.mostrar_falha(e);
-                    if let Some(err) = ide.gp.erro.as_mut() {
-                        err.titulo = trf!("Suas alterações impedem a troca para {nome}. Faça commit ou guarde-as (stash) antes.", nome = b.nome);
-                        err.saida = saida;
-                        let b = b.clone();
-                        err.acao = Some((
-                            tr!("Guardar alterações e trocar").into(),
-                            Rc::new(move |ide: &mut Ide, cx: &mut Context<Ide>| {
-                                let b = b.clone();
-                                let locais: Vec<String> = ide.gp.branches.clone().unwrap_or_default().into_iter().filter(|x| !x.remota).map(|x| x.nome).collect();
-                                let nome = b.nome.clone();
-                                ide.operar_simples(
-                                    trf!("Trocando para {nome}…", nome),
-                                    Some(tr!("Alterações guardadas no stash.").into()),
-                                    move |raiz| {
-                                        ga::guardar(raiz, &format!("escritorio: antes de trocar para {}", b.nome))?;
-                                        ga::trocar_branch(raiz, &b, &locais)
-                                    },
-                                    cx,
-                                );
-                            }),
-                        ));
-                    }
-                    cx.notify();
-                }
+                // o status ainda não tinha as alterações: a mesma pergunta
+                Err(e) if e.tipo == TipoFalha::AlteracoesImpedem => ide.perguntar_troca(b.clone(), cx),
                 Err(e) => ide.mostrar_falha(e),
             },
             cx,
@@ -782,6 +777,8 @@ impl Ide {
                 .desativado(b.atual),
             );
         }
+        // apagar a branch do remoto (`git_forcar.rs`)
+        itens.extend(self.itens_branch_remota(&b, cx));
         let nome = b.nome.clone();
         itens.push(ItemMenu::novo(tr!("Copiar o nome"), move |_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(nome.clone()));
@@ -801,32 +798,36 @@ impl Ide {
         let (f1, f2, f3, f4) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca);
         let (s1, s2, s3, s4) = (c.sha.clone(), c.sha.clone(), c.sha.clone(), c.sha.clone());
         let ocupado = self.gp.ocupado.is_some();
-        self.menu = Some(Menu::novo(
-            x,
-            y,
-            vec![
-                ItemMenu::novo(tr!("Copiar SHA"), move |_, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(s1.clone()));
-                    let _ = f1.update(cx, |ide: &mut Ide, cx| {
-                        ide.nota(trf!("Copiado: {sha}", sha = s1.clone()));
-                        cx.notify();
-                    });
-                }),
-                ItemMenu::Sep,
-                ItemMenu::novo(tr!("Criar branch a partir deste commit…"), move |w, cx| {
-                    let _ = f2.update(cx, |ide: &mut Ide, cx| ide.pedir_nova_branch(Some(s2.clone()), w, cx));
-                })
-                .desativado(ocupado),
-                ItemMenu::novo(tr!("Fazer checkout deste commit…"), move |_, cx| {
-                    let _ = f3.update(cx, |ide: &mut Ide, cx| ide.pedir_checkout(s3.clone(), cx));
-                })
-                .desativado(ocupado),
-                ItemMenu::novo(tr!("Reverter este commit…"), move |_, cx| {
-                    let _ = f4.update(cx, |ide: &mut Ide, cx| ide.pedir_reverter(s4.clone(), cx));
-                })
-                .desativado(ocupado),
-            ],
-        ));
+        let github = self.item_github_commit(&c.sha, cx);
+        let mut itens = vec![
+            ItemMenu::novo(tr!("Copiar SHA"), move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(s1.clone()));
+                let _ = f1.update(cx, |ide: &mut Ide, cx| {
+                    ide.nota(trf!("Copiado: {sha}", sha = s1.clone()));
+                    cx.notify();
+                });
+            }),
+            ItemMenu::Sep,
+            ItemMenu::novo(tr!("Criar branch a partir deste commit…"), move |w, cx| {
+                let _ = f2.update(cx, |ide: &mut Ide, cx| ide.pedir_nova_branch(Some(s2.clone()), w, cx));
+            })
+            .desativado(ocupado),
+            ItemMenu::novo(tr!("Fazer checkout deste commit…"), move |_, cx| {
+                let _ = f3.update(cx, |ide: &mut Ide, cx| ide.pedir_checkout(s3.clone(), cx));
+            })
+            .desativado(ocupado),
+            ItemMenu::novo(tr!("Reverter este commit…"), move |_, cx| {
+                let _ = f4.update(cx, |ide: &mut Ide, cx| ide.pedir_reverter(s4.clone(), cx));
+            })
+            .desativado(ocupado),
+        ];
+        if let Some(g) = github {
+            itens.insert(1, g);
+        }
+        // a tag no commit (`git_tags.rs`)
+        itens.push(ItemMenu::Sep);
+        itens.push(self.item_criar_tag(c.sha.clone(), cx));
+        self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();
     }
 

@@ -210,11 +210,12 @@ impl Principal {
     }
 
     /// Botão direito no espaço vazio da barra lateral (e o "+" ao lado da busca): Adicionar projeto…, Adicionar projeto
-    /// vazio….
+    /// vazio…, Clonar repositório… (`principal/clonar.rs`).
     pub(super) fn menu_da_lateral(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
         let itens = vec![
             ItemMenu::novo(tr!("Adicionar projeto…"), self.agir(|p, w, cx| p.adicionar_sala(w, cx))),
             ItemMenu::novo(tr!("Adicionar projeto vazio…"), self.agir(move |p, w, cx| p.abrir_novo_vazio(x, y, w, cx))),
+            ItemMenu::novo(tr!("Clonar repositório…"), self.agir(|p, w, cx| p.abrir_clonar(None, w, cx))),
         ];
         self.abrir_menu(x, y, itens, cx);
     }

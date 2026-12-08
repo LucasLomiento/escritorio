@@ -108,11 +108,16 @@ impl Ide {
                     .children((g.atras.unwrap_or(0) > 0).then(|| div().flex_none().text_size(pequeno).text_color(t.apagado).child(format!("↓{}", g.atras.unwrap_or(0)))))
                     .child(ico(if seletor { "chevron-up" } else { "chevron-down" }).flex_none().size(px(13.)).text_color(t.apagado)),
             )
-            .children(self.sincronia_el(t, cx))
+            // o botão de sincronizar e, ao lado, o "…" (Push forçado…, Remotos…; `git_forcar.rs`)
+            .child(div().flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().children(self.sincronia_el(t, cx))).child(self.botao_mais_topo_el(t, cx)))
+            // o GitHub (só com remoto do github.com): a aba, os checks, criar pull request, abrir no site
+            .children(self.github_lateral_el(t, cx))
             // a aba Git (o grafo, comparar, o blame...; `git_aba`)
             .child(self.abrir_aba_git_el(t, cx))
             .children(self.ocupado_el(t))
             .children(self.erro_git_el(t, cx))
+            // de volta à branch onde as alterações ficaram (`git_trocar.rs`)
+            .children(self.deixadas_el(t, cx))
             .children(self.operacao_el(t, &g, info.as_ref(), cx));
         // ---------------------------------------------------------------- o meio: o seletor ou a lista
         let meio = if seletor { self.seletor_el(t, cx) } else { self.lista_el(t, &mudancas, ocupado, cx) };
@@ -142,7 +147,7 @@ impl Ide {
         let s = self.sincronia()?;
         let info = self.gp.info.as_ref()?;
         let (icone, rotulo, dica) = match &s {
-            Sincronia::SemRemoto => ("cloud-off", tr!("Sem remoto").to_string(), tr!("Este repositório não tem remoto. Adicione um no terminal (git remote add origin <endereço>).").to_string()),
+            Sincronia::SemRemoto => ("cloud-off", tr!("Sem remoto").to_string(), tr!("Este repositório não tem remoto. Clique para adicionar um (Remotos…).").to_string()),
             Sincronia::Publicar(r) => ("upload", tr!("Publicar branch").to_string(), trf!("Envia a branch para {r} (git push -u)", r)),
             Sincronia::Pull(n) => ("arrow-down", trf!("Pull ↓{n}", n), tr!("Traz os commits do remoto (git pull)").to_string()),
             Sincronia::Push(n) => ("arrow-up", trf!("Push ↑{n}", n), tr!("Envia os commits para o remoto (git push)").to_string()),
@@ -162,7 +167,7 @@ impl Ide {
                 .py(px(5.))
                 .rounded(px(6.))
                 .bg(t.el_fundo)
-                .when(!ocupado && !sem, |d| d.hover(|d| d.bg(t.el_hover)))
+                .when(!ocupado, |d| d.hover(|d| d.bg(t.el_hover)))
                 .when(ocupado || sem, |d| d.opacity(0.6))
                 .tooltip(crate::dica::dica(dica))
                 .on_click(cx.listener(|this, _, _, cx| this.sincronizar(cx)))
@@ -178,6 +183,7 @@ impl Ide {
         let e = self.gp.erro.as_ref()?;
         let (titulo, saida) = (e.titulo.clone(), e.saida.clone());
         let acao = e.acao.as_ref().map(|(r, _)| r.clone());
+        let outra = e.outra.as_ref().map(|(r, _)| r.clone());
         let s2 = saida.clone();
         Some(
             div()
@@ -237,6 +243,18 @@ impl Ide {
                                 .text_color(t.texto)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some((_, f)) = this.gp.erro.take().and_then(|e| e.acao) {
+                                        f(this, cx);
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(r)
+                        }))
+                        .children(outra.map(|r| {
+                            botao("git-erro-outra", t)
+                                .debug_selector(|| "git-erro-outra".into())
+                                .text_color(t.erro)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some((_, f)) = this.gp.erro.take().and_then(|e| e.outra) {
                                         f(this, cx);
                                     }
                                     cx.notify();
@@ -377,7 +395,7 @@ impl Ide {
             mudancas
                 .iter()
                 .map(|m| {
-                    let a = ativa.as_deref() == Some(format!("diff::{}", m.caminho).as_str());
+                    let a = ativa.as_deref() == Some(format!("diff::{}", m.caminho).as_str()) || self.selecionado_no_git(&m.caminho);
                     self.linha_git(m, a, ocupado, t, cx)
                 })
                 .collect()
@@ -432,18 +450,12 @@ impl Ide {
             .overflow_hidden()
             .when(ativa, |d| d.bg(t.selecionado))
             .when(!ativa, |d| d.hover(|d| d.bg(t.hover)))
-            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                if m1.tipo == TipoGit::Conflito {
-                    // o conflito abre no editor, para resolver
-                    this.abrir_caminho(&m1.caminho, None, cx);
-                } else {
-                    this.abrir_diff(&m1, None, ev.click_count() < 2, cx);
-                }
-            }))
+            // Ctrl e Shift selecionam vários; sem nada, abre o diff (`git_selecao.rs`)
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.clique_mudanca(&m1, ev, cx)))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                    this.menu_mudanca(m2.clone(), f32::from(ev.position.x), f32::from(ev.position.y), cx);
+                    this.clique_direito_mudanca(m2.clone(), f32::from(ev.position.x), f32::from(ev.position.y), cx);
                     cx.stop_propagation();
                 }),
             )

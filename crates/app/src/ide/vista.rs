@@ -17,7 +17,16 @@ mod fechadas;
 // a aba Git (o grafo, comparar branches, o histórico do arquivo, o blame, juntar e reescrever)
 mod git_aba;
 mod git_desenho;
+mod git_extra;
+mod git_forcar;
 mod git_painel;
+mod git_remotos_ui;
+mod git_selecao;
+mod git_tags;
+mod git_trocar;
+// o GitHub pelo gh do usuário: a aba (pull requests e issues) e o que fica no painel do git
+mod github_aba;
+mod github_lateral;
 mod grupos;
 mod lado;
 mod lembrar;
@@ -32,6 +41,8 @@ pub(crate) mod testes_arrasto;
 mod testes_arvore;
 #[cfg(test)]
 mod testes_git;
+#[cfg(test)]
+mod testes_git_mais;
 
 pub use conversa_aba::{agente_do_id, id_da_conversa, id_do_terminal, terminal_do_id, AoConversa, NovaConversa, NovoTerminal, PedidoConversa, DE_FORA, DE_PAINEL};
 pub use fechadas::Fechada;
@@ -76,6 +87,8 @@ pub enum Vista {
     Conversa(Entity<crate::conversa::Conversa>),
     /// A aba Git (`git_aba.rs`): uma por sala; o estado fica em `Ide::ga`.
     Git,
+    /// A aba GitHub (pull requests e issues, `github_aba`) ou o log de um check.
+    GitHub(github_aba::ConteudoGitHub),
 }
 
 pub struct Aba {
@@ -254,6 +267,8 @@ pub struct Ide {
     gp: git_painel::PainelGit,
     /// A aba Git (`git_aba.rs`).
     ga: git_aba::EstadoGit,
+    /// O GitHub (a aba e o que fica no painel do git; `github_aba`).
+    gh: github_aba::EstadoGitHub,
     /// Abas que mudaram no disco sem nada digitado aqui: recarregam no próximo desenho (precisa da janela).
     pendente_recarga: Vec<String>,
     /// As tarefas do projeto (a aba Tarefas).
@@ -463,6 +478,7 @@ impl Ide {
             reler_git_depois: false,
             gp: Default::default(),
             ga: Default::default(),
+            gh: Default::default(),
             pendente_recarga: Vec::new(),
             tarefas,
             _subs_tarefas: subs_tarefas,
@@ -596,7 +612,7 @@ impl Ide {
         let raiz = self.raiz.clone();
         // as versões no disco das abas de arquivo (para ver se um agente mexeu nelas)
         // (os modelos 3D ficam de fora: são grandes para ler inteiros a cada vez; o visor confere tamanho e data)
-        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none() && !matches!(a.vista, Vista::Modelo3d(_) | Vista::Conversa(_) | Vista::Git)).map(|a| a.caminho.clone()).collect();
+        let abas: Vec<String> = self.abas.iter().filter(|a| a.diff.is_none() && !matches!(a.vista, Vista::Modelo3d(_) | Vista::Conversa(_) | Vista::GitHub(_) | Vista::Git)).map(|a| a.caminho.clone()).collect();
         for a in &self.abas {
             if let Vista::Modelo3d(v) = &a.vista {
                 v.update(cx, |v, cx| v.conferir_disco(cx));
@@ -1229,6 +1245,12 @@ impl Ide {
             self.fechar_conversa(i, cx);
             return;
         }
+        // a do GitHub (e a de um log) e a do Git só saem: não são arquivo para reabrir
+        if matches!(self.abas[i].vista, Vista::GitHub(_) | Vista::Git) {
+            self.tirar_aba(i);
+            cx.notify();
+            return;
+        }
         // o mesmo arquivo continua aberto no outro grupo (com o texto): fecha sem perguntar, como no VS Code
         let gemea = self.abas[i].diff.is_none() && self.abas.iter().enumerate().any(|(j, b)| j != i && b.diff.is_none() && b.caminho == self.abas[i].caminho);
         if self.abas[i].sujo && !sem_perguntar && !gemea {
@@ -1830,6 +1852,7 @@ impl Ide {
             if resolver_dentro(&self.raiz, &caminhos[0]).is_some_and(|p| p.is_file()) {
                 itens.extend(self.itens_git_do_arquivo(&caminhos[0], cx));
             }
+            itens.extend(self.item_github_arquivo(&caminhos[0], None, cx));
         }
         self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();
@@ -1876,38 +1899,37 @@ impl Ide {
         let fraca = cx.entity().downgrade();
         let (f1, f2, f3) = (fraca.clone(), fraca.clone(), fraca);
         let r2 = referencia.clone();
-        self.menu = Some(Menu::novo(
-            x,
-            y,
-            vec![
-                ItemMenu::novo(tr!("Mandar para o terminal"), move |w, cx| {
-                    let _ = f1.update(cx, |ide: &mut Ide, cx| ide.mencionar(&caminho, Some((ini, fim)), w, cx));
-                })
-                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::MencionarSelecao)),
-                ItemMenu::novo(tr!("Rodar no terminal"), move |w, cx| {
-                    if let Some(t) = rodar.clone() {
-                        let _ = f3.update(cx, |ide: &mut Ide, cx| ide.rodar_no_terminal(t, w, cx));
-                    }
-                })
-                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::RodarSelecao))
-                .desativado(sem_rodar),
-                ItemMenu::novo(tr!("Copiar referência"), move |_, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(r2.clone()));
-                    let _ = f2.update(cx, |ide: &mut Ide, cx| {
-                        ide.nota(trf!("Copiado: {r2}", r2));
-                        cx.notify();
-                    });
-                })
-                .dica(Some(referencia)),
-                ItemMenu::Sep,
-                ItemMenu::novo(tr!("Copiar"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()))).atalho("Ctrl+C"),
-            ],
-        ));
-        // o autor das linhas, o histórico e o blame do arquivo (a aba Git)
-        let extra = self.itens_git_do_editor(&a_caminho, cx);
-        if let Some(m) = self.menu.as_mut() {
-            m.itens.extend(extra);
+        let github = self.item_github_arquivo(&caminho, Some((ini, fim)), cx);
+        let mut itens = vec![
+            ItemMenu::novo(tr!("Mandar para o terminal"), move |w, cx| {
+                let _ = f1.update(cx, |ide: &mut Ide, cx| ide.mencionar(&caminho, Some((ini, fim)), w, cx));
+            })
+            .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::MencionarSelecao)),
+            ItemMenu::novo(tr!("Rodar no terminal"), move |w, cx| {
+                if let Some(t) = rodar.clone() {
+                    let _ = f3.update(cx, |ide: &mut Ide, cx| ide.rodar_no_terminal(t, w, cx));
+                }
+            })
+            .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::RodarSelecao))
+            .desativado(sem_rodar),
+            ItemMenu::novo(tr!("Copiar referência"), move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(r2.clone()));
+                let _ = f2.update(cx, |ide: &mut Ide, cx| {
+                    ide.nota(trf!("Copiado: {r2}", r2));
+                    cx.notify();
+                });
+            })
+            .dica(Some(referencia)),
+            ItemMenu::Sep,
+            ItemMenu::novo(tr!("Copiar"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()))).atalho("Ctrl+C"),
+        ];
+        if let Some(g) = github {
+            itens.push(ItemMenu::Sep);
+            itens.push(g);
         }
+        // o autor das linhas, o histórico e o blame do arquivo (a aba Git)
+        itens.extend(self.itens_git_do_editor(&a_caminho, cx));
+        self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();
     }
 
@@ -1976,6 +1998,10 @@ impl Ide {
 
     fn teclas(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        // o Esc do formulário e da caixa dos remotos do git (`git_extra.rs`)
+        if self.teclas_git_extra(k, window, cx) {
+            return;
+        }
         if self.gp.pedido.is_some() {
             if k.key == "escape" {
                 self.responder_pedido(false, cx);
@@ -2119,6 +2145,8 @@ impl Ide {
         self.lembrar_abas(window, cx);
         // as conversas pedidas pela principal entram; a que passou a outro agente muda o id da aba
         self.sincronizar_conversas(cx);
+        // os campos da aba GitHub e as abas de log que chegaram (precisam da janela)
+        self.github_antes_de_desenhar(window, cx);
         // o arrasto acabou (soltou em outro lugar, no painel de baixo por exemplo): nada fica marcado
         if !cx.has_active_drag() && (self.arrasto.is_some() || self.alvo.is_some() || self.alvo_embaixo) {
             self.arrasto = None;

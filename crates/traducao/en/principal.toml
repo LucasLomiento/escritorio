@@ -192,3 +192,20 @@
 [atalhos_conversa]
 "Nenhuma sessão do Claude aberta: abra uma com Nova sessão." = "No Claude session open: start one with New session."
 "Abra um projeto (ou escolha um agente) para começar uma sessão." = "Open a project (or pick an agent) to start a session."
+
+[principal/clonar.rs]
+"https://… ou git@…:…/repositorio.git" = "https://… or git@…:…/repository.git"
+"nome-da-pasta" = "folder-name"
+"Começando…" = "Starting…"
+"Clone cancelado: o que ele tinha baixado foi para a lixeira." = "Clone canceled: what it had downloaded went to the trash."
+"Clonar repositório" = "Clone Repository"
+"Endereço do repositório (https ou ssh)" = "Repository address (https or ssh)"
+"Salvar em" = "Save in"
+"Escolher a pasta" = "Choose the folder"
+"Nome da pasta" = "Folder name"
+"A pasta {pasta} já existe e não está vazia: escolha outro nome ou outra pasta." = "The folder {pasta} already exists and isn't empty: choose another name or folder."
+"O projeto fica em {pasta}" = "The project goes in {pasta}"
+"Cancelar o clone" = "Cancel the Clone"
+"Clonar" = "Clone"
+"Clonar repositório…" = "Clone Repository…"
+"Clonar repositório aqui…" = "Clone Repository Here…"
