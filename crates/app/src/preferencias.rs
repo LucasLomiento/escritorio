@@ -70,6 +70,10 @@ pub struct Preferencias {
     /// Na caixa da conversa nativa, o Ctrl+Enter envia e o Enter quebra a linha (como o `useCtrlEnterToSend` da extensão
     /// do VS Code). Desligado (o padrão): o Enter envia e o Shift+Enter quebra a linha; o Ctrl+Enter também envia.
     pub enviar_com_ctrl_enter: bool,
+    /// Sugestões de próximo pedido na conversa nativa (o `--prompt-suggestions` do Claude Code): depois de cada resposta,
+    /// ele prevê o próximo pedido, que aparece apagado na caixa vazia (o Tab o põe na caixa). Gasta um pouco da cota do
+    /// plano. Ligado por padrão; vale para as sessões abertas depois (desligado, também não aparece nas abertas).
+    pub sugestoes_de_pedido: bool,
     /// Outras IAs no Claude Code (o ChatGPT pelo Codex CLI e o Gemini pelo Antigravity CLI do usuário, pelas ferramentas
     /// do servidor MCP do app; ver `outras_ias` e o crate `ponte-ias`). Desligadas por padrão. Valem para as sessões
     /// abertas depois.
@@ -143,7 +147,7 @@ impl OutrasIas {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, logo: String::new(), estilo_agentes: "jogadores".into(), enviar_com_ctrl_enter: false, outras_ias: OutrasIas::default() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, logo: String::new(), estilo_agentes: "jogadores".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
     }
 }
 

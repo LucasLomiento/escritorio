@@ -77,19 +77,98 @@ fn leitor() -> Leitor {
 #[test]
 fn argumentos_do_modo_estruturado() {
     let nada = crate::memoria::AjustesDaConversa::default();
-    let a = args_nativos(None, false, None, &nada);
+    let a = args_nativos(None, false, None, &nada, false);
     for x in ["-p", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--include-partial-messages", "--replay-user-messages"] {
         assert!(a.iter().any(|y| y == x), "{x}");
     }
-    let b = args_nativos(Some(SID), true, Some("x"), &nada);
+    let b = args_nativos(Some(SID), true, Some("x"), &nada, false);
     assert_eq!(&b[b.len() - 5..], ["--resume", SID, "--fork-session", "-n", "x"]);
-    assert!(!args_nativos(Some(SID), false, None, &nada).iter().any(|x| x == "--fork-session"));
+    assert!(!args_nativos(Some(SID), false, None, &nada, false).iter().any(|x| x == "--fork-session"));
     assert!(!a.iter().any(|x| x == "--permission-mode" || x == "--model" || x == "--effort"));
     // a conversa volta com o modo, o modelo e o esforço que tinha (o Remote Control vai pelo pedido remote_control)
     let lembrado = crate::memoria::AjustesDaConversa { modo: Some("auto".into()), remoto: Some(true), modelo: Some("sonnet".into()), esforco: Some("low".into()), em: 1 };
-    let c = args_nativos(Some(SID), false, None, &lembrado);
+    let c = args_nativos(Some(SID), false, None, &lembrado, false);
     assert_eq!(&c[c.len() - 8..], ["--resume", SID, "--permission-mode", "auto", "--model", "sonnet", "--effort", "low"]);
     assert!(!c.iter().any(|x| x.starts_with("--remote-control")));
+    // as sugestões de próximo pedido: só com a preferência ligada, no fim
+    assert!(!a.iter().chain(&b).chain(&c).any(|x| x == "--prompt-suggestions"));
+    let d = args_nativos(Some(SID), false, None, &lembrado, true);
+    assert_eq!(d.last().map(String::as_str), Some("--prompt-suggestions"));
+    assert_eq!(&d[..d.len() - 1], &c[..]);
+    assert_eq!(args_nativos(None, false, None, &nada, true).iter().filter(|x| *x == "--prompt-suggestions").count(), 1);
+}
+
+#[test]
+fn sugestao_de_proximo_pedido_nao_abre_nem_fecha_turno() {
+    let mut l = leitor();
+    l.linha(&init());
+    // sem sugestão no começo
+    assert_eq!(l.estado().sugestao, None);
+    // chega depois do fim do turno, aparada; não vira efeito (nem fim de turno), não mexe em ocupado nem na fila
+    let e = l.linha(&j(json!({"type": "prompt_suggestion", "suggestion": "  rode os testes 
+", "session_id": SID, "uuid": "u-1"})));
+    assert!(e.is_empty());
+    let est = l.estado();
+    assert_eq!(est.sugestao.as_deref(), Some("rode os testes"));
+    assert!(!est.ocupado && est.desde.is_none() && est.fila.is_empty() && est.ao_vivo.is_none());
+    // vazia, só espaços, sem texto, com outro tipo ou JSON quebrado: ignoradas (a de antes fica)
+    for ruim in [
+        j(json!({"type": "prompt_suggestion", "suggestion": ""})),
+        j(json!({"type": "prompt_suggestion", "suggestion": "   
+ "})),
+        j(json!({"type": "prompt_suggestion"})),
+        j(json!({"type": "prompt_suggestion", "suggestion": 42})),
+        j(json!({"type": "prompt_suggestion", "suggestion": null})),
+        "{\"type\": \"prompt_suggestion\", \"suggestion\": ".to_string(),
+    ] {
+        assert!(l.linha(&ruim).is_empty(), "{ruim}");
+        assert_eq!(l.estado().sugestao.as_deref(), Some("rode os testes"), "{ruim}");
+        assert!(!l.estado().ocupado);
+    }
+    // uma nova troca a de antes; muito comprida, cortada
+    l.linha(&j(json!({"type": "prompt_suggestion", "suggestion": "x".repeat(SUGESTAO_MAX + 50)})));
+    assert_eq!(l.estado().sugestao.map(|s| s.len()), Some(SUGESTAO_MAX));
+}
+
+#[test]
+fn sugestao_sai_ao_mandar_ao_comecar_turno_e_ao_sair() {
+    let sugerir = |l: &mut Leitor| {
+        l.linha(&j(json!({"type": "prompt_suggestion", "suggestion": "faça o commit"})));
+        assert!(l.estado().sugestao.is_some());
+    };
+    // mandar uma mensagem (a sugestão aceita ou outra)
+    let mut l = leitor();
+    l.linha(&init());
+    sugerir(&mut l);
+    l.enviada("faça o commit", 0);
+    assert_eq!(l.estado().sugestao, None);
+    // um turno começando sem mensagem daqui (outro cliente, o Remote Control)
+    l.linha(&j(json!({"type": "result", "subtype": "success", "session_id": SID})));
+    sugerir(&mut l);
+    l.linha(&se(json!({"type": "message_start", "message": {"id": "msg_9"}})));
+    assert_eq!(l.estado().sugestao, None);
+    // mandada com ele trabalhando (fica na fila dele): também sai
+    sugerir(&mut l);
+    l.enviada("e mais isto", 0);
+    assert_eq!(l.estado().sugestao, None);
+    // com "e mais isto" ainda na fila dele, o fim do turno já começa o próximo: a sugestão sai
+    sugerir(&mut l);
+    let e = l.linha(&j(json!({"type": "result", "subtype": "success", "session_id": SID})));
+    assert_eq!(e, vec![Efeito::FimDoTurno]);
+    assert!(l.estado().ocupado);
+    assert_eq!(l.estado().sugestao, None);
+    // sem nada na fila, a que chegou antes do `result` fica para depois dele
+    l.linha(&replay("e mais isto"));
+    sugerir(&mut l);
+    l.linha(&j(json!({"type": "result", "subtype": "success", "session_id": SID})));
+    assert!(!l.estado().ocupado);
+    assert_eq!(l.estado().sugestao.as_deref(), Some("faça o commit"));
+    // o processo saiu
+    let mut l = leitor();
+    l.linha(&init());
+    sugerir(&mut l);
+    l.saiu(0);
+    assert_eq!(l.estado().sugestao, None);
 }
 
 #[test]

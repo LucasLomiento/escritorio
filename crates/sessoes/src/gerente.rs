@@ -168,6 +168,10 @@ pub struct Config {
     /// pedido de uma sessão nova pode dizer o contrário ([`NovaSessao::controle_remoto`]). Na conversa nativa, o mesmo
     /// pelo pedido `remote_control` logo depois do initialize.
     pub controle_remoto: Option<Fn0<bool>>,
+    /// As sugestões de próximo pedido na conversa nativa (`--prompt-suggestions`: depois de cada turno, o Claude Code
+    /// prevê o próximo pedido, gastando um pouco da cota do plano). Perguntado a cada abertura de uma sessão nativa;
+    /// sem a função, desligado.
+    pub sugestoes: Option<Fn0<bool>>,
     /// O nome da sessão no Remote Control, só quando o usuário escolheu um (renomear no app). Sem nome, quem dá o título
     /// é o Claude Code, como no `claude --remote-control` do shell: o nome da conversa (`/rename`, `-n`), senão o título
     /// automático dela, senão a última mensagem, e ele mesmo atualiza o título nas primeiras mensagens. Com nome, o
@@ -225,6 +229,7 @@ impl Config {
             args_claude: None,
             outras_ias: None,
             controle_remoto: None,
+            sugestoes: None,
             nome_remoto: None,
             prefixo_remoto: None,
             modo_inicial: None,
@@ -863,7 +868,8 @@ impl Sessoes {
         let ajustes = self.ajustes_da_abertura(&plano, &p);
         let remoto = ajustes.remoto == Some(true);
         let nome_remoto = if remoto { p.nome.clone().or_else(|| self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&plano.cwd, p.agente.as_deref()))) } else { None };
-        let mut args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref(), &ajustes);
+        let sugestoes = self.int.cfg.sugestoes.as_ref().is_some_and(|f| f());
+        let mut args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref(), &ajustes, sugestoes);
         juntar_args(&mut args, self.args_outras_ias(&plano.cwd));
         let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: Some(MODO_TUBO.into()) };
         let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;

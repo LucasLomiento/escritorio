@@ -354,6 +354,7 @@ fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, po
     // as Configurações valem na hora: lidas a cada sessão aberta (o arquivo é pequeno)
     cfg.controle_remoto = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().controle_remoto));
     cfg.modo_inicial = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().modo_inicial().to_string()));
+    cfg.sugestoes = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().sugestoes_de_pedido));
     // o modo, o Remote Control, o modelo e o esforço de cada conversa (voltam ao reabrir), na pasta de dados do app
     cfg.memoria = Some(dados.join("ajustes-das-conversas.json"));
     cfg.escolha_de_shell = Some(Arc::new(|| {

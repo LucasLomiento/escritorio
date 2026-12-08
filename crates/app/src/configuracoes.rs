@@ -692,6 +692,13 @@ fn itens(
             }),
         ));
     }
+    v.push(Item::sim_nao(
+        C::Sessoes,
+        tr!("Sugestões de próximo pedido"),
+        tr!("Na conversa nativa, depois de cada resposta o Claude Code prevê o seu próximo pedido, que aparece apagado na caixa vazia; o Tab põe ele na caixa (sem mandar). Gasta um pouco da cota do seu plano do Claude. Vale para as sessões abertas depois."),
+        p.sugestoes_de_pedido,
+        |_, cx| Preferencias::mudar(cx, |p| p.sugestoes_de_pedido = !p.sugestoes_de_pedido),
+    ));
     v.extend(itens_outras_ias(t, p, outras_ias));
     {
         use crate::lugar_conversa::Lugar;
