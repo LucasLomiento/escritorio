@@ -355,7 +355,7 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "arte"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "image",
  "serde",
@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "escritorio"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "anyhow",
  "arte",
@@ -4213,7 +4213,7 @@ checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
 
 [[package]]
 name = "linguagens"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "futures-channel",
  "log",
@@ -4496,7 +4496,7 @@ dependencies = [
 
 [[package]]
 name = "modelo3d"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "flate2",
  "quick-xml",
@@ -4687,7 +4687,7 @@ dependencies = [
 
 [[package]]
 name = "nucleo"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "chrono",
  "indexmap",
@@ -6726,7 +6726,7 @@ dependencies = [
 
 [[package]]
 name = "sessoes"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "alacritty_terminal",
  "libc",
@@ -7225,7 +7225,7 @@ dependencies = [
 
 [[package]]
 name = "terminal"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "alacritty_terminal",
  "gpui-kit",
@@ -7575,7 +7575,7 @@ dependencies = [
 
 [[package]]
 name = "traducao"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "windows-sys 0.61.2",
 ]
