@@ -440,3 +440,18 @@
 "Pedido mandado para a conversa do Claude." = "Request sent to the Claude conversation."
 "Resolver conflitos com o Claude" = "Resolve conflicts with Claude"
 "Manda a lista dos arquivos em conflito para a conversa nativa do Claude neste projeto" = "Sends the list of conflicted files to the native Claude conversation in this project"
+
+[ide/git_clonar.rs]
+"Contando objetos" = "Counting objects"
+"Comprimindo objetos" = "Compressing objects"
+"Recebendo objetos" = "Receiving objects"
+"Resolvendo deltas" = "Resolving deltas"
+"Atualizando arquivos" = "Updating files"
+"Repositório não encontrado: confira o endereço (e se a sua conta tem acesso a ele)." = "Repository not found: check the address (and whether your account has access to it)."
+"O git precisa de credenciais para clonar este repositório. Autentique uma vez no terminal (por exemplo, gh auth login, ou git clone ali) e tente de novo." = "Git needs credentials to clone this repository. Sign in once in the terminal (for example, gh auth login, or git clone there) and try again."
+"Não deu para falar com o servidor (sem conexão ou endereço errado)." = "Couldn't reach the server (no connection or wrong address)."
+"O git não conseguiu clonar o repositório." = "Git couldn't clone the repository."
+"“{url}” não vale como endereço." = "“{url}” isn't a valid address."
+"A pasta {pasta} já existe e não está vazia." = "The folder {pasta} already exists and isn't empty."
+"O clone foi cancelado, mas a pasta {pasta} ficou: {erro}" = "The clone was canceled, but the folder {pasta} was left behind: {erro}"
+
