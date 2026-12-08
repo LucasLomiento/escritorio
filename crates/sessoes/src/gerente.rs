@@ -1416,9 +1416,7 @@ pub fn juntar_args(args: &mut Vec<String>, extra: Vec<String>) {
             match args.iter().position(|x| x == APPEND).filter(|i| i + 1 < args.len()) {
                 Some(i) => {
                     let antes = std::mem::take(&mut args[i + 1]);
-                    args[i + 1] = if antes.is_empty() { texto } else { format!("{antes}
-
-{texto}") };
+                    args[i + 1] = if antes.is_empty() { texto } else { format!("{antes}\n\n{texto}") };
                 }
                 None => args.extend([a, texto]),
             }

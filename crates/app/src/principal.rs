@@ -228,6 +228,8 @@ pub struct Principal {
     volume: Entity<gpui_kit::component::slider::SliderState>,
     /// O comando do editor externo "Outro", nas Configurações.
     comando_editor: Entity<InputState>,
+    /// Os campos de Configurações > Outras IAs (o limite do dia de cada uma e o guia).
+    campos_outras_ias: crate::outras_ias::Campos,
     /// A categoria escolhida na barra lateral das Configurações e o campo de busca delas.
     config_categoria: crate::configuracoes::Categoria,
     config_busca: Entity<InputState>,
@@ -357,6 +359,7 @@ impl Principal {
                 crate::preferencias::Preferencias::mudar(cx, |p| p.editor_comando = v);
             }
         });
+        let (campos_outras_ias, subs_outras_ias) = crate::outras_ias::Campos::novo(window, cx);
         let config_busca = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Pesquisar configurações")));
         let sub_config_busca = cx.subscribe(&config_busca, |_, _, ev: &InputEvent, cx| {
             if let InputEvent::Change = ev {
@@ -445,6 +448,7 @@ impl Principal {
             config_aberta: false,
             volume,
             comando_editor,
+            campos_outras_ias,
             config_categoria: Default::default(),
             config_busca,
             editor_atalhos: cx.new(|cx| crate::atalhos::editor::EditorAtalhos::novo(window, cx)),
@@ -470,7 +474,7 @@ impl Principal {
             titulo: String::new(),
             #[cfg(test)]
             fixadas_no_teste: Vec::new(),
-            _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs.push(sub_config_busca); subs.push(sub_teclas); subs },
+            _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs.push(sub_config_busca); subs.push(sub_teclas); subs.extend(subs_outras_ias); subs },
         };
         p.vigiar_tarefas(cx);
         p.ligar_notificacoes(window, cx);
@@ -2637,6 +2641,7 @@ impl Render for Principal {
                     &self.config_busca,
                     &self.volume,
                     &self.comando_editor,
+                    &self.campos_outras_ias,
                     &self.editor_atalhos,
                     move |_, cx| {
                         let _ = f1.update(cx, |p: &mut Principal, cx| {

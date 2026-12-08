@@ -1123,6 +1123,10 @@ fn humanize(id: &str) -> String {
 
 fn describe_mcp(name: &str, input: &Map<String, Value>) -> ActivityDescription {
     use ActivityKind as K;
+    // as outras IAs do app (o servidor MCP `bullpen`)
+    if let Some(ia) = crate::conversa::outra_ia(name) {
+        return make(K::Mcp, "💬", &trf!("Perguntando ao {ia}", ia), Some(txt(input, "prompt")));
+    }
     let partes: Vec<&str> = name.split("__").collect();
     let server = partes.get(1).copied().unwrap_or("");
     let tool = partes.get(2..).map(|r| r.join("__")).unwrap_or_default();
@@ -1603,6 +1607,9 @@ mod testes {
         assert_eq!(special::cleared().kind, ActivityKind::Compact);
         assert_eq!(describe_waiting_for(Some("worker request")), "aprovar o pedido de um worker");
         assert_eq!(describe_waiting_for(None), "responder no terminal");
+        let ia = describe_tool("mcp__bullpen__pedir_ao_gemini", &json!({ "prompt": "Resuma o log" }));
+        assert_eq!((ia.kind, ia.text.as_str(), ia.detail.as_deref()), (ActivityKind::Mcp, "Perguntando ao Gemini", Some("Resuma o log")));
+        assert_eq!(describe_tool("mcp__bullpen__pedir_ao_chatgpt", &json!({})).text, "Perguntando ao ChatGPT");
     }
 
     // shells

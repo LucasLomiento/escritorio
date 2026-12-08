@@ -344,6 +344,27 @@ fn task_status(st: &str) -> &str {
     }
 }
 
+/// O nome amigável das ferramentas das outras IAs do app (o servidor MCP `bullpen` do crate `ponte-ias`):
+/// `mcp__bullpen__pedir_ao_gemini` → "Gemini", `mcp__bullpen__pedir_ao_chatgpt` → "ChatGPT".
+pub fn outra_ia(name: &str) -> Option<&'static str> {
+    match name.strip_prefix("mcp__bullpen__")? {
+        "pedir_ao_gemini" => Some("Gemini"),
+        "pedir_ao_chatgpt" => Some("ChatGPT"),
+        _ => None,
+    }
+}
+
+/// O texto de uma chamada às outras IAs: o pedido e, embaixo, os caminhos dados de contexto.
+pub fn pedido_a_outra_ia(input: &Map<String, Value>) -> String {
+    let prompt = input.get("prompt").and_then(Value::as_str).unwrap_or("");
+    let caminhos: Vec<&str> = match input.get("paths") {
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        Some(Value::String(c)) => vec![c.as_str()],
+        _ => Vec::new(),
+    };
+    if caminhos.is_empty() { prompt.to_string() } else { format!("{prompt}\n\n{}", caminhos.join("\n")) }
+}
+
 /// Título e argumentos de uma chamada de ferramenta, no estilo do Claude Code: "Bash(npm test)".
 pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> ToolView {
     let g = |k: &str| s(input.get(k));
@@ -416,6 +437,9 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> T
             return v(name.into(), corpo);
         }
         _ => {}
+    }
+    if let Some(ia) = outra_ia(name) {
+        return v(titled(ia, g("prompt")), text_input(Some(&pedido_a_outra_ia(input)), InputKind::Text));
     }
     if name.starts_with("mcp__") {
         let partes: Vec<&str> = name.split("__").collect();

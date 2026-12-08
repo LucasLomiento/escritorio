@@ -76,7 +76,7 @@ fn resultado(texto: &str, erro: bool) -> Value {
 /// "10 min" ou "90 s".
 fn duracao(d: Duration) -> String {
     let s = d.as_secs();
-    if s >= 60 && s % 60 == 0 { format!("{} min", s / 60) } else { format!("{s} s") }
+    if s >= 60 && s.is_multiple_of(60) { format!("{} min", s / 60) } else { format!("{s} s") }
 }
 
 impl Servidor {

@@ -348,6 +348,9 @@ fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, po
     }
     // as tarefas do projeto: o Claude recebe onde fica a lista, o formato e as abertas (ver tarefas.rs)
     cfg.args_claude = Some(Arc::new(crate::tarefas::args_do_claude));
+    // as outras IAs (o ChatGPT e o Gemini do usuário, pelo servidor MCP do app): ligadas nas Configurações, lidas a cada
+    // sessão aberta; desligadas, nenhum argumento
+    cfg.outras_ias = Some(Arc::new(crate::outras_ias::args_do_claude));
     // as Configurações valem na hora: lidas a cada sessão aberta (o arquivo é pequeno)
     cfg.controle_remoto = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().controle_remoto));
     cfg.modo_inicial = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().modo_inicial().to_string()));

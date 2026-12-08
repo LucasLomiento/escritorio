@@ -14,3 +14,29 @@
 "limite do dia atingido: {n} chamadas ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Bullpen." = "daily limit reached: {n} calls to {ia} per day. To change it: Settings > Other AIs, in Bullpen."
 "o {cli} não está conectado; rode `{comando}` no terminal para entrar" = "{cli} is not signed in; run `{comando}` in a terminal to sign in"
 "o {cli} não respondeu em {tempo} e foi encerrado" = "{cli} didn't answer within {tempo} and was stopped"
+
+# a atividade do agente (crates/nucleo)
+[atividade]
+"Perguntando ao {ia}" = "Asking {ia}"
+
+# Configurações > Outras IAs (crates/app/src/configuracoes.rs)
+[configuracoes]
+"Outras IAs" = "Other AIs"
+"Como funciona" = "How it works"
+"O Claude Code ganha as ferramentas pedir_ao_chatgpt e pedir_ao_gemini, de um servidor do Bullpen. Elas rodam os programas instalados neste computador, com as suas contas: o Bullpen não guarda senha nem chave e não fala com nenhum serviço. Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam." = "Claude Code gets the tools pedir_ao_chatgpt and pedir_ao_gemini from a Bullpen server. They run the programs installed on this computer, with your accounts: Bullpen keeps no password or key and talks to no service. Every call goes through Claude Code's permission. When they're off or the program is missing, Claude Code opens as always. Changes apply to sessions opened afterwards; the ones already open stay as they were."
+"Cada chamada fica anotada em {arquivo}." = "Every call is logged in {arquivo}."
+"Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar. O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only)." = "A second opinion on a code review or a hard decision, or another solution to compare. Claude Code calls codex exec from your Codex CLI, with your account, only reading files (the read-only sandbox)."
+"Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender imagem e vídeo e buscar informação atual na web. O Claude Code chama o gemini -p do seu Gemini CLI, com a sua conta, sem poder editar arquivos." = "Reading a lot at once (a whole repository, huge logs, long PDFs), understanding images and video, and looking up current information on the web. Claude Code calls gemini -p from your Gemini CLI, with your account, without being able to edit files."
+"Pronto" = "Ready"
+"Não instalado: o {programa} não está no PATH." = "Not installed: {programa} isn't on the PATH."
+"Como instalar" = "How to install"
+"Só quando eu pedir" = "Only when I ask"
+"Chamadas por dia" = "Calls per day"
+"hoje: {n} · 0 = sem limite" = "today: {n} · 0 = no limit"
+"Desligado: a ferramenta nem aparece para o Claude." = "Off: Claude doesn't even see the tool."
+"Só quando eu pedir: o Claude chama só quando você pedir explicitamente (\"pergunte ao Gemini…\")." = "Only when I ask: Claude calls it only when you ask explicitly (\"ask Gemini…\")."
+"Automático: o Claude chama quando achar que ajuda, seguindo o guia abaixo." = "Automatic: Claude calls it when it thinks it helps, following the guide below."
+"Vale para as sessões abertas depois." = "Applies to sessions opened afterwards."
+"Guia de quando delegar" = "When-to-delegate guide"
+"O texto que vai para o Claude Code em cada sessão com uma IA ligada, dizendo para que serve cada uma e quando vale a pena chamar. Fica em inglês, porque é para o Claude. Depois dele vão as regras do modo de cada IA (no Só quando eu pedir, chamar só quando você pedir)." = "The text sent to Claude Code in every session with an AI turned on, saying what each one is for and when calling it is worth it. It stays in English, because it's for Claude. After it come the rules of each AI's mode (with Only when I ask, call only when you ask)."
+"Este é o guia padrão." = "This is the default guide."

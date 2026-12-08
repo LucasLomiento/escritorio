@@ -70,12 +70,80 @@ pub struct Preferencias {
     /// Na caixa da conversa nativa, o Ctrl+Enter envia e o Enter quebra a linha (como o `useCtrlEnterToSend` da extensão
     /// do VS Code). Desligado (o padrão): o Enter envia e o Shift+Enter quebra a linha; o Ctrl+Enter também envia.
     pub enviar_com_ctrl_enter: bool,
+    /// Outras IAs no Claude Code (o ChatGPT pelo Codex CLI e o Gemini pelo Gemini CLI do usuário, pelas ferramentas do
+    /// servidor MCP do app; ver `outras_ias` e o crate `ponte-ias`). Desligadas por padrão. Valem para as sessões
+    /// abertas depois.
+    pub outras_ias: OutrasIas,
+}
+
+/// Uma das outras IAs nas Configurações.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PrefIa {
+    /// "desligado" (o padrão), "pedir" (só quando a pessoa pede) ou "auto" (`ponte_ias::Modo`).
+    pub modo: String,
+    /// Chamadas por dia (0 = sem limite).
+    pub limite_diario: u32,
+}
+
+impl Default for PrefIa {
+    fn default() -> Self {
+        PrefIa { modo: ponte_ias::Modo::Desligado.chave().into(), limite_diario: ponte_ias::ajustes::LIMITE_PADRAO }
+    }
+}
+
+/// As outras IAs: cada uma e o guia de quando delegar.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OutrasIas {
+    pub chatgpt: PrefIa,
+    pub gemini: PrefIa,
+    /// O guia que vai ao Claude Code (`--append-system-prompt`); vazio = o padrão (`ponte_ias::guia::GUIA_PADRAO`, que
+    /// acompanha as versões do app).
+    pub guia: String,
+}
+
+impl OutrasIas {
+    pub fn da(&self, ia: ponte_ias::Ia) -> &PrefIa {
+        match ia {
+            ponte_ias::Ia::Chatgpt => &self.chatgpt,
+            ponte_ias::Ia::Gemini => &self.gemini,
+        }
+    }
+
+    pub fn da_mut(&mut self, ia: ponte_ias::Ia) -> &mut PrefIa {
+        match ia {
+            ponte_ias::Ia::Chatgpt => &mut self.chatgpt,
+            ponte_ias::Ia::Gemini => &mut self.gemini,
+        }
+    }
+
+    /// O modo de uma IA (um valor desconhecido: desligado).
+    pub fn modo(&self, ia: ponte_ias::Ia) -> ponte_ias::Modo {
+        ponte_ias::Modo::da_chave(&self.da(ia).modo)
+    }
+
+    /// O guia como aparece para editar: o gravado, ou o padrão.
+    pub fn texto_do_guia(&self) -> &str {
+        if self.guia.trim().is_empty() { ponte_ias::guia::GUIA_PADRAO } else { &self.guia }
+    }
+
+    /// Grava o guia editado: igual ao padrão (ou vazio), fica vazio (e segue o padrão das versões novas).
+    pub fn mudar_guia(&mut self, texto: &str) {
+        self.guia = if texto.trim().is_empty() || texto.trim() == ponte_ias::guia::GUIA_PADRAO.trim() { String::new() } else { texto.to_string() };
+    }
+
+    /// Os ajustes do servidor (a pasta de dados das outras IAs e o idioma das mensagens dele).
+    pub fn ajustes(&self, dados: std::path::PathBuf, idioma: &str) -> ponte_ias::Ajustes {
+        let ia = |i: ponte_ias::Ia| ponte_ias::AjustesIa { modo: self.modo(i), limite_diario: self.da(i).limite_diario, programa: None };
+        ponte_ias::Ajustes { dados, idioma: idioma.to_string(), chatgpt: ia(ponte_ias::Ia::Chatgpt), gemini: ia(ponte_ias::Ia::Gemini), tempo_maximo_s: 0 }
+    }
 }
 
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, logo: String::new(), estilo_agentes: "jogadores".into(), enviar_com_ctrl_enter: false }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, logo: String::new(), estilo_agentes: "jogadores".into(), enviar_com_ctrl_enter: false, outras_ias: OutrasIas::default() }
     }
 }
 
@@ -244,6 +312,44 @@ mod testes {
         let ctrl: Preferencias = serde_json::from_str(r#"{"enviarComCtrlEnter": true}"#).unwrap();
         assert!(ctrl.enviar_com_ctrl_enter);
         assert_eq!(serde_json::to_value(&ctrl).unwrap()["enviarComCtrlEnter"], true);
+    }
+
+    #[test]
+    fn outras_ias_desligadas_por_padrao_e_nas_preferencias_antigas() {
+        use ponte_ias::{Ia, Modo};
+        let p = Preferencias::default();
+        for ia in Ia::TODAS {
+            assert_eq!(p.outras_ias.modo(ia), Modo::Desligado);
+            assert_eq!(p.outras_ias.da(ia).limite_diario, 20);
+        }
+        assert_eq!(p.outras_ias.texto_do_guia(), ponte_ias::guia::GUIA_PADRAO);
+        // as de uma versão anterior não têm a chave
+        let antigas: Preferencias = serde_json::from_str(r#"{"shell": "pwsh"}"#).unwrap();
+        assert_eq!(antigas.outras_ias, OutrasIas::default());
+        // só uma parte gravada: o resto no padrão; um modo desconhecido vale como desligado
+        let parte: Preferencias = serde_json::from_str(r#"{"outrasIas": {"gemini": {"modo": "pedir"}, "chatgpt": {"modo": "sempre", "limiteDiario": 3}}}"#).unwrap();
+        assert_eq!(parte.outras_ias.modo(Ia::Gemini), Modo::Pedir);
+        assert_eq!(parte.outras_ias.gemini.limite_diario, 20);
+        assert_eq!(parte.outras_ias.modo(Ia::Chatgpt), Modo::Desligado);
+        assert_eq!(parte.outras_ias.chatgpt.limite_diario, 3);
+        // de ida e volta
+        let j = serde_json::to_value(&parte).unwrap();
+        assert_eq!(j["outrasIas"]["gemini"]["modo"], "pedir");
+        assert_eq!(serde_json::from_value::<Preferencias>(j).unwrap().outras_ias, parte.outras_ias);
+        // os ajustes do servidor
+        let a = parte.outras_ias.ajustes(std::path::PathBuf::from("/d/outras-ias"), "en");
+        assert_eq!((a.gemini.modo, a.chatgpt.modo, a.chatgpt.limite_diario, a.idioma.as_str()), (Modo::Pedir, Modo::Desligado, 3, "en"));
+    }
+
+    #[test]
+    fn o_guia_igual_ao_padrao_fica_vazio() {
+        let mut o = OutrasIas::default();
+        o.mudar_guia("Use o Gemini para PDFs.");
+        assert_eq!(o.texto_do_guia(), "Use o Gemini para PDFs.");
+        o.mudar_guia(&format!("{}\n", ponte_ias::guia::GUIA_PADRAO));
+        assert!(o.guia.is_empty());
+        o.mudar_guia("   ");
+        assert_eq!(o.texto_do_guia(), ponte_ias::guia::GUIA_PADRAO);
     }
 
     #[test]

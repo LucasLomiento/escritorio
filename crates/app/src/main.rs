@@ -38,6 +38,7 @@ mod nativo_ui;
 mod personagem;
 mod plugins;
 mod notificacoes;
+mod outras_ias;
 mod novo_agente;
 mod lugar_conversa;
 mod marca;
