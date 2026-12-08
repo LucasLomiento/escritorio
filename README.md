@@ -48,6 +48,10 @@ três projetos e duas contas sem trocar de janela, e sabe na hora quem está par
   lateral mesmo sem nenhuma sessão, para cuidar de vários projetos em paralelo. O botão direito no projeto tem **Fixar
   projeto** e **Desafixar projeto**; o fixo vazio mostra "Nenhuma sessão" e, com um clique, abre a IDE na pasta e o
   painel com **Nova sessão**.
+- **Subprojetos**: o projeto cuja pasta fica dentro da de outro aparece dentro dele na barra lateral (Modelos ▸ 3D,
+  2D), com seta para recolher; recolhido, o de cima mostra quem precisa de você nos de dentro. O agente aberto em
+  Modelos enxerga as duas pastas; o aberto em Modelos/3D fica no 3D. **Adicionar subpasta…** (botão direito no
+  projeto) escolhe uma pasta dentro dele, e **Mostrar como projeto separado** tira um subprojeto de dentro.
 
 <br clear="right">
 

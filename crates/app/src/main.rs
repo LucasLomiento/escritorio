@@ -45,6 +45,7 @@ mod panico;
 mod preferencias;
 mod principal;
 mod selecao;
+mod seletor_pasta;
 mod tarefas;
 mod tema;
 mod tema_semantico;

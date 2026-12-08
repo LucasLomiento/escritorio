@@ -472,6 +472,11 @@ impl Principal {
     pub(super) fn revelar_agente(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(a) = self.escritorio.read(cx).snapshot.agents.iter().find(|a| a.id == id).cloned() else { return };
         self.recolhidas.remove(&a.room_id);
+        // num subprojeto: as salas-mães também abrem
+        let snap = self.escritorio.read(cx).snapshot.clone();
+        for m in modelo::maes_da_sala(&snap, &a.room_id, Self::casa(&snap).as_deref(), &self.soltas) {
+            self.recolhidas.remove(&m);
+        }
         self.secoes_fechadas.remove(&format!("{}
 {}", a.room_id, a.project.as_deref().unwrap_or("")));
         self.lateral_aberta = true;
