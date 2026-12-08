@@ -32,6 +32,8 @@ mod rodar;
 mod terminal_editor;
 // ↑/↓ na caixa: os prompts já digitados nesta conversa e no projeto
 mod setas;
+// "Tentando de novo…" e "Limite de uso…" em cima da caixa da conversa nativa
+mod avisos;
 #[cfg(test)]
 mod testes_setas;
 // os terminais guardados que voltam ao reabrir o app (o mesmo shell ou um novo igual) e a cor e o ícone das abas
@@ -3348,6 +3350,7 @@ impl Conversa {
             .children(cartao)
             .children(cartao_ditado)
             .children(self.erro.clone().or(est.erro.clone()).map(|e| div().px(px(16.)).pt(px(6.)).text_color(t.erro).child(e)))
+            .children(avisos::el(est.aviso.as_ref(), t, c))
             .children(self.aviso.clone().map(|a| div().px(px(16.)).pt(px(6.)).text_color(t.st_esperando).child(a)))
             // ligado, só a pílula do botão Remote Control diz (o link fica no menu dele, para copiar); aqui, só o erro
             .children(est.remoto.clone().filter(|_| !fim).and_then(|r| match (r.url, r.erro) {

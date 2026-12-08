@@ -632,6 +632,18 @@ pub struct NativoRemoto {
     pub erro: Option<String>,
 }
 
+/// Um aviso passageiro da conversa nativa (`system`/`api_retry` e `rate_limit_event` do Claude Code): ele está tentando
+/// de novo depois de um erro da API, ou bateu (ou está perto de bater) o limite de uso. Some quando o turno continua.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "tipo")]
+pub enum NativoAviso {
+    /// A tentativa `tentativa` de `maximo`, que sai em `ate` (hora, em ms); o erro que a causou (o código da API).
+    Tentativa { tentativa: u32, maximo: Option<u32>, ate: Option<Ms>, erro: Option<String> },
+    /// O limite de uso: `bloqueado` (recusado até liberar) ou só perto dele; quando libera (ms), qual janela
+    /// (`five_hour`, `seven_day`…) e quanto já foi usado (0 a 1).
+    Limite { bloqueado: bool, libera: Option<Ms>, janela: Option<String>, uso: Option<f64> },
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativoEstado {
@@ -668,6 +680,9 @@ pub struct NativoEstado {
     pub esforco: Option<String>,
     /// O cache do prompt da conversa (quanto tempo ele ainda vale), como o relógio da extensão do VS Code.
     pub cache: Option<NativoCache>,
+    /// Tentando de novo ou no limite de uso (`NativoAviso`): o aviso discreto dentro da conversa.
+    #[serde(default)]
+    pub aviso: Option<NativoAviso>,
 }
 
 /// O cache do prompt: o pedido ao modelo que o renovou por último, a validade e quanto ele cobre.

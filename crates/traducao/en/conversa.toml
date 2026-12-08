@@ -315,3 +315,21 @@
 "Banco de dados" = "Database"
 "Globo" = "Globe"
 "Bug" = "Bug"
+
+[conversa/avisos]
+"Tentando de novo ({n}/{max})…" = "Retrying ({n}/{max})…"
+"Tentando de novo ({n}/{max}) em {s} s…" = "Retrying ({n}/{max}) in {s}s…"
+"Tentando de novo (tentativa {n})…" = "Retrying (attempt {n})…"
+"Tentando de novo (tentativa {n}) em {s} s…" = "Retrying (attempt {n}) in {s}s…"
+"Limite de uso" = "Usage limit"
+"Limite de uso atingido" = "Usage limit reached"
+"Perto do limite de uso ({pct}%)" = "Close to the usage limit ({pct}%)"
+"Perto do limite de uso" = "Close to the usage limit"
+"libera às {hora}" = "resets at {hora}"
+"libera em {dia} às {hora}" = "resets {dia} at {hora}"
+"limite de 5 horas" = "5-hour limit"
+"limite semanal" = "weekly limit"
+"limite semanal do Opus" = "weekly Opus limit"
+"limite semanal do Sonnet" = "weekly Sonnet limit"
+"uso extra" = "extra usage"
+
