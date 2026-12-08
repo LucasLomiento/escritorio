@@ -13,8 +13,8 @@ use gpui::{div, px, AnyElement, App, FontWeight, InteractiveElement, IntoElement
 use nucleo::tipos::{AgentInfo, AgentKind, AgentStatus, Ms, NativoCache, NativoEstado, NativoModelo, PermissionRequestInfo};
 use std::rc::Rc;
 
-/// Ordem do Shift+Tab (como no Claude Code).
-pub const CICLO_MODOS: [&str; 3] = ["default", "acceptEdits", "plan"];
+/// Ordem do Shift+Tab (como no Claude Code): o `bypassPermissions` fica de fora (só pedindo no menu, onde nem está).
+pub const CICLO_MODOS: [&str; 4] = ["default", "acceptEdits", "plan", "auto"];
 
 pub fn rotulo_modo(m: &str) -> String {
     match m {
@@ -48,7 +48,6 @@ pub fn proximo_modo(atual: &str) -> &'static str {
 
 pub fn modos_do_menu(atual: &str) -> Vec<String> {
     let mut base: Vec<String> = CICLO_MODOS.iter().map(|s| s.to_string()).collect();
-    base.push("auto".into());
     let conhecido = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"].contains(&atual);
     if !base.iter().any(|m| m == atual) && conhecido {
         base.push(atual.to_string());
@@ -386,15 +385,23 @@ pub enum Escolha {
     Responder(Vec<sessoes::Resposta>),
     /// Marcou uma opção de uma das perguntas (com mais de uma pergunta, a resposta vai no "✓ Responder").
     Marcar { pergunta: usize, opcao: usize },
-    /// Plano aprovado, passando para outro modo.
+    /// Plano aprovado, passando para outro modo (na mesma resposta).
     AprovarPlano(String),
+    /// Abre o campo do motivo (recusar com motivo; no plano, "Continuar planejando" com o que mudar).
+    AbrirMotivo,
+    /// Recusa com o texto do campo do motivo (o Claude vê).
+    RecusarComMotivo,
+    /// Fecha o campo do motivo sem decidir.
+    FecharMotivo,
 }
 
 type AoEscolher = Rc<dyn Fn(Escolha, &mut Window, &mut App)>;
 
 fn botao(id: String, rotulo: String, primario: bool, t: &Tema, ao: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+    let seletor = id.clone();
     div()
         .id(SharedString::from(id))
+        .debug_selector(move || seletor)
         .h(px(26.))
         .px(px(10.))
         .flex()
@@ -410,6 +417,24 @@ fn botao(id: String, rotulo: String, primario: bool, t: &Tema, ao: impl Fn(&mut 
         .child(rotulo)
 }
 
+/// O campo do motivo aberto no cartão: o texto e os botões de mandar e de desistir (Enter manda, Esc desiste).
+fn campo_do_motivo(id: &str, campo: &gpui::Entity<gpui_kit::component::input::InputState>, mandar: String, t: &Tema, c: &CoresTerm, ao: AoEscolher) -> AnyElement {
+    let (a1, a2) = (ao.clone(), ao);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().px(px(8.)).py(px(3.)).rounded(px(5.)).border_1().border_color(c.linha).bg(t.el_fundo).child(gpui_kit::component::input::Input::new(campo).appearance(false).bordered(false)))
+        .child(
+            div()
+                .flex()
+                .gap(px(6.))
+                .child(botao(format!("mot-ok:{id}"), mandar, true, t, move |w, cx| a1(Escolha::RecusarComMotivo, w, cx)))
+                .child(botao(format!("mot-x:{id}"), tr!("Cancelar").into(), false, t, move |w, cx| a2(Escolha::FecharMotivo, w, cx))),
+        )
+        .into_any_element()
+}
+
 fn destino(d: &str) -> &'static str {
     match d {
         "session" => tr!("só nesta sessão"),
@@ -420,8 +445,16 @@ fn destino(d: &str) -> &'static str {
     }
 }
 
-/// O cartão do pedido de permissão (ou das perguntas, ou do plano), acima da caixa de mensagem.
-pub fn cartao(p: &PermissionRequestInfo, marcadas: &std::collections::HashMap<usize, usize>, t: &Tema, c: &CoresTerm, ao: AoEscolher) -> AnyElement {
+/// O cartão do pedido de permissão (ou das perguntas, ou do plano), acima da caixa de mensagem. `motivo`: o campo do
+/// motivo aberto (recusar com motivo; no plano, continuar planejando com o que mudar).
+pub fn cartao(
+    p: &PermissionRequestInfo,
+    marcadas: &std::collections::HashMap<usize, usize>,
+    motivo: Option<&gpui::Entity<gpui_kit::component::input::InputState>>,
+    t: &Tema,
+    c: &CoresTerm,
+    ao: AoEscolher,
+) -> AnyElement {
     let id = p.id.clone();
     let mut corpo = div().flex().flex_col().gap(px(8.)).px(px(16.)).pt(px(10.)).pb(px(4.));
     // perguntas do AskUserQuestion: cada opção responde (uma pergunta só: o clique já manda)
@@ -494,18 +527,22 @@ pub fn cartao(p: &PermissionRequestInfo, marcadas: &std::collections::HashMap<us
     if p.tool == "ExitPlanMode" {
         let plano = p.input.clone().unwrap_or_default();
         let (a1, a2, a3) = (ao.clone(), ao.clone(), ao.clone());
+        // "Continuar planejando…" abre o campo: o texto (o que mudar) vai ao Claude, que continua no modo de planejar
+        let acoes = match motivo {
+            Some(campo) => campo_do_motivo(&id, campo, tr!("Continuar planejando").into(), t, c, ao.clone()),
+            None => div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .child(botao(format!("p1:{id}"), tr!("✓ Aprovar e aceitar edições").into(), true, t, move |w, cx| a1(Escolha::AprovarPlano("acceptEdits".into()), w, cx)))
+                .child(botao(format!("p2:{id}"), tr!("Aprovar, pedindo permissão").into(), false, t, move |w, cx| a2(Escolha::AprovarPlano("default".into()), w, cx)))
+                .child(botao(format!("p3:{id}"), tr!("Continuar planejando…").into(), false, t, move |w, cx| a3(Escolha::AbrirMotivo, w, cx)))
+                .into_any_element(),
+        };
         corpo = corpo
             .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.st_esperando).child(tr!("Terminou de planejar e quer começar")))
             .child(div().id(SharedString::from(format!("plano:{id}"))).max_h(px(220.)).overflow_y_scroll().child(markdown::render(&plano, &c.md)))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .child(botao(format!("p1:{id}"), tr!("✓ Aprovar e aceitar edições").into(), true, t, move |w, cx| a1(Escolha::AprovarPlano("acceptEdits".into()), w, cx)))
-                    .child(botao(format!("p2:{id}"), tr!("Aprovar, pedindo permissão").into(), false, t, move |w, cx| a2(Escolha::AprovarPlano("default".into()), w, cx)))
-                    .child(botao(format!("p3:{id}"), tr!("Continuar planejando…").into(), false, t, move |w, cx| a3(Escolha::Recusar, w, cx))),
-            );
+            .child(acoes);
         return div().border_t_1().border_color(c.linha).child(corpo).into_any_element();
     }
     // pedido de permissão comum
@@ -537,6 +574,10 @@ pub fn cartao(p: &PermissionRequestInfo, marcadas: &std::collections::HashMap<us
                     .child(i),
             )
         });
+    // recusar com motivo: o campo no lugar dos botões
+    if let Some(campo) = motivo {
+        return div().border_t_1().border_color(c.linha).child(corpo.child(campo_do_motivo(&id, campo, tr!("✕ Recusar").into(), t, c, ao))).into_any_element();
+    }
     let mut botoes = div().flex().flex_wrap().gap(px(6.));
     let a1 = ao.clone();
     botoes = botoes.child(botao(format!("ok:{id}"), tr!("✓ Aprovar").into(), true, t, move |w, cx| a1(Escolha::Aprovar(None), w, cx)));
@@ -549,8 +590,9 @@ pub fn cartao(p: &PermissionRequestInfo, marcadas: &std::collections::HashMap<us
         };
         botoes = botoes.child(botao(format!("sug:{id}:{idx}"), rotulo, false, t, move |w, cx| a(Escolha::Aprovar(Some(idx)), w, cx)));
     }
-    let a2 = ao;
+    let (a2, a3) = (ao.clone(), ao);
     botoes = botoes.child(botao(format!("rec:{id}"), tr!("✕ Recusar").into(), false, t, move |w, cx| a2(Escolha::Recusar, w, cx)));
+    botoes = botoes.child(botao(format!("recm:{id}"), tr!("Recusar com motivo…").into(), false, t, move |w, cx| a3(Escolha::AbrirMotivo, w, cx)));
     div().border_t_1().border_color(c.linha).child(corpo.child(botoes)).into_any_element()
 }
 
@@ -561,8 +603,15 @@ mod testes {
     #[test]
     fn modos_e_modelo() {
         assert_eq!(proximo_modo("default"), "acceptEdits");
-        assert_eq!(proximo_modo("plan"), "default");
+        // como no Claude Code: depois do plan vem o auto, e dele volta ao começo; o bypass nunca entra no ciclo
+        assert_eq!(proximo_modo("acceptEdits"), "plan");
+        assert_eq!(proximo_modo("plan"), "auto");
         assert_eq!(proximo_modo("auto"), "default");
+        assert_eq!(proximo_modo("bypassPermissions"), "default");
+        assert_eq!(proximo_modo("dontAsk"), "default");
+        assert!(!CICLO_MODOS.contains(&"bypassPermissions"));
+        assert_eq!(modos_do_menu("default"), ["default", "acceptEdits", "plan", "auto"]);
+        assert_eq!(modos_do_menu("dontAsk"), ["default", "acceptEdits", "plan", "auto", "dontAsk"]);
         assert_eq!(rotulo_modo("plan"), "Planejar");
         assert_eq!(nome_do_modelo(Some("claude-opus-5-5"), &[]), "Opus 5.5");
         // igual ao app original: a data entra como versão (a expressão é a mesma do nativo-modelo.ts)

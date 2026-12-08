@@ -208,3 +208,69 @@ fn remote_control_ligado_e_a_pilula_e_o_link_fica_no_menu(cx: &mut TestAppContex
     clicar(vcx, "nat-remoto");
     assert!(!tem(vcx, "nat-menu:remoto"));
 }
+
+#[gpui::test]
+fn enviar_que_falha_mantem_o_texto_e_os_anexos(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, estado());
+    let caixa_texto = c.read_with(vcx, |c, _| c.caixa.clone().unwrap());
+    caixa_texto.update_in(vcx, |t, window, cx| t.set_value("oi", window, cx));
+    c.update(vcx, |c, _| {
+        let png = vec![0u8; 4];
+        c.anexos.push((sessoes::Imagem { media_type: "image/png".into(), data: "AAAA".into() }, std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))));
+    });
+    // a sessão de teste não existe no gerente: o envio falha
+    c.update_in(vcx, |c, window, cx| c.enviar(window, cx));
+    vcx.run_until_parked();
+    redesenhar(vcx);
+    let (texto, anexos, erro, enviando) = c.read_with(vcx, |c, cx| (c.caixa.as_ref().unwrap().read(cx).value().to_string(), c.anexos.len(), c.erro.clone(), c.enviando));
+    assert_eq!(texto, "oi");
+    assert_eq!(anexos, 1);
+    assert!(erro.is_some());
+    assert!(!enviando);
+}
+
+#[gpui::test]
+fn mencoes_coladas_antes_da_caixa_entram_todas(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, estado());
+    c.update(vcx, |c, cx| {
+        assert!(c.colar("@a.rs ".into(), cx));
+        assert!(c.colar("@b.rs ".into(), cx));
+    });
+    redesenhar(vcx);
+    let texto = c.read_with(vcx, |c, cx| c.caixa.as_ref().unwrap().read(cx).value().to_string());
+    assert_eq!(texto, "@a.rs @b.rs ");
+}
+
+fn pedido(id: &str, tool: &str) -> nucleo::tipos::PermissionRequestInfo {
+    serde_json::from_value(serde_json::json!({"id": id, "tool": tool, "title": tool, "text": "quer usar", "input": "1. fazer", "nativo": true})).unwrap()
+}
+
+#[gpui::test]
+fn plano_continuar_planejando_e_recusar_com_motivo_abrem_o_campo(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, estado());
+    c.update(vcx, |c, _| c.agente.as_mut().unwrap().permission = Some(pedido("plano1", "ExitPlanMode")));
+    redesenhar(vcx);
+    assert!(tem(vcx, "p1:plano1") && tem(vcx, "p3:plano1"));
+    // "Continuar planejando…" abre o campo do que mudar (no lugar dos botões)
+    clicar(vcx, "p3:plano1");
+    assert!(tem(vcx, "mot-ok:plano1"));
+    assert!(!tem(vcx, "p1:plano1"));
+    assert!(c.read_with(vcx, |c, _| c.recusa.as_ref().is_some_and(|(i, _, _)| i == "plano1")));
+    // Esc desiste: os botões voltam
+    vcx.simulate_keystrokes("escape");
+    redesenhar(vcx);
+    assert!(c.read_with(vcx, |c, _| c.recusa.is_none()));
+    assert!(tem(vcx, "p3:plano1"));
+    // um pedido de permissão comum: "Recusar com motivo…"; "Cancelar" fecha
+    c.update(vcx, |c, _| c.agente.as_mut().unwrap().permission = Some(pedido("perm2", "Write")));
+    redesenhar(vcx);
+    clicar(vcx, "recm:perm2");
+    assert!(tem(vcx, "mot-ok:perm2") && !tem(vcx, "ok:perm2"));
+    clicar(vcx, "mot-x:perm2");
+    assert!(tem(vcx, "ok:perm2"));
+    // o pedido saiu (respondido noutro lugar): o campo aberto some junto
+    clicar(vcx, "recm:perm2");
+    c.update(vcx, |c, _| c.agente.as_mut().unwrap().permission = None);
+    redesenhar(vcx);
+    assert!(c.read_with(vcx, |c, _| c.recusa.is_none()));
+}
