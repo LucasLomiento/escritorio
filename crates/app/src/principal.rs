@@ -1263,8 +1263,18 @@ impl Principal {
         }
     }
 
+    #[cfg(not(test))]
     fn arquivo_interface_padrao() -> std::path::PathBuf {
         nucleo::Config::padrao().dados.join("interface.json")
+    }
+
+    /// Nos testes, cada janela com o seu arquivo numa pasta temporária: os testes rodam juntos e um não pode ler o que
+    /// o outro gravou (nem os dados de verdade, se faltar o `XDG_DATA_HOME`).
+    #[cfg(test)]
+    fn arquivo_interface_padrao() -> std::path::PathBuf {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::env::temp_dir().join(format!("escritorio-teste-{}-{n}", std::process::id())).join("interface.json")
     }
 
     fn ler_interface(arq: &std::path::Path) -> Interface {
