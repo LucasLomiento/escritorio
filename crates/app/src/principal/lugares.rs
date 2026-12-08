@@ -57,6 +57,11 @@ pub(super) fn criar_conversa(lugar: Lugar, escritorio: Entity<Escritorio>, eu: g
         c.ao_revelar = Some(Rc::new(move |agente, cx| {
             let _ = f.update(cx, |p: &mut Principal, cx| p.revelar_agente(&agente, cx));
         }));
+        // "Ver" no histórico da pasta (o relógio da barra): a conversa só para ler, como no histórico de sessões
+        let f = eu.clone();
+        c.ao_ver_historico = Some(Rc::new(move |s, cx| {
+            let _ = f.update(cx, |p: &mut Principal, cx| p.abrir_do_historico(s, cx));
+        }));
         let f = eu.clone();
         c.ao_mudar_caixa = Some(Rc::new(move |cx| {
             let _ = f.update(cx, |p: &mut Principal, cx| p.guardar_caixas(cx));

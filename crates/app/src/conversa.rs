@@ -466,6 +466,9 @@ pub type AoMover = Rc<dyn Fn(String, Lugar, &mut App)>;
 /// Abre um terminal comum (na pasta e na conta dadas) no painel de baixo.
 pub type AoTerminal = Rc<dyn Fn(String, Option<String>, &mut App)>;
 
+/// "Ver" no histórico da pasta: a conversa só para ler (a principal decide onde).
+pub type AoVerHistorico = Rc<dyn Fn(nucleo::historico::SessaoRecente, &mut App)>;
+
 /// "Renomear sessão…" no menu da aba: o agente e onde abrir o campo (px da janela).
 pub type AoRenomearSessao = Rc<dyn Fn(String, f32, f32, &mut Window, &mut App)>;
 
@@ -656,6 +659,9 @@ pub struct Conversa {
     /// "Renomear sessão…" e "Revelar no escritório" do menu da aba de uma sessão (a principal faz).
     pub ao_renomear_sessao: Option<AoRenomearSessao>,
     pub ao_revelar: Option<AoRevelar>,
+    /// O histórico de conversas da pasta (o relógio da barra, como o da extensão do VS Code) e o "Ver" dele.
+    historico_pasta: Option<(Entity<crate::historico_pasta::HistoricoPasta>, Subscription)>,
+    pub ao_ver_historico: Option<AoVerHistorico>,
     // ---- os terminais divididos e a faixa das abas (`conversa/divisao.rs`)
     /// Os terminais comuns divididos lado a lado nas abas do painel; guardados com as abas.
     pub divisoes: Vec<crate::painel::Divisao>,
@@ -1020,6 +1026,8 @@ impl Conversa {
             renomeando: None,
             ao_renomear_sessao: None,
             ao_revelar: None,
+            historico_pasta: None,
+            ao_ver_historico: None,
             divisoes: Vec::new(),
             pegada_divisoria: None,
             x_apertou: 0.,
@@ -1202,6 +1210,54 @@ impl Conversa {
             });
         })
         .detach();
+    }
+
+    /// Abre (ou fecha) o histórico de conversas da pasta desta sessão em `pos` (px da janela).
+    pub fn alternar_historico_pasta(&mut self, pos: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+        if self.historico_pasta.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let (Some(pasta), Some(esc)) = (self.cwd.clone(), self.escritorio.clone()) else { return };
+        let atual = self.agente.as_ref().map(|a| a.session_id.clone());
+        let renomeia = self.fora.is_none() && self.ao_renomear_sessao.is_some();
+        let h = crate::historico_pasta::HistoricoPasta::abrir(pasta, atual, esc, pos, renomeia, window, cx);
+        let sub = cx.subscribe_in(&h, window, |this: &mut Conversa, _, p: &crate::historico_pasta::PedidoHistorico, window, cx| this.pedido_do_historico(p.clone(), window, cx));
+        self.historico_pasta = Some((h, sub));
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn historico_pasta_de_teste(&self) -> Option<Entity<crate::historico_pasta::HistoricoPasta>> {
+        self.historico_pasta.as_ref().map(|(h, _)| h.clone())
+    }
+
+    fn pedido_do_historico(&mut self, p: crate::historico_pasta::PedidoHistorico, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::historico_pasta::PedidoHistorico as P;
+        self.historico_pasta = None;
+        match p {
+            P::AbrirAgente(id) => {
+                if self.agente_id.as_deref() == Some(id.as_str()) {
+                    if self.claude_na_tela() {
+                        self.focar_claude(window, cx);
+                    }
+                } else {
+                    // onde ele já está ou, de preferência, no mesmo lugar desta (como o Bifurcar)
+                    self.abrir_agente(id, cx);
+                }
+            }
+            P::Ver(s) => match self.ao_ver_historico.clone() {
+                Some(f) if self.fora.is_none() => cx.defer(move |cx| f(s, cx)),
+                _ => self.mostrar_sessao(crate::historico_pasta::sessao_historico(&s), cx),
+            },
+            P::Renomear { agente, x, y } => {
+                if let Some(f) = self.ao_renomear_sessao.clone() {
+                    window.defer(cx, move |w, cx| f(agente, x, y, w, cx));
+                }
+            }
+            P::Fechar => {}
+        }
+        cx.notify();
     }
 
     /// Para de acompanhar (a janela fechou).
@@ -2847,6 +2903,19 @@ impl Conversa {
             .border_b_1()
             .border_color(t.linha)
             .child(alca)
+            // o histórico de conversas da pasta (o relógio da extensão do VS Code): retomar uma fechada
+            .when(hist.is_none() && self.shell_atual.is_none() && self.cwd.is_some() && self.agente.is_some(), |d| {
+                d.child(
+                    icone_btn("historico-pasta", "rotate-ccw-clock")
+                        .debug_selector(|| "conversa-historico-pasta".into())
+                        .when(self.historico_pasta.is_some(), |d| d.bg(t.hover))
+                        .tooltip(crate::dica::dica(tr!("Conversas desta pasta (retomar uma fechada)")))
+                        .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+                            let p = e.position();
+                            this.alternar_historico_pasta((f32::from(p.x) - 380., f32::from(p.y) + 14.), window, cx);
+                        })),
+                )
+            })
             .when(!self.claude_na_tela() && self.shell_atual.is_none() && !self.vazia(), |d| d.child(icone_btn("buscar", "search").tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Buscar na conversa"), crate::atalhos::Acao::ConversaBuscar))).on_click(cx.listener(|this, _, window, cx| {
                 if this.busca_aberta {
                     this.fechar_busca(cx);
@@ -4410,6 +4479,7 @@ impl Render for Conversa {
             .children(self.menu_sino(&t, cx))
             .children(self.menu_lugar(&t, cx))
             .children(self.render_menu_aba(window, cx))
+            .children(self.historico_pasta.as_ref().map(|(h, _)| h.clone()))
             .when(recebendo, |d| {
                 d.child(
                     div()
