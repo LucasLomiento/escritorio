@@ -97,6 +97,12 @@ pub fn classificar(saida: &str) -> TipoFalha {
 
 /// Roda o git (sem shell), com a saída toda. `rede`: o limite de tempo de push, pull e fetch.
 pub(crate) fn rodar_com(cwd: &Path, args: &[&str], entrada: Option<&str>, rede: bool) -> Result<String, Falha> {
+    rodar_ambiente(cwd, args, entrada, rede, &[])
+}
+
+/// Como `rodar_com`, com variáveis de ambiente a mais (valem por cima das daqui; a aba Git passa o editor da lista do
+/// rebase e as leituras sem lock).
+pub(crate) fn rodar_ambiente(cwd: &Path, args: &[&str], entrada: Option<&str>, rede: bool, ambiente: &[(&str, &str)]) -> Result<String, Falha> {
     let mut c = git::comando();
     c.args(["-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false"])
         .args(args)
@@ -111,6 +117,7 @@ pub(crate) fn rodar_com(cwd: &Path, args: &[&str], entrada: Option<&str>, rede: 
         .stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    c.envs(ambiente.iter().copied());
     let mut filho = c.spawn().map_err(|e| Falha { tipo: TipoFalha::SemGit, saida: e.to_string() })?;
     if let (Some(t), Some(mut e)) = (entrada, filho.stdin.take()) {
         use std::io::Write;

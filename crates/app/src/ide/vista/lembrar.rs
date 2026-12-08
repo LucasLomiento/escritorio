@@ -51,11 +51,17 @@ pub struct AbaGuardada {
     pub nome: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::painel::ou_nada")]
     pub guardado: Option<crate::painel::TerminalGuardado>,
+    /// É a aba Git (`git_aba.rs`; sem caminho, uma por sala).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub git: bool,
 }
 
 impl AbaGuardada {
     /// O id da aba na IDE ("arquivo:caminho", "diff:ref:caminho", "conversa:agente" ou "shell:pty").
     pub fn id(&self) -> String {
+        if self.git {
+            return super::git_aba::ID_ABA.to_string();
+        }
         if let Some(t) = &self.terminal {
             return super::id_do_terminal(t);
         }
@@ -370,6 +376,7 @@ impl Ide {
             }
         }
         let r = filtrar(r, |a| match (&a.diff, super::resolver_aba(&raiz, &a.caminho)) {
+            _ if a.git => true,
             _ if a.terminal.is_some() => a.terminal.as_ref().is_some_and(|t| terminais.contains_key(t)),
             _ if a.conversa => a.agente.as_ref().is_some_and(|ag| conversas.contains_key(ag)),
             // a aba "Comparar" (o disco x o não salvo) não volta (o grupo que só tinha ela fecha)
@@ -392,6 +399,13 @@ impl Ide {
                     continue;
                 }
                 contadas += 1;
+            }
+            if g.git {
+                let mut aba = Aba::vazia(g.id(), String::new());
+                aba.vista = Vista::Git;
+                aba.grupo = g.grupo;
+                abas.push(aba);
+                continue;
             }
             if let Some(t) = &g.terminal {
                 if let Some(c) = terminais.remove(t) {
@@ -513,6 +527,9 @@ impl Ide {
                 _ => true,
             })
             .map(|a| {
+                if matches!(a.vista, Vista::Git) {
+                    return AbaGuardada { grupo: a.grupo, git: true, ..Default::default() };
+                }
                 if let Some(ag) = a.agente() {
                     return AbaGuardada { grupo: a.grupo, conversa: true, agente: Some(ag.to_string()), ..Default::default() };
                 }

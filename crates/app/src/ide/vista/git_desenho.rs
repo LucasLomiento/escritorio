@@ -112,6 +112,8 @@ impl Ide {
             .child(div().flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().children(self.sincronia_el(t, cx))).child(self.botao_mais_topo_el(t, cx)))
             // o GitHub (só com remoto do github.com): a aba, os checks, criar pull request, abrir no site
             .children(self.github_lateral_el(t, cx))
+            // a aba Git (o grafo, comparar, o blame...; `git_aba`)
+            .child(self.abrir_aba_git_el(t, cx))
             .children(self.ocupado_el(t))
             .children(self.erro_git_el(t, cx))
             // de volta à branch onde as alterações ficaram (`git_trocar.rs`)
@@ -124,7 +126,7 @@ impl Ide {
         div().size_full().flex().flex_col().child(topo).child(meio).children((!seletor).then_some(commit)).into_any_element()
     }
 
-    fn ocupado_el(&self, t: &Tema) -> Option<AnyElement> {
+    pub(super) fn ocupado_el(&self, t: &Tema) -> Option<AnyElement> {
         let o = self.gp.ocupado.clone()?;
         Some(
             div()
@@ -177,7 +179,7 @@ impl Ide {
     }
 
     /// O erro do git: o título legível, a saída do git e o que dá para fazer.
-    fn erro_git_el(&self, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn erro_git_el(&self, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
         let e = self.gp.erro.as_ref()?;
         let (titulo, saida) = (e.titulo.clone(), e.saida.clone());
         let acao = e.acao.as_ref().map(|(r, _)| r.clone());
@@ -272,7 +274,7 @@ impl Ide {
     }
 
     /// Merge (ou rebase, cherry-pick, revert) parado: quantos conflitos faltam, abortar e continuar.
-    fn operacao_el(&self, t: &Tema, g: &git::Status, info: Option<&crate::ide::git_acoes::Info>, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn operacao_el(&self, t: &Tema, g: &git::Status, info: Option<&crate::ide::git_acoes::Info>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let op = info?.operacao?;
         let conflitos = g.mudancas.iter().filter(|m| m.tipo == TipoGit::Conflito).count();
         let nome = match op {

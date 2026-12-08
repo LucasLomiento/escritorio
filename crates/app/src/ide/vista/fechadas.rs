@@ -37,6 +37,10 @@ impl Fechada {
         if a.diff.as_ref().is_some_and(|(r, _)| r.as_deref() == Some(super::nao_salvos::COMPARAR)) {
             return None;
         }
+        // a aba Git não volta por aqui (abre de novo pelo painel do git)
+        if matches!(a.vista, Vista::Git) {
+            return None;
+        }
         Some(Fechada::Arquivo { caminho: a.caminho.clone(), diff: a.diff.clone(), grupo, posicao })
     }
 
@@ -143,6 +147,14 @@ impl Ide {
             itens.push(ItemMenu::novo(tr!("Fechar as outras abas"), move |_, cx| {
                 let _ = f.update(cx, |ide: &mut Ide, cx| ide.fechar_outras_do_grupo(&id, g, cx));
             }));
+        }
+        // a aba de um arquivo: o histórico e o blame dele (na aba Git)
+        if let Some(c) = id_aba.strip_prefix("arquivo:") {
+            let extra = self.itens_git_do_arquivo(c, cx);
+            if !extra.is_empty() {
+                itens.push(ItemMenu::Sep);
+                itens.extend(extra);
+            }
         }
         if let Some(r) = self.item_reabrir(cx) {
             itens.push(ItemMenu::Sep);

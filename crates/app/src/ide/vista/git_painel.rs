@@ -56,7 +56,7 @@ pub(super) struct PainelGit {
     pub resumo: Option<Entity<InputState>>,
     pub descricao: Option<Entity<TextareaState>>,
     /// Textos para pôr nos campos no próximo desenho (precisa da janela).
-    preencher: Option<(String, String)>,
+    pub preencher: Option<(String, String)>,
     pub amend: bool,
     /// O commit feito por aqui que ainda pode ser desfeito (o sha).
     pub feito_aqui: Option<String>,
@@ -250,6 +250,8 @@ impl Ide {
             self.carregar_branches(cx);
         }
         self.esquecer_tags();
+        // a aba Git relê o grafo (as branches podem ter mudado sem o status mudar)
+        self.aba_git_ao_mudar(cx);
     }
 
     /// Mostra a falha no painel (o título legível e a saída do git).

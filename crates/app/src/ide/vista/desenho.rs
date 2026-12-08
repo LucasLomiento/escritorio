@@ -487,6 +487,8 @@ impl Ide {
                 // a da conversa: o nome do agente (ou do terminal) e o ícone do Claude ou do terminal
                 let conversa = match &a.vista {
                     Vista::Conversa(c) => Some(Ide::aba_da_conversa(c, on, t, cx)),
+                    // a aba Git: o ícone do grafo
+                    Vista::Git => Some((ico("git-graph").flex_none().size(px(15.)).text_color(if on { t.foco } else { t.apagado }).into_any_element(), tr!("Git").to_string(), None)),
                     Vista::GitHub(c) => {
                         let (icone, nome) = Ide::aba_do_github(c, &a.caminho, on, t);
                         Some((icone, nome, None))
@@ -809,6 +811,7 @@ impl Ide {
             }
             Vista::Editor(ed) => div()
                 .id("ide-editor")
+                .relative()
                 .size_full()
                 .font_family(SharedString::from(t.fontes.editor.clone()))
                 .text_size(px(t.fontes.editor_tamanho))
@@ -828,6 +831,8 @@ impl Ide {
                         .when_some(t.fontes.editor_altura_linha, |e, a| e.line_height(px(a)))
                         .when(t.fontes.editor_ligaduras == Some(false), |e| e.font_features(gpui::FontFeatures::disable_ligatures())),
                 )
+                // "Mostrar autor das linhas": o autor da linha do cursor no fim dela (`git_aba/blame.rs`)
+                .children(if a.diff.is_none() { self.autor_da_linha_el(&a.caminho, ed, t, cx) } else { None })
                 .into_any_element(),
             Vista::Diff(st, ra, rd) => div()
                 .size_full()
@@ -861,6 +866,7 @@ impl Ide {
             Vista::Modelo3d(v) => v.clone().into_any_element(),
             // a conversa ocupa o grupo (a barra, o terminal ou a conversa nativa, como no painel)
             Vista::Conversa(c) => div().size_full().child(c.clone()).into_any_element(),
+            Vista::Git => self.git_aba_el(t, cx),
             Vista::GitHub(c) => self.github_aba_el(c, t, cx),
             Vista::Aviso(m) => div().size_full().flex().items_center().justify_center().p(px(40.)).text_color(t.apagado).text_center().child(m.clone()).into_any_element(),
         };
@@ -1180,6 +1186,7 @@ impl Render for Ide {
             .children(self.git_extra_el(&t, cx))
             .children(self.confirmacao_el(&t, cx))
             .children(self.pedido_el(&t, cx))
+            .children(self.reword_el(&t, cx))
             .children(self.form_pr_el(&t, cx))
             .children(nota)
             .children(menu)
