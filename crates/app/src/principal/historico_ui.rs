@@ -27,12 +27,7 @@ fn rotulo_do_dia(at: i64, agora: i64) -> String {
     }
 }
 
-fn nome_do_projeto(s: &SessaoRecente) -> String {
-    match s.project.as_deref().map(|p| p.trim_end_matches(['/', '\\'])).filter(|p| !p.is_empty()) {
-        Some(p) => p.rsplit(['/', '\\']).next().unwrap_or(p).to_string(),
-        None => s.project_dir.clone(),
-    }
-}
+use crate::historico_pasta::nome_do_projeto;
 
 impl Principal {
     pub(super) fn alternar_historico(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -69,6 +64,36 @@ impl Principal {
         cx.notify();
     }
 
+    /// Abre (ou fecha) o histórico de conversas da pasta da sala `sala_id` em `pos` (px da janela): o relógio do painel
+    /// do projeto (`crate::historico_pasta`).
+    pub(super) fn alternar_historico_pasta(&mut self, sala_id: &str, pos: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+        if self.historico_pasta.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let Some(pasta) = self.escritorio.read(cx).snapshot.rooms.iter().find(|r| r.id == sala_id).map(|r| r.path.clone()) else { return };
+        let h = crate::historico_pasta::HistoricoPasta::abrir(pasta, None, self.escritorio.clone(), pos, true, window, cx);
+        let sub = cx.subscribe_in(&h, window, |this: &mut Principal, _, p: &crate::historico_pasta::PedidoHistorico, window, cx| this.pedido_do_historico_pasta(p.clone(), window, cx));
+        self.historico_pasta = Some((h, sub));
+        cx.notify();
+    }
+
+    fn pedido_do_historico_pasta(&mut self, p: crate::historico_pasta::PedidoHistorico, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::historico_pasta::PedidoHistorico as P;
+        self.historico_pasta = None;
+        match p {
+            // a retomada (ou a que já estava aberta): onde ela já está ou no lugar das Configurações
+            P::AbrirAgente(id) => {
+                self.gaveta_sala = None;
+                self.abrir_agente(id, None, cx);
+            }
+            P::Ver(s) => self.abrir_do_historico(s, cx),
+            P::Renomear { agente, x, y } => self.abrir_renomear_conversa(&agente, x, y, window, cx),
+            P::Fechar => {}
+        }
+        cx.notify();
+    }
+
     /// Esc no histórico com texto na busca: limpa a busca (o próximo Esc fecha). `true` se limpou.
     pub(super) fn limpar_busca_do_historico(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(h) = self.historico.as_ref() else { return false };
@@ -79,7 +104,7 @@ impl Principal {
         true
     }
 
-    fn abrir_do_historico(&mut self, s: SessaoRecente, cx: &mut Context<Self>) {
+    pub(super) fn abrir_do_historico(&mut self, s: SessaoRecente, cx: &mut Context<Self>) {
         self.historico = None;
         // ainda aberta e no escritório: a conversa ao vivo do agente
         if let Some(id) = s.agent_id.clone().filter(|id| self.escritorio.read(cx).snapshot.agents.iter().any(|a| &a.id == id)) {
@@ -89,14 +114,7 @@ impl Principal {
             cx.notify();
             return;
         }
-        let sh = crate::conversa::SessaoHistorico {
-            titulo: s.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| tr!("Sessão sem título").into()),
-            projeto: nome_do_projeto(&s),
-            inicio: s.first_at.unwrap_or(s.last_at),
-            fim: s.last_at,
-            caminho: s.caminho.clone(),
-            cwd: s.project.clone(),
-        };
+        let sh = crate::historico_pasta::sessao_historico(&s);
         // só leitura: no painel de baixo, se é lá que as sessões abrem; senão na janela solta (a aba do editor é de um
         // agente)
         if crate::preferencias::Preferencias::global(cx).lugar() == Lugar::Embaixo {

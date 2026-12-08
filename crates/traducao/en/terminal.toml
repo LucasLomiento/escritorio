@@ -9,6 +9,7 @@
 "pasta do agente desconhecida" = "unknown agent folder"
 "sessão sem id válido para retomar" = "the session has no valid id to resume"
 "sessão sem id válido para copiar" = "the session has no valid id to copy"
+"conversa não encontrada nesta conta" = "conversation not found in this account"
 "informe a pasta do projeto (caminho absoluto)" = "enter the project folder (absolute path)"
 "conta desconhecida" = "unknown account"
 "não achei um shell para abrir (defina SHELL)" = "no shell found to open (set SHELL)"

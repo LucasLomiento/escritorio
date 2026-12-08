@@ -552,6 +552,7 @@ pub fn render_sala(
     ao_fechar: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     ao_continuar: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     ao_nova: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    ao_historico: impl Fn((f32, f32), &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
     let agentes: Vec<&AgentInfo> = snap.agents.iter().filter(|a| a.room_id == sala.id).collect();
@@ -637,7 +638,26 @@ pub fn render_sala(
                         .gap(px(6.))
                         .mt(px(10.))
                         .child(botao("sala-continuar", tr!("Continuar conversa")).on_click(move |_, w, cx| ao_continuar(w, cx)))
-                        .child(botao("sala-nova", tr!("Nova sessão")).on_click(move |_, w, cx| ao_nova(w, cx))),
+                        .child(botao("sala-nova", tr!("Nova sessão")).on_click(move |_, w, cx| ao_nova(w, cx)))
+                        // o histórico de conversas da pasta (o relógio da extensão do VS Code): retomar uma fechada
+                        .child(
+                            div()
+                                .id("sala-historico")
+                                .debug_selector(|| "sala-historico".to_string())
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.))
+                                .bg(t.el_fundo)
+                                .hover(|d| d.bg(t.el_hover))
+                                .tooltip(crate::dica::dica(tr!("Conversas desta pasta (retomar uma fechada)")))
+                                .on_click(move |e, w, cx| {
+                                    let p = e.position();
+                                    ao_historico((f32::from(p.x) - 380., f32::from(p.y) + 16.), w, cx)
+                                })
+                                .child(svg().path("icons/rotate-ccw-clock.svg").size(px(15.)).text_color(t.texto)),
+                        ),
                 )
                 .children(erro.map(|e| div().mt(px(8.)).text_size(px(12.)).text_color(t.erro).child(e)))
                 .child(secao(t, tr!("Agentes"), Some(agentes.len().to_string())).children(agentes.iter().map(|a| {

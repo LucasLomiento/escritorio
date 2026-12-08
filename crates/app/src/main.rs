@@ -24,6 +24,7 @@ mod dica;
 mod escritorio;
 mod fontes;
 mod gaveta;
+mod historico_pasta;
 mod hypr;
 mod ide;
 mod janela_conversa;

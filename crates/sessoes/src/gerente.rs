@@ -527,6 +527,40 @@ impl Sessoes {
         self.abrir(plano, Abertura { resume: Some(sessao), nativo: self.nativo_para(a.modo), ..Default::default() })
     }
 
+    /// Retoma uma conversa qualquer da conta (`claude --resume <sessão>`) na pasta dela: o histórico da pasta, como o da
+    /// extensão do VS Code. Já retomada aqui e ainda aberta: devolve essa (não abre a mesma conversa duas vezes).
+    pub fn retomar_sessao(&self, cwd: &str, conta: Option<&str>, sessao: &str, a: Abrir) -> Result<PtyInfo, Erro> {
+        if !e_id_de_sessao(sessao) {
+            return Err(Erro::novo(400, tr!("sessão sem id válido para retomar")));
+        }
+        if let Some(p) = self.aberta_aqui(sessao) {
+            return Ok(p);
+        }
+        let (plano, _vaga) = self.planejar(cwd, conta, a.cols, a.rows)?;
+        if !conversa_gravada(&plano.conta.dir, sessao) {
+            return Err(Erro::novo(404, tr!("conversa não encontrada nesta conta")));
+        }
+        self.abrir(plano, Abertura { resume: Some(sessao.to_string()), nativo: self.nativo_para(a.modo), ..Default::default() })
+    }
+
+    /// Conversa separada a partir de uma conversa qualquer da conta (`--resume <sessão> --fork-session`), na pasta dela.
+    pub fn bifurcar_sessao(&self, cwd: &str, conta: Option<&str>, sessao: &str, a: Abrir) -> Result<PtyInfo, Erro> {
+        if !e_id_de_sessao(sessao) {
+            return Err(Erro::novo(400, tr!("sessão sem id válido para copiar")));
+        }
+        let (plano, _vaga) = self.planejar(cwd, conta, a.cols, a.rows)?;
+        if !conversa_gravada(&plano.conta.dir, sessao) {
+            return Err(Erro::novo(404, tr!("conversa não encontrada nesta conta")));
+        }
+        self.abrir(plano, Abertura { resume: Some(sessao.to_string()), fork: true, nativo: self.nativo_para(a.modo), ..Default::default() })
+    }
+
+    /// A sessão do Claude aberta aqui (e ainda rodando) que retomou a conversa.
+    fn aberta_aqui(&self, sessao: &str) -> Option<PtyInfo> {
+        let l = trava(&self.int.lista);
+        l.ptys.iter().map(|(_, p)| trava(p)).find(|p| p.info.exited_at.is_none() && p.info.resumed.as_deref() == Some(sessao)).map(|p| p.info.clone())
+    }
+
     /// Continua aqui a conversa de um agente parado (a sessão acabou), com `claude --resume <sessão>` na pasta e na
     /// conta dele. Se a sessão acabou antes da primeira mensagem, não há conversa gravada para retomar: abre uma
     /// sessão nova ali mesmo (sem `resumed`).

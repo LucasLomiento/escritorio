@@ -13,6 +13,7 @@ pub mod estatisticas;
 pub mod conversa;
 pub mod fachada;
 pub mod historico;
+pub mod historico_pasta;
 pub mod modelo;
 pub mod registro;
 pub mod shells;

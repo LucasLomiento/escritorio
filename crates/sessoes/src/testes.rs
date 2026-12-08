@@ -577,6 +577,36 @@ fn retomar_copiar_e_continuar_a_ultima_conversa() {
 }
 
 #[test]
+fn retomar_e_bifurcar_uma_conversa_do_historico_da_pasta() {
+    // o histórico da pasta: uma conversa fechada qualquer, que não é de nenhum agente do escritório
+    let b = banco(|c| c.nativo = false);
+    let outra = "11111111-2222-4333-8444-555555555555";
+    assert_eq!(b.sessoes.retomar_sessao(&b.cwd(), None, outra, Abrir::default()).unwrap_err().status, 404);
+    assert_eq!(b.sessoes.retomar_sessao(&b.cwd(), None, "../x", Abrir::default()).unwrap_err().status, 400);
+    let proj = b.conta_dir().join("projects").join(crate::ultima::pasta_do_projeto(&b.cwd()));
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join(format!("{outra}.jsonl")), "{}\n").unwrap();
+    let r = b.sessoes.retomar_sessao(&b.cwd(), Some("acc"), outra, Abrir::default()).unwrap();
+    assert_eq!(b.spec(0).args, ["--resume", outra]);
+    assert_eq!(r.resumed.as_deref(), Some(outra));
+    assert_eq!(r.cwd, b.cwd());
+    // já aberta aqui: a mesma, sem abrir outra
+    assert_eq!(b.sessoes.retomar_sessao(&b.cwd(), None, outra, Abrir::default()).unwrap().id, r.id);
+    assert_eq!(b.specs.lock().unwrap().len(), 1);
+    // na conversa nativa, pedido pelo menu
+    b.proc(0).sair(0);
+    b.sessoes.retomar_sessao(&b.cwd(), None, outra, Abrir { modo: Some(ModoSessao::Nativo), ..Default::default() }).unwrap();
+    assert!(b.spec(1).args.windows(2).any(|w| w == ["--resume", outra]));
+    assert!(b.spec(1).args.iter().any(|a| a == "stream-json"));
+    // bifurcar: uma cópia, a original fica
+    let f = b.sessoes.bifurcar_sessao(&b.cwd(), None, outra, Abrir::default()).unwrap();
+    assert_eq!(b.spec(2).args, ["--resume", outra, "--fork-session"]);
+    assert_eq!(f.forked_from.as_deref(), Some(outra));
+    // conta desconhecida
+    assert_eq!(b.sessoes.bifurcar_sessao(&b.cwd(), Some("nao-existe"), outra, Abrir::default()).unwrap_err().status, 400);
+}
+
+#[test]
 fn assumir_e_encerrar_recusam_o_que_nao_da_para_conferir() {
     let b = banco(|_| {});
     // sem registro de sessão: não encerra ninguém

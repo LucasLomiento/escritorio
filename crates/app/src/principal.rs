@@ -22,6 +22,8 @@ mod testes_larguras;
 mod testes_jogadores;
 #[cfg(test)]
 mod testes_atalhos;
+#[cfg(test)]
+mod testes_historico_pasta;
 mod avisos_ui;
 mod fechar_ui;
 mod historico_ui;
@@ -153,6 +155,8 @@ pub struct Principal {
     projeto_ativo: Option<(String, String)>,
     /// O histórico de sessões aberto (o popover do relógio).
     historico: Option<historico_ui::HistoricoAberto>,
+    /// O histórico de conversas da pasta aberto pelo painel do projeto (`historico_ui.rs`).
+    historico_pasta: Option<(Entity<crate::historico_pasta::HistoricoPasta>, Subscription)>,
     /// A janela "Meu dia" aberta (e o estado dela).
     meu_dia: Option<meu_dia_ui::MeuDia>,
     /// As tarefas de todos os projetos (o botão de lista) e quantas estão atrasadas ou são para hoje.
@@ -378,6 +382,7 @@ impl Principal {
             todas_tarefas: None,
             tarefas_urgentes: 0,
             historico: None,
+            historico_pasta: None,
             gaveta: None,
             estado_gaveta: Default::default(),
             gaveta_sala: None,
@@ -1864,8 +1869,8 @@ impl Principal {
             let sala = snap.rooms.iter().find(|r| &r.id == sid)?;
             let t = Tema::global(cx).clone();
             let fraca = cx.entity().downgrade();
-            let (f1, f2, f3) = (fraca.clone(), fraca.clone(), fraca);
-            let (s2, s3) = (sid.clone(), sid.clone());
+            let (f1, f2, f3, f4) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca);
+            let (s2, s3, s4) = (sid.clone(), sid.clone(), sid.clone());
             return Some(crate::gaveta::render_sala(
                 sala,
                 snap,
@@ -1887,6 +1892,10 @@ impl Principal {
                 move |_, cx| {
                     let s3 = s3.clone();
                     let _ = f3.update(cx, |this: &mut Principal, cx| this.sessao_na_sala(s3, false, cx));
+                },
+                move |pos, w, cx| {
+                    let s4 = s4.clone();
+                    let _ = f4.update(cx, |this: &mut Principal, cx| this.alternar_historico_pasta(&s4, pos, w, cx));
                 },
             ));
         }
@@ -2063,6 +2072,8 @@ impl Principal {
                 self.meu_dia = None;
             } else if self.todas_tarefas.is_some() {
                 self.todas_tarefas = None;
+            } else if self.historico_pasta.is_some() {
+                self.historico_pasta = None;
             } else if self.historico.is_some() {
                 if !self.limpar_busca_do_historico(window, cx) {
                     self.historico = None;
@@ -2629,6 +2640,7 @@ impl Render for Principal {
             .children(meu_dia)
             .children(todas_tarefas)
             .children(historico)
+            .children(self.historico_pasta.as_ref().map(|(h, _)| h.clone()))
             .children(toasts)
             .children(form)
             .children(menu)
