@@ -53,8 +53,9 @@ embed-resource = "3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Media_Audio", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }
-# o toast das notificações e o registro do AppUserModelID (as mesmas versões e recursos que a GPUI já usa)
-windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_System_Com"] }
+# o toast das notificações, o registro do AppUserModelID e o seletor de pastas que abre numa pasta (as mesmas versões e
+# recursos que a GPUI já usa)
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 windows-registry = "0.6"
 # o HWND das janelas da GPUI, para trocar o ícone pelo logo escolhido (a mesma versão que a GPUI usa)
 raw-window-handle = "0.6"

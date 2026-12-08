@@ -17,6 +17,8 @@ mod testes_restaurar;
 #[cfg(test)]
 mod testes_salas_fixas;
 #[cfg(test)]
+mod testes_subprojetos;
+#[cfg(test)]
 mod testes_larguras;
 #[cfg(test)]
 mod testes_jogadores;
@@ -107,6 +109,8 @@ impl Render for FantasmaAgente {
 #[derive(Clone, Default)]
 struct Interface {
     recolhidas: HashSet<String>,
+    /// As salas mostradas como projeto separado mesmo com a pasta dentro da de outra.
+    soltas: HashSet<String>,
     secoes_fechadas: HashSet<String>,
     feed_aberto: bool,
     terminal_separado: bool,
@@ -132,6 +136,9 @@ pub struct Principal {
     busca: Entity<InputState>,
     consulta: String,
     recolhidas: HashSet<String>,
+    /// Os subprojetos mostrados como projeto separado (no primeiro nível, mesmo com a pasta dentro da de outro projeto;
+    /// `salasSoltas` no interface.json).
+    soltas: HashSet<String>,
     /// Projetos fechados dentro das salas ("<sala>\n<projeto>").
     secoes_fechadas: HashSet<String>,
     selecionado: Option<String>,
@@ -237,6 +244,9 @@ pub struct Principal {
     limite_notificacoes: crate::notificacoes::Limite,
     notificadas: std::collections::HashMap<String, crate::notificacoes::Tipo>,
     titulo: String,
+    /// As pastas que iriam para as salas fixas (os testes não têm núcleo).
+    #[cfg(test)]
+    fixadas_no_teste: Vec<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -298,7 +308,7 @@ impl Principal {
             let _ = fraca.update(cx, |p: &mut Principal, cx| p.alternar_painel(window, cx));
             cx.stop_propagation();
         });
-        let Interface { recolhidas, secoes_fechadas, feed_aberto, terminal_separado, .. } = interface.clone();
+        let Interface { recolhidas, soltas, secoes_fechadas, feed_aberto, terminal_separado, .. } = interface.clone();
         let vol_inicial = crate::preferencias::Preferencias::global(cx).volume as f32;
         let volume = cx.new(|_| gpui_kit::component::slider::SliderState::new().min(0.).max(100.).step(5.).default_value(vol_inicial));
         let sub_volume = cx.subscribe(&volume, |_, _, ev: &gpui_kit::component::slider::SliderEvent, cx| {
@@ -345,6 +355,7 @@ impl Principal {
             busca,
             consulta: String::new(),
             recolhidas,
+            soltas,
             secoes_fechadas,
             selecionado: None,
             lateral_aberta: true,
@@ -410,6 +421,8 @@ impl Principal {
             limite_notificacoes: Default::default(),
             notificadas: Default::default(),
             titulo: String::new(),
+            #[cfg(test)]
+            fixadas_no_teste: Vec::new(),
             _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs.push(sub_config_busca); subs.push(sub_teclas); subs },
         };
         p.vigiar_tarefas(cx);
@@ -819,8 +832,9 @@ impl Principal {
     fn lateral(&self, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tema::global(cx).clone();
         let filtro = modelo::Filtro { consulta: self.consulta.clone(), ..Default::default() };
-        let grupos = modelo::agrupar_salas(snap, &filtro);
-        let salas: Vec<AnyElement> = grupos.iter().map(|g| self.sala(g, snap, agora, cx).into_any_element()).collect();
+        // os subprojetos (as salas com a pasta dentro da de outra) ficam dentro dela
+        let arvore = modelo::arvore_de_salas(snap, &filtro, Self::casa(snap).as_deref(), &self.soltas);
+        let salas: Vec<AnyElement> = arvore.iter().map(|s| self.sala(s, snap, agora, cx)).collect();
         div()
             .flex()
             .flex_col()
@@ -910,12 +924,21 @@ impl Principal {
             .child(self.alca_lateral(&t, cx))
     }
 
-    fn sala(&self, g: &GrupoSala, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A pasta pessoal (não abriga subprojetos).
+    fn casa(snap: &OfficeSnapshot) -> Option<String> {
+        snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()))
+    }
+
+    /// Uma sala na barra lateral e, embaixo das conversas dela, os subprojetos (um degrau para dentro).
+    fn sala(&self, s: &modelo::SalaArvore, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> AnyElement {
+        let g: &GrupoSala = &s.grupo;
         let t = Tema::global(cx).clone();
         let id = g.sala.id.clone();
         let recolhida = self.recolhidas.contains(&id);
         let cor = cor_da_sala(g.sala.seed);
-        let presentes = g.agentes.iter().filter(|a| a.status != AgentStatus::Offline).count();
+        // recolhida, a contagem e o ponto de espera contam os subprojetos também
+        let presentes = if recolhida { s.presentes_com_filhos() } else { g.agentes.iter().filter(|a| a.status != AgentStatus::Offline).count() };
+        let esperando = recolhida && s.alguem_esperando();
         let filtrando = !self.consulta.trim().is_empty();
         let com_projetos = !g.sala.projects.is_empty();
         let mut corpo: Vec<AnyElement> = Vec::new();
@@ -1042,7 +1065,7 @@ impl Principal {
             }
         }
         // a sala sem nenhuma sessão nem projeto (a fixa, que fica mesmo vazia): o aviso apagado, que abre a sala
-        if !recolhida && g.agentes.is_empty() && !com_projetos {
+        if !recolhida && g.agentes.is_empty() && !com_projetos && s.filhos.is_empty() {
             let abrir = id.clone();
             corpo.push(
                 div()
@@ -1125,6 +1148,7 @@ impl Principal {
                     .child(
                         div()
                             .id(SharedString::from(format!("sala-seta:{id}")))
+                            .debug_selector(|| format!("sala-seta:{id}"))
                             .absolute()
                             .left(px(4.))
                             .top(px(6.))
@@ -1147,14 +1171,30 @@ impl Principal {
                             .items_baseline()
                             .gap(px(7.))
                             .min_w_0()
+                            // buscando, o subprojeto mostra o caminho das salas-mães antes do nome
+                            .when(!s.acima.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .id(SharedString::from(format!("sala-caminho:{id}")))
+                                        .debug_selector(|| format!("sala-caminho:{id}"))
+                                        .flex_shrink(1.)
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(t.apagado)
+                                        .child(format!("{} /", s.acima.join(" / "))),
+                                )
+                            })
                             .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).truncate().child(g.sala.name.clone()))
                             // fixa: o alfinete discreto (fica mesmo sem sessão)
                             .when(g.sala.pinned, |d| d.child(div().id(SharedString::from(format!("sala-fixa:{id}"))).debug_selector(|| format!("sala-fixa:{id}")).flex_none().self_center().child(icone("pin").size(px(11.)).text_color(t.fraco))))
                             .child(div().text_size(px(12.)).text_color(t.apagado).child(presentes.to_string()))
                             // recolhida com alguém esperando você dentro: o ponto piscando
-                            .when(recolhida && g.agentes.iter().any(|a| a.status == AgentStatus::Waiting), |d| {
+                            .when(esperando, |d| {
                                 d.child(
                                     div()
+                                        .id(SharedString::from(format!("sala-espera:{id}")))
+                                        .debug_selector(|| format!("sala-espera:{id}"))
                                         .flex_none()
                                         .self_center()
                                         .ml(px(2.))
@@ -1170,6 +1210,12 @@ impl Principal {
                     ),
             )
             .child(div().flex().flex_col().pb(px(2.)).children(corpo))
+            // os subprojetos, um degrau para dentro (somem com a sala recolhida)
+            .when(!recolhida && !s.filhos.is_empty(), |d| {
+                let filhos: Vec<AnyElement> = s.filhos.iter().map(|f| self.sala(f, snap, agora, cx)).collect();
+                d.child(div().debug_selector(|| format!("subprojetos:{id}")).flex().flex_col().gap(px(6.)).pl(px(14.)).children(filhos))
+            })
+            .into_any_element()
     }
 
     fn alternar_sala(&mut self, id: &str) {
@@ -1185,8 +1231,11 @@ impl Principal {
         salas.sort();
         let mut secoes: Vec<&String> = self.secoes_fechadas.iter().collect();
         secoes.sort();
+        let mut soltas: Vec<&String> = self.soltas.iter().collect();
+        soltas.sort();
         let v = serde_json::json!({
             "salasRecolhidas": salas,
+            "salasSoltas": soltas,
             "secoesFechadas": secoes,
             "feedAberto": self.feed_aberto,
             "terminalSeparado": self.terminal_separado,
@@ -1218,6 +1267,7 @@ impl Principal {
         let lista = |k: &str| -> HashSet<String> { v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
         Interface {
             recolhidas: lista("salasRecolhidas"),
+            soltas: lista("salasSoltas"),
             secoes_fechadas: lista("secoesFechadas"),
             feed_aberto: v.get("feedAberto").and_then(|x| x.as_bool()).unwrap_or(false),
             terminal_separado: v.get("terminalSeparado").and_then(|x| x.as_bool()).unwrap_or(false),
@@ -1401,6 +1451,7 @@ impl Principal {
         let nome_arrasto = a.name.clone();
         div()
             .id(SharedString::from(format!("agente:{}", a.id)))
+            .debug_selector(|| format!("agente:{}", a.id))
             .group(grupo.clone())
             .when(!sub, |d| d.on_drag(arrasto, move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome_arrasto.clone() })))
             .relative()

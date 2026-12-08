@@ -322,12 +322,113 @@ pub fn agrupar_salas(snap: &OfficeSnapshot, filtro: &Filtro) -> Vec<GrupoSala> {
             }
             nos.push(No { agente: a, sub_total: subs.len(), subs: subs_visiveis });
         }
-        if filtrando && nos.is_empty() {
+        // buscando, a sala fica com alguma conversa que bate ou com o nome (ou a pasta) batendo: um subprojeto vazio
+        // também se acha pelo nome
+        if filtrando && nos.is_empty() && !(!consulta.is_empty() && sala_bate_com_busca(sala, consulta)) {
             continue;
         }
         grupos.push(GrupoSala { sala: sala.clone(), nos, agentes });
     }
     grupos
+}
+
+/// O nome ou a pasta da sala batem com a busca (sem acentos, sem diferenciar maiúsculas, todos os termos)?
+fn sala_bate_com_busca(sala: &RoomInfo, consulta: &str) -> bool {
+    let q = normalize_search(consulta);
+    let palheiro = normalize_search(&format!("{} \u{1} {}", sala.name, sala.path));
+    !q.is_empty() && q.split_whitespace().all(|t| palheiro.contains(t))
+}
+
+/// Uma sala na barra lateral com os subprojetos dela: as salas cuja pasta fica dentro da dela.
+#[derive(Clone, Debug)]
+pub struct SalaArvore {
+    pub grupo: GrupoSala,
+    pub filhos: Vec<SalaArvore>,
+    /// Os nomes das salas-mães, de cima para baixo (buscando, a lista fica plana e cada sala mostra o caminho delas).
+    pub acima: Vec<String>,
+}
+
+impl SalaArvore {
+    /// Os agentes presentes (não desligados) nela e nos subprojetos.
+    pub fn presentes_com_filhos(&self) -> usize {
+        self.grupo.agentes.iter().filter(|a| a.status != AgentStatus::Offline).count() + self.filhos.iter().map(Self::presentes_com_filhos).sum::<usize>()
+    }
+
+    /// Alguém precisando de você nela ou num subprojeto.
+    pub fn alguem_esperando(&self) -> bool {
+        self.grupo.agentes.iter().any(|a| a.status == AgentStatus::Waiting) || self.filhos.iter().any(Self::alguem_esperando)
+    }
+}
+
+/// A pasta abriga subprojetos? Além da raiz do disco (o núcleo já tira), a pasta pessoal não: uma sessão aberta nela
+/// juntaria quase todos os projetos.
+pub fn abriga_subprojetos(pasta: &str, casa: Option<&str>) -> bool {
+    !casa.is_some_and(|c| !c.is_empty() && nucleo::modelo::salas::mesma_pasta(pasta, c))
+}
+
+fn maes(snap: &OfficeSnapshot, casa: Option<&str>, soltas: &HashSet<String>) -> HashMap<String, String> {
+    let todas: Vec<(&str, &str)> = snap.rooms.iter().map(|r| (r.id.as_str(), r.path.as_str())).collect();
+    nucleo::modelo::salas::maes_por_pasta(&todas, soltas, |p| abriga_subprojetos(p, casa))
+}
+
+/// As salas da barra lateral em árvore pela pasta (`Modelos` com `Modelos/3D` e `Modelos/2D` dentro), na ordem das
+/// vagas entre irmãs. `soltas`: as que ficam separadas mesmo dentro de outra ("Mostrar como projeto separado").
+/// Buscando, a lista fica plana (cada sala que bate, com o caminho das mães em `acima`).
+pub fn arvore_de_salas(snap: &OfficeSnapshot, filtro: &Filtro, casa: Option<&str>, soltas: &HashSet<String>) -> Vec<SalaArvore> {
+    let grupos = agrupar_salas(snap, filtro);
+    let maes = maes(snap, casa, soltas);
+    let filtrando = !filtro.consulta.trim().is_empty() || !filtro.contas_ocultas.is_empty();
+    if filtrando {
+        let nomes: HashMap<&str, &str> = snap.rooms.iter().map(|r| (r.id.as_str(), r.name.as_str())).collect();
+        return grupos
+            .into_iter()
+            .map(|g| {
+                let mut acima = Vec::new();
+                let mut id = g.sala.id.as_str();
+                while let Some(m) = maes.get(id) {
+                    acima.insert(0, nomes.get(m.as_str()).copied().unwrap_or(m.as_str()).to_string());
+                    id = m;
+                }
+                SalaArvore { grupo: g, filhos: Vec::new(), acima }
+            })
+            .collect();
+    }
+    let presentes: HashSet<String> = grupos.iter().map(|g| g.sala.id.clone()).collect();
+    let mut filhos_de: HashMap<String, Vec<GrupoSala>> = HashMap::new();
+    let mut raizes = Vec::new();
+    for g in grupos {
+        // a mãe que não aparece não esconde a filha
+        match maes.get(&g.sala.id).filter(|m| presentes.contains(*m)) {
+            Some(m) => filhos_de.entry(m.clone()).or_default().push(g),
+            None => raizes.push(g),
+        }
+    }
+    fn montar(g: GrupoSala, filhos_de: &mut HashMap<String, Vec<GrupoSala>>) -> SalaArvore {
+        let filhos = filhos_de.remove(&g.sala.id).unwrap_or_default().into_iter().map(|f| montar(f, filhos_de)).collect();
+        SalaArvore { grupo: g, filhos, acima: Vec::new() }
+    }
+    raizes.into_iter().map(|g| montar(g, &mut filhos_de)).collect()
+}
+
+/// As salas-mães da sala, da mais perto para a mais longe (para abrir as recolhidas ao revelar um agente).
+pub fn maes_da_sala(snap: &OfficeSnapshot, sala: &str, casa: Option<&str>, soltas: &HashSet<String>) -> Vec<String> {
+    let maes = maes(snap, casa, soltas);
+    let mut v: Vec<String> = Vec::new();
+    let mut id = sala;
+    while let Some(m) = maes.get(id) {
+        if v.contains(m) {
+            break;
+        }
+        v.push(m.clone());
+        id = m;
+    }
+    v
+}
+
+/// A sala dentro da qual esta fica pela pasta, ignorando "Mostrar como projeto separado" (o menu oferece separar ou
+/// juntar de novo).
+pub fn mae_pela_pasta(snap: &OfficeSnapshot, sala: &str, casa: Option<&str>) -> Option<String> {
+    maes(snap, casa, &HashSet::new()).remove(sala)
 }
 
 // ------------------------------------------------------------------ nome da conversa e estado na lista
@@ -473,6 +574,68 @@ mod testes {
         a.name = "Migração de páginas".into();
         assert!(bate_com_busca(&a, None, None, "migracao pag"));
         assert!(!bate_com_busca(&a, None, None, "crm"));
+    }
+
+    fn snap_com(salas: &[(&str, &str)], agentes: &[(&str, &str, AgentStatus)]) -> OfficeSnapshot {
+        let mut s: OfficeSnapshot = serde_json::from_value(serde_json::json!({ "meta": {} })).unwrap();
+        for (i, (id, path)) in salas.iter().enumerate() {
+            let nome = path.rsplit(['/', '\\']).next().unwrap_or(path);
+            s.rooms.push(serde_json::from_value(serde_json::json!({ "id": id, "name": nome, "path": path, "slot": i, "account": null })).unwrap());
+        }
+        for (id, sala, st) in agentes {
+            let mut a = agente(id);
+            a.room_id = sala.to_string();
+            a.name = format!("Conversa {id}");
+            a.status = *st;
+            s.agents.push(a);
+        }
+        s
+    }
+
+    fn nomes(v: &[SalaArvore]) -> Vec<String> {
+        v.iter()
+            .map(|s| {
+                let f = nomes(&s.filhos);
+                if f.is_empty() { s.grupo.sala.id.clone() } else { format!("{}[{}]", s.grupo.sala.id, f.join(",")) }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn arvore_de_salas_por_pasta_na_ordem_das_vagas() {
+        let snap = snap_com(
+            &[("m2", "/p/Modelos2"), ("3d", "/p/Modelos/3D"), ("m", "/p/Modelos"), ("2d", "/p/Modelos/2D"), ("pecas", "/p/Modelos/3D/pecas"), ("casa", "/home/eu"), ("x", "/home/eu/x")],
+            &[("a", "m", AgentStatus::Idle), ("b", "pecas", AgentStatus::Waiting), ("c", "2d", AgentStatus::Working), ("d", "2d", AgentStatus::Offline)],
+        );
+        let soltas = HashSet::new();
+        let arv = arvore_de_salas(&snap, &Filtro::default(), Some("/home/eu"), &soltas);
+        // Modelos2 é irmã (não aninha); a pasta pessoal não abriga
+        assert_eq!(nomes(&arv), ["m2", "m[3d[pecas],2d]", "casa", "x"]);
+        let m = &arv[1];
+        assert_eq!(m.presentes_com_filhos(), 3, "a, b e c (o d está desligado)");
+        assert!(m.alguem_esperando(), "o b, lá no 3D/peças, espera você");
+        assert!(!arv[0].alguem_esperando());
+        assert_eq!(maes_da_sala(&snap, "pecas", Some("/home/eu"), &soltas), ["3d", "m"]);
+        assert_eq!(mae_pela_pasta(&snap, "3d", None).as_deref(), Some("m"));
+        // a solta vai para o primeiro nível, com a filha dela dentro
+        let soltas: HashSet<String> = ["3d".to_string()].into();
+        assert_eq!(nomes(&arvore_de_salas(&snap, &Filtro::default(), Some("/home/eu"), &soltas)), ["m2", "3d[pecas]", "m[2d]", "casa", "x"]);
+    }
+
+    #[test]
+    fn busca_acha_subprojetos_com_o_caminho_da_mae() {
+        let snap = snap_com(&[("m", "/p/Modelos"), ("3d", "/p/Modelos/3D"), ("2d", "/p/Modelos/2D"), ("o", "/p/Outro")], &[("a", "m", AgentStatus::Idle), ("b", "2d", AgentStatus::Idle)]);
+        let busca = |q: &str| arvore_de_salas(&snap, &Filtro { consulta: q.into(), ..Default::default() }, None, &HashSet::new());
+        // o 3D, sem sessão, se acha pelo nome; a lista fica plana, com o caminho
+        let r = busca("3d");
+        assert_eq!(nomes(&r), ["3d"]);
+        assert_eq!(r[0].acima, ["Modelos"]);
+        // a conversa do 2D
+        let r = busca("conversa b");
+        assert_eq!((nomes(&r), r[0].acima.clone()), (vec!["2d".to_string()], vec!["Modelos".to_string()]));
+        // "modelos" bate com a pasta de todos de dentro
+        assert_eq!(nomes(&busca("modelos")), ["m", "3d", "2d"]);
+        assert!(busca("nada-disso").is_empty());
     }
 
     #[test]

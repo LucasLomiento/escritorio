@@ -115,7 +115,19 @@ impl Principal {
             let caminho = sala.path.clone();
             ItemMenu::novo(tr!("Fixar projeto"), self.agir(move |p, _, cx| p.fixar_pasta(caminho, false, cx)))
         };
-        let itens = vec![
+        let id3 = sala.id.clone();
+        // dentro da pasta de outro projeto: mostrar separado (ou de volta dentro dele)
+        let casa = Self::casa(&snap);
+        let mae = modelo::mae_pela_pasta(&snap, &sala.id, casa.as_deref()).and_then(|m| snap.rooms.iter().find(|r| r.id == m).cloned());
+        let separar = mae.map(|m| {
+            let id = sala.id.clone();
+            if self.soltas.contains(&sala.id) {
+                ItemMenu::novo(trf!("Mostrar dentro de {projeto}", projeto = m.name), self.agir(move |p, _, cx| p.separar_subprojeto(&id, false, cx)))
+            } else {
+                ItemMenu::novo(tr!("Mostrar como projeto separado"), self.agir(move |p, _, cx| p.separar_subprojeto(&id, true, cx)))
+            }
+        });
+        let mut itens = vec![
             ItemMenu::novo(if recolhida { tr!("Mostrar os agentes") } else { tr!("Recolher o projeto") }, self.agir(move |p, _, cx| {
                 p.alternar_sala(&id1);
                 cx.notify();
@@ -123,12 +135,16 @@ impl Principal {
             ItemMenu::Sep,
             ItemMenu::novo(tr!("Renomear projeto"), self.agir(move |p, w, cx| p.abrir_renomear_sala(&id2, ax, ay, w, cx))),
             ItemMenu::novo(tr!("Novo grupo…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s1, agente: None }, ax, ay, w, cx))),
+            ItemMenu::novo(tr!("Adicionar subpasta…"), self.agir(move |p, w, cx| p.adicionar_subpasta(&id3, w, cx))),
             fixar,
+        ];
+        itens.extend(separar);
+        itens.extend([
             ItemMenu::Sep,
             ItemMenu::novo(tr!("Remover projeto…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::RemoverSala { sala: s2, parados, projetos: n_proj }, ax, ay, w, cx)))
                 .desativado(vivos > 0)
                 .dica((vivos > 0).then(|| trn!(vivos, "{n} agente vivo nele: encerre ou demita antes de remover.", "{n} agentes vivos nele: encerre ou demita antes de remover."))),
-        ];
+        ]);
         self.abrir_menu(x, y, itens, cx);
     }
 
@@ -209,9 +225,58 @@ impl Principal {
         .detach();
     }
 
+    /// "Adicionar subpasta…": o seletor de pastas abre dentro da pasta do projeto; a escolhida (que tem que ficar dentro
+    /// dela) vira projeto fixo e aparece dentro dele, como subprojeto (ele abre, se estava recolhido). Cancelar não muda
+    /// nada.
+    pub(super) fn adicionar_subpasta(&mut self, sala_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        let Some(sala) = self.escritorio.read(cx).snapshot.rooms.iter().find(|r| r.id == sala_id).cloned() else { return };
+        let escolha = crate::seletor_pasta::escolher_pasta_em(std::path::Path::new(&sala.path), tr!("Adicionar").into(), window, cx);
+        cx.spawn(async move |this, cx| {
+            let Some(pasta) = escolha.await else { return };
+            let _ = this.update(cx, |p: &mut Principal, cx| {
+                let pasta = pasta_escolhida(&pasta);
+                let id = nucleo::modelo::salas::normalize_cwd(&pasta);
+                if !nucleo::modelo::salas::pasta_dentro_de(&sala.path, &id) {
+                    p.avisar(trf!("Não deu: a pasta tem que ficar dentro do projeto {sala}", sala = sala.name), cx);
+                    return;
+                }
+                // a mãe (e as de cima dela) abre para o subprojeto novo aparecer; separado antes, volta para dentro
+                p.recolhidas.remove(&sala.id);
+                let snap = p.escritorio.read(cx).snapshot.clone();
+                for m in modelo::maes_da_sala(&snap, &sala.id, Self::casa(&snap).as_deref(), &p.soltas) {
+                    p.recolhidas.remove(&m);
+                }
+                p.soltas.remove(&id);
+                p.gravar_interface();
+                p.fixar_pasta(pasta, true, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// "Mostrar como projeto separado" (`separar`) num subprojeto: ele vai para o primeiro nível da barra lateral; "Mostrar
+    /// dentro de …" volta (e as salas-mães abrem). Fica no `interface.json` (`salasSoltas`).
+    pub(super) fn separar_subprojeto(&mut self, sala_id: &str, separar: bool, cx: &mut Context<Self>) {
+        if separar {
+            self.soltas.insert(sala_id.to_string());
+        } else {
+            self.soltas.remove(sala_id);
+            let snap = self.escritorio.read(cx).snapshot.clone();
+            for m in modelo::maes_da_sala(&snap, sala_id, Self::casa(&snap).as_deref(), &self.soltas) {
+                self.recolhidas.remove(&m);
+            }
+        }
+        self.gravar_interface();
+        cx.notify();
+    }
+
     /// A parte depois da escolha (Adicionar projeto…, Fixar projeto): a pasta vai para as salas fixas, com a conta padrão
     /// (como no Novo agente), e a sala aparece na hora; `abrir` mostra a IDE e o painel dela.
     pub(super) fn fixar_pasta(&mut self, pasta: String, abrir: bool, cx: &mut Context<Self>) {
+        // nos testes não há núcleo: fica anotado o que iria para ele
+        #[cfg(test)]
+        self.fixadas_no_teste.push(pasta.clone());
         let t = self.escritorio.read(cx).com_nucleo(cx, move |e| e.fixar_sala(&pasta, None).map(|id| (id, e.snapshot().clone())));
         cx.spawn(async move |this, cx| {
             let r = t.await.unwrap_or(Err(tr!("o Bullpen não respondeu").into()));
