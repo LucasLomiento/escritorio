@@ -63,9 +63,9 @@ fn sala_fixa_vazia_menu_fixar_desafixar_e_adicionar() {
     assert!(v.iter().any(|x| x == "Remover projeto…"), "{v:?}");
     fechar_menu(&p, vcx);
 
-    // o botão direito no espaço vazio da barra lateral: Adicionar projeto…
+    // o botão direito no espaço vazio da barra lateral: Adicionar projeto… (e Adicionar projeto vazio…)
     clique_direito(vcx, "lateral-vazio");
-    assert_eq!(rotulos(&p, vcx), Some(vec!["Adicionar projeto…".to_string()]));
+    assert_eq!(rotulos(&p, vcx), Some(vec!["Adicionar projeto…".to_string(), "Adicionar projeto vazio…".to_string()]));
     fechar_menu(&p, vcx);
 
     // clicar no aviso da sala vazia abre a IDE na pasta dela e o painel da sala (com Nova sessão)

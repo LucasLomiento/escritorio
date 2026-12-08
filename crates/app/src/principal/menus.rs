@@ -16,6 +16,9 @@ pub(super) enum AlvoNome {
     Conversa(String),
     /// O terminal comum de uma aba do editor (o pty): o nome fica na aba (vazio volta ao da pasta).
     Terminal(String),
+    /// Um projeto vazio (`principal/vazios.rs`): renomear o que existe ou dar o nome a um novo.
+    Vazio(String),
+    NovoVazio,
 }
 
 pub(super) struct Renomear {
@@ -64,7 +67,7 @@ fn subpasta_de(sala: &std::path::Path, escolhida: &std::path::Path) -> Option<St
 }
 
 /// A pasta escolhida no seletor do sistema, como caminho de sala: sem o `\\?\` que o Windows às vezes põe na frente.
-fn pasta_escolhida(p: &std::path::Path) -> String {
+pub(super) fn pasta_escolhida(p: &std::path::Path) -> String {
     let s = p.to_string_lossy();
     match s.strip_prefix(r"\\?\UNC\") {
         Some(resto) => format!(r"\\{resto}"),
@@ -118,7 +121,7 @@ impl Principal {
         let id3 = sala.id.clone();
         // dentro da pasta de outro projeto: mostrar separado (ou de volta dentro dele)
         let casa = Self::casa(&snap);
-        let mae = modelo::mae_pela_pasta(&snap, &sala.id, casa.as_deref()).and_then(|m| snap.rooms.iter().find(|r| r.id == m).cloned());
+        let mae = modelo::mae_pela_pasta(&snap, &sala.id, casa.as_deref()).and_then(|m| snap.rooms.iter().find(|r| r.id == m).cloned()).filter(|_| !self.separada_pelo_vazio(&snap, &sala.id));
         let separar = mae.map(|m| {
             let id = sala.id.clone();
             if self.soltas.contains(&sala.id) {
@@ -139,6 +142,8 @@ impl Principal {
             fixar,
         ];
         itens.extend(separar);
+        // os projetos vazios: Mover para …, Tirar do projeto vazio
+        itens.extend(self.itens_vazio_da_sala(&sala.id));
         itens.extend([
             ItemMenu::Sep,
             ItemMenu::novo(tr!("Remover projeto…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::RemoverSala { sala: s2, parados, projetos: n_proj }, ax, ay, w, cx)))
@@ -204,9 +209,13 @@ impl Principal {
         self.abrir_menu(x, y, itens, cx);
     }
 
-    /// Botão direito no espaço vazio da barra lateral: Adicionar projeto….
+    /// Botão direito no espaço vazio da barra lateral (e o "+" ao lado da busca): Adicionar projeto…, Adicionar projeto
+    /// vazio….
     pub(super) fn menu_da_lateral(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
-        let itens = vec![ItemMenu::novo(tr!("Adicionar projeto…"), self.agir(|p, w, cx| p.adicionar_sala(w, cx)))];
+        let itens = vec![
+            ItemMenu::novo(tr!("Adicionar projeto…"), self.agir(|p, w, cx| p.adicionar_sala(w, cx))),
+            ItemMenu::novo(tr!("Adicionar projeto vazio…"), self.agir(move |p, w, cx| p.abrir_novo_vazio(x, y, w, cx))),
+        ];
         self.abrir_menu(x, y, itens, cx);
     }
 
@@ -244,9 +253,7 @@ impl Principal {
                 // a mãe (e as de cima dela) abre para o subprojeto novo aparecer; separado antes, volta para dentro
                 p.recolhidas.remove(&sala.id);
                 let snap = p.escritorio.read(cx).snapshot.clone();
-                for m in modelo::maes_da_sala(&snap, &sala.id, Self::casa(&snap).as_deref(), &p.soltas) {
-                    p.recolhidas.remove(&m);
-                }
+                p.abrir_caminho_da_sala(&snap, &sala.id);
                 p.soltas.remove(&id);
                 p.gravar_interface();
                 p.fixar_pasta(pasta, true, cx);
@@ -263,9 +270,7 @@ impl Principal {
         } else {
             self.soltas.remove(sala_id);
             let snap = self.escritorio.read(cx).snapshot.clone();
-            for m in modelo::maes_da_sala(&snap, sala_id, Self::casa(&snap).as_deref(), &self.soltas) {
-                self.recolhidas.remove(&m);
-            }
+            self.abrir_caminho_da_sala(&snap, sala_id);
         }
         self.gravar_interface();
         cx.notify();
@@ -412,7 +417,7 @@ impl Principal {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn abrir_renomear(&mut self, alvo: AlvoNome, original: String, valor: String, rotulo: &'static str, dica: String, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn abrir_renomear(&mut self, alvo: AlvoNome, original: String, valor: String, rotulo: &'static str, dica: String, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
         let max = if matches!(alvo, AlvoNome::Sala { .. }) { NOME_SALA_MAX } else { TITULO_MAX };
         let campo = cx.new(|cx| {
             let mut c = InputState::new(window, cx).default_value(valor);
@@ -523,6 +528,25 @@ impl Principal {
         match &mut self.form {
             Some(Form::Renomear(r)) => {
                 let valor: String = r.campo.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" ");
+                // o projeto vazio: o nome fica no arquivo dele, sem passar pelo escritório
+                let vazio = match &r.alvo {
+                    AlvoNome::Vazio(id) => Some(Some(id.clone())),
+                    AlvoNome::NovoVazio => Some(None),
+                    _ => None,
+                };
+                if let Some(v) = vazio {
+                    match self.confirmar_nome_vazio(v, &valor, cx) {
+                        Ok(()) => self.form = None,
+                        Err(e) => {
+                            if let Some(Form::Renomear(f)) = &mut self.form {
+                                f.dica = e;
+                                f.erro = true;
+                            }
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
                 // o terminal: o nome fica na aba, sem passar pelo escritório
                 if let AlvoNome::Terminal(pty) = &r.alvo {
                     let (pty, nome) = (pty.clone(), crate::painel::nome_dado(&valor));
@@ -534,13 +558,13 @@ impl Principal {
                     return;
                 }
                 let (max, nome) = match &r.alvo {
-                    AlvoNome::Sala { .. } => (NOME_SALA_MAX, valor.chars().take(NOME_SALA_MAX).collect::<String>()),
+                    AlvoNome::Sala { .. } | AlvoNome::Vazio(_) | AlvoNome::NovoVazio => (NOME_SALA_MAX, valor.chars().take(NOME_SALA_MAX).collect::<String>()),
                     AlvoNome::Conversa(_) | AlvoNome::Terminal(_) => (TITULO_MAX, valor.chars().take(TITULO_MAX).collect::<String>()),
                 };
                 let _ = max;
                 let atual = match &r.alvo {
                     AlvoNome::Conversa(id) => self.escritorio.read(cx).snapshot.agents.iter().find(|a| a.id == *id).map(|a| a.name.clone()).unwrap_or_default(),
-                    AlvoNome::Sala { .. } | AlvoNome::Terminal(_) => r.original.clone(),
+                    AlvoNome::Sala { .. } | AlvoNome::Terminal(_) | AlvoNome::Vazio(_) | AlvoNome::NovoVazio => r.original.clone(),
                 };
                 // sem mudança (ou o mesmo título automático): só fecha
                 if nome == r.original || (r.original.is_empty() && nome == atual) {
@@ -570,7 +594,7 @@ impl Principal {
                             r
                         })
                     }
-                    AlvoNome::Terminal(_) => return,
+                    AlvoNome::Terminal(_) | AlvoNome::Vazio(_) | AlvoNome::NovoVazio => return,
                 };
                 cx.spawn(async move |this, cx| {
                     let r = t.await.unwrap_or(Err(tr!("o Bullpen não respondeu").into()));

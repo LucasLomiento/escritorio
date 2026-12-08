@@ -52,6 +52,7 @@ mod tema;
 mod tema_semantico;
 mod tema_vscode;
 mod terminal_ui;
+mod vazios;
 
 use gpui::{px, size, AppContext, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions};
 
