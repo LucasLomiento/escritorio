@@ -73,6 +73,7 @@
 "modelo inválido" = "invalid model"
 "esforço desconhecido" = "unknown effort level"
 "Não deu para mudar o esforço: {e}" = "Couldn't change the effort: {e}"
+"O nome não mudou no Remote Control: {e}" = "The name didn't change in Remote Control: {e}"
 "Não deu para mudar o modo: {e}" = "Couldn't change the mode: {e}"
 "a sessão já foi encerrada" = "the session has already ended"
 "O Bullpen não conseguiu mostrar esta pergunta. Pergunte de outro jeito, em texto." = "Bullpen couldn't show this question. Please ask it another way, in text."

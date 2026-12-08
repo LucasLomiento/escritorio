@@ -73,8 +73,9 @@ digitar do Claude.
 - Os terminais sobrevivem ao app fechar: abra de novo e eles voltam, com a tela.
 - **Acesso pelo celular:** com a opção ligada (nas Configurações, ou no Novo agente para uma sessão só), as sessões
   abrem com o Remote Control do Claude Code
-  (`--remote-control`, com o nome do agente ou da sala) e a conversa continua pelo app Claude no celular ou em
-  claude.ai/code. Quem conecta é o Claude Code, na sua conta; o Bullpen só passa a opção.
+  (`--remote-control`) e a conversa continua pelo app Claude no celular ou em claude.ai/code, com o título que o
+  próprio Claude Code dá a ela (ou o nome que você deu ao agente no app). Quem conecta é o Claude Code, na sua conta;
+  o Bullpen só passa a opção.
 - **Conversa, como a extensão do VS Code (opcional):** em Configurações > Sessões, "Abrir sessões em: Conversa" abre
   as sessões novas numa conversa do próprio app, ligada ao mesmo Claude Code pelo modo SDK: o prompt numa caixa, cada
   ferramenta numa linha que abre com a entrada e a saída, as edições com o diff colorido, e embaixo da caixa anexar,

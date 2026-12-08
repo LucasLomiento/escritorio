@@ -50,6 +50,8 @@ pub const ID_INICIO: &str = "escritorio-inicio";
 /// do guardião depois de o app reabrir.
 pub const ID_REMOTO_LIGAR: &str = "escritorio-remoto-on-";
 pub const ID_REMOTO_DESLIGAR: &str = "escritorio-remoto-off-";
+/// Começo dos ids dos pedidos `rename_session` (o nome novo da conversa vai também para o Remote Control).
+pub const ID_RENOMEAR: &str = "escritorio-renomear-";
 
 /// Começo dos ids dos pedidos `get_settings` (o esforço em uso) e `apply_flag_settings` (mudar o esforço só nesta
 /// sessão, sem escrever nada no `~/.claude`).
@@ -81,6 +83,14 @@ pub fn pedido_remoto(id: &str, ligar: bool, nome: Option<&str>) -> Value {
         r["name"] = Value::String(corta(n, 60));
     }
     pedido_de_controle(id, r)
+}
+
+/// O pedido que renomeia a conversa (`rename_session`, com `source: "host"`, o `renameSession` do SDK): o Claude Code
+/// grava o nome na conversa (o `custom-title` do transcript, como o `/rename`) e, com o Remote Control ligado, troca o
+/// título da sessão em claude.ai/code e no app do celular. O nome vai numa linha só, com até 120 caracteres.
+pub fn pedido_renomear(id: &str, titulo: &str) -> Value {
+    let limpo = titulo.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    pedido_de_controle(id, json!({"subtype": "rename_session", "title": corta(&limpo, 120), "source": "host"}))
 }
 
 /// Os argumentos da sessão nativa: os fixos, a conversa a retomar (ou copiar), o nome e os ajustes com que ela volta
@@ -720,6 +730,14 @@ impl Leitor {
             }
             if i.starts_with(ID_REMOTO_DESLIGAR) {
                 self.resposta_remoto(false, r);
+                return None;
+            }
+            // o nome já mudou no app; recusado, só o do Remote Control fica como estava
+            if i.starts_with(ID_RENOMEAR) {
+                if erro {
+                    let e = texto(r.get("error")).map(|e| corta(e, 300)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into());
+                    self.erro = Some(trf!("O nome não mudou no Remote Control: {e}", e));
+                }
                 return None;
             }
             // um Claude Code sem o get_settings: fica sem o esforço, sem erro na tela

@@ -59,7 +59,7 @@ novo leva um `derived-from` com `"via":"clear"`).
 | `get_settings` | — | `{effective, sources, applied:{model, effort}}`; o app lê o `applied.effort` (ao abrir e depois de trocar modelo ou esforço) |
 | `apply_flag_settings` | `settings:{effortLevel}` | — (o esforço só desta sessão, como o `--settings`; nada vai para o `~/.claude`) |
 | `remote_control` | `enabled`, `name?` | ligado: `{session_url, connect_url, environment_id, bridge_epoch, bridge_session_id}`; desligado: nada |
-| `rename_session` | `title`, `source:"host"` | — (o próprio `/rename` faz o mesmo e emite `session_title_changed`) |
+| `rename_session` | `title`, `source:"host"` | — (o próprio `/rename` faz o mesmo e emite `session_title_changed`); com o Remote Control ligado, troca o título no celular |
 | `reload_skills`, `reload_plugins`, `rewind_files`, `get_context_usage`, `mcp_*`… | | (não usados aqui) |
 
 O Claude pede ao app: `can_use_tool` (`tool_name`, `input`, `permission_suggestions`, `tool_use_id`, `description`) e
@@ -104,6 +104,39 @@ conecta, a resposta traz `session_url` (o link da sessão) e chegam
 na conversa uma linha "continue aqui, no celular ou em claude.ai/code" e volta para desligado quando chega `failed` ou
 `policy_disabled` da mesma `bridge_epoch`. O Escritório não escreve a linha: ligado, só a pílula verde, e o link fica no
 menu dela (copiar, desligar); o erro aparece acima da caixa. Conferido no 2.1.332: liga, devolve o link e desliga.
+
+### O título da sessão no celular
+
+Lido no Claude Code 2.1.332 (o `claude.exe` traz o JS embutido), sem abrir sessão remota nenhuma:
+
+- O nome do `--remote-control <nome>` (terminal) e o `name` do pedido `remote_control` (nativa) são a mesma coisa: o
+  `initialName` da ponte, que vira o `title` da sessão criada em claude.ai/code (`POST /v1/code/sessions`, com
+  `bridge: {}`). Não é um nome de ambiente: é o título que o app do celular mostra na lista.
+- Com um nome dado, o Claude Code **para de dar título sozinho** àquela sessão remota: o título automático das
+  primeiras mensagens e o `ai-title` não entram mais; só um rename (abaixo) troca.
+- Sem nome, o título começa pelo nome da conversa (`custom-title`: `/rename` ou `-n`), senão o `ai-title`, senão a
+  última mensagem do usuário, senão um provisório `<prefixo>-<algo>` (o prefixo é o nome do computador, ou o
+  `--remote-control-session-name-prefix` / `CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX`, que o Claude Code deixa só com
+  `a-z0-9` e `-`). Depois ele mesmo gera o título pela 1ª mensagem e de novo na 3ª, e adota o `ai-title` novo da
+  conversa, enquanto ninguém deu nome (o `skipAutoTitle` da nativa depende de uma flag do serviço, desligada por
+  padrão).
+- Renomear: `/rename` (no terminal ou como mensagem na nativa) e o pedido `rename_session` com `source: "host"` gravam o
+  `custom-title` no transcript (quem grava é o Claude Code) e mandam o nome à ponte (`titleWriter.update`): o título
+  no celular muda. Com `source` `"remote"` ou sem ele, grava mas não manda à ponte. Um rename feito no celular volta
+  ao Claude Code (vira o `custom-title` da conversa).
+- Reatar uma sessão remota que já existia (`reattach_session_id`, o ponteiro de recuperação do terminal) não manda o
+  título de novo: fica o que estava lá.
+
+O Bullpen mandava sempre um nome: o do agente ou o da sala. Numa conversa sem título ainda, o nome do agente é o
+"Nova conversa" do próprio app, e com nome dado o Claude Code nunca mais trocava: no celular ficava tudo "Nova
+conversa". Agora (`escritorio.rs` `nome_remoto`): só vai nome quando o usuário deu um ao agente (Renomear… no app) ou
+à sessão nova (`-n` do Novo agente); senão, o título fica com o Claude Code, como no `claude --remote-control` do
+shell. O provisório antes da 1ª mensagem leva o nome do projeto (`CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX` no
+ambiente das sessões, sem acentos; o que o usuário já tiver posto no ambiente vale). Renomear o agente no app com a
+conversa nativa aberta e o Remote Control ligado manda o `rename_session` (o título muda no celular; o Claude Code
+também grava o nome na conversa, como faria o `/rename`). No terminal não há canal para isso: o nome novo chega quando
+a sessão é reaberta (ou com um `/rename` digitado nele). Esvaziar o nome no app não desfaz o título remoto (o
+`rename_session` não aceita vazio).
 
 ## O que o Escritório já fazia e o que faltava
 

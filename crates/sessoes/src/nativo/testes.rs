@@ -478,6 +478,25 @@ fn pedido_do_remote_control_ligar_com_nome_e_desligar() {
     assert_eq!(pedido_remoto("escritorio-remoto-off-5", false, Some("Loja"))["request"], json!({"subtype": "remote_control", "enabled": false}));
 }
 
+#[test]
+fn pedido_de_renomear_a_conversa_e_a_resposta() {
+    // o rename_session do Claude Code 2.1.332 (o renameSession do SDK): source "host" grava o nome e leva ao Remote Control
+    assert_eq!(
+        pedido_renomear("escritorio-renomear-7", " Arrumar	o
+carrinho "),
+        json!({"type": "control_request", "request_id": "escritorio-renomear-7", "request": {"subtype": "rename_session", "title": "Arrumar o carrinho", "source": "host"}})
+    );
+    assert_eq!(pedido_renomear("x", &"a".repeat(200))["request"]["title"].as_str().unwrap().len(), 120);
+    let mut l = leitor();
+    // aceito (o Claude Code também emite um system/session_title_changed): nada muda na tela
+    l.linha(&j(json!({"type": "system", "subtype": "session_title_changed", "title": "Arrumar o carrinho", "session_id": SID})));
+    l.linha(&j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": "escritorio-renomear-7"}})));
+    assert!(l.estado().erro.is_none());
+    // recusado: o erro diz que o nome não mudou no Remote Control
+    l.linha(&j(json!({"type": "control_response", "response": {"subtype": "error", "request_id": "escritorio-renomear-8", "error": "title must be non-empty"}})));
+    assert!(l.estado().erro.is_some_and(|e| e.contains("Remote Control") && e.contains("title must be non-empty")));
+}
+
 /// A resposta do Claude Code 2.1.332 ao `remote_control` ligado.
 fn remoto_ligado(id: &str) -> String {
     j(json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": {
