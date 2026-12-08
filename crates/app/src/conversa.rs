@@ -38,6 +38,8 @@ mod avisos;
 mod fila;
 #[cfg(test)]
 mod testes_fila;
+// Enter ou Ctrl+Enter para enviar (a preferência)
+mod enviar_tecla;
 #[cfg(test)]
 mod testes_setas;
 // os terminais guardados que voltam ao reabrir o app (o mesmo shell ou um novo igual) e a cor e o ícone das abas
@@ -3289,9 +3291,14 @@ impl Conversa {
                     this.atualizar_sugestoes(cx);
                     cx.notify();
                 }
-                if let InputEvent::PressEnter { shift: false, secondary: false } = ev {
+                if let InputEvent::PressEnter { shift: false, secondary } = ev {
+                    // com "Enviar com Ctrl+Enter", o Enter só quebra a linha (`conversa/enviar_tecla.rs`)
+                    if enviar_tecla::ao_enter(*secondary, enviar_tecla::ctrl_envia(cx)) == enviar_tecla::AoEnter::NovaLinha {
+                        caixa.update(cx, |c, cx| c.insert("\n", window, cx));
+                        return;
+                    }
                     // Enter no meio de um ditado (voxtype): quebra a linha; quem manda é o seu Enter
-                    if this.rajada.enter_do_ditado(crate::escritorio::agora_ms()) {
+                    if !*secondary && this.rajada.enter_do_ditado(crate::escritorio::agora_ms()) {
                         caixa.update(cx, |c, cx| c.insert("\n", window, cx));
                         return;
                     }

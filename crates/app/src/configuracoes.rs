@@ -558,6 +558,19 @@ fn itens(
         ));
     }
     {
+        let opcoes = [("enter", tr!("Enviar com Enter")), ("ctrl-enter", tr!("Enviar com Ctrl+Enter"))];
+        let atual = if p.enviar_com_ctrl_enter { "ctrl-enter" } else { "enter" };
+        v.push(Item::novo(
+            C::Sessoes,
+            tr!("Tecla de enviar"),
+            tr!("Na caixa da conversa nativa, como na extensão do VS Code. Com Enter, o Shift+Enter quebra a linha. Com Ctrl+Enter, o Enter quebra a linha (bom para mensagens longas). O Ctrl+Enter envia nos dois."),
+            escolhas(t, "tecla-enviar", &opcoes, atual, |k, cx| {
+                let ctrl = k == "ctrl-enter";
+                Preferencias::mudar(cx, move |p| p.enviar_com_ctrl_enter = ctrl)
+            }),
+        ));
+    }
+    {
         use crate::lugar_conversa::Lugar;
         let opcoes: Vec<(&str, &str)> = Lugar::TODOS.iter().map(|l| (l.chave(), l.nome())).collect();
         v.push(Item::novo(
