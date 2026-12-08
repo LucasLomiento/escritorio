@@ -683,6 +683,10 @@ pub struct NativoEstado {
     /// Tentando de novo ou no limite de uso (`NativoAviso`): o aviso discreto dentro da conversa.
     #[serde(default)]
     pub aviso: Option<NativoAviso>,
+    /// O próximo pedido que o Claude Code prevê depois do turno (`prompt_suggestion`, com `--prompt-suggestions`): a
+    /// caixa vazia o mostra apagado, e o Tab o põe na caixa. Sai quando um turno começa ou uma mensagem é mandada.
+    #[serde(default)]
+    pub sugestao: Option<String>,
 }
 
 /// O cache do prompt: o pedido ao modelo que o renovou por último, a validade e quanto ele cobre.

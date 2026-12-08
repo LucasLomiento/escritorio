@@ -78,6 +78,8 @@
 "Tecla de enviar" = "Send key"
 "Enviar com Enter" = "Send with Enter"
 "Enviar com Ctrl+Enter" = "Send with Ctrl+Enter"
+"Sugestões de próximo pedido" = "Next prompt suggestions"
+"Na conversa nativa, depois de cada resposta o Claude Code prevê o seu próximo pedido, que aparece apagado na caixa vazia; o Tab põe ele na caixa (sem mandar). Gasta um pouco da cota do seu plano do Claude. Vale para as sessões abertas depois." = "In the native conversation, after each reply Claude Code predicts your next prompt, shown greyed out in the empty message box; Tab puts it in the box (without sending). Uses a little of your Claude plan's quota. Applies to sessions opened afterwards."
 "Na caixa da conversa nativa, como na extensão do VS Code. Com Enter, o Shift+Enter quebra a linha. Com Ctrl+Enter, o Enter quebra a linha (bom para mensagens longas). O Ctrl+Enter envia nos dois." = "In the native conversation input box, as in the VS Code extension. With Enter, Shift+Enter adds a line. With Ctrl+Enter, Enter adds a line (handy for long messages). Ctrl+Enter sends in both."
 "Padrão do Claude Code" = "Claude Code default"
 "O modo das conversas novas (Novo agente, Nova sessão e o + do projeto), no terminal e na conversa. No padrão do Claude Code, vale o defaultMode das configurações dele. Uma conversa retomada volta com o modo, o Remote Control, o modelo e o esforço que tinha." = "The mode for new conversations (New agent, New session and the project's +), in the terminal and in the conversation. With the Claude Code default, its own defaultMode setting applies. A resumed conversation comes back with the mode, Remote Control, model and effort it had."

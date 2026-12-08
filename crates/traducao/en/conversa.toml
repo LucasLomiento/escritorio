@@ -343,3 +343,6 @@
 [conversa/abrir_ferramenta]
 "Abrir o diff na IDE (sem diff, o arquivo)" = "Open the diff in the IDE (the file if there is no diff)"
 "Abrir o arquivo na IDE" = "Open the file in the IDE"
+
+[conversa/proximo_pedido]
+"Tab para usar" = "Tab to use"

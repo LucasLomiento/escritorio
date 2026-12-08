@@ -748,6 +748,27 @@ o carrinho "), 1);
 }
 
 #[test]
+fn sugestoes_de_proximo_pedido_so_na_conversa_nativa_e_com_a_preferencia_ligada() {
+    let ligado = Arc::new(AtomicBool::new(true));
+    let l2 = ligado.clone();
+    let b = banco(move |c| c.sugestoes = Some(Arc::new(move || l2.load(Ordering::SeqCst))));
+    let tem = |k: usize| b.spec(k).args.iter().any(|a| a == "--prompt-suggestions");
+    // ligado: a conversa nativa leva o argumento; o terminal (o Claude Code inteiro) não
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), ..nova(&b) }).unwrap();
+    assert!(tem(0));
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Terminal), ..nova(&b) }).unwrap();
+    assert!(!tem(1));
+    // desligado nas Configurações: as sessões abertas depois vão sem
+    ligado.store(false, Ordering::SeqCst);
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), ..nova(&b) }).unwrap();
+    assert!(!tem(2));
+    // sem a função (os testes, outro uso do crate): desligado
+    let sem = banco(|_| {});
+    sem.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), ..nova(&sem) }).unwrap();
+    assert!(!sem.spec(0).args.iter().any(|a| a == "--prompt-suggestions"));
+}
+
+#[test]
 fn prefixo_do_remote_control_do_usuario_fica_e_o_do_projeto_sem_acentos() {
     use crate::gerente::{VAR_PREFIXO_REMOTO, prefixo_limpo};
     assert_eq!(prefixo_limpo("Escritório"), "Escritorio");

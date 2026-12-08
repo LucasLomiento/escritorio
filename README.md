@@ -97,7 +97,9 @@ digitar do Claude.
   Remote Control (com o link da sessão), o modo e o microfone do ditado (Ctrl+D; sem o Whisper, mostra o que falta e
   como instalar). "Abrir no
   terminal" e "Abrir na conversa" trocam a mesma conversa de um jeito para o outro. Os comandos de tela cheia
-  (`/config`, `/resume`…) só existem no terminal.
+  (`/config`, `/resume`…) só existem no terminal. Depois de cada resposta, a caixa vazia mostra apagado o próximo
+  pedido que o Claude Code prevê, e o Tab o põe na caixa (Configurações > Sessões > "Sugestões de próximo pedido";
+  gasta um pouco da cota do plano).
 - O terminal comum abre o shell escolhido em Configurações > Terminal (no Windows: PowerShell 7, Windows PowerShell,
   Prompt de Comando, Git Bash ou WSL, os que houver). O "+" do painel de baixo abre um na pasta do projeto, e a setinha
   ao lado dele, com outro desses shells.

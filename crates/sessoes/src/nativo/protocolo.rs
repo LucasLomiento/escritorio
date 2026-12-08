@@ -4,15 +4,16 @@
 //! ```text
 //! claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
 //!        --replay-user-messages --permission-prompt-tool stdio [--resume <sessão> [--fork-session]] [-n <nome>]
-//!        [--permission-mode <modo>] [--model <modelo>] [--effort <nível>]
+//!        [--permission-mode <modo>] [--model <modelo>] [--effort <nível>] [--prompt-suggestions]
 //! ```
 //!
 //! Uma mensagem JSON por linha nos dois sentidos. O Escritório manda: `user` (o que você digitou, com imagens),
 //! `control_request` (initialize, interrupt, set_permission_mode, set_model) e `control_response` (a resposta a um
 //! pedido de permissão ou pergunta). O Claude manda: `system` (init, status, thinking_tokens, tarefas), `stream_event`
 //! (a resposta chegando aos pedaços), `assistant`/`user` completos (os mesmos uuid do transcript), `result` (fim do
-//! turno), `control_request` (can_use_tool: pedido de permissão, AskUserQuestion, ExitPlanMode) e `control_response`
-//! (às perguntas do Escritório). A conversa continua sendo lida do transcript; daqui sai o que ele não tem: trabalhando
+//! turno), `prompt_suggestion` (o próximo pedido previsto, depois do turno, com `--prompt-suggestions`),
+//! `control_request` (can_use_tool: pedido de permissão, AskUserQuestion, ExitPlanMode) e `control_response` (às
+//! perguntas do Escritório). A conversa continua sendo lida do transcript; daqui sai o que ele não tem: trabalhando
 //! ou não, a resposta ao vivo, a fila, o modo, o modelo e os comandos. Tudo aqui é puro (sem processo nem rede).
 
 use std::collections::{HashMap, HashSet};
@@ -93,9 +94,13 @@ pub fn pedido_renomear(id: &str, titulo: &str) -> Value {
     pedido_de_controle(id, json!({"subtype": "rename_session", "title": corta(&limpo, 120), "source": "host"}))
 }
 
-/// Os argumentos da sessão nativa: os fixos, a conversa a retomar (ou copiar), o nome e os ajustes com que ela volta
-/// (o modo, o modelo e o esforço; ver [`crate::memoria`]).
-pub fn args_nativos(resume: Option<&str>, fork: bool, nome: Option<&str>, ajustes: &crate::memoria::AjustesDaConversa) -> Vec<String> {
+/// O argumento que liga as sugestões de próximo pedido: depois de cada turno, o Claude Code manda um
+/// `prompt_suggestion` com o pedido que ele prevê (gasta um pouco da cota do plano).
+pub const ARG_SUGESTOES: &str = "--prompt-suggestions";
+
+/// Os argumentos da sessão nativa: os fixos, a conversa a retomar (ou copiar), o nome, os ajustes com que ela volta
+/// (o modo, o modelo e o esforço; ver [`crate::memoria`]) e, com `sugestoes`, o [`ARG_SUGESTOES`].
+pub fn args_nativos(resume: Option<&str>, fork: bool, nome: Option<&str>, ajustes: &crate::memoria::AjustesDaConversa, sugestoes: bool) -> Vec<String> {
     let mut a: Vec<String> = ARGS_NATIVO.iter().map(|s| s.to_string()).collect();
     if let Some(r) = resume.filter(|r| !r.is_empty()) {
         a.push("--resume".into());
@@ -109,7 +114,17 @@ pub fn args_nativos(resume: Option<&str>, fork: bool, nome: Option<&str>, ajuste
         a.push(n.into());
     }
     a.extend(ajustes.args());
+    if sugestoes {
+        a.push(ARG_SUGESTOES.into());
+    }
     a
+}
+
+/// O texto de um `prompt_suggestion` (`{"type": "prompt_suggestion", "suggestion": "..."}`): aparado, com até
+/// [`SUGESTAO_MAX`] caracteres; vazio ou sem texto = nenhum.
+pub fn sugestao_de(m: &Map<String, Value>) -> Option<String> {
+    let s = js::trim(m.get("suggestion").and_then(Value::as_str)?);
+    (!s.is_empty()).then(|| corta(s, SUGESTAO_MAX))
 }
 
 /// Imagem colada na mensagem.
@@ -183,6 +198,8 @@ pub enum Efeito {
 
 /// Texto mais longo guardado da resposta ao vivo (o resto chega pelo transcript).
 const AO_VIVO_MAX: usize = 200_000;
+/// Texto mais longo guardado de uma sugestão de próximo pedido.
+pub const SUGESTAO_MAX: usize = 2_000;
 /// Mensagens na fila (mandadas e ainda não lidas); com ela cheia, a sessão não manda mais.
 pub const FILA_MAX: usize = 50;
 
@@ -243,6 +260,9 @@ pub struct Leitor {
     pedido_em: Option<Ms>,
     /// Tentando de novo ou no limite de uso (`avisos.rs`).
     pub aviso: Option<NativoAviso>,
+    /// O próximo pedido que o Claude Code prevê (o último `prompt_suggestion`): sai quando um turno começa, quando
+    /// uma mensagem é mandada e quando o processo sai.
+    pub sugestao: Option<String>,
     /// Pedidos de permissão sem resposta, por request_id.
     pub pedidos: HashMap<String, PedidoNativo>,
     /// Ferramentas em andamento (tool_use sem resultado ainda), na ordem, para a fase.
@@ -293,6 +313,7 @@ impl Leitor {
             cache_msg: None,
             pedido_em: None,
             aviso: None,
+            sugestao: None,
             pedidos: HashMap::new(),
             ferramentas: Vec::new(),
             seq_fila: 0,
@@ -326,6 +347,7 @@ impl Leitor {
             esforco: self.esforco.clone().filter(|e| !e.is_empty()),
             cache: self.cache.clone(),
             aviso: self.aviso.clone(),
+            sugestao: self.sugestao.clone(),
         }
     }
 
@@ -349,6 +371,8 @@ impl Leitor {
             self.uuids_fila.remove(&saiu.id);
             self.abriram.remove(&saiu.id);
         }
+        // a pessoa mandou outra coisa (ou a sugestão): a sugestão de antes não vale mais
+        self.sugestao = None;
         if !self.ocupado {
             self.abriram.insert(item.id.clone());
             self.comecar(None);
@@ -361,6 +385,8 @@ impl Leitor {
 
     fn comecar(&mut self, at: Option<Ms>) {
         let at = at.unwrap_or_else(|| (self.agora)());
+        // um turno começou (ou continua): a sugestão era para depois do anterior
+        self.sugestao = None;
         self.ocupado = true;
         self.desde.get_or_insert(at);
         self.fase.get_or_insert_with(|| traduzir(PENSANDO).into());
@@ -405,6 +431,12 @@ impl Leitor {
             }
             Some("control_request") => return self.pedido(m),
             Some("rate_limit_event") => super::avisos::ao_limite(&mut self.aviso, m),
+            // o próximo pedido previsto (depois do turno): não abre nem fecha turno, não entra na conversa
+            Some("prompt_suggestion") => {
+                if let Some(s) = sugestao_de(m) {
+                    self.sugestao = Some(s);
+                }
+            }
             Some("control_cancel_request") => {
                 let Some(id) = texto(m.get("request_id")) else { return Vec::new() };
                 if self.pedidos.remove(id).is_none() {
@@ -1028,6 +1060,7 @@ impl Leitor {
         self.uuids_fila.clear();
         self.pedidos.clear();
         self.remoto = None;
+        self.sugestao = None;
         self.encerrado = Some(code);
     }
 }

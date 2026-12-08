@@ -40,6 +40,10 @@ mod fila;
 mod testes_fila;
 // Enter ou Ctrl+Enter para enviar (a preferência)
 mod enviar_tecla;
+// a sugestão de próximo pedido na caixa vazia (o `prompt_suggestion` do Claude Code) e o Tab que a aceita
+mod proximo_pedido;
+#[cfg(test)]
+mod testes_proximo_pedido;
 // Ctrl+Alt+↑/↓ entre os seus prompts e o foco na caixa (os atalhos da conversa)
 mod navegar;
 // o caminho de uma edição ou leitura abre na IDE (o diff, ou o arquivo na linha)
@@ -643,6 +647,8 @@ pub struct Conversa {
     recusa: Option<(String, Entity<gpui_kit::component::input::InputState>, Subscription)>,
     /// As sugestões abertas na caixa ("/" comandos, "@" arquivos) e a rolagem delas (a escolhida fica à vista).
     sug: Option<Sugestoes>,
+    /// A sugestão de próximo pedido que você dispensou mandando outra coisa (`conversa/proximo_pedido.rs`).
+    sugestao_dispensada: Option<String>,
     rolagem_sug: gpui::ScrollHandle,
     /// Aviso embaixo da caixa (um comando que só existe no terminal), até a próxima mensagem.
     aviso: Option<String>,
@@ -1036,6 +1042,7 @@ impl Conversa {
             colar_pendente: Vec::new(),
             recusa: None,
             sug: None,
+            sugestao_dispensada: None,
             rolagem_sug: gpui::ScrollHandle::new(),
             aviso: None,
             sessao_historico: None,
@@ -1973,6 +1980,7 @@ impl Conversa {
     /// A sessão nativa deste agente (se houver) e o estado vivo dela.
     pub fn ligar_nativo(&mut self, pty: Option<PtyInfo>, estado: Option<NativoEstado>, sessoes: Option<sessoes::Sessoes>) {
         self.pty = pty;
+        self.sugestao_dispensada = proximo_pedido::dispensada_depois(self.sugestao_dispensada.take(), estado.as_ref());
         self.estado = estado;
         self.sessoes = sessoes;
         // a resposta ao vivo entra e sai do fim da lista
@@ -2019,6 +2027,7 @@ impl Conversa {
             return;
         }
         self.sug = None;
+        self.dispensar_proximo_pedido();
         self.erro = None;
         self.aviso = None;
         self.barra.msg = None;
@@ -2225,6 +2234,10 @@ impl Conversa {
                 }
                 _ => {}
             }
+        }
+        // o Tab com a sugestão de próximo pedido à vista (a caixa vazia): ela vai para a caixa
+        if self.aceitar_proximo_pedido(k, window, cx) {
+            return true;
         }
         if self.atalho_de_navegacao(k, cx) {
             return true;
@@ -3404,8 +3417,28 @@ impl Conversa {
         let fim = est.encerrado.is_some();
         let ocupado = est.ocupado;
         // o texto da caixa vazia, como o da extensão ("Peça ao Claude para editar…", "Responder ao Claude…")
-        let placeholder = nu::texto_da_caixa_vazia(fim, ocupado, !self.log.itens.is_empty(), &est.modo);
+        // com a sugestão de próximo pedido, ela no lugar (apagada, numa linha), com "Tab para usar" ao lado
+        let proximo = self.proximo_pedido(cx);
+        let placeholder: SharedString = match &proximo {
+            Some(s) => proximo_pedido::em_uma_linha(s).into(),
+            None => nu::texto_da_caixa_vazia(fim, ocupado, !self.log.itens.is_empty(), &est.modo).into(),
+        };
         caixa.update(cx, |c, cx| c.set_placeholder(placeholder, window, cx));
+        let dica_tab = proximo.is_some().then(|| {
+            div()
+                .flex_none()
+                .ml(px(8.))
+                .mt(px(2.))
+                .px(px(5.))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(t.linha)
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .text_color(t.apagado)
+                .whitespace_nowrap()
+                .child(tr!("Tab para usar"))
+        });
         let pedido = self.agente.as_ref().and_then(|a| a.permission.clone()).filter(|p| p.nativo);
         // o pedido do campo do motivo já saiu (respondido noutro lugar, cancelado): o campo some
         if self.recusa.as_ref().is_some_and(|(i, _, _)| pedido.as_ref().is_none_or(|p| p.id != *i)) {
@@ -3540,6 +3573,7 @@ impl Conversa {
                         }
                     }))
                     .child(div().flex_1().min_w_0().child(Textarea::new(&caixa).appearance(false).bordered(false).disabled(fim)))
+                    .children(dica_tab)
                     .children(microfone)
                     .children(self.sug.as_ref().map(|sg| {
                 // o menu de "/" (como o da extensão do VS Code): o comando, os argumentos e a descrição; os que só
