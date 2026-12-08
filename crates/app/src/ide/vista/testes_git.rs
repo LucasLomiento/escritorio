@@ -367,3 +367,21 @@ fn pasta_sem_git_inicia_o_repositorio() {
     redesenhar(vcx);
     assert!(ide.read_with(vcx, |i, _| i.git.is_some()));
 }
+
+#[test]
+fn edicao_da_conversa_abre_o_diff_ou_o_arquivo() {
+    let d = repo("diff-conversa", &[("a.txt", "um\n"), ("b.txt", "um\ndois\n")]);
+    escrever(&d, "a.txt", "um\nmudou\n");
+    let mut cx = TestAppContext::single();
+    let (ide, vcx) = abrir_painel(&mut cx, &d);
+    // com mudança no git: o diff
+    ide.update(vcx, |i, cx| i.abrir_diff_ou_caminho("a.txt", Some((2, 1)), cx));
+    redesenhar(vcx);
+    assert_eq!(ide.read_with(vcx, |i, _| i.ativas[0].clone()).as_deref(), Some("diff::a.txt"));
+    // sem mudança: o arquivo (na linha pedida)
+    ide.update(vcx, |i, cx| i.abrir_diff_ou_caminho("b.txt", Some((2, 1)), cx));
+    vcx.run_until_parked();
+    vcx.update(|w, _| w.refresh());
+    redesenhar(vcx);
+    assert_eq!(ide.read_with(vcx, |i, _| i.ativas[0].clone()).as_deref(), Some("arquivo:b.txt"));
+}

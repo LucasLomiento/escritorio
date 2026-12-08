@@ -42,6 +42,10 @@ mod testes_fila;
 mod enviar_tecla;
 // Ctrl+Alt+↑/↓ entre os seus prompts e o foco na caixa (os atalhos da conversa)
 mod navegar;
+// o caminho de uma edição ou leitura abre na IDE (o diff, ou o arquivo na linha)
+mod abrir_ferramenta;
+#[cfg(test)]
+mod testes_abrir_ferramenta;
 #[cfg(test)]
 mod testes_setas;
 // os terminais guardados que voltam ao reabrir o app (o mesmo shell ou um novo igual) e a cor e o ícone das abas
@@ -4075,7 +4079,7 @@ fn corpo_nativo(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, 
                 .rounded(px(4.))
                 .hover(|d| d.bg(t.hover))
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(c.forte).child(nome))
-                .when(!args.is_empty(), |d| d.child(mono_nativo(t).min_w_0().truncate().text_color(c.args).child(args_sem_parenteses(&args).to_string())))
+                .when(!args.is_empty(), |d| d.child(abrir_ferramenta::args_el(nome_ferramenta, args_sem_parenteses(&args), input.as_deref(), key, c, t)))
                 .children(resumo.map(|(r, e)| div().flex_none().text_size(px(12.)).text_color(if e { c.erro } else { c.dim }).child(r)))
                 .child(div().flex_1())
                 .child(seta(aberto, c.dim))

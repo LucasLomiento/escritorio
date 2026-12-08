@@ -29,6 +29,8 @@ mod testes_historico_pasta;
 mod avisos_ui;
 // os atalhos de qualquer lugar para a conversa: o foco na caixa e a sessão nova
 mod atalhos_conversa;
+// o clique numa edição da conversa: o diff do arquivo na IDE
+mod abrir_diff;
 mod fechar_ui;
 mod historico_ui;
 mod larguras;
@@ -364,6 +366,11 @@ impl Principal {
         {
             let f = cx.entity().downgrade();
             cx.set_global(crate::links_ui::AbrirNaIde(std::rc::Rc::new(move |abs, pos, cx| f.update(cx, |p: &mut Principal, cx| p.abrir_na_ide(&abs, pos, cx)).unwrap_or(false))));
+        }
+        // e as edições da conversa abrem o diff do arquivo
+        {
+            let f = cx.entity().downgrade();
+            cx.set_global(crate::links_ui::AbrirDiffNaIde(std::rc::Rc::new(move |abs, pos, cx| f.update(cx, |p: &mut Principal, cx| p.abrir_diff_na_ide(&abs, pos, cx)).unwrap_or(false))));
         }
         // desenvolvimento: abre a conversa de um agente ao iniciar (para as fotos de comparação)
         let abrir = std::env::var("ESCRITORIO_RS_ABRIR").ok();

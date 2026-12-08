@@ -10,6 +10,8 @@ mod buscar;
 mod cartao;
 mod conversa_aba;
 mod desenho;
+// o clique numa edição da conversa abre o diff do arquivo (ou o arquivo)
+mod diff_pela_conversa;
 mod espelho;
 mod fechadas;
 mod git_desenho;
