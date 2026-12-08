@@ -487,6 +487,10 @@ impl Ide {
                 // a da conversa: o nome do agente (ou do terminal) e o ícone do Claude ou do terminal
                 let conversa = match &a.vista {
                     Vista::Conversa(c) => Some(Ide::aba_da_conversa(c, on, t, cx)),
+                    Vista::GitHub(c) => {
+                        let (icone, nome) = Ide::aba_do_github(c, &a.caminho, on, t);
+                        Some((icone, nome, None))
+                    }
                     _ => None,
                 };
                 let (icone_conversa, nome, risca) = match conversa {
@@ -857,6 +861,7 @@ impl Ide {
             Vista::Modelo3d(v) => v.clone().into_any_element(),
             // a conversa ocupa o grupo (a barra, o terminal ou a conversa nativa, como no painel)
             Vista::Conversa(c) => div().size_full().child(c.clone()).into_any_element(),
+            Vista::GitHub(c) => self.github_aba_el(c, t, cx),
             Vista::Aviso(m) => div().size_full().flex().items_center().justify_center().p(px(40.)).text_color(t.apagado).text_center().child(m.clone()).into_any_element(),
         };
         let conflito = a.conflito.then(|| {
@@ -1175,6 +1180,7 @@ impl Render for Ide {
             .children(self.git_extra_el(&t, cx))
             .children(self.confirmacao_el(&t, cx))
             .children(self.pedido_el(&t, cx))
+            .children(self.form_pr_el(&t, cx))
             .children(nota)
             .children(menu)
     }

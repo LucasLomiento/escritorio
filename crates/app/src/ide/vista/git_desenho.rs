@@ -110,6 +110,8 @@ impl Ide {
             )
             // o botão de sincronizar e, ao lado, o "…" (Push forçado…, Remotos…; `git_forcar.rs`)
             .child(div().flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().children(self.sincronia_el(t, cx))).child(self.botao_mais_topo_el(t, cx)))
+            // o GitHub (só com remoto do github.com): a aba, os checks, criar pull request, abrir no site
+            .children(self.github_lateral_el(t, cx))
             .children(self.ocupado_el(t))
             .children(self.erro_git_el(t, cx))
             // de volta à branch onde as alterações ficaram (`git_trocar.rs`)

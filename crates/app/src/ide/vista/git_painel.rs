@@ -156,6 +156,10 @@ impl Ide {
 
     /// Depois de cada leitura do status: com o painel do git (ou o histórico) à vista, relê o resto quando mudou.
     pub(super) fn depois_do_status(&mut self, mudou: bool, cx: &mut Context<Self>) {
+        // o remoto do GitHub, a branch e a base (local) para o "Abrir no GitHub" e o painel
+        if mudou || self.gh.local.is_none() {
+            self.ler_repo_github(cx);
+        }
         if mudou {
             self.gp.branches = None;
             if self.gp.seletor {
@@ -238,6 +242,7 @@ impl Ide {
         self.gp.branches = None;
         self.reler_git(cx);
         self.ler_info_git(cx);
+        self.ler_repo_github(cx);
         if self.painel == Painel::Historico {
             self.carregar_historico(cx);
         }
@@ -791,38 +796,36 @@ impl Ide {
         let (f1, f2, f3, f4) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca);
         let (s1, s2, s3, s4) = (c.sha.clone(), c.sha.clone(), c.sha.clone(), c.sha.clone());
         let ocupado = self.gp.ocupado.is_some();
-        self.menu = Some(Menu::novo(
-            x,
-            y,
-            vec![
-                ItemMenu::novo(tr!("Copiar SHA"), move |_, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(s1.clone()));
-                    let _ = f1.update(cx, |ide: &mut Ide, cx| {
-                        ide.nota(trf!("Copiado: {sha}", sha = s1.clone()));
-                        cx.notify();
-                    });
-                }),
-                ItemMenu::Sep,
-                ItemMenu::novo(tr!("Criar branch a partir deste commit…"), move |w, cx| {
-                    let _ = f2.update(cx, |ide: &mut Ide, cx| ide.pedir_nova_branch(Some(s2.clone()), w, cx));
-                })
-                .desativado(ocupado),
-                ItemMenu::novo(tr!("Fazer checkout deste commit…"), move |_, cx| {
-                    let _ = f3.update(cx, |ide: &mut Ide, cx| ide.pedir_checkout(s3.clone(), cx));
-                })
-                .desativado(ocupado),
-                ItemMenu::novo(tr!("Reverter este commit…"), move |_, cx| {
-                    let _ = f4.update(cx, |ide: &mut Ide, cx| ide.pedir_reverter(s4.clone(), cx));
-                })
-                .desativado(ocupado),
-            ],
-        ));
-        // a tag no commit (`git_tags.rs`)
-        let tag = self.item_criar_tag(c.sha.clone(), cx);
-        if let Some(m) = self.menu.as_mut() {
-            m.itens.push(ItemMenu::Sep);
-            m.itens.push(tag);
+        let github = self.item_github_commit(&c.sha, cx);
+        let mut itens = vec![
+            ItemMenu::novo(tr!("Copiar SHA"), move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(s1.clone()));
+                let _ = f1.update(cx, |ide: &mut Ide, cx| {
+                    ide.nota(trf!("Copiado: {sha}", sha = s1.clone()));
+                    cx.notify();
+                });
+            }),
+            ItemMenu::Sep,
+            ItemMenu::novo(tr!("Criar branch a partir deste commit…"), move |w, cx| {
+                let _ = f2.update(cx, |ide: &mut Ide, cx| ide.pedir_nova_branch(Some(s2.clone()), w, cx));
+            })
+            .desativado(ocupado),
+            ItemMenu::novo(tr!("Fazer checkout deste commit…"), move |_, cx| {
+                let _ = f3.update(cx, |ide: &mut Ide, cx| ide.pedir_checkout(s3.clone(), cx));
+            })
+            .desativado(ocupado),
+            ItemMenu::novo(tr!("Reverter este commit…"), move |_, cx| {
+                let _ = f4.update(cx, |ide: &mut Ide, cx| ide.pedir_reverter(s4.clone(), cx));
+            })
+            .desativado(ocupado),
+        ];
+        if let Some(g) = github {
+            itens.insert(1, g);
         }
+        // a tag no commit (`git_tags.rs`)
+        itens.push(ItemMenu::Sep);
+        itens.push(self.item_criar_tag(c.sha.clone(), cx));
+        self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();
     }
 
