@@ -622,8 +622,11 @@ pub struct Conversa {
     pub fora: Option<Fora>,
     /// O endereço da janela no Hyprland (janela do sistema, depois de posta no lugar).
     pub endereco_hypr: Option<String>,
-    /// Texto para colar na caixa assim que ela existir (a menção vinda da IDE).
-    colar_pendente: Option<String>,
+    /// Textos para colar na caixa assim que ela existir (as menções vindas da IDE), na ordem.
+    colar_pendente: Vec<String>,
+    /// O campo do motivo aberto no cartão do pedido (recusar com motivo; no plano, continuar planejando): o id do
+    /// pedido, o campo e o Enter dele.
+    recusa: Option<(String, Entity<gpui_kit::component::input::InputState>, Subscription)>,
     /// As sugestões abertas na caixa ("/" comandos, "@" arquivos) e a rolagem delas (a escolhida fica à vista).
     sug: Option<Sugestoes>,
     rolagem_sug: gpui::ScrollHandle,
@@ -636,6 +639,8 @@ pub struct Conversa {
     pub sessao_historico: Option<SessaoHistorico>,
     /// Imagens coladas ou soltas para a próxima mensagem (o envio e a miniatura).
     anexos: Vec<(sessoes::Imagem, std::sync::Arc<gpui::Image>)>,
+    /// Uma mensagem saindo: a caixa e os anexos só se limpam quando ela sai (e outro Enter não a manda de novo).
+    enviando: bool,
     /// Separar (na principal) / voltar para dentro (na separada).
     pub ao_separar: Option<AoSeparar>,
     /// Abrir este agente em mais uma janela.
@@ -1012,7 +1017,8 @@ impl Conversa {
             pegada: None,
             fora: None,
             endereco_hypr: None,
-            colar_pendente: None,
+            colar_pendente: Vec::new(),
+            recusa: None,
             sug: None,
             rolagem_sug: gpui::ScrollHandle::new(),
             aviso: None,
@@ -1020,6 +1026,7 @@ impl Conversa {
             arquivos_sessao: None,
             lendo_arquivos: false,
             anexos: Vec::new(),
+            enviando: false,
             ao_separar: None,
             ao_outra_janela: None,
             ao_mudar_caixa: None,
@@ -1183,7 +1190,7 @@ impl Conversa {
         let Some(p) = self.pty.clone().filter(|p| p.exited_at.is_none()) else { return false };
         if p.nativo {
             self.shell_atual = None;
-            self.colar_pendente = Some(texto);
+            self.colar_pendente.push(texto);
             cx.notify();
             return true;
         }
@@ -2035,18 +2042,31 @@ impl Conversa {
             cx.notify();
             return;
         }
-        let imagens: Vec<sessoes::Imagem> = std::mem::take(&mut self.anexos).into_iter().map(|(i, _)| i).collect();
-        caixa.update(cx, |c, cx| c.set_value("", window, cx));
-        self.guardar_no_historico(&texto);
-        let fraca = cx.entity().downgrade();
-        cx.spawn(async move |_, cx| {
-            let r = cx.background_executor().spawn(async move { s.nativo_enviar(&id, &texto, imagens) }).await;
-            if let Err(e) = r {
-                let _ = fraca.update(cx, |this: &mut Conversa, cx| {
-                    this.erro = Some(e.mensagem.clone());
-                    cx.notify();
-                });
-            }
+        // a caixa e os anexos só se limpam depois de a mensagem sair; falhando, ficam (e o erro diz por quê)
+        if self.enviando {
+            return;
+        }
+        self.enviando = true;
+        let imagens: Vec<sessoes::Imagem> = self.anexos.iter().map(|(i, _)| i.clone()).collect();
+        let enviados = self.anexos.len();
+        cx.spawn_in(window, async move |this, cx| {
+            let mandado = texto.clone();
+            let r = cx.background_executor().spawn(async move { s.nativo_enviar(&id, &mandado, imagens) }).await;
+            let _ = this.update_in(cx, |this: &mut Conversa, window, cx| {
+                this.enviando = false;
+                match r {
+                    Ok(_) => {
+                        // o que foi digitado ou anexado enquanto ia fica
+                        if caixa.read(cx).value() == texto.as_str() {
+                            caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                        }
+                        this.anexos.drain(..enviados.min(this.anexos.len()));
+                        this.guardar_no_historico(&texto);
+                    }
+                    Err(e) => this.erro = Some(e.mensagem.clone()),
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -2328,19 +2348,26 @@ impl Conversa {
         cx.background_executor().spawn(async move { let _ = f(&s, &id); }).detach();
     }
 
-    fn escolher(&mut self, pedido: String, escolha: crate::nativo_ui::Escolha, cx: &mut Context<Self>) {
-        if let crate::nativo_ui::Escolha::Marcar { pergunta, opcao } = escolha {
-            if self.marcadas.0 != pedido {
-                self.marcadas = (pedido, HashMap::new());
+    fn escolher(&mut self, pedido: String, escolha: crate::nativo_ui::Escolha, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::nativo_ui::Escolha;
+        match escolha {
+            Escolha::Marcar { pergunta, opcao } => {
+                if self.marcadas.0 != pedido {
+                    self.marcadas = (pedido, HashMap::new());
+                }
+                self.marcadas.1.insert(pergunta, opcao);
+                cx.notify();
+                return;
             }
-            self.marcadas.1.insert(pergunta, opcao);
-            cx.notify();
-            return;
+            Escolha::AbrirMotivo => return self.abrir_motivo(pedido, window, cx),
+            Escolha::FecharMotivo => return self.fechar_motivo(window, cx),
+            _ => {}
         }
-        let Some((id, s)) = self.nativa() else { return };
+        // o texto do campo do motivo (vazio: sem motivo); qualquer decisão fecha o campo
+        let motivo = self.recusa.take().filter(|(i, _, _)| *i == pedido).map(|(_, c, _)| c.read(cx).value().to_string()).filter(|m| !m.trim().is_empty());
+        let Some((_, s)) = self.nativa() else { return };
         cx.background_executor()
             .spawn(async move {
-                use crate::nativo_ui::Escolha;
                 match escolha {
                     Escolha::Aprovar(sug) => {
                         s.responder(&pedido, sessoes::Decisao::Aprovar { sugestao: sug });
@@ -2348,17 +2375,51 @@ impl Conversa {
                     Escolha::Recusar => {
                         s.responder(&pedido, sessoes::Decisao::Recusar { motivo: None, interromper: false });
                     }
+                    // o motivo vai como `message` do deny: o Claude vê (no plano, ele continua planejando com isso)
+                    Escolha::RecusarComMotivo => {
+                        s.responder(&pedido, sessoes::Decisao::Recusar { motivo, interromper: false });
+                    }
                     Escolha::Responder(r) => {
                         s.responder(&pedido, sessoes::Decisao::Responder(r));
                     }
-                    Escolha::Marcar { .. } => {}
+                    // o modo novo vai na mesma resposta (setMode), sem um set_permission_mode separado correndo com ela
                     Escolha::AprovarPlano(modo) => {
-                        s.responder(&pedido, sessoes::Decisao::Aprovar { sugestao: None });
-                        let _ = s.mudar_modo(&id, &modo);
+                        s.responder(&pedido, sessoes::Decisao::AprovarPlano { modo });
                     }
+                    Escolha::Marcar { .. } | Escolha::AbrirMotivo | Escolha::FecharMotivo => {}
                 }
             })
             .detach();
+        cx.notify();
+    }
+
+    /// Abre o campo do motivo no cartão do pedido (o teclado vai para ele; Enter manda, Esc desiste).
+    fn abrir_motivo(&mut self, pedido: String, window: &mut Window, cx: &mut Context<Self>) {
+        let plano = self.agente.as_ref().and_then(|a| a.permission.as_ref()).is_some_and(|p| p.id == pedido && p.tool == "ExitPlanMode");
+        let dica = if plano { tr!("O que mudar no plano (o Claude vê e continua planejando)") } else { tr!("Por que recusar (o Claude vê)") };
+        let campo = cx.new(|cx| {
+            let c = gpui_kit::component::input::InputState::new(window, cx).placeholder(dica);
+            c.focus(window, cx);
+            c
+        });
+        let id = pedido.clone();
+        let sub = cx.subscribe_in(&campo, window, move |this: &mut Conversa, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                this.escolher(id.clone(), crate::nativo_ui::Escolha::RecusarComMotivo, window, cx);
+            }
+        });
+        self.recusa = Some((pedido, campo, sub));
+        cx.notify();
+    }
+
+    /// Fecha o campo do motivo sem decidir (o teclado volta à caixa).
+    fn fechar_motivo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.recusa.take().is_some()
+            && let Some(caixa) = &self.caixa
+        {
+            caixa.update(cx, |c, cx| c.focus(window, cx));
+        }
+        cx.notify();
     }
 
     /// ↑ na primeira linha da caixa (ou ↓ na última) percorre os prompts já digitados, como no Claude Code: os desta
@@ -3302,9 +3363,12 @@ impl Conversa {
             self.caixa = Some(caixa);
         }
         let caixa = self.caixa.clone().expect("criada acima");
-        if let Some(texto) = self.colar_pendente.take() {
+        let colar = std::mem::take(&mut self.colar_pendente);
+        if !colar.is_empty() {
             caixa.update(cx, |c, cx| {
-                c.insert(&texto, window, cx);
+                for texto in &colar {
+                    c.insert(texto, window, cx);
+                }
                 c.focus(window, cx);
             });
         }
@@ -3315,22 +3379,37 @@ impl Conversa {
         let placeholder = nu::texto_da_caixa_vazia(fim, ocupado, !self.log.itens.is_empty(), &est.modo);
         caixa.update(cx, |c, cx| c.set_placeholder(placeholder, window, cx));
         let pedido = self.agente.as_ref().and_then(|a| a.permission.clone()).filter(|p| p.nativo);
+        // o pedido do campo do motivo já saiu (respondido noutro lugar, cancelado): o campo some
+        if self.recusa.as_ref().is_some_and(|(i, _, _)| pedido.as_ref().is_none_or(|p| p.id != *i)) {
+            self.recusa = None;
+        }
         let fraca = cx.entity().downgrade();
         let cartao = pedido.map(|p| {
             let pid = p.id.clone();
             let f = fraca.clone();
             let vazias = HashMap::new();
             let marcadas = if self.marcadas.0 == p.id { &self.marcadas.1 } else { &vazias };
-            nu::cartao(
+            let motivo = self.recusa.as_ref().map(|(_, campo, _)| campo);
+            let el = nu::cartao(
                 &p,
                 marcadas,
+                motivo,
                 t,
                 c,
-                Rc::new(move |escolha, _, cx| {
+                Rc::new(move |escolha, window, cx| {
                     let pid = pid.clone();
-                    let _ = f.update(cx, |this: &mut Conversa, cx| this.escolher(pid, escolha, cx));
+                    let _ = f.update(cx, |this: &mut Conversa, cx| this.escolher(pid, escolha, window, cx));
                 }),
-            )
+            );
+            // Esc no campo do motivo: desiste (antes de o campo ver a tecla)
+            div()
+                .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                    if this.recusa.is_some() && e.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        this.fechar_motivo(window, cx);
+                    }
+                }))
+                .child(el)
         });
         let fila: Vec<String> = est.fila.iter().map(|f| if f.imagens > 0 { format!("{} {}", f.texto, trn!(f.imagens, "[{n} imagem]", "[{n} imagens]")) } else { f.texto.clone() }).collect();
         let microfone = (!fim).then(|| self.microfone(t, cx));

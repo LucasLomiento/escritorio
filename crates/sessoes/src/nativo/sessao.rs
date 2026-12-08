@@ -11,9 +11,10 @@ use nucleo::tipos::{Ms, NativoEstado, NativoNaFila};
 use serde_json::{Value, json};
 
 use super::protocolo::{
-    ESFORCOS, Efeito, ID_AJUSTES, ID_ESFORCO, ID_INICIO, ID_MODELO, ID_MODO, ID_REMOTO_DESLIGAR, ID_REMOTO_LIGAR, ID_RENOMEAR, Imagem, Leitor, PedidoNativo, TIPOS_IMAGEM, mensagem_do_usuario, pedido_ajustes, pedido_de_controle,
-    pedido_esforco, pedido_remoto, pedido_renomear, resposta_da_decisao, resposta_de_controle,
+    ESFORCOS, Efeito, FILA_MAX, ID_AJUSTES, ID_ESFORCO, ID_INICIO, ID_MODELO, ID_MODO, ID_REMOTO_DESLIGAR, ID_REMOTO_LIGAR, ID_RENOMEAR, Imagem, Leitor, PedidoNativo, TIPOS_IMAGEM, mensagem_do_usuario, pedido_ajustes, pedido_de_controle,
+    pedido_esforco, pedido_remoto, pedido_renomear, resposta_da_decisao, resposta_de_controle, uuid_novo,
 };
+use super::protocolo::DecisaoTomada;
 use crate::eventos::{Evento, Eventos};
 use crate::js::{len16, trim};
 use crate::memoria::{AjustesDaConversa, Memoria, modelo_valido, modo_valido};
@@ -63,6 +64,9 @@ pub struct SessaoNativa {
     lembrar: AjustesDaConversa,
     /// O último anotado na memória (a sessão e os ajustes), para não gravar o mesmo de novo.
     anotado: Option<(String, AjustesDaConversa)>,
+    /// O modelo ou o esforço pedidos e ainda sem resposta, pelo id do pedido: só entram no `lembrar` quando o Claude
+    /// Code aceita (recusado, nada muda na memória).
+    ajustes_pedidos: Vec<(String, AjustesDaConversa)>,
 }
 
 impl SessaoNativa {
@@ -96,6 +100,7 @@ impl SessaoNativa {
             memoria,
             lembrar: AjustesDaConversa { em: 0, ..abertura },
             anotado: None,
+            ajustes_pedidos: Vec::new(),
         }
     }
 
@@ -145,8 +150,16 @@ impl SessaoNativa {
         if trim(&t).is_empty() && lista.is_empty() {
             return Err(Erro::novo(400, tr!("mensagem vazia")));
         }
-        self.mandar(&mensagem_do_usuario(&t, &lista));
-        let item = self.leitor.enviada(&t, lista.len() as u32);
+        // a fila cheia: a mensagem não sai (fica na caixa, e a pessoa vê por quê)
+        if self.leitor.fila.len() >= FILA_MAX {
+            return Err(Erro::novo(429, trf!("A fila já tem {n} mensagens esperando: espere o Claude ler algumas.", n = FILA_MAX)));
+        }
+        // o uuid volta no replay: é por ele que a mensagem sai da fila
+        let uuid = uuid_novo();
+        let mut msg = mensagem_do_usuario(&t, &lista);
+        msg["uuid"] = Value::String(uuid.clone());
+        self.mandar(&msg);
+        let item = self.leitor.enviada_com_uuid(&t, lista.len() as u32, Some(&uuid));
         // "/model sonnet" e "/effort high" digitados valem como a escolha no seletor
         if let Some(d) = escolha_digitada(&t) {
             self.lembrar.modelo = d.modelo.or(self.lembrar.modelo.take());
@@ -189,11 +202,11 @@ impl SessaoNativa {
         self.seq += 1;
         let id = format!("{ID_MODELO}{}", self.seq);
         self.mandar(&pedido_de_controle(&id, json!({"subtype": "set_model", "model": modelo})));
-        self.leitor.modelo_pedido(modelo);
-        // o "default" do seletor é o padrão do Claude Code: nada a lembrar
+        self.leitor.modelo_pedido(&id, modelo);
+        // lembrado quando o Claude Code aceitar; o "default" do seletor é o padrão do Claude Code: nada a lembrar
         // (texto vazio: apaga o lembrado)
-        self.lembrar.modelo = Some(if modelo == "default" { String::new() } else { modelo.to_string() });
-        self.anotar();
+        let modelo = if modelo == "default" { String::new() } else { modelo.to_string() };
+        self.ajuste_pedido(id, AjustesDaConversa { modelo: Some(modelo), ..Default::default() });
         self.avisar();
         Ok(())
     }
@@ -207,11 +220,19 @@ impl SessaoNativa {
         self.seq += 1;
         let id = format!("{ID_ESFORCO}{}", self.seq);
         self.mandar(&pedido_esforco(&id, nivel));
-        self.leitor.esforco_pedido(nivel);
-        self.lembrar.esforco = Some(nivel.to_string());
-        self.anotar();
+        self.leitor.esforco_pedido(&id, nivel);
+        // lembrado quando o Claude Code aceitar
+        self.ajuste_pedido(id, AjustesDaConversa { esforco: Some(nivel.to_string()), ..Default::default() });
         self.avisar();
         Ok(())
+    }
+
+    /// Guarda o modelo ou o esforço pedido até a resposta (os mais antigos sem resposta saem).
+    fn ajuste_pedido(&mut self, id: String, d: AjustesDaConversa) {
+        self.ajustes_pedidos.push((id, d));
+        if self.ajustes_pedidos.len() > 16 {
+            self.ajustes_pedidos.remove(0);
+        }
     }
 
     /// Pede as configurações em uso (a resposta traz o esforço).
@@ -283,6 +304,12 @@ impl SessaoNativa {
         if let Desfecho::Decidido(t) = d {
             let r = resposta_da_decisao(&t, &pedido);
             self.responder(&pedido, r);
+            // o plano aprovado já leva o modo novo (setMode): a tela mostra até o Claude Code dizer o de verdade
+            if let DecisaoTomada::AprovarPlano { modo } = t {
+                self.leitor.modo = modo;
+                self.anotar();
+                self.avisar();
+            }
         }
         // Liberado (cancelado ou encerrando): o Claude cancelou, ou o app fecha; nada a responder.
     }
@@ -330,6 +357,19 @@ impl SessaoNativa {
             }
             Efeito::FimDoTurno => {}
             Efeito::PedirAjustes => self.pedir_ajustes(),
+            Efeito::AjusteAceito(id) => {
+                if let Some(k) = self.ajustes_pedidos.iter().position(|(i, _)| *i == id) {
+                    let (_, d) = self.ajustes_pedidos.remove(k);
+                    self.lembrar.modelo = d.modelo.or(self.lembrar.modelo.take());
+                    self.lembrar.esforco = d.esforco.or(self.lembrar.esforco.take());
+                }
+                self.pedir_ajustes();
+            }
+            Efeito::Mandar(msg) => {
+                if !self.fechada {
+                    self.mandar(&msg);
+                }
+            }
         }
     }
 

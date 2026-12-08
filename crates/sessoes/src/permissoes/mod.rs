@@ -49,6 +49,8 @@ pub struct Resposta {
 pub enum Decisao {
     /// Aprovar; com `sugestao`, aplica junto a sugestão desta posição (`PermissionSuggestionInfo.index`).
     Aprovar { sugestao: Option<usize> },
+    /// Aprovar o plano (ExitPlanMode) passando para o modo `modo` (`default`, `acceptEdits`, `auto`…), na mesma resposta.
+    AprovarPlano { modo: String },
     /// Recusar, com o motivo repassado ao agente; `interromper` para o agente (ele para e espera você).
     Recusar { motivo: Option<String>, interromper: bool },
     /// Responder as perguntas de um AskUserQuestion, uma por pergunta.
@@ -151,6 +153,7 @@ fn wrong_kind(info: &PermissionRequestInfo, d: &Decisao) -> bool {
     match d {
         Decisao::Responder(_) => !is_question(info) || info.questions.is_empty(),
         Decisao::Aprovar { .. } => is_question(info),
+        Decisao::AprovarPlano { modo } => info.tool != "ExitPlanMode" || crate::memoria::modo_valido(modo).is_none_or(|m| m == "plan"),
         _ => false,
     }
 }
@@ -509,6 +512,22 @@ impl Registro {
                     questions: Vec::new(),
                 };
                 (T::Aprovar { sugestao: *sugestao }, a)
+            }
+            Decisao::AprovarPlano { modo } => {
+                let modo = crate::memoria::modo_valido(modo).unwrap_or("default").to_string();
+                let a = Activity {
+                    id: format!("{}#perm-ok:{}", p.agente, p.info.id),
+                    kind: ActivityKind::Other,
+                    icon: "✅".into(),
+                    text: tr!("Plano aprovado no Bullpen").into(),
+                    detail: Some(p.info.title.clone()),
+                    tool: Some(FERRAMENTA_DO_PEDIDO.into()),
+                    at: agora,
+                    duration_ms: None,
+                    error: false,
+                    questions: Vec::new(),
+                };
+                (T::AprovarPlano { modo }, a)
             }
             Decisao::Recusar { motivo, interromper } => {
                 let motivo = motivo.as_deref().map(trim).filter(|m| !m.is_empty()).map(|m| corta16(m, MAX_MESSAGE).to_string());

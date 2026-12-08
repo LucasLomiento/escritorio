@@ -131,3 +131,7 @@
 "Ditado: falta instalar o Whisper local (clique para ver como)" = "Dictation: local Whisper isn't installed yet (click to see how)"
 "Gravando {tempo}: clique (ou {tecla}) para parar e transcrever" = "Recording {tempo}: click (or {tecla}) to stop and transcribe"
 "a gravação não saiu (o microfone está ligado?)" = "nothing was recorded (is the microphone on?)"
+"Continuar planejando" = "Keep planning"
+"Recusar com motivo…" = "Deny with a reason…"
+"O que mudar no plano (o Claude vê e continua planejando)" = "What to change in the plan (Claude sees it and keeps planning)"
+"Por que recusar (o Claude vê)" = "Why deny (Claude sees it)"

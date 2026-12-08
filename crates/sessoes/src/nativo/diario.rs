@@ -22,6 +22,8 @@ struct Linha {
 struct Pendente {
     linha: String,
     texto: String,
+    /// O uuid com que foi mandada (o replay volta com ele).
+    uuid: Option<String>,
     /// Abriu um turno (mandada com ele parado): um comando local não volta como replay e some no fim do turno.
     abriu: bool,
 }
@@ -93,8 +95,13 @@ impl Diario {
             return;
         }
         if t == Some("system") && subtipo == Some("status") {
-            if o.get("permissionMode").is_some_and(Value::is_string) {
-                self.modo = Some(linha.to_string());
+            // só o modo: a linha inteira (com "requesting") faria o app reaberto achar que ele está trabalhando
+            if let Some(modo) = o.get("permissionMode").filter(|m| m.is_string()) {
+                let mut m = json!({"type": "system", "subtype": "status", "status": null, "permissionMode": modo});
+                if let Some(sid) = o.get("session_id").filter(|s| s.is_string()) {
+                    m["session_id"] = sid.clone();
+                }
+                self.modo = Some(m.to_string());
             }
             if matches!(o.get("status").and_then(Value::as_str), Some("requesting") | Some("compacting")) {
                 self.ocupado = true;
@@ -104,17 +111,25 @@ impl Diario {
             let content = o.get("message").and_then(|m| m.get("content"));
             let resultado = content.and_then(Value::as_array).is_some_and(|a| a.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result")));
             if !resultado {
+                // como o leitor: pelo uuid; sem ele, pelo texto (e um replay sem uuid e sem par tira a mais antiga)
                 let texto = texto_de(content);
-                let k = match self.pendentes.iter().position(|p| p.texto == texto) {
-                    Some(i) => Some(i),
-                    None if o.get("isReplay") == Some(&Value::Bool(true)) && !self.pendentes.is_empty() => Some(0),
-                    None => None,
+                let replay = o.get("isReplay") == Some(&Value::Bool(true));
+                let k = match o.get("uuid").and_then(Value::as_str) {
+                    Some(u) => self.pendentes.iter().position(|p| p.uuid.as_deref() == Some(u)).or_else(|| self.pendentes.iter().position(|p| p.texto == texto && p.uuid.is_none())),
+                    None => self.pendentes.iter().position(|p| p.texto == texto).or_else(|| (replay && !self.pendentes.is_empty()).then_some(0)),
                 };
                 if let Some(k) = k {
                     self.pendentes.remove(k);
                 }
                 self.ocupado = true;
             }
+        }
+        // a saída de um comando local mandado com ele trabalhando (sem replay): ele saiu da fila, como no leitor
+        if t == Some("assistant")
+            && o.contains_key("local_command_source")
+            && let Some(k) = self.pendentes.iter().position(|p| p.texto.starts_with('/') && !p.abriu)
+        {
+            self.pendentes.remove(k);
         }
         if t == Some("result") {
             if let Some(usage) = o.get("usage").filter(|u| u.is_object()) {
@@ -138,8 +153,9 @@ impl Diario {
         match tipo(&o) {
             Some("user") => {
                 let texto = texto_de(o.get("message").and_then(|m| m.get("content")));
+                let uuid = o.get("uuid").and_then(Value::as_str).map(str::to_string);
                 let linha = json!({"type": "escritorio_in", "msg": o}).to_string();
-                self.pendentes.push(Pendente { linha, texto, abriu: !self.ocupado });
+                self.pendentes.push(Pendente { linha, texto, uuid, abriu: !self.ocupado });
                 self.ocupado = true;
             }
             Some("control_response") => {

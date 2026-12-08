@@ -268,7 +268,7 @@ fn compactando_e_tarefa() {
     l.linha(&j(json!({"type": "system", "subtype": "task_started", "description": "Explorando o código"})));
     assert_eq!(l.estado().fase.as_deref(), Some("Explorando o código"));
     l.linha(&j(json!({"type": "control_response", "response": {"subtype": "error", "request_id": "escritorio-modelo-1", "error": "modelo desconhecido"}})));
-    assert_eq!(l.estado().erro.as_deref(), Some("modelo desconhecido"));
+    assert_eq!(l.estado().erro.as_deref(), Some("Não deu para trocar o modelo: modelo desconhecido"));
 }
 
 fn ask() -> serde_json::Map<String, Value> {
@@ -597,20 +597,24 @@ fn esforco_pelo_get_settings_modelo_servido_e_pedidos() {
     // um Claude Code sem o get_settings: sem esforço e sem erro na tela
     assert!(l.linha(&erro_a("escritorio-ajustes-3", "unsupported")).is_empty());
     assert_eq!(l.estado().erro, None);
-    // mudar o esforço: já mostra o novo; com erro, avisa e pede o que vale de verdade
-    l.esforco_pedido("max");
+    // mudar o esforço: já mostra o novo; aceito, dá para lembrar (e pede o que vale de verdade); com erro, o chip
+    // volta ao de antes, avisa e pede o que vale de verdade
+    l.esforco_pedido("escritorio-esforco-4", "max");
     assert_eq!(l.estado().esforco.as_deref(), Some("max"));
-    assert_eq!(l.linha(&resposta_a("escritorio-esforco-4", json!({}))), vec![Efeito::PedirAjustes]);
+    assert_eq!(l.linha(&resposta_a("escritorio-esforco-4", json!({}))), vec![Efeito::AjusteAceito("escritorio-esforco-4".into())]);
+    l.esforco_pedido("escritorio-esforco-5", "low");
+    assert_eq!(l.estado().esforco.as_deref(), Some("low"));
     assert_eq!(l.linha(&erro_a("escritorio-esforco-5", "nope")), vec![Efeito::PedirAjustes]);
+    assert_eq!(l.estado().esforco.as_deref(), Some("max"));
     assert!(l.estado().erro.unwrap().contains("nope"));
     // trocar o modelo pede o esforço de novo (cada modelo tem o seu)
-    assert_eq!(l.linha(&resposta_a("escritorio-modelo-6", json!({}))), vec![Efeito::PedirAjustes]);
+    assert_eq!(l.linha(&resposta_a("escritorio-modelo-6", json!({}))), vec![Efeito::AjusteAceito("escritorio-modelo-6".into())]);
     // o modelo que respondeu de verdade; a saída de um comando local não conta
     l.linha(&assistant("u1", json!([{"type": "text", "text": "oi"}]), "msg_1"));
     assert_eq!(l.estado().modelo_servido.as_deref(), Some("claude-haiku-5-5"));
     l.linha(&saida_local("Set model to opus"));
     assert_eq!(l.estado().modelo_servido.as_deref(), Some("claude-haiku-5-5"));
-    l.modelo_pedido("opus");
+    l.modelo_pedido("escritorio-modelo-7", "opus");
     let e = l.estado();
     assert_eq!((e.modelo.as_deref(), e.modelo_servido), (Some("opus"), None));
     // os pedidos que o Escritório manda
@@ -658,4 +662,201 @@ fn cache_do_prompt_ancora_no_pedido_validade_e_compactacao() {
     assert_eq!(l.estado().cache.unwrap().compactado_em, Some(20_000));
     l.linha(&com_uso("msg_5", uso_1h));
     assert_eq!(l.estado().cache.unwrap().compactado_em, None);
+}
+
+#[test]
+fn todo_pedido_do_claude_tem_resposta() {
+    let mut l = leitor();
+    // o MCP pedindo dados (elicitation): recusado na hora
+    let ef = l.linha(&j(json!({"type": "control_request", "request_id": "e1", "request": {"subtype": "elicitation", "mcp_server_name": "x", "message": "Seu nome?"}})));
+    assert_eq!(ef, vec![Efeito::Mandar(json!({"type": "control_response", "response": {"subtype": "success", "request_id": "e1", "response": {"action": "decline"}}}))]);
+    // o resto que o Escritório não atende: erro (o CLI não fica esperando)
+    for (id, sub) in [("d1", "request_user_dialog"), ("h1", "hook_callback"), ("m1", "mcp_message"), ("x1", "algo_novo")] {
+        let ef = l.linha(&j(json!({"type": "control_request", "request_id": id, "request": {"subtype": sub}})));
+        let [Efeito::Mandar(r)] = ef.as_slice() else { panic!("{sub}: {ef:?}") };
+        assert_eq!(r["type"], "control_response");
+        assert_eq!(r["response"]["subtype"], "error", "{sub}");
+        assert_eq!(r["response"]["request_id"], id);
+        assert!(r["response"]["error"].as_str().unwrap().contains(sub));
+    }
+    // um can_use_tool sem ferramenta: recusado
+    let ef = l.linha(&j(json!({"type": "control_request", "request_id": "c1", "request": {"subtype": "can_use_tool"}})));
+    let [Efeito::Mandar(r)] = ef.as_slice() else { panic!("{ef:?}") };
+    assert_eq!(r["response"]["response"]["behavior"], "deny");
+    assert!(l.pedidos.is_empty());
+}
+
+#[test]
+fn pedacos_de_subagente_nao_entram_na_resposta_ao_vivo() {
+    let mut l = leitor();
+    l.linha(&init());
+    l.linha(&se(json!({"type": "message_start", "message": {"id": "msg_1"}})));
+    l.linha(&se(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text"}})));
+    l.linha(&se(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "principal"}})));
+    // o subagente (Task) escrevendo ao mesmo tempo
+    let sub = |e: Value| j(json!({"type": "stream_event", "event": e, "session_id": SID, "parent_tool_use_id": "toolu_task"}));
+    l.linha(&sub(json!({"type": "message_start", "message": {"id": "msg_sub"}})));
+    l.linha(&sub(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text"}})));
+    l.linha(&sub(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " do subagente"}})));
+    assert_eq!(l.estado().ao_vivo, Some(AoVivo { id: "msg_1".into(), texto: "principal".into(), pensando: false, uuid: None }));
+    // parent_tool_use_id nulo é o principal
+    l.linha(&j(json!({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "!"}}, "session_id": SID, "parent_tool_use_id": null})));
+    assert_eq!(l.estado().ao_vivo.unwrap().texto, "principal!");
+}
+
+#[test]
+fn modelo_recusado_volta_ao_de_antes() {
+    let mut l = leitor();
+    l.linha(&init());
+    l.linha(&assistant("u1", json!([{"type": "text", "text": "oi"}]), "msg_1"));
+    l.modelo_pedido("escritorio-modelo-1", "opus");
+    assert_eq!(l.estado().modelo.as_deref(), Some("opus"));
+    assert_eq!(l.linha(&erro_a("escritorio-modelo-1", "model not available")), Vec::<Efeito>::new());
+    let e = l.estado();
+    assert_eq!((e.modelo.as_deref(), e.modelo_servido.as_deref()), (Some("claude-haiku-5-5"), Some("claude-haiku-5-5")));
+    assert_eq!(e.erro.as_deref(), Some("Não deu para trocar o modelo: model not available"));
+    // um recusado depois de outro pedido não desfaz o mais novo
+    l.modelo_pedido("escritorio-modelo-2", "opus");
+    l.modelo_pedido("escritorio-modelo-3", "sonnet");
+    l.linha(&erro_a("escritorio-modelo-2", "não"));
+    assert_eq!(l.estado().modelo.as_deref(), Some("sonnet"));
+}
+
+#[test]
+fn plano_aprovado_leva_o_modo_na_mesma_resposta() {
+    let plano = PedidoNativo { request_id: "p".into(), tool: "ExitPlanMode".into(), input: json!({"plan": "1. fazer"}).as_object().unwrap().clone(), suggestions: Value::Null, tool_use_id: None, agent_id: None };
+    assert_eq!(
+        resposta_da_decisao(&DecisaoTomada::AprovarPlano { modo: "acceptEdits".into() }, &plano),
+        json!({"behavior": "allow", "updatedInput": {"plan": "1. fazer"}, "updatedPermissions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]})
+    );
+    // continuar planejando com o que mudar: o texto vai para o Claude
+    assert_eq!(
+        resposta_da_decisao(&DecisaoTomada::Recusar { motivo: Some("faltou o teste".into()), interromper: false }, &plano),
+        json!({"behavior": "deny", "message": "Recusado pelo usuário no Bullpen: faltou o teste"})
+    );
+}
+
+#[test]
+fn remote_control_que_falha_conectando_mostra_o_erro() {
+    let mut l = leitor();
+    l.remoto_pedido(true);
+    l.linha(&j(json!({"type": "system", "subtype": "bridge_state", "state": "failed", "error": "network unreachable", "session_id": SID})));
+    let r = l.estado().remoto.unwrap();
+    assert!(!r.conectando && r.url.is_none());
+    assert_eq!(r.erro.as_deref(), Some("não conectou com claude.ai/code (network unreachable)"));
+    // sem o Remote Control pedido, uma falha não aparece
+    let mut l = leitor();
+    l.linha(&j(json!({"type": "system", "subtype": "bridge_state", "state": "failed", "session_id": SID})));
+    assert!(l.estado().remoto.is_none());
+}
+
+#[test]
+fn erro_do_initialize_aparece_na_conversa() {
+    let mut l = leitor();
+    assert!(l.linha(&erro_a(ID_INICIO, "bad hooks")).is_empty());
+    assert!(l.estado().erro.is_some_and(|e| e.contains("bad hooks")));
+}
+
+/// Um replay com uuid (o Claude Code devolve o uuid com que a mensagem foi mandada).
+fn replay_uuid(text: &str, uuid: &str) -> String {
+    j(json!({"type": "user", "isReplay": true, "uuid": uuid, "session_id": SID, "parent_tool_use_id": null, "message": {"role": "user", "content": [{"type": "text", "text": text}]}}))
+}
+
+#[test]
+fn fila_casa_o_replay_pelo_uuid_e_avisa_quando_transborda() {
+    let mut l = leitor();
+    l.linha(&init());
+    l.enviada_com_uuid("a", 0, Some("u-a"));
+    l.linha(&replay_uuid("a", "u-a"));
+    let primeira = l.enviada_com_uuid("ok", 0, Some("u-1")).id;
+    l.enviada_com_uuid("ok", 0, Some("u-2"));
+    // uma mensagem do Remote Control (outro uuid, mesmo texto): não é nenhuma da fila
+    l.linha(&replay_uuid("ok", "u-remoto"));
+    assert_eq!(l.fila.len(), 2);
+    // a segunda lida antes (pelo uuid, não pela posição)
+    l.linha(&replay_uuid("ok", "u-2"));
+    assert_eq!(l.fila.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), [primeira.as_str()]);
+    l.linha(&replay_uuid("ok", "u-1"));
+    assert!(l.fila.is_empty());
+    // transbordar: a mais antiga sai da lista e o erro avisa
+    for i in 0..FILA_MAX {
+        l.enviada(&format!("m{i}"), 0);
+    }
+    assert!(l.estado().erro.is_none());
+    l.enviada("mais uma", 0);
+    assert_eq!(l.fila.len(), FILA_MAX);
+    assert_eq!(l.fila[0].texto, "m1");
+    assert!(l.estado().erro.is_some_and(|e| e.contains(&FILA_MAX.to_string())));
+}
+
+#[test]
+fn diario_reaberto_depois_do_fim_do_turno_fica_ocioso() {
+    // o turno terminou sem uso (como o /clear): a linha do modo era a de "requesting"
+    let mut d = Diario::novo();
+    d.saida(&init());
+    d.saida(&j(json!({"type": "system", "subtype": "status", "status": "requesting", "permissionMode": "acceptEdits", "session_id": SID})));
+    d.saida(&j(json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "session_id": SID})));
+    let mut l = leitor();
+    for x in d.linhas() {
+        l.linha(&x);
+    }
+    let e = l.estado();
+    assert!(!e.ocupado && e.fase.is_none(), "{e:?}");
+    assert_eq!(e.modo, "acceptEdits");
+}
+
+#[test]
+fn diario_comando_local_mandado_no_meio_sai_na_saida_dele() {
+    let mut d = Diario::novo();
+    d.saida(&init());
+    d.entrada(&j(mensagem_do_usuario("escreva", &[])));
+    d.saida(&replay("escreva"));
+    d.saida(&requesting());
+    d.entrada(&j(mensagem_do_usuario("/context", &[])));
+    d.saida(&result(json!({})));
+    // o Claude roda o /context depois do turno, sem replay
+    d.saida(&saida_local("## Context Usage"));
+    d.saida(&result(json!({"num_turns": 0})));
+    assert!(!d.linhas().iter().any(|x| x.contains("escritorio_in")));
+    let mut l = leitor();
+    for x in d.linhas() {
+        l.linha(&x);
+    }
+    let e = l.estado();
+    assert!(!e.ocupado && e.fila.is_empty(), "{e:?}");
+}
+
+#[test]
+fn diario_casa_o_replay_pelo_uuid() {
+    let mut d = Diario::novo();
+    let com_uuid = |t: &str, u: &str| {
+        let mut m = mensagem_do_usuario(t, &[]);
+        m["uuid"] = json!(u);
+        j(m)
+    };
+    d.entrada(&com_uuid("ok", "u-1"));
+    d.entrada(&com_uuid("ok", "u-2"));
+    d.saida(&replay_uuid("ok", "u-remoto"));
+    assert_eq!(d.linhas().iter().filter(|x| x.contains("escritorio_in")).count(), 2);
+    d.saida(&replay_uuid("ok", "u-2"));
+    let sobrou: Vec<String> = d.linhas().into_iter().filter(|x| x.contains("escritorio_in")).collect();
+    assert_eq!(sobrou.len(), 1);
+    assert!(sobrou[0].contains("u-1"));
+    // o leitor reaberto tira da fila pelo mesmo uuid
+    let mut l = leitor();
+    for x in d.linhas() {
+        l.linha(&x);
+    }
+    assert_eq!(l.fila.len(), 1);
+    l.linha(&replay_uuid("ok", "u-1"));
+    assert!(l.fila.is_empty());
+}
+
+#[test]
+fn uuid_novo_no_formato_v4() {
+    let a = uuid_novo();
+    assert_eq!(a.len(), 36);
+    assert_eq!(&a[14..15], "4");
+    assert!(matches!(&a[19..20], "8" | "9" | "a" | "b"));
+    assert_ne!(a, uuid_novo());
 }
