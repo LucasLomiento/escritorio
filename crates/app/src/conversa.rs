@@ -30,6 +30,10 @@ mod menu_abas;
 mod rodar;
 // os terminais comuns em abas da área dos editores e as abas fechadas do painel
 mod terminal_editor;
+// ↑/↓ na caixa: os prompts já digitados nesta conversa e no projeto
+mod setas;
+#[cfg(test)]
+mod testes_setas;
 // os terminais guardados que voltam ao reabrir o app (o mesmo shell ou um novo igual) e a cor e o ícone das abas
 pub(crate) mod restaurar;
 #[cfg(test)]
@@ -538,8 +542,10 @@ pub struct Conversa {
     /// interromper).
     copiar_selecao: Option<Subscription>,
     rajada: crate::nativo_ui::Rajada,
-    historico: Vec<String>,
-    pos_historico: Option<usize>,
+    /// O que foi mandado por esta caixa nesta execução (agente, hora, texto): entra no ↑ antes de o transcript ter.
+    historico: Vec<(Option<String>, i64, String)>,
+    /// O passeio do ↑/↓ em andamento (com o rascunho).
+    percurso: Option<setas::Percurso>,
     erro: Option<String>,
     /// Quantas linhas a lista tinha com a resposta ao vivo (para recontar quando ela aparece ou some).
     com_ao_vivo: bool,
@@ -693,6 +699,9 @@ pub struct Conversa {
     /// Nos testes, os terminais novos nascem sem processo (`teste-1`, `teste-2`…).
     #[cfg(test)]
     pub shells_de_teste: Option<u32>,
+    /// Nos testes, as pastas das contas (com um `history.jsonl` falso) no lugar das do escritório.
+    #[cfg(test)]
+    pub pastas_claude_de_teste: Option<Vec<std::path::PathBuf>>,
 }
 
 /// Uma sessão do histórico aberta na janela: só leitura.
@@ -960,7 +969,7 @@ impl Conversa {
             copiar_selecao: None,
             rajada: Default::default(),
             historico: Vec::new(),
-            pos_historico: None,
+            percurso: None,
             erro: None,
             com_ao_vivo: false,
             marcadas: (String::new(), HashMap::new()),
@@ -1044,6 +1053,8 @@ impl Conversa {
             editor_aberto: None,
             #[cfg(test)]
             shells_de_teste: None,
+            #[cfg(test)]
+            pastas_claude_de_teste: None,
         }
     }
 
@@ -1071,6 +1082,7 @@ impl Conversa {
         self.msg = None;
         self.confirmar = None;
         self.menu = None;
+        self.percurso = None;
         self.carregar(&[], false);
         self.sincronizar(cx);
         cx.notify();
@@ -1197,6 +1209,7 @@ impl Conversa {
         self.sala = String::new();
         self.abas.clear();
         self.msg = None;
+        self.percurso = None;
         let caminho = s.caminho.clone();
         self.cwd = s.cwd.clone();
         self.sessao_historico = Some(s);
@@ -2056,13 +2069,14 @@ impl Conversa {
     }
 
     fn guardar_no_historico(&mut self, texto: &str) {
-        if self.historico.last().map(String::as_str) != Some(texto) {
-            self.historico.push(texto.to_string());
+        let agente = self.agente_id.clone();
+        if self.historico.last().is_none_or(|(a, _, t)| *a != agente || t != texto) {
+            self.historico.push((agente, crate::escritorio::agora_ms(), texto.to_string()));
         }
         if self.historico.len() > 100 {
             self.historico.remove(0);
         }
-        self.pos_historico = None;
+        self.percurso = None;
     }
 
     /// Relê o gatilho na posição do cursor e monta as sugestões ("/" comandos da sessão, "@" arquivos da pasta).
@@ -2140,7 +2154,7 @@ impl Conversa {
     }
 
     /// As teclas especiais da caixa: as sugestões abertas pegam ↑ ↓ Enter Tab e Esc; Ctrl+V com imagem anexa; Esc com
-    /// ele trabalhando interrompe; Shift+Tab troca o modo; ↑/↓ no começo e no fim percorrem o que você mandou.
+    /// ele trabalhando interrompe; Shift+Tab troca o modo; ↑/↓ na primeira e na última linha percorrem os prompts já digitados.
     /// `true` = tratada (a caixa não recebe).
     fn tecla_da_caixa(&mut self, k: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let m = &k.modifiers;
@@ -2347,28 +2361,64 @@ impl Conversa {
             .detach();
     }
 
-    /// ↑ no começo da caixa (ou ↓ no fim) percorre o que você mandou.
+    /// ↑ na primeira linha da caixa (ou ↓ na última) percorre os prompts já digitados, como no Claude Code: os desta
+    /// conversa e depois os do projeto (`setas`). Ao começar a subir, o que estava digitado fica guardado e volta descendo
+    /// além do mais novo. O cursor vai para o fim do texto.
     fn percorrer_historico(&mut self, para_cima: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(caixa) = self.caixa.clone() else { return false };
         let (texto, cursor) = {
             let c = caixa.read(cx);
             (c.value().to_string(), c.cursor())
         };
-        if self.historico.is_empty() || (para_cima && texto[..cursor.min(texto.len())].contains('\n')) || (!para_cima && texto[cursor.min(texto.len())..].contains('\n')) {
+        let antes = texto.get(..cursor).unwrap_or(&texto);
+        let depois = texto.get(cursor..).unwrap_or("");
+        if (para_cima && antes.contains('\n')) || (!para_cima && depois.contains('\n')) {
             return false;
         }
-        let n = self.historico.len();
-        let novo = match (self.pos_historico, para_cima) {
-            (None, true) => Some(n - 1),
-            (Some(0), true) => Some(0),
-            (Some(i), true) => Some(i - 1),
-            (Some(i), false) if i + 1 < n => Some(i + 1),
-            (_, false) => None,
-        };
-        self.pos_historico = novo;
-        let valor = novo.map(|i| self.historico[i].clone()).unwrap_or_default();
-        caixa.update(cx, |c, cx| c.set_value(valor, window, cx));
+        if para_cima && self.percurso.is_none() {
+            let lista = self.lista_do_historico(cx);
+            if lista.is_empty() {
+                return false;
+            }
+            self.percurso = Some(setas::Percurso::novo(lista, texto));
+        }
+        let Some(p) = self.percurso.as_mut() else { return false };
+        let valor = if para_cima { p.subir() } else { p.descer() }.map(String::from);
+        if p.terminou() {
+            self.percurso = None;
+        }
+        // no mais antigo, fica onde está (a tecla não vai à caixa)
+        let Some(valor) = valor else { return para_cima };
+        caixa.update(cx, |c, cx| {
+            let fim = valor.len();
+            c.set_value(valor, window, cx);
+            c.set_selected_range(fim..fim, cx);
+        });
+        cx.notify();
         true
+    }
+
+    /// A lista do ↑ agora: os prompts desta conversa (o transcript e o que foi mandado daqui) e os do projeto.
+    fn lista_do_historico(&self, cx: &App) -> Vec<String> {
+        let mut conversa = setas::prompts_do_log(&self.log.itens);
+        conversa.extend(self.historico.iter().filter(|(a, _, _)| *a == self.agente_id).map(|(_, at, t)| (*at, t.clone())));
+        let projeto = match self.cwd.as_deref().filter(|c| !c.is_empty()) {
+            Some(cwd) => nucleo::prompts::do_projeto(&self.pastas_claude(cx), cwd),
+            None => Vec::new(),
+        };
+        let sessao = self.agente.as_ref().map(|a| a.session_id.as_str()).filter(|s| !s.is_empty());
+        setas::montar(conversa, projeto, sessao)
+    }
+
+    /// As pastas das contas do Claude Code (onde fica o `history.jsonl` de cada uma).
+    fn pastas_claude(&self, cx: &App) -> Vec<std::path::PathBuf> {
+        #[cfg(test)]
+        if let Some(p) = &self.pastas_claude_de_teste {
+            return p.clone();
+        }
+        let Some(esc) = &self.escritorio else { return Vec::new() };
+        let contas = &esc.read(cx).snapshot.accounts;
+        contas.iter().filter(|a| a.provider != Some(nucleo::tipos::Provider::Codex) && !a.config_dir.is_empty()).map(|a| std::path::PathBuf::from(&a.config_dir)).collect()
     }
 
     /// Troca a conversa mostrada (o `init` do app original).

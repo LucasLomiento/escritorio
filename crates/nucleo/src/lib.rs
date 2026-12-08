@@ -14,6 +14,7 @@ pub mod conversa;
 pub mod fachada;
 pub mod historico;
 pub mod historico_pasta;
+pub mod prompts;
 pub mod modelo;
 pub mod registro;
 pub mod shells;
