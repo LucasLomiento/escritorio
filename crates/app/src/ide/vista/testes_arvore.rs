@@ -225,3 +225,28 @@ fn pasta_fechada_abre_com_o_mouse_parado() {
     });
     assert_eq!(ler(d.path(), "pasta/a.txt"), "a\n");
 }
+
+#[test]
+fn arquivos_criados_por_fora_aparecem_sem_o_git_mudar() {
+    // fora de um repositório o status do git nunca muda: a árvore tem que ver o disco mesmo assim
+    let mut cx = TestAppContext::single();
+    preparar(&mut cx);
+    let d = sala(&[("pasta/a.txt", "a\n")], &[]);
+    let (ide, vcx) = janela_com_ide(&mut cx, d.path());
+    abrir_pasta(&ide, vcx, "pasta");
+    // um agente cria uma pasta nova com arquivos na raiz e um arquivo na pasta aberta
+    std::fs::create_dir_all(d.path().join("nova/sub")).unwrap();
+    std::fs::write(d.path().join("nova/sub/x.txt"), "x\n").unwrap();
+    std::fs::write(d.path().join("pasta/b.txt"), "b\n").unwrap();
+    ide.update(vcx, |i, cx| i.reler_git(cx));
+    vcx.run_until_parked();
+    let nomes = |vcx: &mut VisualTestContext, p: &str| ide.read_with(vcx, |i, _| i.listas.get(p).map(|l| l.iter().map(|e| e.nome.clone()).collect::<Vec<_>>()).unwrap_or_default());
+    let raiz = nomes(vcx, "");
+    assert!(raiz.contains(&"nova".to_string()), "a pasta nova aparece na raiz: {raiz:?}");
+    assert_eq!(nomes(vcx, "pasta"), vec!["a.txt".to_string(), "b.txt".to_string()]);
+    // e some quando é apagada
+    std::fs::remove_dir_all(d.path().join("nova")).unwrap();
+    ide.update(vcx, |i, cx| i.reler_git(cx));
+    vcx.run_until_parked();
+    assert!(!nomes(vcx, "").contains(&"nova".to_string()));
+}
