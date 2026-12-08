@@ -939,6 +939,22 @@ impl Ide {
         self.operar_simples(tr!("Continuando…").into(), None, move |raiz| ga::continuar(raiz, op), cx);
     }
 
+    /// "Resolver conflitos com o Claude": a lista dos arquivos em conflito vai para a conversa nativa do projeto.
+    pub(super) fn resolver_conflitos_com_o_claude(&mut self, op: Operacao, arquivos: Vec<String>, cx: &mut Context<Self>) {
+        let operacao = match op {
+            Operacao::Merge => "merge",
+            Operacao::Rebase => "rebase",
+            Operacao::CherryPick => "cherry-pick",
+            Operacao::Revert => "revert",
+        };
+        let pedido = crate::pedir_ao_claude::Pedido::Conflitos { raiz: self.raiz.clone(), arquivos, operacao };
+        match crate::pedir_ao_claude::pedir(pedido, cx) {
+            Ok(()) => self.nota(tr!("Pedido mandado para a conversa do Claude.").into()),
+            Err(e) => self.aviso(e),
+        }
+        cx.notify();
+    }
+
     pub(super) fn iniciar_repositorio(&mut self, cx: &mut Context<Self>) {
         self.operar_simples(tr!("Iniciando o repositório…").into(), Some(tr!("Repositório git criado.").into()), ga::iniciar, cx);
     }

@@ -244,7 +244,8 @@
 "Desligar o Remote Control" = "Turn off Remote Control"
 "{tecla} troca" = "{tecla} switches"
 "Enviar (Enter) · Shift+Enter quebra a linha" = "Send (Enter) · Shift+Enter adds a line"
-"Pôr na fila (Enter): ele lê quando puder · {tecla} interrompe" = "Queue (Enter): Claude reads it when it can · {tecla} interrupts"
+"Pôr na fila ({enviar}): vai quando ele terminar o turno · {tecla} interrompe" = "Queue ({enviar}): goes when Claude finishes the turn · {tecla} interrupts"
+"Enviar (Ctrl+Enter) · Enter quebra a linha" = "Send (Ctrl+Enter) · Enter adds a line"
 "Parar" = "Stop"
 "Subagentes rodando" = "Running subagents"
 "O quanto ele pensa antes de responder: mais esforço, respostas melhores e mais demoradas. Vale só para esta sessão." = "How much Claude thinks before answering: more effort gives better, slower answers. Applies to this session only."
@@ -315,3 +316,30 @@
 "Banco de dados" = "Database"
 "Globo" = "Globe"
 "Bug" = "Bug"
+
+[conversa/avisos]
+"Tentando de novo ({n}/{max})…" = "Retrying ({n}/{max})…"
+"Tentando de novo ({n}/{max}) em {s} s…" = "Retrying ({n}/{max}) in {s}s…"
+"Tentando de novo (tentativa {n})…" = "Retrying (attempt {n})…"
+"Tentando de novo (tentativa {n}) em {s} s…" = "Retrying (attempt {n}) in {s}s…"
+"Limite de uso" = "Usage limit"
+"Limite de uso atingido" = "Usage limit reached"
+"Perto do limite de uso ({pct}%)" = "Close to the usage limit ({pct}%)"
+"Perto do limite de uso" = "Close to the usage limit"
+"libera às {hora}" = "resets at {hora}"
+"libera em {dia} às {hora}" = "resets {dia} at {hora}"
+"limite de 5 horas" = "5-hour limit"
+"limite semanal" = "weekly limit"
+"limite semanal do Opus" = "weekly Opus limit"
+"limite semanal do Sonnet" = "weekly Sonnet limit"
+"uso extra" = "extra usage"
+
+[conversa/fila]
+"Na fila do Bullpen: vai para o Claude quando ele terminar o turno" = "Queued in Bullpen: goes to Claude when it finishes the turn"
+"Mandar agora (ele lê no meio do trabalho)" = "Send now (Claude reads it mid-task)"
+"Editar (volta para a caixa)" = "Edit (back to the input box)"
+"Tirar da fila" = "Remove from queue"
+
+[conversa/abrir_ferramenta]
+"Abrir o diff na IDE (sem diff, o arquivo)" = "Open the diff in the IDE (the file if there is no diff)"
+"Abrir o arquivo na IDE" = "Open the file in the IDE"

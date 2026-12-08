@@ -67,12 +67,15 @@ pub struct Preferencias {
     /// Como os agentes aparecem: "jogadores" (jogadores de beisebol, o boné na cor do estado e uma jogada para cada
     /// estado) ou "pessoas" (os bonecos do escritório). Outro valor (ou vazio) = jogadores.
     pub estilo_agentes: String,
+    /// Na caixa da conversa nativa, o Ctrl+Enter envia e o Enter quebra a linha (como o `useCtrlEnterToSend` da extensão
+    /// do VS Code). Desligado (o padrão): o Enter envia e o Shift+Enter quebra a linha; o Ctrl+Enter também envia.
+    pub enviar_com_ctrl_enter: bool,
 }
 
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, logo: String::new(), estilo_agentes: "jogadores".into() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, logo: String::new(), estilo_agentes: "jogadores".into(), enviar_com_ctrl_enter: false }
     }
 }
 
@@ -230,6 +233,17 @@ mod testes {
         let desligado: Preferencias = serde_json::from_str(r#"{"restaurarTerminais": false}"#).unwrap();
         assert!(!desligado.restaurar_terminais);
         assert_eq!(serde_json::to_value(&desligado).unwrap()["restaurarTerminais"], false);
+    }
+
+    #[test]
+    fn enviar_com_enter_por_padrao_e_ctrl_enter_quando_escolhido() {
+        assert!(!Preferencias::default().enviar_com_ctrl_enter);
+        // as de uma versão anterior não têm a chave: o Enter envia
+        let antigas: Preferencias = serde_json::from_str(r#"{"shell": "pwsh"}"#).unwrap();
+        assert!(!antigas.enviar_com_ctrl_enter);
+        let ctrl: Preferencias = serde_json::from_str(r#"{"enviarComCtrlEnter": true}"#).unwrap();
+        assert!(ctrl.enviar_com_ctrl_enter);
+        assert_eq!(serde_json::to_value(&ctrl).unwrap()["enviarComCtrlEnter"], true);
     }
 
     #[test]

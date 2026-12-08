@@ -32,6 +32,20 @@ mod rodar;
 mod terminal_editor;
 // ↑/↓ na caixa: os prompts já digitados nesta conversa e no projeto
 mod setas;
+// "Tentando de novo…" e "Limite de uso…" em cima da caixa da conversa nativa
+mod avisos;
+// a fila do app: o que vai com o Claude trabalhando espera aqui (mandar agora, editar, tirar)
+mod fila;
+#[cfg(test)]
+mod testes_fila;
+// Enter ou Ctrl+Enter para enviar (a preferência)
+mod enviar_tecla;
+// Ctrl+Alt+↑/↓ entre os seus prompts e o foco na caixa (os atalhos da conversa)
+mod navegar;
+// o caminho de uma edição ou leitura abre na IDE (o diff, ou o arquivo na linha)
+mod abrir_ferramenta;
+#[cfg(test)]
+mod testes_abrir_ferramenta;
 #[cfg(test)]
 mod testes_setas;
 // os terminais guardados que voltam ao reabrir o app (o mesmo shell ou um novo igual) e a cor e o ícone das abas
@@ -639,6 +653,8 @@ pub struct Conversa {
     pub sessao_historico: Option<SessaoHistorico>,
     /// Imagens coladas ou soltas para a próxima mensagem (o envio e a miniatura).
     anexos: Vec<(sessoes::Imagem, std::sync::Arc<gpui::Image>)>,
+    /// As mensagens mandadas com o Claude trabalhando, seguras no app até o turno acabar (`conversa/fila.rs`).
+    fila_local: fila::FilaLocal,
     /// Uma mensagem saindo: a caixa e os anexos só se limpam quando ela sai (e outro Enter não a manda de novo).
     enviando: bool,
     /// Separar (na principal) / voltar para dentro (na separada).
@@ -1026,6 +1042,7 @@ impl Conversa {
             arquivos_sessao: None,
             lendo_arquivos: false,
             anexos: Vec::new(),
+            fila_local: Default::default(),
             enviando: false,
             ao_separar: None,
             ao_outra_janela: None,
@@ -2046,6 +2063,9 @@ impl Conversa {
         if self.enviando {
             return;
         }
+        if self.segurar_se_ocupado(&texto, &caixa, window, cx) {
+            return;
+        }
         self.enviando = true;
         let imagens: Vec<sessoes::Imagem> = self.anexos.iter().map(|(i, _)| i.clone()).collect();
         let enviados = self.anexos.len();
@@ -2205,6 +2225,9 @@ impl Conversa {
                 }
                 _ => {}
             }
+        }
+        if self.atalho_de_navegacao(k, cx) {
+            return true;
         }
         if m.control && !m.shift && !m.alt && k.key == "v" {
             return self.colar_imagem(cx);
@@ -3338,9 +3361,14 @@ impl Conversa {
                     this.atualizar_sugestoes(cx);
                     cx.notify();
                 }
-                if let InputEvent::PressEnter { shift: false, secondary: false } = ev {
+                if let InputEvent::PressEnter { shift: false, secondary } = ev {
+                    // com "Enviar com Ctrl+Enter", o Enter só quebra a linha (`conversa/enviar_tecla.rs`)
+                    if enviar_tecla::ao_enter(*secondary, enviar_tecla::ctrl_envia(cx)) == enviar_tecla::AoEnter::NovaLinha {
+                        caixa.update(cx, |c, cx| c.insert("\n", window, cx));
+                        return;
+                    }
                     // Enter no meio de um ditado (voxtype): quebra a linha; quem manda é o seu Enter
-                    if this.rajada.enter_do_ditado(crate::escritorio::agora_ms()) {
+                    if !*secondary && this.rajada.enter_do_ditado(crate::escritorio::agora_ms()) {
                         caixa.update(cx, |c, cx| c.insert("\n", window, cx));
                         return;
                     }
@@ -3412,6 +3440,7 @@ impl Conversa {
                 .child(el)
         });
         let fila: Vec<String> = est.fila.iter().map(|f| if f.imagens > 0 { format!("{} {}", f.texto, trn!(f.imagens, "[{n} imagem]", "[{n} imagens]")) } else { f.texto.clone() }).collect();
+        let fila_local = self.fila_local_el(t, c, cx);
         let microfone = (!fim).then(|| self.microfone(t, cx));
         let cartao_ditado = self.cartao_ditado(t, cx);
         let barra = self.barra_da_caixa(t, &est, cx);
@@ -3427,6 +3456,7 @@ impl Conversa {
             .children(cartao)
             .children(cartao_ditado)
             .children(self.erro.clone().or(est.erro.clone()).map(|e| div().px(px(16.)).pt(px(6.)).text_color(t.erro).child(e)))
+            .children(avisos::el(est.aviso.as_ref(), t, c))
             .children(self.aviso.clone().map(|a| div().px(px(16.)).pt(px(6.)).text_color(t.st_esperando).child(a)))
             // ligado, só a pílula do botão Remote Control diz (o link fica no menu dele, para copiar); aqui, só o erro
             .children(est.remoto.clone().filter(|_| !fim).and_then(|r| match (r.url, r.erro) {
@@ -3436,6 +3466,7 @@ impl Conversa {
             .children(fila.into_iter().map(|f| {
                 div().px(px(16.)).pt(px(4.)).flex().gap(px(8.)).text_color(c.dim).child("⏳").child(div().min_w_0().truncate().child(f))
             }))
+            .children(fila_local)
             .when(!self.anexos.is_empty(), |d| {
                 d.child(div().flex().flex_wrap().gap(px(8.)).pt(px(6.)).pr(px(16.)).pl(px(34.)).children(self.anexos.iter().enumerate().map(|(i, (_, im))| {
                     div()
@@ -4127,7 +4158,7 @@ fn corpo_nativo(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, 
                 .rounded(px(4.))
                 .hover(|d| d.bg(t.hover))
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(c.forte).child(nome))
-                .when(!args.is_empty(), |d| d.child(mono_nativo(t).min_w_0().truncate().text_color(c.args).child(args_sem_parenteses(&args).to_string())))
+                .when(!args.is_empty(), |d| d.child(abrir_ferramenta::args_el(nome_ferramenta, args_sem_parenteses(&args), input.as_deref(), key, c, t)))
                 .children(resumo.map(|(r, e)| div().flex_none().text_size(px(12.)).text_color(if e { c.erro } else { c.dim }).child(r)))
                 .child(div().flex_1())
                 .child(seta(aberto, c.dim))
@@ -4468,6 +4499,10 @@ impl Render for Conversa {
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
+                if this.atalho_de_navegacao(k, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if crate::atalhos::bate(cx, crate::atalhos::Acao::ConversaBuscar, k) {
                     // o terminal à vista (um shell, a tela inteira do Claude em "Tudo") tem a busca dele: com o foco nele,
                     // ele mesmo a abre e a tecla nem chega aqui. A conversa lida, ou a filtrada por cima do Claude, busca aqui

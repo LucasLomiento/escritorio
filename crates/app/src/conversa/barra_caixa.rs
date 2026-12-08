@@ -695,8 +695,12 @@ impl Conversa {
         // enviar (o quadrado na cor do Claude com a seta branca), pôr na fila ou parar
         let botao = nu::botao_enviar(tem_texto, ocupado, fim);
         let dica = match botao {
-            nu::BotaoEnviar::Desligado | nu::BotaoEnviar::Enviar => tr!("Enviar (Enter) · Shift+Enter quebra a linha").to_string(),
-            nu::BotaoEnviar::NaFila => trf!("Pôr na fila (Enter): ele lê quando puder · {tecla} interrompe", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::Interromper)),
+            nu::BotaoEnviar::Desligado | nu::BotaoEnviar::Enviar => super::enviar_tecla::dica_enviar(super::enviar_tecla::ctrl_envia(cx)).to_string(),
+            nu::BotaoEnviar::NaFila => trf!(
+                "Pôr na fila ({enviar}): vai quando ele terminar o turno · {tecla} interrompe",
+                enviar = super::enviar_tecla::tecla(super::enviar_tecla::ctrl_envia(cx)),
+                tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::Interromper)
+            ),
             nu::BotaoEnviar::Parar => crate::atalhos::com_tecla(cx, tr!("Parar"), crate::atalhos::Acao::Interromper),
         };
         let (fundo, fundo_hover, frente) = nu::cores_do_enviar(botao);

@@ -25,6 +25,20 @@ pub fn abrir_caminho(abs: PathBuf, pos: Option<(u32, u32)>, cx: &mut App) -> boo
     }
 }
 
+/// Quem abre o diff do git de um arquivo (absoluto) na IDE, como o clique numa edição da conversa: a janela principal.
+/// Sem diff, abre o arquivo na linha e coluna. `false` se não abriu.
+pub struct AbrirDiffNaIde(pub AbreCaminho);
+
+impl Global for AbrirDiffNaIde {}
+
+/// Abre o diff do arquivo na IDE (sem quem atenda o diff, abre o arquivo).
+pub fn abrir_diff(abs: PathBuf, pos: Option<(u32, u32)>, cx: &mut App) -> bool {
+    match cx.try_global::<AbrirDiffNaIde>().map(|g| g.0.clone()) {
+        Some(f) => f(abs, pos, cx),
+        None => abrir_caminho(abs, pos, cx),
+    }
+}
+
 pub fn casa() -> Option<PathBuf> {
     Some(PathBuf::from(nucleo::caminhos::casa()))
 }

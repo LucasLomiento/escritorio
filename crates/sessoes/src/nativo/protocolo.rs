@@ -18,7 +18,7 @@
 use std::collections::{HashMap, HashSet};
 
 use nucleo::atividade::describe_tool;
-use nucleo::tipos::{AoVivo, Ms, NativoCache, NativoComando, NativoEstado, NativoModelo, NativoNaFila, NativoRemoto};
+use nucleo::tipos::{AoVivo, Ms, NativoAviso, NativoCache, NativoComando, NativoEstado, NativoModelo, NativoNaFila, NativoRemoto};
 use serde_json::{Map, Value, json};
 use traducao::traduzir;
 
@@ -241,6 +241,8 @@ pub struct Leitor {
     cache_msg: Option<String>,
     /// Quando saiu o último pedido ao modelo que ainda não teve resposta (a âncora do cache).
     pedido_em: Option<Ms>,
+    /// Tentando de novo ou no limite de uso (`avisos.rs`).
+    pub aviso: Option<NativoAviso>,
     /// Pedidos de permissão sem resposta, por request_id.
     pub pedidos: HashMap<String, PedidoNativo>,
     /// Ferramentas em andamento (tool_use sem resultado ainda), na ordem, para a fase.
@@ -290,6 +292,7 @@ impl Leitor {
             cache: None,
             cache_msg: None,
             pedido_em: None,
+            aviso: None,
             pedidos: HashMap::new(),
             ferramentas: Vec::new(),
             seq_fila: 0,
@@ -322,6 +325,7 @@ impl Leitor {
             modelo_servido: self.modelo_servido.clone().filter(|m| !m.is_empty()),
             esforco: self.esforco.clone().filter(|e| !e.is_empty()),
             cache: self.cache.clone(),
+            aviso: self.aviso.clone(),
         }
     }
 
@@ -350,6 +354,7 @@ impl Leitor {
             self.comecar(None);
         }
         self.erro = transbordou.then(|| trf!("A fila passou de {n} mensagens: a mais antiga saiu da lista (o Claude ainda vai lê-la).", n = FILA_MAX));
+        super::avisos::ao_enviar(&mut self.aviso);
         self.anotar_pedido();
         item
     }
@@ -399,6 +404,7 @@ impl Leitor {
                 return vec![Efeito::FimDoTurno];
             }
             Some("control_request") => return self.pedido(m),
+            Some("rate_limit_event") => super::avisos::ao_limite(&mut self.aviso, m),
             Some("control_cancel_request") => {
                 let Some(id) = texto(m.get("request_id")) else { return Vec::new() };
                 if self.pedidos.remove(id).is_none() {
@@ -501,6 +507,8 @@ impl Leitor {
                     _ => {}
                 }
             }
+            Some("api_retry") => self.aviso = Some(super::avisos::de_tentativa(m, (self.agora)())),
+            Some("rate_limit_event") => super::avisos::ao_limite(&mut self.aviso, m),
             Some("thinking_tokens") => {
                 if let Some(n) = numero(m.get("estimated_tokens")) {
                     self.tokens_pensando = self.tokens_pensando.max(n.max(0.0) as u64);
@@ -534,6 +542,7 @@ impl Leitor {
                     self.quadro_do_cache(&id, u);
                 }
                 self.comecar(None);
+                super::avisos::ao_continuar(&mut self.aviso);
                 self.ao_vivo = Some(AoVivo { id, texto: String::new(), pensando: false, uuid: None });
             }
             Some("content_block_start") => {
@@ -695,6 +704,7 @@ impl Leitor {
 
     fn resultado(&mut self, m: &Map<String, Value>) {
         self.terminar();
+        super::avisos::ao_terminar(&mut self.aviso);
         let usage = objeto(m.get("usage"));
         let soma = |u: Option<&Map<String, Value>>| -> f64 {
             ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().map(|k| numero(u.and_then(|u| u.get(*k))).unwrap_or(0.0)).sum()

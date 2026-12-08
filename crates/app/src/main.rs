@@ -42,6 +42,8 @@ mod novo_agente;
 mod lugar_conversa;
 mod marca;
 mod painel;
+// "Corrigir com o Claude" e "Resolver conflitos com o Claude" (o pedido que a IDE manda à conversa)
+mod pedir_ao_claude;
 mod panico;
 mod preferencias;
 mod principal;
