@@ -39,15 +39,23 @@ pub fn path_de_busca() -> Option<std::ffi::OsString> {
     ponte_ias::sessao::path_de_busca(std::env::var_os("PATH").as_deref(), &|k| std::env::var_os(k))
 }
 
-/// O programa de uma sessão de outra IA (`id`: `chatgpt`, `gemini`, `nemotron`; o `Config::programa_de_outra_ia` das
-/// sessões), montado na hora pelo `ponte-ias`: o Codex CLI, o `agy` ou o Codex com o provedor da NVIDIA e o modelo das
-/// Configurações. `None`: o programa (ou, no Nemotron, a variável da chave) não está neste computador. Uma IA que a
-/// pessoa acrescentar entra aqui com o `ponte_ias::sessao::codex_com_provedor`.
+/// Os ajustes das outras IAs das Configurações, para as sessões (os modelos e as cadastradas).
+fn ajustes_das_sessoes() -> ponte_ias::ajustes::Ajustes {
+    let p = Preferencias::carregar();
+    p.outras_ias.ajustes(pasta_de_dados(), &p.idioma, planos(&p.outras_ias))
+}
+
+/// O programa de uma sessão de outra IA (`id`: `chatgpt`, `gemini`, `nemotron` ou o de uma cadastrada; o
+/// `Config::programa_de_outra_ia` das sessões), montado na hora pelo `ponte-ias`: o Codex CLI, o `agy` ou o Codex com o
+/// provedor da NVIDIA (ou o da cadastrada), com o modelo das Configurações. `None`: o programa (ou a variável da chave)
+/// não está neste computador.
 pub fn programa_da_sessao(id: &str) -> Option<sessoes::ProgramaDeOutraIa> {
-    let ia = Ia::TODAS.into_iter().find(|ia| ia.chave() == id)?;
-    let modelo = Preferencias::carregar().outras_ias.modelo_nemotron();
-    let s = ponte_ias::sessao::montar(ia, path_de_busca().as_deref(), &ponte_ias::sessao::tem_var_no_processo, &modelo)?;
-    Some(sessoes::ProgramaDeOutraIa { ia: outra_ia(ia), programa: s.programa, args: s.args, env: s.env })
+    let a = ajustes_das_sessoes();
+    let ia = a.todas().into_iter().find(|ia| ia.chave() == id)?;
+    let s = ponte_ias::sessao::montar(ia, &a, path_de_busca().as_deref(), &ponte_ias::sessao::tem_var_no_processo)?;
+    let mut oi = outra_ia(ia);
+    oi.nome = a.nome(ia).to_string();
+    Some(sessoes::ProgramaDeOutraIa { ia: oi, programa: s.programa, args: s.args, env: s.env })
 }
 
 /// A IA como vai com a sessão e com o agente do escritório (o tipo, o nome e a cor da camisa).
@@ -56,7 +64,7 @@ pub fn outra_ia(ia: Ia) -> nucleo::tipos::OutraIa {
 }
 
 /// As IAs que dá para abrir numa sessão agora (o Codex achado; o `agy` achado; o Codex e a variável da chave da
-/// NVIDIA), para o Nova sessão: procuradas de novo a cada poucos segundos (quem desenha pergunta a cada quadro).
+/// NVIDIA ou da cadastrada), para o Nova sessão: procuradas de novo a cada poucos segundos (quem desenha pergunta a cada quadro).
 pub fn sessoes_prontas() -> Vec<Ia> {
     #[cfg(test)]
     if let Some(v) = PRONTAS_DE_TESTE.with(|p| p.borrow().clone()) {
@@ -65,7 +73,7 @@ pub fn sessoes_prontas() -> Vec<Ia> {
     static PRONTAS: Mutex<Option<(Instant, Vec<Ia>)>> = Mutex::new(None);
     let mut g = PRONTAS.lock().unwrap_or_else(|e| e.into_inner());
     if g.as_ref().is_none_or(|(quando, _)| quando.elapsed() > Duration::from_secs(5)) {
-        *g = Some((Instant::now(), ponte_ias::sessao::prontas(path_de_busca().as_deref(), &ponte_ias::sessao::tem_var_no_processo)));
+        *g = Some((Instant::now(), ponte_ias::sessao::prontas(&ajustes_das_sessoes(), path_de_busca().as_deref(), &ponte_ias::sessao::tem_var_no_processo)));
     }
     g.as_ref().map(|(_, v)| v.clone()).unwrap_or_default()
 }

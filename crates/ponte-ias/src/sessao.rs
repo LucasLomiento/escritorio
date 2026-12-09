@@ -8,8 +8,10 @@
 //! - Nemotron: o Codex CLI com o provedor da NVIDIA (`-c model_providers.nvidia.*`, ver [`NVIDIA`]) e o modelo das
 //!   Configurações (`-m`); a chave fica na variável [`ajustes::VAR_CHAVE_NVIDIA`], que só o Codex lê.
 //!
-//! Um provedor qualquer pelo Codex (uma IA que a pessoa acrescentar, pelo Responses API) é um [`ProvedorDoCodex`] e
-//! uma chamada a [`codex_com_provedor`]. Nunca vão opções que pulam as aprovações (o
+//! - as IAs que a pessoa cadastrar (Suas IAs): o Codex CLI com o provedor de cada uma (um [`ProvedorDoCodex`]) e o
+//!   modelo do cadastro.
+//!
+//! O ChatGPT e o Gemini abrem com o modelo escolhido nas Configurações (`-m` do Codex, `--model` do `agy`), se houver. Nunca vão opções que pulam as aprovações (o
 //! gerente das sessões recusa).
 //!
 //! O app só confere se a variável da chave existe; o valor não é lido nem guardado.
@@ -17,7 +19,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use crate::ajustes::{self, Ia};
+use crate::ajustes::{self, Ajustes, Ia, IaPropria};
 use crate::executor;
 
 /// O programa de uma sessão: o executável (que roda direto, sem shell), os argumentos e as variáveis a mais.
@@ -51,14 +53,20 @@ pub const NVIDIA: ProvedorDoCodex<'static> = ProvedorDoCodex {
     extras: &[("web_search", "disabled")],
 };
 
-/// A cor de cada IA (a camisa do boneco no escritório, "o outro time"): o verde do ChatGPT, o azul do Gemini e o
-/// verde-amarelado da NVIDIA.
+/// A cor de cada IA (a camisa do boneco no escritório, "o outro time"): o verde do ChatGPT, o azul do Gemini, o
+/// verde-amarelado da NVIDIA e, nas cadastradas, um roxo.
 pub fn cor(ia: Ia) -> &'static str {
     match ia {
         Ia::Chatgpt => "#10a37f",
         Ia::Gemini => "#4285f4",
         Ia::Nemotron => "#76b900",
+        Ia::Propria(_) => "#8e6bd8",
     }
+}
+
+/// O provedor do Codex de uma IA cadastrada (`nome`: o [`IaPropria::nome_do_codex`], que quem chama guarda).
+pub fn provedor_da_propria<'a>(p: &'a IaPropria, nome: &'a str) -> ProvedorDoCodex<'a> {
+    ProvedorDoCodex { id: p.id.as_str(), nome, base_url: p.url.trim(), env_key: p.variavel.trim(), wire_api: "responses", extras: &[("web_search", "disabled")] }
 }
 
 /// As opções `-c` de um provedor do Codex, cada opção e cada valor num argumento.
@@ -74,18 +82,18 @@ pub fn args_de_provedor(p: &ProvedorDoCodex) -> Vec<String> {
     pares.into_iter().flat_map(|(k, v)| ["-c".to_string(), executor::config_do_codex(&k, v)]).collect()
 }
 
-/// OS ARGUMENTOS DO MODELO DA SESSÃO: o único lugar onde eles são montados. Hoje só o Nemotron tem modelo escolhido
-/// nas Configurações (`-m`, o do Codex; inválido ou vazio, o padrão). Quando as Configurações tiverem o modelo do
-/// ChatGPT (`-m <modelo>`, do Codex) e o do Gemini (`--model <modelo>`, do `agy`), eles entram aqui.
-pub fn args_do_modelo(ia: Ia, modelo_nemotron: &str) -> Vec<String> {
-    match ia {
-        Ia::Nemotron => {
-            let m = modelo_nemotron.trim();
-            let m = if ajustes::modelo_valido(m) { m } else { ajustes::MODELO_NEMOTRON_PADRAO };
-            vec!["-m".to_string(), m.to_string()]
-        }
-        Ia::Chatgpt | Ia::Gemini => Vec::new(),
-    }
+/// OS ARGUMENTOS DO MODELO DA SESSÃO: o único lugar onde eles são montados, com o modelo das Configurações. O Nemotron
+/// sempre tem um (`-m`; inválido, o padrão); o ChatGPT (`-m`, do Codex) e o Gemini (`--model`, do `agy`) só se a
+/// pessoa escolheu um válido (senão, o padrão do programa); a cadastrada, o do cadastro (`-m`).
+pub fn args_do_modelo(ia: Ia, a: &Ajustes) -> Vec<String> {
+    let valido = |m: &str| Some(m.trim().to_string()).filter(|m| ajustes::modelo_valido(m));
+    let (opcao, modelo) = match ia {
+        Ia::Nemotron => ("-m", valido(a.modelo_nemotron()).or_else(|| Some(ajustes::MODELO_NEMOTRON_PADRAO.to_string()))),
+        Ia::Chatgpt => ("-m", a.modelo_chatgpt().and_then(valido)),
+        Ia::Gemini => ("--model", a.modelo_gemini().and_then(valido)),
+        Ia::Propria(_) => ("-m", a.propria(ia).and_then(|p| valido(&p.modelo))),
+    };
+    modelo.map(|m| vec![opcao.to_string(), m]).unwrap_or_default()
 }
 
 /// O Codex CLI que roda direto: um `.exe` (ou, fora do Windows, o arquivo achado); o `codex.cmd` do npm vira o
@@ -124,21 +132,27 @@ pub fn codex_com_provedor(path: Option<&OsStr>, p: &ProvedorDoCodex, tem_var: &d
 
 /// O programa da sessão de uma IA, pronto para abrir na pasta (o guardião abre na pasta do projeto; o Codex e o `agy`
 /// trabalham na pasta em que abrem). `path`: onde procurar (o PATH do app e as pastas dos instaladores, ver
-/// [`path_de_busca`]); `tem_var`: a variável existe e não está vazia (o Nemotron precisa da chave da NVIDIA).
-pub fn montar(ia: Ia, path: Option<&OsStr>, tem_var: &dyn Fn(&str) -> bool, modelo_nemotron: &str) -> Option<SessaoInterativa> {
-    let modelo = args_do_modelo(ia, modelo_nemotron);
+/// [`path_de_busca`]); `tem_var`: a variável existe e não está vazia (o Nemotron e as cadastradas precisam da chave);
+/// `a`: os ajustes das outras IAs (os modelos e as cadastradas; uma cadastrada com o cadastro errado não abre).
+pub fn montar(ia: Ia, a: &Ajustes, path: Option<&OsStr>, tem_var: &dyn Fn(&str) -> bool) -> Option<SessaoInterativa> {
+    let modelo = args_do_modelo(ia, a);
     let mut s = match ia {
         Ia::Chatgpt => codex(path)?,
         Ia::Gemini => agy(path)?,
         Ia::Nemotron => return codex_com_provedor(path, &NVIDIA, tem_var, modelo),
+        Ia::Propria(_) => {
+            let p = a.propria(ia).filter(|p| p.conferir().is_ok())?;
+            let nome = p.nome_do_codex();
+            return codex_com_provedor(path, &provedor_da_propria(p, &nome), tem_var, modelo);
+        }
     };
     s.args.extend(modelo);
     Some(s)
 }
 
-/// As IAs que dá para abrir numa sessão agora (na ordem de [`Ia::TODAS`]).
-pub fn prontas(path: Option<&OsStr>, tem_var: &dyn Fn(&str) -> bool) -> Vec<Ia> {
-    Ia::TODAS.into_iter().filter(|ia| montar(*ia, path, tem_var, "").is_some()).collect()
+/// As IAs que dá para abrir numa sessão agora (na ordem de [`Ajustes::todas`]: as três do app e as cadastradas).
+pub fn prontas(a: &Ajustes, path: Option<&OsStr>, tem_var: &dyn Fn(&str) -> bool) -> Vec<Ia> {
+    a.todas().into_iter().filter(|ia| montar(*ia, a, path, tem_var).is_some()).collect()
 }
 
 /// A variável existe e não está vazia neste processo (só a presença: o valor não sai daqui).
@@ -191,17 +205,17 @@ mod testes {
         let path = std::env::join_paths([&bin]).unwrap();
         let sem_chave = vars(&[]);
         let com_chave = vars(&[("NVIDIA_API_KEY", "chave-de-teste")]);
-        assert!(prontas(Some(&path), &com_chave).is_empty());
+        assert!(prontas(&Ajustes::default(), Some(&path), &com_chave).is_empty());
         criar(&bin.join(exe("codex")));
-        assert_eq!(prontas(Some(&path), &sem_chave), [Ia::Chatgpt]);
-        assert_eq!(prontas(Some(&path), &vars(&[("NVIDIA_API_KEY", "")])), [Ia::Chatgpt]);
-        assert_eq!(prontas(Some(&path), &com_chave), [Ia::Chatgpt, Ia::Nemotron]);
+        assert_eq!(prontas(&Ajustes::default(), Some(&path), &sem_chave), [Ia::Chatgpt]);
+        assert_eq!(prontas(&Ajustes::default(), Some(&path), &vars(&[("NVIDIA_API_KEY", "")])), [Ia::Chatgpt]);
+        assert_eq!(prontas(&Ajustes::default(), Some(&path), &com_chave), [Ia::Chatgpt, Ia::Nemotron]);
         criar(&bin.join(exe("agy")));
-        assert_eq!(prontas(Some(&path), &com_chave), Ia::TODAS);
+        assert_eq!(prontas(&Ajustes::default(), Some(&path), &com_chave), Ia::TODAS);
         // o Gemini CLI sozinho não abre a sessão do Gemini (só o agy)
         std::fs::remove_file(bin.join(exe("agy"))).unwrap();
         criar(&bin.join(exe("gemini")));
-        assert_eq!(prontas(Some(&path), &sem_chave), [Ia::Chatgpt]);
+        assert_eq!(prontas(&Ajustes::default(), Some(&path), &sem_chave), [Ia::Chatgpt]);
     }
 
     #[test]
@@ -216,9 +230,9 @@ mod testes {
             _ => None,
         };
         let vazio = std::env::join_paths([tmp.path().join("nada")]).unwrap();
-        assert_eq!(prontas(Some(&vazio), &vars(&[])), Vec::<Ia>::new());
+        assert_eq!(prontas(&Ajustes::default(), Some(&vazio), &vars(&[])), Vec::<Ia>::new());
         let path = path_de_busca(Some(&vazio), &var);
-        let s = montar(Ia::Gemini, path.as_deref(), &vars(&[]), "").unwrap();
+        let s = montar(Ia::Gemini, &Ajustes::default(), path.as_deref(), &vars(&[])).unwrap();
         assert_eq!(s, SessaoInterativa { programa: onde.join(exe("agy")), args: vec![], env: vec![] });
     }
 
@@ -230,11 +244,13 @@ mod testes {
         criar(&bin.join(exe("agy")));
         let path = std::env::join_paths([&bin]).unwrap();
         let chave = vars(&[("NVIDIA_API_KEY", "chave-de-teste")]);
-        let chatgpt = montar(Ia::Chatgpt, Some(&path), &chave, "nvidia/x").unwrap();
+        let mut a = Ajustes { modelo_nemotron: "nvidia/x".into(), ..Ajustes::default() };
+        let chatgpt = montar(Ia::Chatgpt, &a, Some(&path), &chave).unwrap();
         assert_eq!(chatgpt, SessaoInterativa { programa: bin.join(exe("codex")), args: vec![], env: vec![] });
-        let gemini = montar(Ia::Gemini, Some(&path), &chave, "").unwrap();
+        let gemini = montar(Ia::Gemini, &a, Some(&path), &chave).unwrap();
         assert_eq!(gemini, SessaoInterativa { programa: bin.join(exe("agy")), args: vec![], env: vec![] });
-        let nemotron = montar(Ia::Nemotron, Some(&path), &chave, "nvidia/nemotron-3-ultra-550b-a55b").unwrap();
+        a.modelo_nemotron = "nvidia/nemotron-3-ultra-550b-a55b".into();
+        let nemotron = montar(Ia::Nemotron, &a, Some(&path), &chave).unwrap();
         let esperado: Vec<String> = [
             "-c",
             "model_provider=nvidia",
@@ -256,14 +272,56 @@ mod testes {
         assert_eq!(nemotron.args, esperado);
         assert_eq!(nemotron.programa, bin.join(exe("codex")));
         // o mesmo que as chamadas do servidor passam (`executor::args_da_nvidia`)
-        assert_eq!(nemotron.args, executor::args_da_nvidia("nvidia/nemotron-3-ultra-550b-a55b"));
+        assert_eq!(nemotron.args, executor::args_do_provedor(&executor::Api::nvidia().provedor(), "nvidia/nemotron-3-ultra-550b-a55b"));
         // modelo vazio ou inválido: o padrão
-        let padrao = montar(Ia::Nemotron, Some(&path), &chave, "x y").unwrap();
+        a.modelo_nemotron = "x y".into();
+        let padrao = montar(Ia::Nemotron, &a, Some(&path), &chave).unwrap();
         assert_eq!(padrao.args.last().map(String::as_str), Some(ajustes::MODELO_NEMOTRON_PADRAO));
         // nada que pule as aprovações
         for s in [&chatgpt, &gemini, &nemotron] {
             assert!(s.args.iter().all(|a| !a.contains("dangerously") && !a.contains("yolo") && !a.contains("never") && !a.contains("bypass")), "{:?}", s.args);
         }
+        // o modelo escolhido do ChatGPT (-m) e do Gemini (--model); inválido, o padrão do programa
+        a.modelo_chatgpt = "gpt-6.2-sol".into();
+        a.modelo_gemini = "gemini-4-hydrogen-high".into();
+        assert_eq!(montar(Ia::Chatgpt, &a, Some(&path), &chave).unwrap().args, ["-m", "gpt-6.2-sol"]);
+        assert_eq!(montar(Ia::Gemini, &a, Some(&path), &chave).unwrap().args, ["--model", "gemini-4-hydrogen-high"]);
+        a.modelo_chatgpt = "x; y".into();
+        assert!(montar(Ia::Chatgpt, &a, Some(&path), &chave).unwrap().args.is_empty());
+    }
+
+    #[test]
+    fn uma_ia_cadastrada_abre_pelo_codex_com_o_provedor_dela() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        criar(&bin.join(exe("codex")));
+        let path = std::env::join_paths([&bin]).unwrap();
+        let p = IaPropria {
+            id: "minha".into(),
+            nome: "Minha IA".into(),
+            url: "https://exemplo.invalid/v1".into(),
+            variavel: "MINHA_CHAVE".into(),
+            modelo: "m1".into(),
+            ..IaPropria::default()
+        };
+        let ia = p.ia().unwrap();
+        let mut a = Ajustes { proprias: vec![p], ..Ajustes::default() };
+        let com_chave = vars(&[("MINHA_CHAVE", "x")]);
+        assert_eq!(prontas(&a, Some(&path), &vars(&[])), [Ia::Chatgpt]);
+        assert_eq!(prontas(&a, Some(&path), &com_chave), [Ia::Chatgpt, ia]);
+        let s = montar(ia, &a, Some(&path), &com_chave).unwrap();
+        assert_eq!(
+            s.args,
+            ["-c", "model_provider=minha", "-c", "model_providers.minha.name=Minha-IA", "-c", "model_providers.minha.base_url=https://exemplo.invalid/v1", "-c", "model_providers.minha.env_key=MINHA_CHAVE", "-c", "model_providers.minha.wire_api=responses", "-c", "web_search=disabled", "-m", "m1"]
+                .map(String::from)
+                .to_vec()
+        );
+        // o mesmo que as chamadas do servidor passam
+        assert_eq!(s.args, executor::args_do_provedor(&executor::Api::da_propria(&a.proprias[0], "Minha IA").provedor(), "m1"));
+        assert_eq!(cor(ia), "#8e6bd8");
+        // um cadastro que não vale não abre
+        a.proprias[0].url = "http://exemplo.invalid/v1".into();
+        assert!(montar(ia, &a, Some(&path), &com_chave).is_none());
     }
 
     #[test]

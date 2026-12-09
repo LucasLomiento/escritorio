@@ -49,6 +49,11 @@ pub struct Preferencias {
     /// Claude Code (sem `--permission-mode`), ou "auto", "default", "acceptEdits", "plan". As conversas retomadas voltam
     /// no modo que tinham (`sessoes::memoria`).
     pub modo_inicial: String,
+    /// O modelo das conversas novas: vazio = o padrão do Claude Code (sem `--model`), ou um dos [`MODELOS_INICIAIS`]
+    /// (os apelidos do Claude Code, que apontam para o modelo mais novo de cada família).
+    pub modelo_inicial: String,
+    /// O esforço das conversas novas: vazio = o padrão do Claude Code (sem `--effort`), ou um dos [`ESFORCOS_INICIAIS`].
+    pub esforco_inicial: String,
     /// Só no Windows: a pasta onde procurar instaladores novos (`Escritorio-<versão>-setup.exe`, ver `atualizacao`);
     /// vazia = desligado. O app não procura versões na internet.
     pub pasta_atualizacoes: String,
@@ -298,7 +303,7 @@ impl OutrasIas {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, logo: String::new(), estilo_agentes: "jogadores".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), modelo_inicial: String::new(), esforco_inicial: String::new(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, logo: String::new(), estilo_agentes: "jogadores".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
     }
 }
 
@@ -306,6 +311,12 @@ impl Global for Preferencias {}
 
 /// Os modos da preferência "Modo de permissão inicial" (vazio = o padrão do Claude Code; o bypass não entra).
 pub const MODOS_INICIAIS: [&str; 5] = ["", "auto", "default", "acceptEdits", "plan"];
+
+/// Os modelos oferecidos para as conversas novas (vazio: o padrão do Claude Code).
+pub const MODELOS_INICIAIS: [&str; 7] = ["", "fable", "opus", "opus[1m]", "sonnet", "sonnet[1m]", "haiku"];
+
+/// Os esforços oferecidos para as conversas novas (vazio: o padrão do Claude Code).
+pub const ESFORCOS_INICIAIS: [&str; 6] = ["", "low", "medium", "high", "xhigh", "max"];
 
 fn arquivo() -> std::path::PathBuf {
     nucleo::Config::padrao().dados.join("preferencias.json")
@@ -340,6 +351,16 @@ impl Preferencias {
     /// O modo de permissão das conversas novas, se é um dos oferecidos (senão, o padrão do Claude Code: vazio).
     pub fn modo_inicial(&self) -> &str {
         if MODOS_INICIAIS.contains(&self.modo_inicial.as_str()) { &self.modo_inicial } else { "" }
+    }
+
+    /// O modelo das conversas novas, se é um dos oferecidos (senão, o padrão do Claude Code: vazio).
+    pub fn modelo_inicial(&self) -> &str {
+        if MODELOS_INICIAIS.contains(&self.modelo_inicial.as_str()) { &self.modelo_inicial } else { "" }
+    }
+
+    /// O esforço das conversas novas, se é um dos oferecidos (senão, o padrão do Claude Code: vazio).
+    pub fn esforco_inicial(&self) -> &str {
+        if ESFORCOS_INICIAIS.contains(&self.esforco_inicial.as_str()) { &self.esforco_inicial } else { "" }
     }
 
     /// Onde a conversa fica (com as preferências de antes, o que dizia o `terminal_embaixo`).
@@ -422,6 +443,18 @@ mod testes {
         // uma chave que esta versão não conhece não estraga as outras preferências
         let futura: Preferencias = serde_json::from_str(r#"{"lugarConversa": "lateral", "terminalEmbaixo": true, "volume": 10}"#).unwrap();
         assert_eq!((futura.lugar(), futura.volume), (Lugar::Embaixo, 10));
+    }
+
+    #[test]
+    fn modelo_e_esforco_iniciais_padrao_do_claude_code_e_so_os_oferecidos() {
+        let p = Preferencias::default();
+        assert_eq!((p.modelo_inicial(), p.esforco_inicial()), ("", ""));
+        let antigas: Preferencias = serde_json::from_str(r#"{"modo_inicial": "auto"}"#).unwrap();
+        assert_eq!((antigas.modelo_inicial(), antigas.esforco_inicial()), ("", ""));
+        let p = Preferencias { modelo_inicial: "sonnet[1m]".into(), esforco_inicial: "xhigh".into(), ..Preferencias::default() };
+        assert_eq!((p.modelo_inicial(), p.esforco_inicial()), ("sonnet[1m]", "xhigh"));
+        let ruim = Preferencias { modelo_inicial: "x --y".into(), esforco_inicial: "ultra".into(), ..Preferencias::default() };
+        assert_eq!((ruim.modelo_inicial(), ruim.esforco_inicial()), ("", ""));
     }
 
     #[test]

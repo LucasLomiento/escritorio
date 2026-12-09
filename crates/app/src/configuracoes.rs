@@ -1084,6 +1084,45 @@ fn itens(
         ));
     }
     {
+        let opcoes = [
+            ("", tr!("Padrão do Claude Code")),
+            ("fable", "Fable"),
+            ("opus", "Opus"),
+            ("opus[1m]", tr!("Opus (1M de contexto)")),
+            ("sonnet", "Sonnet"),
+            ("sonnet[1m]", tr!("Sonnet (1M de contexto)")),
+            ("haiku", "Haiku"),
+        ];
+        v.push(Item::novo(
+            C::Sessoes,
+            tr!("Modelo inicial"),
+            tr!("O modelo das conversas novas, no terminal e na conversa (o mais novo de cada família). No padrão do Claude Code, vale o model das configurações dele. Dá para trocar numa conversa aberta (/model ou o seletor da conversa); uma conversa retomada volta com o modelo que tinha."),
+            escolhas(t, "modelo-inicial", &opcoes, p.modelo_inicial(), |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.modelo_inicial = k)
+            }),
+        ));
+    }
+    {
+        let opcoes = [
+            ("", tr!("Padrão do Claude Code")),
+            ("low", tr!("Baixo")),
+            ("medium", tr!("Médio")),
+            ("high", tr!("Alto")),
+            ("xhigh", tr!("Extra alto")),
+            ("max", tr!("Máximo")),
+        ];
+        v.push(Item::novo(
+            C::Sessoes,
+            tr!("Esforço inicial"),
+            tr!("Quanto o Claude pensa nas conversas novas (o --effort do Claude Code): mais esforço, respostas mais cuidadosas e mais lentas, gastando mais do plano. Uma conversa retomada volta com o esforço que tinha."),
+            escolhas(t, "esforco-inicial", &opcoes, p.esforco_inicial(), |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.esforco_inicial = k)
+            }),
+        ));
+    }
+    {
         let opcoes = [("enter", tr!("Enviar com Enter")), ("ctrl-enter", tr!("Enviar com Ctrl+Enter"))];
         let atual = if p.enviar_com_ctrl_enter { "ctrl-enter" } else { "enter" };
         v.push(Item::novo(

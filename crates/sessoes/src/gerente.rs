@@ -188,6 +188,12 @@ pub struct Config {
     /// extensão do VS Code), perguntado a cada abertura: vazio (ou sem a função) = o padrão do Claude Code, sem
     /// `--permission-mode`. As conversas retomadas voltam no modo que tinham ([`Config::memoria`]).
     pub modo_inicial: Option<Fn0<String>>,
+    /// O modelo das conversas novas (a preferência "Modelo inicial": `fable`, `opus`, `sonnet[1m]`…), perguntado a cada
+    /// abertura: vazio (ou sem a função) = o padrão do Claude Code, sem `--model`. As retomadas voltam com o que tinham.
+    pub modelo_inicial: Option<Fn0<String>>,
+    /// O esforço das conversas novas (a preferência "Esforço inicial": `low` … `max`), como o [`Config::modelo_inicial`]
+    /// (`--effort`).
+    pub esforco_inicial: Option<Fn0<String>>,
     /// O arquivo onde ficam o modo, o Remote Control, o modelo e o esforço de cada conversa ([`crate::memoria`]), na
     /// pasta de dados do app. `None` = só na memória (testes).
     pub memoria: Option<PathBuf>,
@@ -243,6 +249,8 @@ impl Config {
             nome_remoto: None,
             prefixo_remoto: None,
             modo_inicial: None,
+            modelo_inicial: None,
+            esforco_inicial: None,
             memoria: None,
             escolha_de_shell: None,
             agente: None,
@@ -842,8 +850,15 @@ impl Sessoes {
                 (None, Some(_)) => None,
             };
         }
+        // a conversa nova: o modelo e o esforço das Configurações (as retomadas e as derivadas voltam com o que tinham)
+        if p.resume.is_none() && origem.is_none() {
+            let pref = |f: &Option<Fn0<String>>| f.as_ref().map(|f| f().trim().to_string()).filter(|v| !v.is_empty());
+            a.modelo = a.modelo.or_else(|| pref(&self.int.cfg.modelo_inicial));
+            a.esforco = a.esforco.or_else(|| pref(&self.int.cfg.esforco_inicial));
+        }
         a.modo = a.modo.as_deref().and_then(modo_valido).map(String::from);
         a.modelo = a.modelo.filter(|m| modelo_valido(m));
+        a.esforco = a.esforco.filter(|e| crate::nativo::protocolo::ESFORCOS.contains(&e.as_str()));
         a.remoto = Some(p.remoto.or(a.remoto).unwrap_or_else(|| self.int.cfg.controle_remoto.as_ref().is_some_and(|f| f())));
         a.em = 0;
         a

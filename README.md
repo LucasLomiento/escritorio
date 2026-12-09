@@ -112,9 +112,10 @@ digitar do Claude.
   mais). Nenhum serviço de terceiros foi conferido de verdade por esse caminho.
 - **Uma sessão com outra IA (opcional):** no painel do projeto ("Nova sessão com" ChatGPT, Gemini ou Nemotron) e no
   menu do projeto na barra lateral, uma sessão que roda o programa da outra IA no terminal, na pasta do projeto, no
-  lugar do Claude Code: o `codex` (ChatGPT), o `agy` (Gemini) ou o `codex` com o provedor da NVIDIA e o modelo das
-  Configurações (Nemotron). Só aparecem as prontas: o Codex achado, o `agy` achado, o Codex e a variável
-  `NVIDIA_API_KEY` (o Bullpen só confere se ela existe). É o programa de verdade, com a sua conta e as aprovações dele
+  lugar do Claude Code: o `codex` (ChatGPT), o `agy` (Gemini), o `codex` com o provedor da NVIDIA (Nemotron) ou o
+  de uma IA que você cadastrou, cada uma com o modelo das Configurações. Só aparecem as prontas: o Codex achado, o
+  `agy` achado, o Codex e a variável da chave (`NVIDIA_API_KEY` ou a da cadastrada; o Bullpen só confere se ela
+  existe). É o programa de verdade, com a sua conta e as aprovações dele
   (o Bullpen nunca passa opção que pule as aprovações). No escritório, o agente veste a camisa do outro time (verde do
   ChatGPT, azul do Gemini, verde-amarelado da NVIDIA) e trabalha enquanto o terminal escreve. Fechado o app, a sessão
   continua; depois de reiniciar o computador, volta nova, na mesma pasta (com "Restaurar terminais ao abrir o app"),
@@ -142,6 +143,9 @@ digitar do Claude.
   (`/config`, `/resume`…) só existem no terminal. Depois de cada resposta, a caixa vazia mostra apagado o próximo
   pedido que o Claude Code prevê, e o Tab o põe na caixa (Configurações > Sessões > "Sugestões de próximo pedido";
   gasta um pouco da cota do plano).
+- As conversas novas abrem com o modo de permissão, o modelo e o esforço escolhidos em Configurações > Sessões ("Modo
+  de permissão inicial", "Modelo inicial" e "Esforço inicial"; no padrão, vale o do Claude Code). Uma conversa
+  retomada volta com o que tinha.
 - O terminal comum abre o shell escolhido em Configurações > Terminal (no Windows: PowerShell 7, Windows PowerShell,
   Prompt de Comando, Git Bash ou WSL, os que houver). O "+" do painel de baixo abre um na pasta do projeto, e a setinha
   ao lado dele, com outro desses shells.
