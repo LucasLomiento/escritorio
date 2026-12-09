@@ -193,7 +193,7 @@ impl Processo for Conexao {
     }
 
     fn registrar(&self, info: &PtyInfo) {
-        self.enviar(&ParaGuardiao::Info { info: info.clone() });
+        self.enviar(&ParaGuardiao::Info { info: Box::new(info.clone()) });
     }
 
     fn soltar(&self) {

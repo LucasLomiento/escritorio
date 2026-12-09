@@ -37,7 +37,7 @@ impl Conversa {
     /// Rola a lista da conversa até o prompt anterior (ou o próximo). `false`: a lista não está à vista (um terminal
     /// na frente, a tela inteira do Claude) ou não há para onde ir.
     pub(super) fn ir_para_prompt(&mut self, para_cima: bool, cx: &mut Context<Self>) -> bool {
-        if self.shell_atual.is_some() || (self.claude_na_tela() && self.filtro == Filtro::Tudo) {
+        if self.shell_atual.is_some() || (self.claude_na_tela() && self.filtro_efetivo() == Filtro::Tudo) {
             return false;
         }
         let prompts: Vec<usize> = self.visiveis.iter().enumerate().filter(|(_, it)| eh_prompt(it)).map(|(i, _)| i).collect();

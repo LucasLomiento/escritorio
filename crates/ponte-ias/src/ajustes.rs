@@ -757,10 +757,15 @@ pub fn achar(ia: Ia, path: Option<&OsStr>) -> Option<PathBuf> {
 /// As pastas onde os instaladores oficiais deixam os programas e que podem não estar no PATH: a do `agy` (no Windows,
 /// `%LOCALAPPDATA%gyin`; nos outros, `~/.local/bin`).
 pub fn pastas_padrao() -> Vec<PathBuf> {
+    pastas_padrao_com(&|k| std::env::var_os(k))
+}
+
+/// As [`pastas_padrao`] com as variáveis de `var` (testes: uma pasta de mentira no lugar do `LOCALAPPDATA`/`HOME`).
+pub fn pastas_padrao_com(var: &dyn Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(|l| PathBuf::from(l).join("agy").join("bin")).into_iter().collect()
+        var("LOCALAPPDATA").filter(|v| !v.is_empty()).map(|l| PathBuf::from(l).join("agy").join("bin")).into_iter().collect()
     } else {
-        std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".local").join("bin")).into_iter().collect()
+        var("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".local").join("bin")).into_iter().collect()
     }
 }
 

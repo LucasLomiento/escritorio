@@ -1118,6 +1118,10 @@ impl Conversa {
         self.sincronizar(cx);
         cx.notify();
         let Some(esc) = self.escritorio.clone() else { return };
+        // a sessão de outra IA não tem transcript do Claude Code: só o terminal
+        if nucleo::tipos::e_de_outra_ia(&id) {
+            return;
+        }
         let segue = move |c: &mut Conversa| c.seguindo && c.geracao == geracao;
         match esc.read(cx).fonte.clone() {
             // ao vivo: o transcript do agente, o fim dele ao abrir e o que for novo a cada 400 ms
@@ -1438,7 +1442,7 @@ impl Conversa {
         let s = self.sessoes.clone()?;
         if self.term_rodape.as_ref().is_none_or(|(id, _)| *id != p.id) {
             let vista = crate::terminal_ui::abrir(s, p.id.clone(), Some(p.cwd.clone()).filter(|c| !c.is_empty()).or_else(|| self.cwd.clone()), cx);
-            let so_viva = self.filtro != Filtro::Tudo;
+            let so_viva = self.filtro_efetivo() != Filtro::Tudo;
             vista.update(cx, |v, cx| v.so_parte_viva(so_viva, cx));
             self._sub_viva = Some(cx.subscribe(&vista, |_, _, ev: &terminal::EventoTerminal, cx| {
                 if let terminal::EventoTerminal::ParteViva(_) = ev {
@@ -1456,6 +1460,20 @@ impl Conversa {
         self.term_rodape = Some((id, vista));
     }
 
+    /// A sessão à vista é de outra IA (o Codex CLI, o `agy`... no lugar do Claude Code)? Dela só vale o terminal: sem
+    /// os filtros (a conversa lida do transcript), o histórico da pasta, retomar, bifurcar, assumir e trocar de modo.
+    pub(crate) fn de_outra_ia(&self) -> Option<&nucleo::tipos::OutraIa> {
+        if self.shell_atual.is_some() {
+            return None;
+        }
+        self.pty.as_ref().and_then(|p| p.outra_ia.as_ref()).or_else(|| self.agente.as_ref().and_then(|a| a.outra_ia.as_ref()))
+    }
+
+    /// O filtro que vale: numa sessão de outra IA, sempre "Tudo" (a tela inteira dela).
+    pub(crate) fn filtro_efetivo(&self) -> Filtro {
+        if self.de_outra_ia().is_some() { Filtro::Tudo } else { self.filtro }
+    }
+
     /// A tela do Claude (um terminal daqui, vivo) está à vista no lugar da conversa lida?
     fn claude_na_tela(&self) -> bool {
         self.shell_atual.is_none() && self.term_rodape.is_some() && self.pty.as_ref().is_some_and(|p| !p.nativo && !p.shell && p.exited_at.is_none())
@@ -1464,7 +1482,7 @@ impl Conversa {
     /// Com um filtro ligado, a tela do Claude mostra só a parte viva (a caixa de digitar e o que vem com ela) e a
     /// conversa filtrada, lida do transcript, aparece em cima dela; em "Tudo", a tela inteira do Claude.
     fn aplicar_filtro_no_claude(&mut self, cx: &mut Context<Self>) {
-        let so_viva = self.filtro != Filtro::Tudo;
+        let so_viva = self.filtro_efetivo() != Filtro::Tudo;
         if let Some((_, v)) = &self.term_rodape {
             v.update(cx, |v, cx| v.so_parte_viva(so_viva, cx));
         }
@@ -2561,7 +2579,9 @@ impl Conversa {
         };
         // as ações valem para o agente principal do Claude; Assumir só quando a sessão não roda aqui
         // com um shell à vista, as ações do agente (que está escondido) saem da barra
-        let principal_claude = self.shell_atual.is_none() && self.agente.as_ref().is_some_and(|a| a.kind == nucleo::tipos::AgentKind::Main && a.provider != Some(nucleo::tipos::Provider::Codex));
+        let principal_claude = self.shell_atual.is_none() && self.de_outra_ia().is_none() && self.agente.as_ref().is_some_and(|a| a.kind == nucleo::tipos::AgentKind::Main && a.do_claude());
+        // a sessão de outra IA viva daqui: só o Encerrar (pelo PID)
+        let outra_ia_viva = self.de_outra_ia().is_some() && self.pty.as_ref().is_some_and(|p| p.exited_at.is_none());
         let parado = self.agente.as_ref().is_some_and(|a| a.status == AgentStatus::Offline);
         let daqui = self.pty.is_some();
         let confirma = self.confirmar.filter(|(_, ate)| std::time::Instant::now() < *ate).map(|(q, _)| q);
@@ -3051,7 +3071,7 @@ impl Conversa {
             .border_color(t.linha)
             .child(alca)
             // o histórico de conversas da pasta (o relógio da extensão do VS Code): retomar uma fechada
-            .when(hist.is_none() && self.shell_atual.is_none() && self.cwd.is_some() && self.agente.is_some(), |d| {
+            .when(hist.is_none() && self.shell_atual.is_none() && self.de_outra_ia().is_none() && self.cwd.is_some() && self.agente.is_some(), |d| {
                 d.child(
                     icone_btn("historico-pasta", "rotate-ccw-clock")
                         .debug_selector(|| "conversa-historico-pasta".into())
@@ -3098,7 +3118,7 @@ impl Conversa {
                     .when(principal_claude && !parado && !daqui, |d| {
                         d.child(botao("assumir", if confirma == Some("assumir") { tr!("Confirmar?") } else { tr!("Assumir daqui") }).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("assumir", cx))))
                     })
-                    .when(principal_claude && !parado, |d| {
+                    .when((principal_claude && !parado) || outra_ia_viva, |d| {
                         d.child(botao("encerrar", if confirma == Some("encerrar") { tr!("Confirmar?") } else { tr!("Encerrar") }).on_click(cx.listener(|this, _, _, cx| this.acao_do_agente("encerrar", cx))))
                     }),
             )
@@ -3315,8 +3335,10 @@ impl Conversa {
 
     fn ferramentas(&self, t: &Tema, com_claude: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let _ = com_claude;
-        let com_filtros = self.shell_atual.is_none();
-        let pasta_do_shell = self.shell_visto().map(|s| trf!("Terminal do sistema em {pasta}", pasta = s.cwd)).unwrap_or_default();
+        // numa sessão de outra IA, no lugar dos filtros: de quem é o terminal e a pasta
+        let outra = self.de_outra_ia().map(|ia| trf!("{ia} no terminal, em {pasta}", ia = ia.nome, pasta = self.pty.as_ref().map(|p| p.cwd.clone()).or_else(|| self.cwd.clone()).unwrap_or_default()));
+        let com_filtros = self.shell_atual.is_none() && outra.is_none();
+        let pasta_do_shell = outra.or_else(|| self.shell_visto().map(|s| trf!("Terminal do sistema em {pasta}", pasta = s.cwd))).unwrap_or_default();
         div()
             .flex()
             .flex_none()
@@ -3803,7 +3825,7 @@ impl Conversa {
             .child({
                 // parado (a sessão acabou): a caixa vira o "Continuar conversa", que reabre o Claude Code aqui
                 let parado = self.shell_atual.is_none()
-                    && self.agente.as_ref().is_some_and(|a| a.status == AgentStatus::Offline && a.kind == nucleo::tipos::AgentKind::Main && a.provider != Some(nucleo::tipos::Provider::Codex));
+                    && self.agente.as_ref().is_some_and(|a| a.status == AgentStatus::Offline && a.kind == nucleo::tipos::AgentKind::Main && a.do_claude());
                 div()
                     .id("pe-caixa")
                     .flex()
@@ -4455,7 +4477,7 @@ impl Render for Conversa {
         }
         // com um filtro ligado: a conversa filtrada em cima da parte viva do Claude (sem parte viva, como num painel de
         // tela cheia do /config, a tela dele aparece inteira)
-        let altura_viva = claude.as_ref().filter(|_| tela_do_claude && self.filtro != Filtro::Tudo).and_then(|v| v.read(cx).altura_viva());
+        let altura_viva = claude.as_ref().filter(|_| tela_do_claude && self.filtro_efetivo() != Filtro::Tudo).and_then(|v| v.read(cx).altura_viva());
         // a tela do Claude que acaba de aparecer recebe o foco: o que você digitar vai para ele
         if tela_do_claude {
             let id = self.term_rodape.as_ref().map(|(id, _)| id.clone());
@@ -4542,7 +4564,7 @@ impl Render for Conversa {
                     // ele mesmo a abre e a tecla nem chega aqui. A conversa lida, ou a filtrada por cima do Claude, busca aqui
                     let terminal = match &this.shell_atual {
                         Some(_) => this.shell_visto().map(|s| s.vista.clone()),
-                        None if this.claude_na_tela() && this.filtro == Filtro::Tudo => this.term_rodape.as_ref().map(|(_, v)| v.clone()),
+                        None if this.claude_na_tela() && this.filtro_efetivo() == Filtro::Tudo => this.term_rodape.as_ref().map(|(_, v)| v.clone()),
                         None => None,
                     };
                     match terminal {

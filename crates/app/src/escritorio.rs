@@ -147,6 +147,9 @@ impl Escritorio {
             let a2 = adotados.clone();
             std::thread::spawn(move || {
                 s2.adotar();
+                // as sessões de outras IAs cujo guardião morreu (o computador reiniciou) voltam novas, na mesma pasta,
+                // como os terminais (a mesma preferência)
+                s2.restaurar_outras_ias(crate::preferencias::Preferencias::carregar().restaurar_terminais);
                 a2.store(true, std::sync::atomic::Ordering::SeqCst);
             });
             Fonte::Nucleo(nucleo, sessoes, snap)
@@ -357,6 +360,10 @@ fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, po
     cfg.sugestoes = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().sugestoes_de_pedido));
     // o modo, o Remote Control, o modelo e o esforço de cada conversa (voltam ao reabrir), na pasta de dados do app
     cfg.memoria = Some(dados.join("ajustes-das-conversas.json"));
+    // as sessões de outras IAs (o Codex CLI, o agy, o Nemotron pelo Codex, no lugar do Claude Code): o programa de cada
+    // tipo, montado na hora, e o arquivo onde ficam as abertas (para voltarem depois de reiniciar o computador)
+    cfg.programa_de_outra_ia = Some(Arc::new(crate::outras_ias::programa_da_sessao));
+    cfg.outras_ias_guardadas = Some(dados.join("sessoes-de-outras-ias.json"));
     cfg.escolha_de_shell = Some(Arc::new(|| {
         let chave = crate::preferencias::Preferencias::carregar().shell;
         sessoes::shells::escolher(&chave, &sessoes::shells::Sistema::deste_computador()).map(|o| (o.programa, o.args))
@@ -435,8 +442,11 @@ fn ler(f: &Fonte, detalhe_de: Option<&str>, portinha: Option<&crate::plugins::Po
             if let Ok(s) = compartilhado.lock() {
                 daqui.extend(s.agents.iter().map(|a| a.id.as_str()).chain(s.externos.iter().map(|x| x.id.as_str())).filter(|id| do_escritorio_antigo(id)).map(String::from));
             }
+            let outras = sessoes.sessoes_de_outras_ias();
             let mut e = n.lock().ok()?;
             e.definir_daqui(daqui);
+            // as sessões de outras IAs viram agentes do outro time (o estado pela saída do terminal)
+            e.office().sincronizar_outras_ias(&outras);
             // as mensagens que o plugin confirmou viram a atividade "Mensagem pelo Escritório" no agente
             if let Some(pt) = portinha {
                 let entregues: Vec<crate::plugins::Entregue> = pt.entregues.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();

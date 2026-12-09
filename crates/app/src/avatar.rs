@@ -158,4 +158,30 @@ mod testes {
         assert_eq!(q0.size(0).width.0, 24 * 3);
         assert_eq!(q0.size(0).height.0, 34 * 3);
     }
+
+    /// O pixel (BGRA, como o GPUI guarda) da cor `#rrggbb` aparece na imagem?
+    fn tem_cor(img: &RenderImage, hex: &str) -> bool {
+        let c = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap();
+        let (r, g, b) = ((c >> 16) as u8, (c >> 8) as u8, c as u8);
+        img.as_bytes(0).unwrap().chunks(4).any(|p| p[0] == b && p[1] == g && p[2] == r && p[3] == 255)
+    }
+
+    #[test]
+    fn o_agente_de_outra_ia_veste_a_camisa_da_cor_dela() {
+        // as peças que o escritório dá ao agente de cada IA (`nucleo::modelo::office::pecas_da_ia`)
+        for ia in ponte_ias::Ia::TODAS {
+            let oi = crate::outras_ias::outra_ia(ia);
+            let mut a = agente(AgentStatus::Idle);
+            a.parts = Some(nucleo::modelo::office::pecas_da_ia(&oi));
+            a.outra_ia = Some(oi.clone());
+            let comum = agente(AgentStatus::Idle);
+            for jogadores in [true, false] {
+                let av = Avatares::default();
+                av.definir_estilo(jogadores);
+                let img = av.de(&a, 2);
+                assert!(tem_cor(&img, &oi.cor), "{ia:?} (jogadores: {jogadores}) sem a cor {}", oi.cor);
+                assert!(!tem_cor(&av.de(&comum, 2), &oi.cor), "o agente do Claude não usa a cor de {ia:?}");
+            }
+        }
+    }
 }

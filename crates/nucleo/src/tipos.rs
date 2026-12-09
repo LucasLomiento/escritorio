@@ -233,6 +233,40 @@ pub struct AgentInfo {
     pub project: Option<String>,
     #[serde(default)]
     pub can_message: bool,
+    /// Sessão de outra IA (não o Claude Code) aberta aqui num terminal: o programa dela (ver [`OutraIa`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outra_ia: Option<OutraIa>,
+}
+
+impl AgentInfo {
+    /// É do Claude Code (não do Codex lido do disco nem de uma sessão de outra IA)? Só estes têm transcript, retomar,
+    /// bifurcar, assumir e o resto que depende do Claude.
+    pub fn do_claude(&self) -> bool {
+        self.provider != Some(Provider::Codex) && self.outra_ia.is_none()
+    }
+}
+
+/// O começo do id do agente de uma sessão de outra IA (`outra-ia:<ia>:<pid>`): nada do Claude Code tem este id.
+pub const PREFIXO_OUTRA_IA: &str = "outra-ia:";
+
+/// O id do agente é de uma sessão de outra IA?
+pub fn e_de_outra_ia(agente: &str) -> bool {
+    agente.starts_with(PREFIXO_OUTRA_IA)
+}
+
+/// Uma sessão de outra IA (não o Claude Code) num terminal do app: o programa interativo dela (o Codex CLI do ChatGPT,
+/// o `agy` do Gemini, o Codex CLI com o provedor da NVIDIA do Nemotron...), com a conta e as aprovações dela. Fica
+/// guardada com a sessão (o guardião devolve ao reabrir o app) e vai para o agente do escritório.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutraIa {
+    /// O tipo (`chatgpt`, `gemini`, `nemotron`; outro id numa IA que a pessoa acrescentar): o app monta o programa por
+    /// ele ao abrir e ao restaurar.
+    pub id: String,
+    /// O nome que aparece ("ChatGPT"; marca, igual nos dois idiomas).
+    pub nome: String,
+    /// A cor da IA (`#rrggbb`): a camisa do boneco ("o outro time").
+    pub cor: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -382,6 +416,9 @@ pub struct PtyInfo {
     pub started_at: Ms,
     pub exited_at: Option<Ms>,
     pub exit_code: Option<i32>,
+    /// Terminal de outra IA (não o Claude Code): o programa dela (`None` = o Claude Code ou o shell).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outra_ia: Option<OutraIa>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -36,13 +36,44 @@ pub fn servidor() -> Option<PathBuf> {
 /// estar no PATH) e, no Windows, a pasta global do npm (o app aberto antes de a pessoa instalar um deles ainda tem o
 /// PATH de antes).
 pub fn path_de_busca() -> Option<std::ffi::OsString> {
-    let mut extras = ponte_ias::ajustes::pastas_padrao();
-    if cfg!(windows)
-        && let Some(npm) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("npm"))
-    {
-        extras.push(npm);
+    ponte_ias::sessao::path_de_busca(std::env::var_os("PATH").as_deref(), &|k| std::env::var_os(k))
+}
+
+/// O programa de uma sessão de outra IA (`id`: `chatgpt`, `gemini`, `nemotron`; o `Config::programa_de_outra_ia` das
+/// sessões), montado na hora pelo `ponte-ias`: o Codex CLI, o `agy` ou o Codex com o provedor da NVIDIA e o modelo das
+/// Configurações. `None`: o programa (ou, no Nemotron, a variável da chave) não está neste computador. Uma IA que a
+/// pessoa acrescentar entra aqui com o `ponte_ias::sessao::codex_com_provedor`.
+pub fn programa_da_sessao(id: &str) -> Option<sessoes::ProgramaDeOutraIa> {
+    let ia = Ia::TODAS.into_iter().find(|ia| ia.chave() == id)?;
+    let modelo = Preferencias::carregar().outras_ias.modelo_nemotron();
+    let s = ponte_ias::sessao::montar(ia, path_de_busca().as_deref(), &ponte_ias::sessao::tem_var_no_processo, &modelo)?;
+    Some(sessoes::ProgramaDeOutraIa { ia: outra_ia(ia), programa: s.programa, args: s.args, env: s.env })
+}
+
+/// A IA como vai com a sessão e com o agente do escritório (o tipo, o nome e a cor da camisa).
+pub fn outra_ia(ia: Ia) -> nucleo::tipos::OutraIa {
+    nucleo::tipos::OutraIa { id: ia.chave().to_string(), nome: ia.nome().to_string(), cor: ponte_ias::sessao::cor(ia).to_string() }
+}
+
+/// As IAs que dá para abrir numa sessão agora (o Codex achado; o `agy` achado; o Codex e a variável da chave da
+/// NVIDIA), para o Nova sessão: procuradas de novo a cada poucos segundos (quem desenha pergunta a cada quadro).
+pub fn sessoes_prontas() -> Vec<Ia> {
+    #[cfg(test)]
+    if let Some(v) = PRONTAS_DE_TESTE.with(|p| p.borrow().clone()) {
+        return v;
     }
-    ponte_ias::ajustes::path_com(std::env::var_os("PATH").as_deref(), extras)
+    static PRONTAS: Mutex<Option<(Instant, Vec<Ia>)>> = Mutex::new(None);
+    let mut g = PRONTAS.lock().unwrap_or_else(|e| e.into_inner());
+    if g.as_ref().is_none_or(|(quando, _)| quando.elapsed() > Duration::from_secs(5)) {
+        *g = Some((Instant::now(), ponte_ias::sessao::prontas(path_de_busca().as_deref(), &ponte_ias::sessao::tem_var_no_processo)));
+    }
+    g.as_ref().map(|(_, v)| v.clone()).unwrap_or_default()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// As IAs prontas nos testes da interface (sem procurar programas de verdade).
+    pub static PRONTAS_DE_TESTE: std::cell::RefCell<Option<Vec<Ia>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Os argumentos das outras IAs para uma sessão (o `Config::outras_ias` das sessões): lidos das Configurações a cada
