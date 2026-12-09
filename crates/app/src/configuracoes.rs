@@ -459,18 +459,51 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
     let mut v = vec![Item::novo(
         Categoria::OutrasIas,
         tr!("Como funciona"),
-        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt e pedir_ao_gemini, de um servidor do Bullpen. Elas rodam os programas instalados neste computador, com as suas contas: o Bullpen não guarda senha nem chave e não fala com nenhum serviço. Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam."),
+        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt, pedir_ao_gemini e pedir_ao_nemotron, de um servidor do Bullpen. Elas rodam os programas instalados neste computador, com as suas contas: o Bullpen não guarda senha nem chave e não fala com nenhum serviço (a chave da NVIDIA fica numa variável de ambiente sua, que só o Codex CLI lê). Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam."),
         pequeno(t, trf!("Cada chamada fica anotada em {arquivo}.", arquivo = registro.display())),
     )];
     for ia in Ia::TODAS {
         let descricao = match ia {
             Ia::Chatgpt => tr!("Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar. O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only)."),
             Ia::Gemini => tr!("Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender imagem e vídeo e buscar informação atual na web. O Claude Code chama o agy -p do seu Antigravity CLI, com a sua conta do Google, no modo plan (só lendo: sem editar arquivos nem rodar comandos). Para entrar, rode agy uma vez no terminal. Sem o agy, vai pelo gemini -p do Gemini CLI, que hoje só funciona com uma chave da API."),
+            Ia::Nemotron => tr!("Trabalho em volume, mecânico ou com muita entrada: resumir logs longos, a saída de testes e builds ou muitos arquivos, traduzir, extrair e classificar, rascunhar textos padrão e mensagens de commit, uma opinião extra barata. Não serve para decisões difíceis de arquitetura, bugs sutis nem código de qualidade. O Claude Code chama o codex exec do seu Codex CLI apontado para a API da NVIDIA (o sandbox read-only), com a sua chave: o pedido e os arquivos lidos vão para os servidores da NVIDIA."),
         };
         let achado = crate::outras_ias::achado(ia);
+        let falta_a_chave = !crate::outras_ias::tem_chave(ia);
         // o programa que vai rodar (sem nenhum, o principal da IA)
         let cli = achado.as_deref().map(|c| Cli::do_caminho(ia, c)).unwrap_or(ia.clis()[0]);
         let estado = match achado {
+            // o Nemotron: o Codex e a chave; sem um deles, o que falta e como configurar
+            caminho if ia == Ia::Nemotron && (caminho.is_none() || falta_a_chave) => {
+                let var = ponte_ias::ajustes::VAR_CHAVE_NVIDIA;
+                let mut faltas: Vec<String> = Vec::new();
+                if caminho.is_none() {
+                    faltas.push(tr!("Codex CLI não instalado").to_string());
+                }
+                if falta_a_chave {
+                    faltas.push(trf!("Falta a variável de ambiente {var}", var));
+                }
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .text_size(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().text_color(t.aviso).child(faltas.join(" · ")))
+                            .when(caminho.is_none(), |d| {
+                                d.child(botao(t, "instalar-nemotron", tr!("Como instalar")).on_click(|_, _, cx| crate::links_ui::abrir(Cli::Codex.pagina_de_instalacao(), true, None, cx)))
+                            })
+                            .child(botao(t, "configurar-nemotron", tr!("Como configurar")).on_click(|_, _, cx| crate::links_ui::abrir(ponte_ias::ajustes::PAGINA_DA_NVIDIA, true, None, cx))),
+                    )
+                    .child(div().text_color(t.apagado).child(trf!(
+                        "Crie uma chave da API em build.nvidia.com (entre com a sua conta da NVIDIA e gere uma chave, que começa com nvapi-). No Windows, guarde-a como variável de ambiente do seu usuário: num terminal, rode setx {var} \"nvapi-...\" e reabra o Bullpen (a variável só chega aos programas abertos depois). O Bullpen não lê nem guarda a chave: quem a usa é o Codex CLI.",
+                        var
+                    )))
+            }
             Some(caminho) => {
                 let qual = match cli {
                     Cli::GeminiCli => tr!("Gemini CLI (só com chave da API)").to_string(),
@@ -507,7 +540,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
                 .text_size(px(12.))
                 .child(div().text_color(t.aviso).child(match ia {
                     Ia::Gemini => tr!("Não instalado: não achei o agy (Antigravity CLI) no PATH nem na pasta padrão dele.").to_string(),
-                    Ia::Chatgpt => trf!("Não instalado: o {programa} não está no PATH.", programa = cli.programa()),
+                    Ia::Chatgpt | Ia::Nemotron => trf!("Não instalado: o {programa} não está no PATH.", programa = cli.programa()),
                 }))
                 .child(botao(t, &format!("instalar-{}", ia.chave()), tr!("Como instalar")).on_click(move |_, _, cx| crate::links_ui::abrir(ia.pagina_de_instalacao(), true, None, cx))),
         };
@@ -520,6 +553,30 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
             .child(div().flex_none().text_color(t.texto).child(tr!("Chamadas por dia")))
             .child(div().w(px(80.)).child(Input::new(campos.limite(ia))))
             .child(pequeno(t, trf!("hoje: {n} · 0 = sem limite", n = crate::outras_ias::usadas_hoje(ia))));
+        // o modelo do Nemotron: os da NVIDIA, ou outro que a API sirva
+        let modelo = (ia == Ia::Nemotron).then(|| {
+            use crate::preferencias::MODELO_OUTRO;
+            let mut opcoes: Vec<(&str, &str)> = ponte_ias::ajustes::MODELOS_NEMOTRON.to_vec();
+            opcoes.push((MODELO_OUTRO, tr!("Outro")));
+            let escolha = p.outras_ias.escolha_do_modelo();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().flex_none().text_color(t.texto).child(tr!("Modelo")))
+                        .child(escolhas(t, "outras-ias-modelo-nemotron", &opcoes, escolha, |k, cx| {
+                            let k = k.to_string();
+                            Preferencias::mudar(cx, move |p| p.outras_ias.modelo_nemotron = k)
+                        })),
+                )
+                .when(escolha == MODELO_OUTRO, |d| d.child(div().max_w(px(420.)).child(Input::new(&campos.modelo_nemotron))))
+                .child(pequeno(t, trf!("Vai como {modelo}. Outro: qualquer modelo que a API da NVIDIA sirva, como aparece em build.nvidia.com (org/nome).", modelo = p.outras_ias.modelo_nemotron())))
+        });
         let dica_do_modo = match modo {
             Modo::Desligado => tr!("Desligado: a ferramenta nem aparece para o Claude."),
             Modo::Pedir => tr!("Só quando eu pedir: o Claude chama só quando você pedir explicitamente (\"pergunte ao Gemini…\")."),
@@ -539,7 +596,8 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
                     Preferencias::mudar(cx, move |p| p.outras_ias.da_mut(ia).modo = k)
                 }))
                 .child(pequeno(t, format!("{dica_do_modo} {}", tr!("Vale para as sessões abertas depois."))))
-                .when(modo.ligado(), |d| d.child(limite)),
+                .when(modo.ligado(), |d| d.child(limite))
+                .when_some(modelo.filter(|_| modo.ligado()), |d, m| d.child(m)),
         ));
     }
     let guia = campos.guia.clone();

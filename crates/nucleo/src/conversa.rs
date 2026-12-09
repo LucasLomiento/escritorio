@@ -345,11 +345,13 @@ fn task_status(st: &str) -> &str {
 }
 
 /// O nome amigável das ferramentas das outras IAs do app (o servidor MCP `bullpen` do crate `ponte-ias`):
-/// `mcp__bullpen__pedir_ao_gemini` → "Gemini", `mcp__bullpen__pedir_ao_chatgpt` → "ChatGPT".
+/// `mcp__bullpen__pedir_ao_gemini` → "Gemini", `mcp__bullpen__pedir_ao_chatgpt` → "ChatGPT",
+/// `mcp__bullpen__pedir_ao_nemotron` → "Nemotron".
 pub fn outra_ia(name: &str) -> Option<&'static str> {
     match name.strip_prefix("mcp__bullpen__")? {
         "pedir_ao_gemini" => Some("Gemini"),
         "pedir_ao_chatgpt" => Some("ChatGPT"),
+        "pedir_ao_nemotron" => Some("Nemotron"),
         _ => None,
     }
 }

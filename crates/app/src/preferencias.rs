@@ -74,9 +74,9 @@ pub struct Preferencias {
     /// ele prevê o próximo pedido, que aparece apagado na caixa vazia (o Tab o põe na caixa). Gasta um pouco da cota do
     /// plano. Ligado por padrão; vale para as sessões abertas depois (desligado, também não aparece nas abertas).
     pub sugestoes_de_pedido: bool,
-    /// Outras IAs no Claude Code (o ChatGPT pelo Codex CLI e o Gemini pelo Antigravity CLI do usuário, pelas ferramentas
-    /// do servidor MCP do app; ver `outras_ias` e o crate `ponte-ias`). Desligadas por padrão. Valem para as sessões
-    /// abertas depois.
+    /// Outras IAs no Claude Code (o ChatGPT pelo Codex CLI, o Gemini pelo Antigravity CLI e o Nemotron da NVIDIA pelo
+    /// Codex CLI do usuário, pelas ferramentas do servidor MCP do app; ver `outras_ias` e o crate `ponte-ias`).
+    /// Desligadas por padrão. Valem para as sessões abertas depois.
     pub outras_ias: OutrasIas,
 }
 
@@ -102,16 +102,26 @@ impl Default for PrefIa {
 pub struct OutrasIas {
     pub chatgpt: PrefIa,
     pub gemini: PrefIa,
+    pub nemotron: PrefIa,
+    /// O modelo do Nemotron escolhido: um dos `ponte_ias::ajustes::MODELOS_NEMOTRON`, [`MODELO_OUTRO`] (o do campo
+    /// [`OutrasIas::modelo_nemotron_outro`]) ou vazio (o padrão, `MODELO_NEMOTRON_PADRAO`).
+    pub modelo_nemotron: String,
+    /// O modelo digitado em "Outro" (qualquer um que a API da NVIDIA sirva).
+    pub modelo_nemotron_outro: String,
     /// O guia que vai ao Claude Code (`--append-system-prompt`); vazio = o padrão (`ponte_ias::guia::GUIA_PADRAO`, que
     /// acompanha as versões do app).
     pub guia: String,
 }
+
+/// A escolha "Outro" no modelo do Nemotron.
+pub const MODELO_OUTRO: &str = "outro";
 
 impl OutrasIas {
     pub fn da(&self, ia: ponte_ias::Ia) -> &PrefIa {
         match ia {
             ponte_ias::Ia::Chatgpt => &self.chatgpt,
             ponte_ias::Ia::Gemini => &self.gemini,
+            ponte_ias::Ia::Nemotron => &self.nemotron,
         }
     }
 
@@ -119,7 +129,23 @@ impl OutrasIas {
         match ia {
             ponte_ias::Ia::Chatgpt => &mut self.chatgpt,
             ponte_ias::Ia::Gemini => &mut self.gemini,
+            ponte_ias::Ia::Nemotron => &mut self.nemotron,
         }
+    }
+
+    /// A escolha do modelo do Nemotron nas Configurações (vazio vira o padrão).
+    pub fn escolha_do_modelo(&self) -> &str {
+        let m = self.modelo_nemotron.trim();
+        if m.is_empty() { ponte_ias::ajustes::MODELO_NEMOTRON_PADRAO } else { m }
+    }
+
+    /// O modelo do Nemotron que vai ao servidor: o escolhido, ou o digitado em "Outro" (vazio: o padrão).
+    pub fn modelo_nemotron(&self) -> String {
+        let m = match self.escolha_do_modelo() {
+            MODELO_OUTRO => self.modelo_nemotron_outro.trim(),
+            m => m,
+        };
+        if m.is_empty() { ponte_ias::ajustes::MODELO_NEMOTRON_PADRAO.to_string() } else { m.to_string() }
     }
 
     /// O modo de uma IA (um valor desconhecido: desligado).
@@ -140,7 +166,15 @@ impl OutrasIas {
     /// Os ajustes do servidor (a pasta de dados das outras IAs e o idioma das mensagens dele).
     pub fn ajustes(&self, dados: std::path::PathBuf, idioma: &str) -> ponte_ias::Ajustes {
         let ia = |i: ponte_ias::Ia| ponte_ias::AjustesIa { modo: self.modo(i), limite_diario: self.da(i).limite_diario, programa: None };
-        ponte_ias::Ajustes { dados, idioma: idioma.to_string(), chatgpt: ia(ponte_ias::Ia::Chatgpt), gemini: ia(ponte_ias::Ia::Gemini), tempo_maximo_s: 0 }
+        ponte_ias::Ajustes {
+            dados,
+            idioma: idioma.to_string(),
+            chatgpt: ia(ponte_ias::Ia::Chatgpt),
+            gemini: ia(ponte_ias::Ia::Gemini),
+            nemotron: ia(ponte_ias::Ia::Nemotron),
+            modelo_nemotron: self.modelo_nemotron(),
+            tempo_maximo_s: 0,
+        }
     }
 }
 
@@ -343,6 +377,27 @@ mod testes {
         // os ajustes do servidor
         let a = parte.outras_ias.ajustes(std::path::PathBuf::from("/d/outras-ias"), "en");
         assert_eq!((a.gemini.modo, a.chatgpt.modo, a.chatgpt.limite_diario, a.idioma.as_str()), (Modo::Pedir, Modo::Desligado, 3, "en"));
+        assert_eq!((a.nemotron.modo, a.nemotron.limite_diario), (Modo::Desligado, 20));
+        assert_eq!(a.modelo_nemotron, ponte_ias::ajustes::MODELO_NEMOTRON_PADRAO);
+    }
+
+    #[test]
+    fn o_modelo_do_nemotron_escolhido_ou_digitado() {
+        use ponte_ias::ajustes::MODELO_NEMOTRON_PADRAO;
+        let mut o = OutrasIas::default();
+        assert_eq!((o.escolha_do_modelo(), o.modelo_nemotron().as_str()), (MODELO_NEMOTRON_PADRAO, MODELO_NEMOTRON_PADRAO));
+        o.modelo_nemotron = "nvidia/nemotron-3-ultra-550b-a55b".into();
+        assert_eq!(o.modelo_nemotron(), "nvidia/nemotron-3-ultra-550b-a55b");
+        // "Outro": o digitado; vazio, o padrão
+        o.modelo_nemotron = MODELO_OUTRO.into();
+        assert_eq!(o.modelo_nemotron(), MODELO_NEMOTRON_PADRAO);
+        o.modelo_nemotron_outro = " moonshotai/kimi-k3.1-pro ".into();
+        assert_eq!(o.modelo_nemotron(), "moonshotai/kimi-k3.1-pro");
+        assert_eq!(o.ajustes(std::path::PathBuf::from("/d"), "pt").modelo_nemotron, "moonshotai/kimi-k3.1-pro");
+        // gravado e lido de volta
+        let j = serde_json::to_value(&o).unwrap();
+        assert_eq!(j["modeloNemotron"], "outro");
+        assert_eq!(serde_json::from_value::<OutrasIas>(j).unwrap(), o);
     }
 
     #[test]

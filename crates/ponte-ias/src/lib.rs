@@ -1,5 +1,6 @@
-//! Outras IAs no Claude Code: o ChatGPT (o Codex CLI do usuário) e o Gemini (o Antigravity CLI do usuário ou, sem ele, o
-//! Gemini CLI), pelas ferramentas de um servidor MCP do próprio app.
+//! Outras IAs no Claude Code: o ChatGPT (o Codex CLI do usuário), o Gemini (o Antigravity CLI do usuário ou, sem ele, o
+//! Gemini CLI) e o Nemotron da NVIDIA (o Codex CLI do usuário apontado para a API da NVIDIA, com a chave dele numa
+//! variável de ambiente), pelas ferramentas de um servidor MCP do próprio app.
 //!
 //! - [`servidor`]: o servidor MCP (stdio, JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`), o binário
 //!   `escritorio-ias`. O Claude Code o abre a cada sessão e cada chamada passa pela permissão dele;

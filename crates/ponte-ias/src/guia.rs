@@ -16,10 +16,23 @@ Do the ordinary work yourself and delegate only when it clearly helps. They don'
 self-contained prompt and the paths to read. Treat their answer as advice to check, not as fact, and tell the user \
 when you used them.";
 
-/// O guia que vai ao Claude Code: o texto (vazio = o padrão) e as regras das IAs ligadas e instaladas.
+/// Para que serve o Nemotron, depois do guia quando ele está ligado (fora do [`GUIA_PADRAO`], que só fala das duas
+/// primeiras e que a pessoa pode ter editado antes de o Nemotron existir).
+pub const GUIA_NEMOTRON: &str = "\
+Nemotron (pedir_ao_nemotron: an open NVIDIA model through the user's Codex CLI and NVIDIA API key) is for \
+high-volume, mechanical or long-input work: summarizing long logs, test or build output, or many files; translation; \
+extraction and classification; drafting boilerplate text or commit messages; a cheap extra opinion. Don't use it for \
+hard architecture decisions, subtle bugs or high-quality code. The prompt and the files it reads go to NVIDIA's servers.";
+
+/// O guia que vai ao Claude Code: o texto (vazio = o padrão), o [`GUIA_NEMOTRON`] se ele está ligado e as regras das IAs
+/// ligadas e instaladas.
 pub fn montar(texto: &str, ligadas: &[(Ia, Modo)]) -> String {
     let texto = texto.trim();
     let mut g = if texto.is_empty() { GUIA_PADRAO.to_string() } else { texto.to_string() };
+    if ligadas.iter().any(|(ia, modo)| *ia == Ia::Nemotron && modo.ligado()) {
+        g.push_str("\n\n");
+        g.push_str(GUIA_NEMOTRON);
+    }
     let regras: Vec<String> = ligadas
         .iter()
         .filter_map(|(ia, modo)| {
@@ -53,5 +66,11 @@ mod testes {
         assert!(g.starts_with("Use Gemini for PDFs.\n\nRules"));
         assert!(!g.contains("chatgpt"));
         assert_eq!(montar("x", &[]), "x");
+        assert!(!g.contains("pedir_ao_nemotron"));
+        // o Nemotron ligado: para que serve, depois do guia, e a regra dele
+        let g = montar("", &[(Ia::Nemotron, Modo::Pedir)]);
+        assert!(g.starts_with(&format!("{GUIA_PADRAO}\n\n{GUIA_NEMOTRON}\n\nRules")), "{g}");
+        assert!(g.contains("- mcp__bullpen__pedir_ao_nemotron (Nemotron): call it only when the user explicitly asks for Nemotron."));
+        assert!(!montar("", &[(Ia::Nemotron, Modo::Desligado)]).contains("Nemotron"));
     }
 }

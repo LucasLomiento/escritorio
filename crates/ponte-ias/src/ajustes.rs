@@ -14,16 +14,20 @@ pub enum Ia {
     Chatgpt,
     /// O Gemini, pelo Antigravity CLI (`agy -p`) ou, sem ele, pelo Gemini CLI (`gemini -p`).
     Gemini,
+    /// O Nemotron da NVIDIA, pelo Codex CLI (`codex exec`) apontado para a API da NVIDIA (ver [`PROVEDOR_NVIDIA`]),
+    /// com a chave da pessoa na variável [`VAR_CHAVE_NVIDIA`] (o Codex lê; o app só confere se ela existe).
+    Nemotron,
 }
 
 impl Ia {
-    pub const TODAS: [Ia; 2] = [Ia::Chatgpt, Ia::Gemini];
+    pub const TODAS: [Ia; 3] = [Ia::Chatgpt, Ia::Gemini, Ia::Nemotron];
 
-    /// A chave nos arquivos (`chatgpt`, `gemini`).
+    /// A chave nos arquivos (`chatgpt`, `gemini`, `nemotron`).
     pub fn chave(self) -> &'static str {
         match self {
             Ia::Chatgpt => "chatgpt",
             Ia::Gemini => "gemini",
+            Ia::Nemotron => "nemotron",
         }
     }
 
@@ -32,15 +36,16 @@ impl Ia {
         match self {
             Ia::Chatgpt => "ChatGPT",
             Ia::Gemini => "Gemini",
+            Ia::Nemotron => "Nemotron",
         }
     }
 
     /// Os programas que atendem a IA, na ordem de preferência: o ChatGPT pelo Codex CLI; o Gemini pelo Antigravity CLI
     /// (o `agy`, o que vale com a conta pessoal do Google desde que o Gemini CLI deixou de aceitá-la) e, sem ele, pelo
-    /// Gemini CLI (que ainda serve a quem usa uma chave da API).
+    /// Gemini CLI (que ainda serve a quem usa uma chave da API); o Nemotron também pelo Codex CLI, com a API da NVIDIA.
     pub fn clis(self) -> &'static [Cli] {
         match self {
-            Ia::Chatgpt => &[Cli::Codex],
+            Ia::Chatgpt | Ia::Nemotron => &[Cli::Codex],
             Ia::Gemini => &[Cli::Antigravity, Cli::GeminiCli],
         }
     }
@@ -50,6 +55,7 @@ impl Ia {
         match self {
             Ia::Chatgpt => "pedir_ao_chatgpt",
             Ia::Gemini => "pedir_ao_gemini",
+            Ia::Nemotron => "pedir_ao_nemotron",
         }
     }
 
@@ -67,6 +73,69 @@ impl Ia {
     pub fn pagina_de_instalacao(self) -> &'static str {
         self.clis()[0].pagina_de_instalacao()
     }
+
+    /// Além do programa, a IA precisa de uma chave numa variável de ambiente? (O Nemotron: a [`VAR_CHAVE_NVIDIA`].)
+    pub fn variavel_da_chave(self) -> Option<&'static str> {
+        match self {
+            Ia::Nemotron => Some(VAR_CHAVE_NVIDIA),
+            Ia::Chatgpt | Ia::Gemini => None,
+        }
+    }
+}
+
+/// A variável de ambiente com a chave da API da NVIDIA. Quem lê o valor é o Codex (o `env_key` do provedor); o app e o
+/// servidor só conferem se ela existe e não está vazia, sem guardar, anotar nem mostrar o valor.
+pub const VAR_CHAVE_NVIDIA: &str = "NVIDIA_API_KEY";
+
+/// A página onde a pessoa cria a chave da API da NVIDIA (aberta no navegador só quando ela clica).
+pub const PAGINA_DA_NVIDIA: &str = "https://build.nvidia.com/";
+
+/// A variável da chave da NVIDIA existe e não está vazia, neste processo? (O valor não sai daqui.)
+pub fn tem_chave_nvidia() -> bool {
+    std::env::var_os(VAR_CHAVE_NVIDIA).is_some_and(|v| !v.is_empty())
+}
+
+/// O modelo do Nemotron por padrão: o Nemotron 3.5 Super VL (120B, 12B ativos; texto, imagem e vídeo; chamada de
+/// ferramentas), o Super mais novo entre os "Free Inference Endpoints" de build.nvidia.com (dezembro de 2026). O id é o
+/// da página dele (build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b), que usa o mesmo `org/nome` da API; os
+/// exemplos de lá deixam o `model` em branco, então o id não foi conferido numa chamada de verdade.
+pub const MODELO_NEMOTRON_PADRAO: &str = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+
+/// Os modelos Nemotron que as Configurações oferecem (o id e o nome que aparece; marcas, iguais nos dois idiomas): os da
+/// lista de inferência grátis de build.nvidia.com em dezembro de 2026. Qualquer outro que a API sirva vai no campo
+/// "Outro" (por exemplo `moonshotai/kimi-k3.1-pro`).
+pub const MODELOS_NEMOTRON: [(&str, &str); 3] = [
+    (MODELO_NEMOTRON_PADRAO, "Nemotron 3.5 Super VL"),
+    ("nvidia/nemotron-3.5-lightning-30b-a3b", "Nemotron 3.5 Lightning"),
+    ("nvidia/nemotron-3-ultra-550b-a55b", "Nemotron 3 Ultra"),
+];
+
+/// O provedor da NVIDIA para o Codex CLI, passado em cada chamada com `-c chave=valor` (só desta chamada: nada vai para
+/// o `~/.codex/config.toml`). O valor é TOML, ou o texto como está quando não é TOML válido: estes vão sem aspas (ver
+/// `executor::config_do_codex`).
+///
+/// Conferido na documentação (dezembro de 2026): o Codex 0.174 aceita `-c` com caminho pontuado e valor em TOML
+/// (`codex exec --help`); os campos `name`, `base_url`, `env_key` e `wire_api` de `model_providers.<id>` e que só
+/// `"responses"` vale no `wire_api` (o `"chat"` saiu; learn.chatgpt.com/docs/config-file/config-reference); `nvidia`
+/// não é um id reservado (só `openai`, `ollama` e `lmstudio`); `web_search = "disabled"` tira a busca na web (o padrão
+/// é `"cached"`, uma ferramenta que a API da NVIDIA não tem). A URL `https://integrate.api.nvidia.com/v1` é a dos
+/// exemplos de build.nvidia.com, que usam o Chat Completions; a documentação da NVIDIA só mostra o Codex com um NIM
+/// local. Conferido rodando de verdade (com a chave da pessoa, fora dos testes): o Codex 0.174 com estas opções, o
+/// `nvidia/nemotron-3.5-super-vl-120b-a12b`, `--sandbox read-only` e o pedido pela entrada leu um arquivo e respondeu
+/// (saída 0, a resposta no `--output-last-message`); no stderr, só o aviso de que não há metadados do modelo.
+pub const PROVEDOR_NVIDIA: [(&str, &str); 6] = [
+    ("model_provider", "nvidia"),
+    ("model_providers.nvidia.name", "NVIDIA"),
+    ("model_providers.nvidia.base_url", "https://integrate.api.nvidia.com/v1"),
+    ("model_providers.nvidia.env_key", VAR_CHAVE_NVIDIA),
+    ("model_providers.nvidia.wire_api", "responses"),
+    ("web_search", "disabled"),
+];
+
+/// Um id de modelo que pode ir na linha de comando (letras, números e `.`, `_`, `-`, `/`, `:`): o `.cmd` do npm passa
+/// pelo cmd.exe, então nada de aspas, espaços ou `%`.
+pub fn modelo_valido(m: &str) -> bool {
+    !m.is_empty() && m.len() <= 200 && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':'))
 }
 
 /// O programa (de linha de comando) que atende uma IA.
@@ -122,7 +191,7 @@ impl Cli {
     /// Gemini CLI, como era antes do `agy`).
     pub fn do_caminho(ia: Ia, programa: &Path) -> Cli {
         match ia {
-            Ia::Chatgpt => Cli::Codex,
+            Ia::Chatgpt | Ia::Nemotron => Cli::Codex,
             Ia::Gemini => {
                 let nome = programa.file_stem().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
                 if nome == Cli::Antigravity.programa() { Cli::Antigravity } else { Cli::GeminiCli }
@@ -193,6 +262,10 @@ pub struct Ajustes {
     pub idioma: String,
     pub chatgpt: AjustesIa,
     pub gemini: AjustesIa,
+    pub nemotron: AjustesIa,
+    /// O modelo do Nemotron na API da NVIDIA (vazio = [`MODELO_NEMOTRON_PADRAO`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub modelo_nemotron: String,
     /// O tempo máximo de uma chamada, em segundos (0 = o padrão, 10 minutos).
     #[serde(skip_serializing_if = "eh_zero")]
     pub tempo_maximo_s: u64,
@@ -207,6 +280,7 @@ impl Ajustes {
         match ia {
             Ia::Chatgpt => &self.chatgpt,
             Ia::Gemini => &self.gemini,
+            Ia::Nemotron => &self.nemotron,
         }
     }
 
@@ -214,7 +288,14 @@ impl Ajustes {
         match ia {
             Ia::Chatgpt => &mut self.chatgpt,
             Ia::Gemini => &mut self.gemini,
+            Ia::Nemotron => &mut self.nemotron,
         }
+    }
+
+    /// O modelo do Nemotron (o escolhido, ou o padrão).
+    pub fn modelo_nemotron(&self) -> &str {
+        let m = self.modelo_nemotron.trim();
+        if m.is_empty() { MODELO_NEMOTRON_PADRAO } else { m }
     }
 
     pub fn tempo_maximo(&self) -> Duration {
@@ -233,6 +314,15 @@ impl Ajustes {
             return None;
         }
         a.programa.clone().filter(|p| p.is_file()).or_else(|| achar(ia, path))
+    }
+
+    /// O programa de uma IA ligada que está pronta para rodar: o [`Ajustes::programa`] e, se a IA precisa de uma chave
+    /// numa variável de ambiente (o Nemotron), `tem_chave` (ver [`tem_chave_nvidia`]; os testes passam o que querem).
+    pub fn pronta(&self, ia: Ia, path: Option<&OsStr>, tem_chave: bool) -> Option<PathBuf> {
+        if ia.variavel_da_chave().is_some() && !tem_chave {
+            return None;
+        }
+        self.programa(ia, path)
     }
 }
 
@@ -300,6 +390,9 @@ mod testes {
         assert_eq!(Ia::Gemini.ferramenta_mcp(), "mcp__bullpen__pedir_ao_gemini");
         assert_eq!(Ia::da_ferramenta("pedir_ao_chatgpt"), Some(Ia::Chatgpt));
         assert_eq!(Ia::da_ferramenta("outra"), None);
+        assert_eq!(Ia::da_ferramenta("pedir_ao_nemotron"), Some(Ia::Nemotron));
+        assert_eq!((Ia::Nemotron.chave(), Ia::Nemotron.nome()), ("nemotron", "Nemotron"));
+        assert_eq!(serde_json::to_value(Ia::Nemotron).unwrap(), "nemotron");
         for m in Modo::TODOS {
             assert_eq!(Modo::da_chave(m.chave()), m);
         }
@@ -311,6 +404,9 @@ mod testes {
     fn o_programa_de_cada_ia() {
         assert_eq!(Ia::Gemini.clis(), [Cli::Antigravity, Cli::GeminiCli]);
         assert_eq!(Ia::Chatgpt.clis(), [Cli::Codex]);
+        assert_eq!(Ia::Nemotron.clis(), [Cli::Codex]);
+        assert_eq!(Cli::do_caminho(Ia::Nemotron, Path::new(r"C:\npm\codex.cmd")), Cli::Codex);
+        assert_eq!((Ia::Nemotron.variavel_da_chave(), Ia::Chatgpt.variavel_da_chave(), Ia::Gemini.variavel_da_chave()), (Some("NVIDIA_API_KEY"), None, None));
         assert_eq!(Ia::Gemini.pagina_de_instalacao(), "https://antigravity.google/docs/install/");
         assert_eq!(Cli::do_caminho(Ia::Gemini, Path::new("/home/x/.local/bin/agy")), Cli::Antigravity);
         assert_eq!(Cli::do_caminho(Ia::Gemini, Path::new(r"C:\Users\x\AppData\Local\agy\bin\AGY.exe")), Cli::Antigravity);
@@ -401,5 +497,52 @@ mod testes {
         assert_eq!(aj.programa(Ia::Gemini, Some(&path)), None);
         aj.gemini = AjustesIa { modo: Modo::Pedir, limite_diario: 0, programa: Some(raiz.path().join("sumiu")) };
         assert!(aj.programa(Ia::Gemini, Some(&path)).is_some());
+    }
+
+    #[test]
+    fn o_nemotron_so_fica_pronto_com_o_codex_e_a_chave() {
+        let raiz = tempfile::tempdir().unwrap();
+        let codex = raiz.path().join(if cfg!(windows) { "codex.cmd" } else { "codex" });
+        std::fs::write(&codex, "x").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = std::env::join_paths([raiz.path()]).unwrap();
+        let mut aj = Ajustes::default();
+        // desligado: nada, com ou sem a chave
+        assert_eq!(aj.pronta(Ia::Nemotron, Some(&path), true), None);
+        aj.nemotron.modo = Modo::Pedir;
+        assert_eq!(aj.pronta(Ia::Nemotron, Some(&path), true), Some(codex.clone()));
+        // sem a chave: não está pronto (o ChatGPT, com o mesmo Codex, não precisa dela)
+        assert_eq!(aj.pronta(Ia::Nemotron, Some(&path), false), None);
+        aj.chatgpt.modo = Modo::Auto;
+        assert_eq!(aj.pronta(Ia::Chatgpt, Some(&path), false), Some(codex));
+        // sem o Codex: também não
+        assert_eq!(aj.pronta(Ia::Nemotron, None, true), None);
+    }
+
+    #[test]
+    fn o_modelo_do_nemotron_e_o_provedor_da_nvidia() {
+        let mut a = Ajustes::default();
+        assert_eq!(a.modelo_nemotron(), "nvidia/nemotron-3.5-super-vl-120b-a12b");
+        assert!(!serde_json::to_string(&a).unwrap().contains("modeloNemotron"));
+        a.modelo_nemotron = " moonshotai/kimi-k3.1-pro ".into();
+        assert_eq!(a.modelo_nemotron(), "moonshotai/kimi-k3.1-pro");
+        let t = serde_json::to_string(&a).unwrap();
+        assert!(t.contains("\"modeloNemotron\""));
+        assert_eq!(serde_json::from_str::<Ajustes>(&t).unwrap(), a);
+        assert!(MODELOS_NEMOTRON.iter().any(|(m, _)| *m == MODELO_NEMOTRON_PADRAO));
+        assert!(MODELOS_NEMOTRON.iter().all(|(m, _)| modelo_valido(m)));
+        for ruim in ["", "a b", "x\"y", "100%", "a&b", "m\nn"] {
+            assert!(!modelo_valido(ruim), "{ruim:?}");
+        }
+        // o provedor: a URL da API, a variável da chave e o único wire_api do Codex 0.17x
+        let p: std::collections::HashMap<_, _> = PROVEDOR_NVIDIA.into_iter().collect();
+        assert_eq!(p["model_provider"], "nvidia");
+        assert_eq!(p["model_providers.nvidia.base_url"], "https://integrate.api.nvidia.com/v1");
+        assert_eq!(p["model_providers.nvidia.env_key"], "NVIDIA_API_KEY");
+        assert_eq!(p["model_providers.nvidia.wire_api"], "responses");
     }
 }
