@@ -31,6 +31,9 @@ pub struct Entrada {
     pub ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub erro: Option<String>,
+    /// A ferramenta, quando não é a pergunta (`pedir_ao_…`): `gerar_imagem`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ferramenta: Option<String>,
 }
 
 pub fn arquivo(dados: &Path) -> PathBuf {
@@ -110,7 +113,14 @@ pub fn ler(dados: &Path) -> Vec<Entrada> {
 
 /// As chamadas às ferramentas locais anotadas, da mais velha para a mais nova.
 pub fn ler_locais(dados: &Path) -> Vec<EntradaLocal> {
-    fs::read_to_string(arquivo(dados)).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    fs::read_to_string(arquivo(dados))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        // as de uma IA (com `ia`, como a `gerar_imagem`) não são locais
+        .filter(|v| v.get("ia").is_none())
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect()
 }
 
 #[cfg(test)]
@@ -118,7 +128,7 @@ mod testes {
     use super::*;
 
     fn entrada(n: usize, erro: Option<&str>) -> Entrada {
-        Entrada { em: "2026-12-08T10:00:00-03:00".into(), ia: Ia::Gemini, pasta: "/p".into(), pedido: format!("pedido {n} {}", "x".repeat(400)), resposta: n, ms: 10, erro: erro.map(String::from) }
+        Entrada { em: "2026-12-08T10:00:00-03:00".into(), ia: Ia::Gemini, pasta: "/p".into(), pedido: format!("pedido {n} {}", "x".repeat(400)), resposta: n, ms: 10, erro: erro.map(String::from), ferramenta: None }
     }
 
     #[test]

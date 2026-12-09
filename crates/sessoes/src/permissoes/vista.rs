@@ -314,6 +314,11 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> V
     if let Some(ia) = nucleo::conversa::outra_ia(name) {
         return com(titled(ia, s("prompt")), text_input(Some(&nucleo::conversa::pedido_a_outra_ia(input)), InputKind::Text));
     }
+    // as ferramentas de imagem do app: "Gerar imagem(pedido)", "Pixelizar(entrada)", "Comparar imagens(a)"
+    if let Some((nome, chave)) = nucleo::conversa::ferramenta_de_imagem(name) {
+        let omit: &[&str] = if s(chave).is_some_and(fits_title) { &[chave] } else { &[] };
+        return com(titled(nome, s(chave)), json_input(input, omit, cwd));
+    }
     if name.starts_with("mcp__") {
         let partes: Vec<&str> = name.split("__").collect();
         let server = partes.get(1).copied().unwrap_or("");
@@ -361,6 +366,11 @@ mod testes {
         assert_eq!(ia.input.as_deref(), Some("Resuma o log\n\nlogs/a.log"));
         assert_eq!(tool_view("mcp__bullpen__pedir_ao_chatgpt", &v(json!({"prompt": "Revise"})), None).title, "ChatGPT(Revise)");
         assert_eq!(tool_view("mcp__bullpen__pedir_ao_nemotron", &v(json!({"prompt": "Resuma o build"})), None).title, "Nemotron(Resuma o build)");
+        let gi = tool_view("mcp__bullpen__gerar_imagem", &v(json!({"prompt": "Um gato", "output": "/p/gato.png"})), Some("/p"));
+        assert_eq!(gi.title, "Gerar imagem(Um gato)");
+        assert!(gi.input.as_deref().is_some_and(|i| i.contains("gato.png") && !i.contains("Um gato")), "{:?}", gi.input);
+        assert_eq!(tool_view("mcp__bullpen__pixelizar_imagem", &v(json!({"input": "a.png", "output": "b.png"})), None).title, "Pixelizar(a.png)");
+        assert_eq!(tool_view("mcp__bullpen__comparar_imagens", &v(json!({"a": "a.png", "b": "b.png"})), None).title, "Comparar imagens(a.png)");
         let p = tool_view("Qualquer", &v(json!({"alvo": "x", "n": 3})), None);
         assert_eq!(p.title, "Qualquer(x)");
         assert_eq!(p.input.as_deref(), Some("{\n  \"n\": 3\n}"));

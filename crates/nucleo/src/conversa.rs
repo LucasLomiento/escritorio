@@ -356,6 +356,18 @@ pub fn outra_ia(name: &str) -> Option<&'static str> {
     }
 }
 
+/// As ferramentas de imagem do app (o servidor MCP `bullpen`): o nome amigável e o argumento que vai no título.
+/// `mcp__bullpen__gerar_imagem` → ("Gerar imagem", "prompt"), `mcp__bullpen__pixelizar_imagem` → ("Pixelizar",
+/// "input"), `mcp__bullpen__comparar_imagens` → ("Comparar imagens", "a").
+pub fn ferramenta_de_imagem(name: &str) -> Option<(&'static str, &'static str)> {
+    match name.strip_prefix("mcp__bullpen__")? {
+        "gerar_imagem" => Some((tr!("Gerar imagem"), "prompt")),
+        "pixelizar_imagem" => Some((tr!("Pixelizar"), "input")),
+        "comparar_imagens" => Some((tr!("Comparar imagens"), "a")),
+        _ => None,
+    }
+}
+
 /// O texto de uma chamada às outras IAs: o pedido e, embaixo, os caminhos dados de contexto.
 pub fn pedido_a_outra_ia(input: &Map<String, Value>) -> String {
     let prompt = input.get("prompt").and_then(Value::as_str).unwrap_or("");
@@ -442,6 +454,10 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> T
     }
     if let Some(ia) = outra_ia(name) {
         return v(titled(ia, g("prompt")), text_input(Some(&pedido_a_outra_ia(input)), InputKind::Text));
+    }
+    if let Some((nome, chave)) = ferramenta_de_imagem(name) {
+        let omit: &[&str] = if g(chave).is_some_and(fits_title) { &[chave] } else { &[] };
+        return v(titled(nome, g(chave)), json_input(input, omit, cwd));
     }
     if name.starts_with("mcp__") {
         let partes: Vec<&str> = name.split("__").collect();

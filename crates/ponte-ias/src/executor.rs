@@ -326,7 +326,7 @@ pub fn pedido_no_argumento(programa: &Path, args: &[String], pedido: &str) -> bo
     !script && linha <= MAX_LINHA_DE_COMANDO
 }
 
-fn eh_imagem(p: &Path) -> bool {
+pub(crate) fn eh_imagem(p: &Path) -> bool {
     p.is_file() && p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).is_some_and(|e| matches!(e.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp"))
 }
 
@@ -366,8 +366,30 @@ fn ler_em_fundo(r: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>
     rx
 }
 
+/// O que o programa deixou, quando saiu sozinho (sem ser encerrado).
+#[derive(Clone, Debug, Default)]
+pub struct Saidas {
+    /// Saiu com sucesso.
+    pub ok: bool,
+    /// O código de saída (`None`: sem código, encerrado por sinal).
+    pub codigo: Option<i32>,
+    /// A saída padrão, sem as cores do terminal.
+    pub stdout: String,
+    pub stderr: String,
+    /// O conteúdo do [`Comando::saida_em`] (a resposta final do Codex), se ele deixou.
+    pub do_arquivo: Option<String>,
+}
+
 /// Roda o comando até o fim, o tempo máximo ou o cancelamento.
 pub fn rodar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Fim {
+    match executar(c, limite, cancelado) {
+        Ok(s) => interpretar(c, &s),
+        Err(fim) => fim,
+    }
+}
+
+/// Roda o comando e devolve o que ele deixou; encerrado (tempo máximo ou cancelado) ou sem abrir, o [`Fim`] disso.
+pub fn executar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Result<Saidas, Fim> {
     let inicio = Instant::now();
     let mut cmd = processo(&c.programa, &c.args);
     cmd.current_dir(&c.pasta).stdin(if c.entrada.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -377,7 +399,7 @@ pub fn rodar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Fim {
     grupo::preparar(&mut cmd);
     let mut filho = match cmd.spawn() {
         Ok(f) => f,
-        Err(e) => return Fim::Erro(trf!("não consegui abrir o {programa}: {e}", programa = c.programa.display(), e)),
+        Err(e) => return Err(Fim::Erro(trf!("não consegui abrir o {programa}: {e}", programa = c.programa.display(), e))),
     };
     let g = grupo::Grupo::novo(&filho);
     if let (Some(mut si), Some(entrada)) = (filho.stdin.take(), c.entrada.clone()) {
@@ -407,10 +429,10 @@ pub fn rodar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Fim {
             Err(_) => break None,
         }
         if cancelado.load(Ordering::SeqCst) {
-            return parar(&mut filho, Fim::Cancelado);
+            return Err(parar(&mut filho, Fim::Cancelado));
         }
         if inicio.elapsed() >= limite {
-            return parar(&mut filho, Fim::TempoEsgotado);
+            return Err(parar(&mut filho, Fim::TempoEsgotado));
         }
         thread::sleep(Duration::from_millis(40));
     };
@@ -425,11 +447,16 @@ pub fn rodar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Fim {
         let _ = std::fs::remove_file(s);
         t
     });
-    let ok = status.is_some_and(|s| s.success());
+    Ok(Saidas { ok: status.is_some_and(|s| s.success()), codigo: status.and_then(|s| s.code()), stdout, stderr, do_arquivo })
+}
+
+/// O [`Fim`] do que o programa deixou: a resposta, a falta de login ou o erro (com o detalhe).
+pub fn interpretar(c: &Comando, s: &Saidas) -> Fim {
+    let (ok, stdout, stderr, do_arquivo) = (s.ok, &s.stdout, &s.stderr, s.do_arquivo.clone());
     let lida = match c.formato {
         Formato::Texto => Lida::Resposta(do_arquivo.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| stdout.trim().to_string())),
-        Formato::Json => ler_json(&stdout),
-        Formato::StreamJson => ler_stream_json(&stdout),
+        Formato::Json => ler_json(stdout),
+        Formato::StreamJson => ler_stream_json(stdout),
     };
     let (resposta, erro_do_programa) = match lida {
         Lida::Resposta(t) => (t, None),
@@ -456,8 +483,8 @@ pub fn rodar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Fim {
         return Fim::SemLogin;
     }
     // o detalhe vai ao Claude e ao registro: nada que pareça uma chave da NVIDIA
-    let stderr = esconder_chaves(&stderr);
-    let stdout = esconder_chaves(&stdout);
+    let stderr = esconder_chaves(stderr);
+    let stdout = esconder_chaves(stdout);
     let erro_do_programa = erro_do_programa.map(|e| esconder_chaves(&e));
     let detalhe = cauda(match &erro_do_programa {
         Some(e) if !e.trim().is_empty() => e,
@@ -480,7 +507,7 @@ pub fn rodar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Fim {
     if ok {
         return Fim::Erro(trf!("o {cli} não conseguiu responder: {detalhe}", cli = c.cli.nome(), detalhe));
     }
-    let codigo = status.and_then(|s| s.code()).map(|c| c.to_string()).unwrap_or_else(|| "?".into());
+    let codigo = s.codigo.map(|c| c.to_string()).unwrap_or_else(|| "?".into());
     Fim::Erro(trf!("o {cli} saiu com erro ({codigo}): {detalhe}", cli = c.cli.nome(), codigo, detalhe))
 }
 
@@ -644,7 +671,7 @@ pub enum ErroNvidia {
 }
 
 /// O número aparece sozinho no texto (sem outro dígito colado)?
-fn tem_numero(t: &str, n: &str) -> bool {
+pub(crate) fn tem_numero(t: &str, n: &str) -> bool {
     t.match_indices(n).any(|(i, _)| {
         let antes = t[..i].chars().next_back();
         let depois = t[i + n.len()..].chars().next();

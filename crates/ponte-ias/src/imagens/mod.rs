@@ -217,7 +217,7 @@ fn normalizar(p: &Path) -> PathBuf {
 }
 
 /// O caminho real: a parte que existe resolvida no disco (os links seguidos), mais o resto como está.
-fn real(p: &Path) -> PathBuf {
+pub(crate) fn real(p: &Path) -> PathBuf {
     let p = normalizar(p);
     let mut resto: Vec<OsString> = Vec::new();
     let mut base = p.as_path();
@@ -271,7 +271,7 @@ pub fn png(img: &RgbaImage) -> Result<Vec<u8>, String> {
     Ok(v)
 }
 
-fn gravar(caminho: &Path, img: &RgbaImage) -> Result<(), String> {
+pub(crate) fn gravar(caminho: &Path, img: &RgbaImage) -> Result<(), String> {
     let bytes = png(img)?;
     let erro = |e: std::io::Error| trf!("não consegui gravar {caminho}: {e}", caminho = caminho.display(), e);
     if let Some(pai) = caminho.parent() {
@@ -297,7 +297,7 @@ impl Saida {
     }
 }
 
-fn texto<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
+pub(crate) fn texto<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
     a.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
 }
 
@@ -315,7 +315,7 @@ fn inteiro(a: &Value, k: &str, min: u32, max: u32) -> Result<Option<u32>, String
     }
 }
 
-fn sim(a: &Value, k: &str) -> bool {
+pub(crate) fn sim(a: &Value, k: &str) -> bool {
     match a.get(k) {
         Some(Value::Bool(b)) => *b,
         Some(Value::String(s)) => s.trim().eq_ignore_ascii_case("true"),

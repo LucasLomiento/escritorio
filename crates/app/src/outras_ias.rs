@@ -14,7 +14,7 @@ use gpui::{AppContext, Context, Entity, Subscription, Window};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use ponte_ias::Ia;
 
-use crate::preferencias::Preferencias;
+use crate::preferencias::{OutrasIas, Preferencias};
 
 /// A pasta de dados das outras IAs (`<dados>/outras-ias`): o arquivo do `--mcp-config`, a contagem do dia, o registro.
 pub fn pasta_de_dados() -> PathBuf {
@@ -46,7 +46,7 @@ pub fn path_de_busca() -> Option<std::ffi::OsString> {
 /// abertura.
 pub fn args_do_claude(_cwd: &str) -> Vec<String> {
     let p = Preferencias::carregar();
-    let ajustes = p.outras_ias.ajustes(pasta_de_dados(), &p.idioma);
+    let ajustes = p.outras_ias.ajustes(pasta_de_dados(), &p.idioma, planos(&p.outras_ias));
     ponte_ias::config::args_do_claude(ajustes, &p.outras_ias.guia, servidor().as_deref(), path_de_busca().as_deref())
 }
 
@@ -66,6 +66,19 @@ pub fn achado(ia: Ia) -> Option<PathBuf> {
     }
     let i = Ia::TODAS.iter().position(|x| *x == ia).unwrap_or(0);
     g.as_ref().and_then(|(_, v)| v[i].clone())
+}
+
+/// Os planos que valem (os escolhidos; sem escolha, pelo programa instalado).
+pub fn planos(p: &OutrasIas) -> ponte_ias::roteamento::Planos {
+    p.planos(|ia| achado(ia).is_some())
+}
+
+/// A situação para a tabela de quem faz o quê nas Configurações: os planos e as IAs ligadas, instaladas e (o Nemotron)
+/// com a chave.
+pub fn situacao(p: &OutrasIas) -> ponte_ias::roteamento::Situacao {
+    let ajustes = p.ajustes(pasta_de_dados(), "", planos(p));
+    let prontas: Vec<(Ia, PathBuf)> = Ia::TODAS.into_iter().filter(|ia| p.modo(*ia).ligado() && tem_chave(*ia)).filter_map(|ia| achado(ia).map(|c| (ia, c))).collect();
+    ponte_ias::roteamento::Situacao::de(&ajustes, prontas.iter().map(|(ia, c)| (*ia, c.as_path())))
 }
 
 /// Quantas chamadas a IA teve hoje (somadas as de todas as sessões).

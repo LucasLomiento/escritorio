@@ -104,10 +104,12 @@ pub const MODELO_NEMOTRON_PADRAO: &str = "nvidia/nemotron-3.5-super-vl-120b-a12b
 /// Os modelos Nemotron que as Configurações oferecem (o id e o nome que aparece; marcas, iguais nos dois idiomas): os da
 /// lista de inferência grátis de build.nvidia.com em dezembro de 2026. Qualquer outro que a API sirva vai no campo
 /// "Outro" (outro modelo da NVIDIA pelo Responses API; os de parceiros, como o Kimi, só existem pelo Chat Completions).
-pub const MODELOS_NEMOTRON: [(&str, &str); 3] = [
+pub const MODELOS_NEMOTRON: [(&str, &str); 4] = [
     (MODELO_NEMOTRON_PADRAO, "Nemotron 3.5 Super VL"),
     ("nvidia/nemotron-3.5-lightning-30b-a3b", "Nemotron 3.5 Lightning"),
     ("nvidia/nemotron-3-ultra-550b-a55b", "Nemotron 3 Ultra"),
+    // imagem, áudio e vídeo no modelo (pelo Codex, só as imagens anexadas passam); conferido pelo Responses API
+    ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "Nemotron 3 Nano Omni"),
 ];
 
 /// O provedor da NVIDIA para o Codex CLI, passado em cada chamada com `-c chave=valor` (só desta chamada: nada vai para
@@ -273,6 +275,12 @@ pub struct Ajustes {
     /// nenhuma, só neste computador. Sem o campo (um app de antes delas), desligadas; o app manda o que está nas
     /// Configurações (ligadas por padrão).
     pub ferramentas_de_imagem: bool,
+    /// Os planos da pessoa (Configurações > Outras IAs > Seus planos): pesam na tabela de quem faz o quê, no guia e na
+    /// descrição das ferramentas (ver [`crate::roteamento`]).
+    pub planos: crate::roteamento::Planos,
+    /// As escolhas da pessoa na tabela de quem faz o quê (só as trocadas; o resto segue a recomendada).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub escolhas: crate::roteamento::Escolhas,
 }
 
 fn eh_zero(n: &u64) -> bool {

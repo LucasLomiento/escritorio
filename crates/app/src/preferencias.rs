@@ -115,6 +115,17 @@ pub struct OutrasIas {
     /// [`OutrasIas::imagens_locais`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imagens_locais: Option<bool>,
+    /// O plano do ChatGPT (a chave de `ponte_ias::roteamento::PlanoChatgpt`); vazio = automático: Gratuito com o Codex
+    /// instalado, Nenhum sem ele (ver [`OutrasIas::planos`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub plano_chatgpt: String,
+    /// O plano do Google (a chave de `ponte_ias::roteamento::PlanoGoogle`); vazio = automático, como o do ChatGPT.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub plano_google: String,
+    /// Quem faz o quê: as tarefas em que a pessoa trocou a recomendação (pela chave da tarefa); o resto segue a
+    /// recomendada (`ponte_ias::roteamento`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub quem_faz_o_que: ponte_ias::roteamento::Escolhas,
 }
 
 /// A escolha "Outro" no modelo do Nemotron.
@@ -172,8 +183,17 @@ impl OutrasIas {
         self.guia = if texto.trim().is_empty() || texto.trim() == ponte_ias::guia::GUIA_PADRAO.trim() { String::new() } else { texto.to_string() };
     }
 
-    /// Os ajustes do servidor (a pasta de dados das outras IAs e o idioma das mensagens dele).
-    pub fn ajustes(&self, dados: std::path::PathBuf, idioma: &str) -> ponte_ias::Ajustes {
+    /// Os planos que valem: os escolhidos; sem escolha (ou com uma chave desconhecida), Gratuito se o programa da IA
+    /// está instalado (`instalado`) e Nenhum se não está.
+    pub fn planos(&self, instalado: impl Fn(ponte_ias::Ia) -> bool) -> ponte_ias::roteamento::Planos {
+        use ponte_ias::roteamento::{PlanoChatgpt, PlanoGoogle, Planos};
+        let chatgpt = PlanoChatgpt::da_chave(&self.plano_chatgpt).unwrap_or(if instalado(ponte_ias::Ia::Chatgpt) { PlanoChatgpt::Gratuito } else { PlanoChatgpt::Nenhum });
+        let google = PlanoGoogle::da_chave(&self.plano_google).unwrap_or(if instalado(ponte_ias::Ia::Gemini) { PlanoGoogle::Gratuito } else { PlanoGoogle::Nenhum });
+        Planos { chatgpt, google }
+    }
+
+    /// Os ajustes do servidor (a pasta de dados das outras IAs, o idioma das mensagens dele e os planos que valem).
+    pub fn ajustes(&self, dados: std::path::PathBuf, idioma: &str, planos: ponte_ias::roteamento::Planos) -> ponte_ias::Ajustes {
         let ia = |i: ponte_ias::Ia| ponte_ias::AjustesIa { modo: self.modo(i), limite_diario: self.da(i).limite_diario, programa: None };
         ponte_ias::Ajustes {
             dados,
@@ -184,6 +204,8 @@ impl OutrasIas {
             modelo_nemotron: self.modelo_nemotron(),
             tempo_maximo_s: 0,
             ferramentas_de_imagem: self.imagens_locais(),
+            planos,
+            escolhas: self.quem_faz_o_que.clone(),
         }
     }
 }
@@ -385,14 +407,14 @@ mod testes {
         assert_eq!(j["outrasIas"]["gemini"]["modo"], "pedir");
         assert_eq!(serde_json::from_value::<Preferencias>(j.clone()).unwrap().outras_ias, parte.outras_ias);
         // os ajustes do servidor
-        let a = parte.outras_ias.ajustes(std::path::PathBuf::from("/d/outras-ias"), "en");
+        let a = parte.outras_ias.ajustes(std::path::PathBuf::from("/d/outras-ias"), "en", Default::default());
         assert_eq!((a.gemini.modo, a.chatgpt.modo, a.chatgpt.limite_diario, a.idioma.as_str()), (Modo::Pedir, Modo::Desligado, 3, "en"));
         // as ferramentas de imagem locais: ligadas sem a chave; desligadas, vão desligadas ao servidor
         assert!(p.outras_ias.imagens_locais() && a.ferramentas_de_imagem);
         assert!(!j["outrasIas"].as_object().unwrap().contains_key("imagensLocais"));
         let sem: Preferencias = serde_json::from_str(r#"{"outrasIas": {"imagensLocais": false}}"#).unwrap();
         assert!(!sem.outras_ias.imagens_locais());
-        assert!(!sem.outras_ias.ajustes(std::path::PathBuf::from("/d"), "pt").ferramentas_de_imagem);
+        assert!(!sem.outras_ias.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default()).ferramentas_de_imagem);
         assert_eq!((a.nemotron.modo, a.nemotron.limite_diario), (Modo::Desligado, 20));
         assert_eq!(a.modelo_nemotron, ponte_ias::ajustes::MODELO_NEMOTRON_PADRAO);
     }
@@ -409,11 +431,39 @@ mod testes {
         assert_eq!(o.modelo_nemotron(), MODELO_NEMOTRON_PADRAO);
         o.modelo_nemotron_outro = " moonshotai/kimi-k3.1-pro ".into();
         assert_eq!(o.modelo_nemotron(), "moonshotai/kimi-k3.1-pro");
-        assert_eq!(o.ajustes(std::path::PathBuf::from("/d"), "pt").modelo_nemotron, "moonshotai/kimi-k3.1-pro");
+        assert_eq!(o.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default()).modelo_nemotron, "moonshotai/kimi-k3.1-pro");
         // gravado e lido de volta
         let j = serde_json::to_value(&o).unwrap();
         assert_eq!(j["modeloNemotron"], "outro");
         assert_eq!(serde_json::from_value::<OutrasIas>(j).unwrap(), o);
+    }
+
+    #[test]
+    fn planos_e_quem_faz_o_que_de_ida_e_volta() {
+        use ponte_ias::Ia;
+        use ponte_ias::roteamento::{Escolha, PlanoChatgpt, PlanoGoogle, Planos};
+        let mut o = OutrasIas::default();
+        // sem escolha: Gratuito com o programa instalado, Nenhum sem ele
+        assert_eq!(o.planos(|ia| ia == Ia::Chatgpt), Planos { chatgpt: PlanoChatgpt::Gratuito, google: PlanoGoogle::Nenhum });
+        assert_eq!(o.planos(|_| false), Planos { chatgpt: PlanoChatgpt::Nenhum, google: PlanoGoogle::Nenhum });
+        let j = serde_json::to_value(&o).unwrap();
+        assert!(!j.as_object().unwrap().contains_key("planoChatgpt") && !j.as_object().unwrap().contains_key("quemFazOQue"));
+        // o caso Go + Gratuito, com uma tarefa trocada
+        o.plano_chatgpt = "go".into();
+        o.plano_google = "gratuito".into();
+        o.quem_faz_o_que.insert("volume".into(), Escolha { principal: Some(Ia::Gemini), alternativa: None });
+        let planos = o.planos(|_| false);
+        assert_eq!(planos, Planos { chatgpt: PlanoChatgpt::Go, google: PlanoGoogle::Gratuito });
+        let j = serde_json::to_value(&o).unwrap();
+        assert_eq!((j["planoChatgpt"].as_str(), j["planoGoogle"].as_str()), (Some("go"), Some("gratuito")));
+        assert_eq!(j["quemFazOQue"]["volume"], serde_json::json!({"principal": "gemini", "alternativa": null}));
+        let lido: OutrasIas = serde_json::from_value(j).unwrap();
+        assert_eq!(lido, o);
+        let a = lido.ajustes(std::path::PathBuf::from("/d"), "pt", planos);
+        assert_eq!((a.planos, a.escolhas["volume"].principal), (planos, Some(Ia::Gemini)));
+        // uma chave desconhecida (de outra versão) vale como automático
+        o.plano_google = "ultra-mega".into();
+        assert_eq!(o.planos(|_| true).google, PlanoGoogle::Gratuito);
     }
 
     #[test]

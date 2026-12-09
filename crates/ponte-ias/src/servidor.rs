@@ -11,32 +11,35 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
 use crate::ajustes::Cli;
 use crate::executor::{self, Fim, Pedido};
-use crate::registro::{self, Entrada};
-use crate::{Ajustes, Ia, Modo, contagem};
+use crate::registro::{self, Entrada, EntradaLocal};
+use crate::roteamento::{self, Rota, Situacao, Tarefa};
+use crate::{Ajustes, Ia, Modo, contagem, gerar, imagens};
 
 /// As versões do protocolo MCP que este servidor conhece (a pedida pelo cliente, se for uma delas; senão a última).
 pub const VERSOES: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 
-const DESCRICAO_GEMINI: &str = "Ask Google Gemini (the user's Antigravity CLI or Gemini CLI, on the user's account) to do a read-only task in this project folder and return its answer. Best for reading a lot at once (a whole repository, huge logs, long PDFs), understanding images and video, and current information from the web. It cannot edit files or run commands. Give a self-contained prompt and list the files or folders it should read in `paths`. It can take minutes.";
+const DESCRICAO_GEMINI: &str = "Ask Google Gemini (the user's Antigravity CLI or Gemini CLI, on the user's Google account) to do a read-only task in this project folder and return its answer. Best for reading a lot at once (a whole repository, huge logs, long PDFs) without filling your own context, and current information from Google Search. Files listed in `paths` may be images, PDFs, audio or video: Gemini may read them itself (the only other AI here that may understand video and audio; through the Antigravity CLI this is not verified). It cannot edit files or run commands that change anything. Give a self-contained prompt and list the files or folders it should read in `paths`. It can take minutes.";
 
-const DESCRICAO_CHATGPT: &str = "Ask OpenAI ChatGPT (the user's Codex CLI, on the user's account, read-only sandbox) for its view and return its answer. Best for a second opinion on a code review or a hard decision, or another solution to compare with yours. It cannot edit files. Give a self-contained prompt with the context it needs and list the files or folders to read in `paths`. It can take minutes.";
+const DESCRICAO_CHATGPT: &str = "Ask OpenAI ChatGPT (the user's Codex CLI and ChatGPT plan, read-only sandbox) one self-contained question and return its answer: a second opinion on a code review, architecture, a tricky algorithm or a hard decision, or another solution to compare with yours. It can read files and run read-only commands but cannot edit anything; images listed in `paths` are attached. Give a self-contained prompt with the context it needs (it does not see this conversation) and list the files or folders to read in `paths`. It can take minutes.";
 
 const DESCRICAO_NEMOTRON: &str = "Ask NVIDIA Nemotron (an open model on NVIDIA's API, run through the user's Codex CLI with the user's NVIDIA API key, read-only sandbox) to do a read-only task in this project folder and return its answer. Best for high-volume, mechanical or long-input work: summarizing long logs, test or build output, or many files; translation; extraction and classification; drafting boilerplate text or commit messages; a cheap extra opinion. Not for hard architecture decisions, subtle bugs or high-quality code. The prompt and the files it reads are sent to NVIDIA's servers. It cannot edit files. Give a self-contained prompt and list the files or folders to read in `paths`. It can take minutes.";
 
-/// A definição de uma ferramenta (em inglês: é para o Claude).
-pub fn definicao(ia: Ia, modo: Modo) -> Value {
+/// A definição de uma ferramenta (em inglês: é para o Claude), com o que dizer da IA no plano da pessoa.
+pub fn definicao(ia: Ia, modo: Modo, s: &Situacao) -> Value {
     let mut descricao = match ia {
         Ia::Gemini => DESCRICAO_GEMINI,
         Ia::Chatgpt => DESCRICAO_CHATGPT,
         Ia::Nemotron => DESCRICAO_NEMOTRON,
     }
     .to_string();
+    descricao.push(' ');
+    descricao.push_str(&roteamento::sobre_a_ia(ia, s));
     if modo == Modo::Pedir {
         descricao.push_str(&format!(" Only call this tool when the user explicitly asks for {}.", ia.nome()));
     }
@@ -178,10 +181,28 @@ impl Servidor {
         None
     }
 
+    /// A situação agora (as IAs prontas, sem as que ficaram sem login) para a tabela de quem faz o quê.
+    fn situacao(&self) -> Situacao {
+        let sem = trava(&self.sem_login).clone();
+        Situacao::de(&self.ajustes, self.programas.iter().filter(|(ia, _)| !sem.contains(ia)).map(|(ia, p)| (*ia, p.as_path())))
+    }
+
+    /// A linha "Gerar imagem" da tabela, agora.
+    fn rota_da_imagem(&self) -> Rota {
+        roteamento::rota(Tarefa::GerarImagem, &self.situacao(), &self.ajustes.escolhas)
+    }
+
     /// As ferramentas disponíveis agora.
     pub fn ferramentas(&self) -> Vec<Value> {
         let sem = trava(&self.sem_login).clone();
-        let mut v: Vec<Value> = self.programas.iter().filter(|(ia, _)| !sem.contains(ia)).map(|(ia, _)| definicao(*ia, self.ajustes.da(*ia).modo)).collect();
+        let s = self.situacao();
+        let mut v: Vec<Value> = self.programas.iter().filter(|(ia, _)| !sem.contains(ia)).map(|(ia, _)| definicao(*ia, self.ajustes.da(*ia).modo, &s)).collect();
+        // gerar_imagem: com alguma IA pronta na linha dela
+        let rota = self.rota_da_imagem();
+        if rota.principal.is_some() {
+            let so_quando_pedir = rota.ordem().iter().all(|ia| self.ajustes.da(*ia).modo == Modo::Pedir);
+            v.push(gerar::definicao(&rota, &s, so_quando_pedir));
+        }
         // as ferramentas de imagem locais (sem IA), se ligadas nas Configurações
         if self.ajustes.ferramentas_de_imagem {
             v.extend(crate::imagens::definicoes());
@@ -199,6 +220,10 @@ impl Servidor {
     /// Uma chamada: o resultado da ferramenta, ou `None` se o cliente cancelou.
     fn chamar(&self, params: &Value, cancelado: &AtomicBool) -> Option<Value> {
         let nome = params.get("name").and_then(Value::as_str).unwrap_or("");
+        if nome == gerar::FERRAMENTA {
+            let a = params.get("arguments").cloned().unwrap_or(Value::Null);
+            return self.gerar_imagem(&a, cancelado);
+        }
         if self.ajustes.ferramentas_de_imagem && crate::imagens::FERRAMENTAS.contains(&nome) {
             let a = params.get("arguments").cloned().unwrap_or(Value::Null);
             let r = crate::imagens::atender(nome, &a, &self.pasta, &self.ajustes.dados);
@@ -219,7 +244,7 @@ impl Servidor {
         let inicio = Instant::now();
         let dados = &self.ajustes.dados;
         let anotar = |resposta: usize, erro: Option<String>| {
-            let e = Entrada { em: em.clone(), ia, pasta: self.pasta.display().to_string(), pedido: pedido.prompt.clone(), resposta, ms: inicio.elapsed().as_millis() as u64, erro };
+            let e = Entrada { em: em.clone(), ia, pasta: self.pasta.display().to_string(), pedido: pedido.prompt.clone(), resposta, ms: inicio.elapsed().as_millis() as u64, erro, ferramenta: None };
             if let Err(e) = registro::anotar(dados, &e) {
                 eprintln!("escritorio-ias: não consegui anotar no registro: {e}");
             }
@@ -247,18 +272,7 @@ impl Servidor {
                 anotar(t.chars().count(), None);
                 Some(resultado(&executor::cortar_resposta(&t), false))
             }
-            Fim::SemLogin => {
-                trava(&self.sem_login).insert(ia);
-                self.enviar(&json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
-                falhou(match (ia, cli) {
-                    (Ia::Nemotron, _) => trf!(
-                        "a API da NVIDIA recusou a chave: a variável de ambiente {var} falta ou não vale. Crie uma chave em build.nvidia.com, rode setx {var} \"nvapi-...\" num terminal e reabra o Bullpen.",
-                        var = crate::ajustes::VAR_CHAVE_NVIDIA
-                    ),
-                    (_, Cli::Antigravity) => tr!("o Antigravity CLI não está conectado: abra um terminal e rode `agy` para entrar com a sua conta do Google").to_string(),
-                    (_, _) => trf!("o {cli} não está conectado; rode `{comando}` no terminal para entrar", cli = cli.nome(), comando = cli.comando_de_login()),
-                })
-            }
+            Fim::SemLogin => falhou(self.sem_login(ia, cli)),
             Fim::Erro(e) => falhou(e),
             Fim::TempoEsgotado => falhou(trf!("o {cli} não respondeu em {tempo} e foi encerrado", cli = cli.nome(), tempo = duracao(self.ajustes.tempo_maximo()))),
             Fim::Cancelado => {
@@ -267,6 +281,191 @@ impl Servidor {
             }
         }
     }
+}
+
+impl Servidor {
+    /// A IA ficou sem login: sai da lista (com o aviso ao cliente) até a próxima sessão; devolve a mensagem.
+    fn sem_login(&self, ia: Ia, cli: Cli) -> String {
+        trava(&self.sem_login).insert(ia);
+        self.enviar(&json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
+        match (ia, cli) {
+            (Ia::Nemotron, _) => trf!(
+                "a API da NVIDIA recusou a chave: a variável de ambiente {var} falta ou não vale. Crie uma chave em build.nvidia.com, rode setx {var} \"nvapi-...\" num terminal e reabra o Bullpen.",
+                var = crate::ajustes::VAR_CHAVE_NVIDIA
+            ),
+            (_, Cli::Antigravity) => tr!("o Antigravity CLI não está conectado: abra um terminal e rode `agy` para entrar com a sua conta do Google").to_string(),
+            (_, _) => trf!("o {cli} não está conectado; rode `{comando}` no terminal para entrar", cli = cli.nome(), comando = cli.comando_de_login()),
+        }
+    }
+
+    /// A `gerar_imagem`: a principal da linha dela e, se falhar, a alternativa; a primeira imagem achada vai em PNG para o
+    /// `output`. Cada tentativa conta no limite do dia daquela IA e vai ao registro. `None`: cancelada.
+    fn gerar_imagem(&self, a: &Value, cancelado: &AtomicBool) -> Option<Value> {
+        let dados = &self.ajustes.dados;
+        let ctx = imagens::Contexto { pasta: self.pasta.clone(), temp: dados.join("tmp"), max_pixels: imagens::MAX_PIXELS };
+        let rota = self.rota_da_imagem();
+        let pedido = match gerar::ler_pedido(a, &ctx) {
+            Ok(p) if rota.principal.is_some() => p,
+            r => {
+                let msg = match r {
+                    Err(e) => e,
+                    Ok(_) => tr!("nenhuma IA pronta gera imagem agora; veja Configurações > Outras IAs > Quem faz o quê, no Bullpen").to_string(),
+                };
+                // nenhuma IA chamada: anotada como uma ferramenta local
+                let mut caminhos: Vec<String> = ["output"].iter().filter_map(|k| imagens::texto(a, k).map(String::from)).collect();
+                match a.get("reference") {
+                    Some(Value::String(r)) => caminhos.push(r.clone()),
+                    Some(Value::Array(v)) => caminhos.extend(v.iter().filter_map(Value::as_str).map(String::from)),
+                    _ => {}
+                }
+                let e = EntradaLocal { em: agora(), ferramenta: gerar::FERRAMENTA.to_string(), pasta: self.pasta.display().to_string(), caminhos, ms: 0, erro: Some(msg.clone()) };
+                if let Err(e) = registro::anotar_local(dados, &e) {
+                    eprintln!("escritorio-ias: não consegui anotar no registro: {e}");
+                }
+                return Some(resultado(&msg, true));
+            }
+        };
+        let mut falhas: Vec<String> = Vec::new();
+        for ia in rota.ordem() {
+            let Some(programa) = self.programa(ia).map(Path::to_path_buf) else { continue };
+            let (em, inicio) = (agora(), Instant::now());
+            let anotar = |resposta: usize, erro: Option<String>| {
+                let e = Entrada { em: em.clone(), ia, pasta: self.pasta.display().to_string(), pedido: pedido.prompt.clone(), resposta, ms: inicio.elapsed().as_millis() as u64, erro, ferramenta: Some(gerar::FERRAMENTA.to_string()) };
+                if let Err(e) = registro::anotar(dados, &e) {
+                    eprintln!("escritorio-ias: não consegui anotar no registro: {e}");
+                }
+            };
+            match self.tentar_imagem(ia, &programa, &pedido, cancelado) {
+                Err(None) => {
+                    anotar(0, Some("cancelado".into()));
+                    return None;
+                }
+                Err(Some(e)) => {
+                    anotar(0, Some(e.clone()));
+                    falhas.push(format!("- {}: {e}", ia.nome()));
+                }
+                Ok(img) => {
+                    anotar(img.as_raw().len(), None);
+                    if cancelado.load(Ordering::SeqCst) {
+                        return None;
+                    }
+                    return Some(self.imagem_feita(ia, &pedido, &img, &falhas).valor());
+                }
+            }
+        }
+        if falhas.is_empty() {
+            return Some(resultado(tr!("nenhuma IA pronta gera imagem agora; veja Configurações > Outras IAs > Quem faz o quê, no Bullpen"), true));
+        }
+        Some(resultado(&trf!("nenhuma IA conseguiu gerar a imagem:\n{falhas}", falhas = falhas.join("\n")), true))
+    }
+
+    /// Uma tentativa de gerar a imagem com uma IA: a imagem gravada no `output` (em PNG), ou o erro (`None`: cancelada).
+    fn tentar_imagem(&self, ia: Ia, programa: &Path, p: &gerar::Pedido, cancelado: &AtomicBool) -> Result<image::RgbaImage, Option<String>> {
+        let dados = &self.ajustes.dados;
+        let tempo = self.ajustes.tempo_maximo();
+        let c = gerar::montar(ia, programa, p, &self.pasta, &dados.join("tmp"), tempo).map_err(Some)?;
+        let limite = self.ajustes.da(ia).limite_diario;
+        if contagem::reservar(dados, ia, limite, &contagem::hoje()).is_err() {
+            if let Some(r) = &c.regras {
+                let _ = std::fs::remove_file(r);
+            }
+            return Err(Some(trn!(
+                limite,
+                "limite do dia atingido: {n} chamada ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Bullpen.",
+                "limite do dia atingido: {n} chamadas ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Bullpen.",
+                ia = ia.nome()
+            )));
+        }
+        // a imagem tem de ser desta chamada (uma folga para o relógio do sistema de arquivos)
+        let desde = SystemTime::now() - Duration::from_secs(2);
+        let saidas = match executor::executar(&c, tempo, cancelado) {
+            Ok(s) => s,
+            Err(Fim::Cancelado) => return Err(None),
+            Err(Fim::TempoEsgotado) => return Err(Some(trf!("o {cli} não respondeu em {tempo} e foi encerrado", cli = c.cli.nome(), tempo = duracao(tempo)))),
+            Err(Fim::Erro(e)) => return Err(Some(e)),
+            Err(_) => return Err(Some(tr!("o programa terminou sem resposta").to_string())),
+        };
+        let (raiz, achada) = match ia {
+            Ia::Chatgpt => {
+                let raiz = gerar::imagens_do_codex();
+                let achada = raiz.as_deref().and_then(|r| gerar::imagem_do_codex(&saidas, r, desde));
+                (raiz, achada)
+            }
+            _ => {
+                let raiz = gerar::conversas_do_agy();
+                let achada = raiz.as_deref().and_then(|r| gerar::imagem_do_agy(&saidas, r, desde));
+                (raiz, achada)
+            }
+        };
+        if let Some(origem) = achada {
+            return gerar::copiar_como_png(&origem, &p.saida).map_err(Some);
+        }
+        let fim = executor::interpretar(&c, &saidas);
+        let texto_do_fim = match &fim {
+            Fim::SemLogin => return Err(Some(self.sem_login(ia, c.cli))),
+            Fim::Resposta(t) | Fim::Erro(t) => t.clone(),
+            _ => String::new(),
+        };
+        let detalhe = format!("{texto_do_fim}\n{}\n{}", saidas.stderr, gerar::erros_dos_eventos(&saidas.stdout));
+        let curto = |t: &str| executor::esconder_chaves(&crate::cortar(t.trim(), 500));
+        match gerar::classificar(&detalhe) {
+            Some(gerar::Falha::Cota) => Err(Some(trf!("o {ia} recusou por cota ou limite de uso: {detalhe}", ia = ia.nome(), detalhe = curto(&texto_do_fim)))),
+            Some(gerar::Falha::Plano) => {
+                let plano = match ia {
+                    Ia::Chatgpt => self.ajustes.planos.chatgpt.nome(),
+                    _ => self.ajustes.planos.google.nome(),
+                };
+                Err(Some(trf!("o {ia} não gera imagem no seu plano ({plano}): {detalhe}", ia = ia.nome(), plano = traducao::traduzir(plano), detalhe = curto(&texto_do_fim))))
+            }
+            None => match fim {
+                Fim::Resposta(t) => Err(Some(trf!(
+                    "o {ia} respondeu, mas não gerou nenhuma imagem (procurei em {pasta}): {resposta}",
+                    ia = ia.nome(),
+                    pasta = raiz.map(|r| r.display().to_string()).unwrap_or_default(),
+                    resposta = curto(&t)
+                ))),
+                _ => Err(Some(texto_do_fim)),
+            },
+        }
+    }
+
+    /// O resultado da imagem feita: quem fez, onde ficou, o tamanho, os avisos e a imagem junto.
+    fn imagem_feita(&self, ia: Ia, p: &gerar::Pedido, img: &image::RgbaImage, falhas: &[String]) -> imagens::Saida {
+        let (w, h) = img.dimensions();
+        let como = match ia {
+            Ia::Chatgpt => tr!("a ferramenta de imagem do ChatGPT, pelo Codex CLI"),
+            _ => tr!("o Nano Banana do Gemini, pelo Antigravity CLI"),
+        };
+        let mut linhas = vec![trf!("Imagem gerada pelo {ia} ({como}) e gravada em {saida} ({w}×{h} pixels, PNG).", ia = ia.nome(), como, saida = p.saida.display(), w, h)];
+        if !falhas.is_empty() {
+            linhas.push(trf!("Antes, sem sucesso:\n{falhas}", falhas = falhas.join("\n")));
+        }
+        if p.transparente {
+            let tem_alfa = img.pixels().any(|px| px[3] < 255);
+            linhas.push(match (tem_alfa, ia) {
+                (true, _) => tr!("O fundo saiu transparente.").to_string(),
+                (false, Ia::Chatgpt) => tr!("Pedi fundo transparente, mas a imagem veio sem transparência: use pixelizar_imagem com background \"auto\" para tirar o fundo.").to_string(),
+                (false, _) => tr!("O Gemini não faz fundo transparente (a imagem sai sem alfa): use pixelizar_imagem com background \"auto\" para tirar o fundo.").to_string(),
+            });
+        }
+        if let Some((tw, th)) = p.tamanho.as_deref().and_then(gerar::tamanho_pedido)
+            && (tw, th) != (w, h)
+        {
+            linhas.push(trf!("Tamanho pedido: {tw}×{th}; para chegar nele, use pixelizar_imagem com width {tw} e height {th}.", tw, th));
+        }
+        let (imagem, reduzida) = gerar::previa(img);
+        match (&imagem, reduzida) {
+            (None, _) => linhas.push(tr!("A imagem passou de 1 MB e não vai junto; abra o arquivo.").to_string()),
+            (Some(_), Some((rw, rh))) => linhas.push(trf!("A imagem que vai junto está reduzida a {w}×{h} pixels; o arquivo tem o tamanho real.", w = rw, h = rh)),
+            _ => {}
+        }
+        imagens::Saida { texto: linhas.join("\n"), imagem }
+    }
+}
+
+/// Agora, para o registro (RFC 3339, no fuso do computador).
+fn agora() -> String {
+    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
 }
 
 /// Atende pela entrada e pela saída padrão (o binário `escritorio-ias`).
