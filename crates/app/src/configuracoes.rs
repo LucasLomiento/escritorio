@@ -459,13 +459,14 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
     let mut v = vec![Item::novo(
         Categoria::OutrasIas,
         tr!("Como funciona"),
-        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt, pedir_ao_gemini e pedir_ao_nemotron, de um servidor do Bullpen. Elas rodam os programas instalados neste computador, com as suas contas: o Bullpen não guarda senha nem chave e não fala com nenhum serviço (a chave da NVIDIA fica numa variável de ambiente sua, que só o Codex CLI lê). Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam."),
+        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt, pedir_ao_gemini, pedir_ao_nemotron e gerar_imagem, de um servidor do Bullpen. Elas rodam os programas instalados neste computador, com as suas contas: o Bullpen não guarda senha nem chave e não fala com nenhum serviço (a chave da NVIDIA fica numa variável de ambiente sua, que só o Codex CLI lê). Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam."),
         pequeno(t, trf!("Cada chamada fica anotada em {arquivo}.", arquivo = registro.display())),
     )];
+    v.push(item_planos(t, p));
     for ia in Ia::TODAS {
         let descricao = match ia {
-            Ia::Chatgpt => tr!("Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar. O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only)."),
-            Ia::Gemini => tr!("Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender imagem e vídeo e buscar informação atual na web. O Claude Code chama o agy -p do seu Antigravity CLI, com a sua conta do Google, no modo plan (só lendo: sem editar arquivos nem rodar comandos). Para entrar, rode agy uma vez no terminal. Sem o agy, vai pelo gemini -p do Gemini CLI, que hoje só funciona com uma chave da API."),
+            Ia::Chatgpt => tr!("Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar, e gerar imagem (do plano Go para cima). O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only); a imagem fica na pasta do Codex e o Bullpen a copia para a pasta da sessão."),
+            Ia::Gemini => tr!("Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender PDF, vídeo e áudio, buscar informação atual na web e gerar imagem. O Claude Code chama o agy -p do seu Antigravity CLI, com a sua conta do Google, no modo plan (só lendo: sem editar arquivos nem rodar comandos); para gerar imagem, sem o plan, mas com a escrita de arquivos, os comandos, a web e o MCP negados. Para entrar, rode agy uma vez no terminal. Sem o agy, vai pelo gemini -p do Gemini CLI, que hoje só funciona com uma chave da API (e não gera imagem)."),
             Ia::Nemotron => tr!("Trabalho em volume, mecânico ou com muita entrada: resumir logs longos, a saída de testes e builds ou muitos arquivos, traduzir, extrair e classificar, rascunhar textos padrão e mensagens de commit, uma opinião extra barata. Não serve para decisões difíceis de arquitetura, bugs sutis nem código de qualidade. O Claude Code chama o codex exec do seu Codex CLI apontado para a API da NVIDIA (o sandbox read-only), com a sua chave: o pedido e os arquivos lidos vão para os servidores da NVIDIA."),
         };
         let achado = crate::outras_ias::achado(ia);
@@ -600,6 +601,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
                 .when_some(modelo.filter(|_| modo.ligado()), |d, m| d.child(m)),
         ));
     }
+    v.push(item_quem_faz_o_que(t, p));
     v.push(Item::sim_nao(
         Categoria::OutrasIas,
         tr!("Ferramentas de imagem locais (pixelizar e comparar imagens)"),
@@ -615,7 +617,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
     v.push(Item::novo(
         Categoria::OutrasIas,
         tr!("Guia de quando delegar"),
-        tr!("O texto que vai para o Claude Code em cada sessão com uma IA ligada, dizendo para que serve cada uma e quando vale a pena chamar. Fica em inglês, porque é para o Claude. Depois dele vão as regras do modo de cada IA (no Só quando eu pedir, chamar só quando você pedir)."),
+        tr!("O começo do texto que vai para o Claude Code em cada sessão com uma IA ligada: quando vale a pena chamar outra IA. Fica em inglês, porque é para o Claude. Depois dele vão, gerados, a tabela de Quem faz o quê, o que dizer de cada IA no seu plano e as regras do modo de cada uma (no Só quando eu pedir, chamar só quando você pedir); o que você escrever aqui fica no lugar só desta introdução."),
         div()
             .flex()
             .flex_col()
@@ -632,6 +634,116 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
             ),
     ));
     v
+}
+
+/// Uma linha com o rótulo à esquerda e o controle.
+fn linha_rotulada(t: &Tema, rotulo: &str, controle: impl IntoElement) -> gpui::Div {
+    div().flex().items_center().gap(px(8.)).child(div().flex_none().w(px(150.)).text_color(t.texto).child(rotulo.to_string())).child(controle)
+}
+
+/// Outras IAs > Seus planos: o plano do ChatGPT e o do Google (sem escolha, o automático: Gratuito com o programa
+/// instalado) e a chave da NVIDIA (só se existe).
+fn item_planos(t: &Tema, p: &Preferencias) -> Item {
+    use ponte_ias::roteamento::{PlanoChatgpt, PlanoGoogle};
+    let planos = crate::outras_ias::planos(&p.outras_ias);
+    let op_chatgpt: Vec<(&str, &str)> = PlanoChatgpt::TODOS.iter().map(|x| (x.chave(), traducao::traduzir(x.nome()))).collect();
+    let op_google: Vec<(&str, &str)> = PlanoGoogle::TODOS.iter().map(|x| (x.chave(), traducao::traduzir(x.nome()))).collect();
+    let var = ponte_ias::ajustes::VAR_CHAVE_NVIDIA;
+    let nvidia = if ponte_ias::ajustes::tem_chave_nvidia() {
+        div().text_color(t.destaque).child(trf!("Chave encontrada ({var})", var))
+    } else {
+        div().text_color(t.aviso).child(trf!("Chave não encontrada ({var}): o Nemotron fica de fora.", var))
+    };
+    let automatico = p.outras_ias.plano_chatgpt.is_empty() || p.outras_ias.plano_google.is_empty();
+    Item::novo(
+        Categoria::OutrasIas,
+        tr!("Seus planos"),
+        tr!("O plano que você tem em cada serviço. Ele decide quem o Bullpen recomenda para cada tarefa (em Quem faz o quê, mais abaixo) e o que o Claude fica sabendo de cada IA. Sem escolher, vale Gratuito se o programa está instalado e Nenhum se não está."),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(linha_rotulada(t, "ChatGPT", escolhas(t, "outras-ias-plano-chatgpt", &op_chatgpt, planos.chatgpt.chave(), |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.outras_ias.plano_chatgpt = k)
+            })))
+            .child(pequeno(t, tr!("Gratuito e Go: só o GPT-6 Luna pelo Codex (rápido, mas fraco em código); no Gratuito o Codex não gera imagem, e no Go não se sabe ao certo. Plus e Pro: o GPT-6.2 (Sol e Astra), de topo em código, e a geração de imagem (cada imagem gasta de 3 a 5 vezes a cota de um pedido).")))
+            .child(linha_rotulada(t, "Google (Antigravity)", escolhas(t, "outras-ias-plano-google", &op_google, planos.google.chave(), |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.outras_ias.plano_google = k)
+            })))
+            .child(pequeno(t, tr!("Gratuito e AI Plus: só o Gemini 4 Hydrogen, com cota semanal. AI Pro e AI Ultra: mais cota (também de imagem) e, segundo fontes de terceiros, modelos mais fortes (Gemini 4 Carbon e Neon).")))
+            .child(linha_rotulada(t, "NVIDIA", nvidia.text_size(px(12.))))
+            .when(automatico, |d| d.child(pequeno(t, tr!("O que está aceso sem você ter escolhido é o automático.")))),
+    )
+}
+
+/// Outras IAs > Quem faz o quê: para cada tipo de tarefa, a IA principal e a alternativa; o Recomendado (que segue os
+/// planos e as IAs prontas) ou a escolha da pessoa (só ela fica gravada).
+fn item_quem_faz_o_que(t: &Tema, p: &Preferencias) -> Item {
+    use ponte_ias::roteamento::{self, Escolha, Tarefa};
+    use ponte_ias::Ia;
+    let s = crate::outras_ias::situacao(&p.outras_ias);
+    let nome = |ia: Option<Ia>| ia.map(|i| i.nome().to_string()).unwrap_or_else(|| tr!("nenhuma").to_string());
+    let linhas = Tarefa::TODAS.into_iter().map(|tarefa| {
+        let rota = roteamento::rota(tarefa, &s, &p.outras_ias.quem_faz_o_que);
+        let k = tarefa.chave();
+        let mut d = div().flex().flex_col().gap(px(4.)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(traducao::traduzir(tarefa.nome()).to_string()));
+        if rota.recomendada {
+            let (pr, al) = (rota.principal, rota.alternativa);
+            d = d
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().text_color(t.texto).child(trf!("Recomendado: {principal} · alternativa: {alternativa}", principal = nome(pr), alternativa = nome(al))))
+                        .child(botao(t, &format!("outras-ias-mudar-{k}"), tr!("Mudar")).on_click(move |_, _, cx| {
+                            Preferencias::mudar(cx, move |p| {
+                                p.outras_ias.quem_faz_o_que.insert(k.to_string(), Escolha { principal: pr, alternativa: al });
+                            })
+                        })),
+                )
+                .child(pequeno(t, traducao::traduzir(rota.motivo).to_string()));
+        } else {
+            let e = p.outras_ias.quem_faz_o_que.get(k).copied().unwrap_or_default();
+            let mut opcoes: Vec<(&str, &str)> = s.opcoes(tarefa).into_iter().map(|ia| (ia.chave(), ia.nome())).collect();
+            opcoes.push(("nenhuma", tr!("nenhuma")));
+            let chave = |ia: Option<Ia>| ia.map(|i| i.chave()).unwrap_or("nenhuma");
+            let da_chave = |k: &str| Ia::TODAS.into_iter().find(|i| i.chave() == k);
+            d = d
+                .child(linha_rotulada(t, tr!("Principal"), escolhas(t, &format!("outras-ias-principal-{k}"), &opcoes, chave(e.principal), move |c, cx| {
+                    let ia = da_chave(c);
+                    Preferencias::mudar(cx, move |p| p.outras_ias.quem_faz_o_que.entry(k.to_string()).or_default().principal = ia)
+                })))
+                .child(linha_rotulada(t, tr!("Alternativa"), escolhas(t, &format!("outras-ias-alternativa-{k}"), &opcoes, chave(e.alternativa), move |c, cx| {
+                    let ia = da_chave(c);
+                    Preferencias::mudar(cx, move |p| p.outras_ias.quem_faz_o_que.entry(k.to_string()).or_default().alternativa = ia)
+                })))
+                .children(e.principal.into_iter().chain(e.alternativa).filter(|ia| !s.pode(*ia, tarefa)).map(|ia| {
+                    div().text_size(px(12.)).text_color(t.aviso).child(trf!("O {ia} não pode fazer isto agora (desligado, sem o programa ou fora do seu plano): vale a outra escolha.", ia = ia.nome()))
+                }))
+                .child(div().flex().items_center().gap(px(8.)).child(pequeno(t, trf!("Vale agora: {principal} · alternativa: {alternativa}", principal = nome(rota.principal), alternativa = nome(rota.alternativa)))).child(
+                    botao(t, &format!("outras-ias-recomendado-{k}"), tr!("Voltar ao recomendado")).on_click(move |_, _, cx| {
+                        Preferencias::mudar(cx, move |p| {
+                            p.outras_ias.quem_faz_o_que.remove(k);
+                        })
+                    }),
+                ));
+        }
+        for ia in rota.ordem() {
+            if let Some(aviso) = s.aviso(ia, tarefa) {
+                d = d.child(div().text_size(px(12.)).text_color(t.aviso).child(traducao::traduzir(aviso).to_string()));
+            }
+        }
+        d
+    });
+    Item::novo(
+        Categoria::OutrasIas,
+        tr!("Quem faz o quê"),
+        tr!("Para cada tipo de tarefa, a IA que o Claude chama primeiro e a alternativa, se a primeira falhar ou estiver sem cota, entre as ligadas e prontas. O Recomendado segue os seus planos e muda quando eles mudam; Mudar fixa a sua escolha. A tabela vai ao Claude no guia, e a ferramenta gerar_imagem segue a linha Gerar imagem. Vale para as sessões abertas depois."),
+        div().flex().flex_col().gap(px(12.)).max_w(px(760.)).children(linhas),
+    )
 }
 
 /// Todos os itens, na ordem das categorias. Sem `mostrar_todas` (o núcleo não respondeu), sem a Barra lateral.

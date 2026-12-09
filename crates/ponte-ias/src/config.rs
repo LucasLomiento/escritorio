@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
+use crate::roteamento::{self, Situacao};
 use crate::{Ajustes, Ia, Modo, guia};
 
 /// O arquivo do `--mcp-config`.
@@ -113,8 +114,16 @@ pub fn args_do_claude_com(mut ajustes: Ajustes, texto_do_guia: &str, servidor: O
         return Vec::new();
     }
     let servidor = copia_do_servidor(servidor, &ajustes.dados);
+    // a tabela de quem faz o quê, com as IAs ligadas e prontas (e o programa achado de cada uma)
+    let prontas: Vec<(Ia, PathBuf)> = ligadas.iter().filter_map(|(ia, _)| ajustes.da(*ia).programa.clone().map(|p| (*ia, p))).collect();
+    let situacao = Situacao::de(&ajustes, prontas.iter().map(|(ia, p)| (*ia, p.as_path())));
+    let rotas = roteamento::tabela(&situacao, &ajustes.escolhas);
     match escrever(&ajustes, &servidor) {
-        Ok(arq) => vec![format!("--mcp-config={}", arq.display()), "--append-system-prompt".to_string(), guia::completo(texto_do_guia, &ligadas, ajustes.ferramentas_de_imagem)],
+        Ok(arq) => vec![
+            format!("--mcp-config={}", arq.display()),
+            "--append-system-prompt".to_string(),
+            guia::completo(texto_do_guia, &ligadas, &situacao, &rotas, ajustes.ferramentas_de_imagem),
+        ],
         Err(e) => {
             eprintln!("escritorio-ias: não consegui gravar {}: {e}", arquivo(&ajustes.dados).display());
             Vec::new()
@@ -218,13 +227,49 @@ mod testes {
         // com a chave: o servidor, o guia do Nemotron e o modelo nos ajustes (a chave, não: o Codex a lê do ambiente)
         let args = args_do_claude_com(a, "", Some(&servidor), Some(&path), true);
         assert_eq!(args.len(), 3);
-        assert!(args[2].contains(guia::GUIA_NEMOTRON) && args[2].contains("pedir_ao_nemotron (Nemotron): you may call it"));
+        assert!(args[2].contains("- Nemotron (pedir_ao_nemotron): It runs nvidia/nemotron-3-ultra-550b-a55b") && args[2].contains("pedir_ao_nemotron (Nemotron): you may call it"), "{}", args[2]);
         let bruto = fs::read_to_string(arquivo(&dados)).unwrap();
         assert!(!bruto.contains("NVIDIA_API_KEY") && !bruto.contains("nvapi-"));
         let mcp: serde_json::Value = serde_json::from_str(&bruto).unwrap();
         let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["bullpen"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
         assert_eq!(lidos.nemotron.programa.as_deref(), Some(codex.as_path()));
         assert_eq!(lidos.modelo_nemotron(), "nvidia/nemotron-3-ultra-550b-a55b");
+    }
+
+    #[test]
+    fn o_guia_segue_os_planos_e_a_tabela() {
+        use crate::roteamento::{Escolha, PlanoChatgpt, PlanoGoogle, Planos};
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        programa_falso(&bin, "codex");
+        programa_falso(&bin, "agy");
+        let servidor = programa_falso(dir.path(), "escritorio-ias");
+        let path = std::env::join_paths([&bin]).unwrap();
+        // ChatGPT Go, Google gratuito e a chave da NVIDIA: as três no automático, as ferramentas de imagem ligadas
+        let mut a = Ajustes { dados: dir.path().join("dados"), ferramentas_de_imagem: true, planos: Planos { chatgpt: PlanoChatgpt::Go, google: PlanoGoogle::Gratuito }, ..Default::default() };
+        for ia in Ia::TODAS {
+            a.da_mut(ia).modo = Modo::Auto;
+        }
+        let args = args_do_claude_com(a.clone(), "", Some(&servidor), Some(&path), true);
+        let g = &args[2];
+        assert!(g.starts_with(guia::GUIA_PADRAO) && g.ends_with(guia::GUIA_IMAGENS), "{g}");
+        assert!(g.contains("a hard decision: pedir_ao_gemini (Gemini), then pedir_ao_chatgpt (ChatGPT)."), "{g}");
+        assert!(g.contains("Generating or editing an image: call gerar_imagem (it uses Gemini, then ChatGPT if that fails)."), "{g}");
+        assert!(g.contains("commit message drafts): pedir_ao_nemotron (Nemotron), then pedir_ao_gemini (Gemini)."), "{g}");
+        assert!(g.contains("ChatGPT Go plan it runs GPT-6 Luna"), "{g}");
+        // uma escolha da pessoa muda a linha; os planos fortes mudam a ordem
+        a.escolhas.insert("volume".into(), Escolha { principal: Some(Ia::Chatgpt), alternativa: None });
+        a.planos = Planos { chatgpt: PlanoChatgpt::Plus, google: PlanoGoogle::AiPro };
+        let g = args_do_claude_com(a, "", Some(&servidor), Some(&path), true).remove(2);
+        assert!(g.contains("commit message drafts): pedir_ao_chatgpt (ChatGPT)."), "{g}");
+        assert!(g.contains("a hard decision: pedir_ao_chatgpt (ChatGPT), then pedir_ao_gemini (Gemini)."), "{g}");
+        assert!(g.contains("call gerar_imagem (it uses ChatGPT, then Gemini if that fails)"), "{g}");
+        // e chegam ao servidor
+        let mcp: serde_json::Value = serde_json::from_slice(&fs::read(arquivo(&dir.path().join("dados"))).unwrap()).unwrap();
+        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["bullpen"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
+        assert_eq!(lidos.planos.chatgpt, PlanoChatgpt::Plus);
+        assert_eq!(lidos.escolhas["volume"].principal, Some(Ia::Chatgpt));
     }
 
     #[test]

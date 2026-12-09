@@ -33,6 +33,18 @@ enum Falso {
     Nvidia401,
     Nvidia404,
     Nvidia429,
+    /// O `codex` que gera imagem: copia o `modelo.png` da pasta dele para `$CODEX_HOME/generated_images/sess/` e diz o
+    /// caminho na resposta final.
+    CodexImagem,
+    /// O `codex` que responde sem gerar imagem.
+    CodexSemImagem,
+    /// O `codex` sem cota.
+    CodexCota,
+    /// O `agy` que gera imagem: copia o `modelo.jpg` da pasta dele para `~/.gemini/antigravity-cli/brain/conv-1/` e
+    /// devolve o `conversation_id`.
+    AgyImagem,
+    /// O `agy` sem cota de imagem.
+    AgyCota,
 }
 
 #[cfg(windows)]
@@ -57,6 +69,8 @@ fn script(f: Falso) -> &'static str {
         Falso::Nvidia401 => "@echo off\r\nfindstr \"^\" > nul\r\necho ERROR: unexpected status 401 Unauthorized: Authentication failed 1>&2\r\nexit /b 1\r\n",
         Falso::Nvidia404 => "@echo off\r\nfindstr \"^\" > nul\r\necho ERROR: unexpected status 404 Not Found 1>&2\r\nexit /b 1\r\n",
         Falso::Nvidia429 => "@echo off\r\nfindstr \"^\" > nul\r\necho ERROR: unexpected status 429 Too Many Requests 1>&2\r\nexit /b 1\r\n",
+        // os de imagem: script_de_imagem
+        _ => "",
     }
 }
 
@@ -80,7 +94,101 @@ fn script(f: Falso) -> &'static str {
         Falso::Nvidia401 => "#!/bin/sh\ncat > /dev/null\necho 'ERROR: unexpected status 401 Unauthorized: Authentication failed' >&2\nexit 1\n",
         Falso::Nvidia404 => "#!/bin/sh\ncat > /dev/null\necho 'ERROR: unexpected status 404 Not Found' >&2\nexit 1\n",
         Falso::Nvidia429 => "#!/bin/sh\ncat > /dev/null\necho 'ERROR: unexpected status 429 Too Many Requests' >&2\nexit 1\n",
+        _ => "",
     }
+}
+
+/// Os programas falsos de imagem (uma linha por item; o fim de linha de cada sistema).
+fn script_de_imagem(f: Falso) -> Option<String> {
+    let win = cfg!(windows);
+    let linhas: Vec<&str> = match (f, win) {
+        (Falso::CodexImagem, true) => vec![
+            "@echo off",
+            r#"echo %*> "%~dp0args.txt""#,
+            r#"findstr "^" > "%~dp0entrada.txt""#,
+            r#"mkdir "%CODEX_HOME%\generated_images\sess" 2>nul"#,
+            r#"copy /b "%~dp0modelo.png" "%CODEX_HOME%\generated_images\sess\ig_1.png" >nul"#,
+            ":laco",
+            r#"if "%~1"=="" goto fim"#,
+            r#"if "%~1"=="--output-last-message" echo %CODEX_HOME%\generated_images\sess\ig_1.png> "%~2""#,
+            "shift",
+            "goto laco",
+            ":fim",
+            r#"echo {"type":"turn.completed"}"#,
+            "exit /b 0",
+        ],
+        (Falso::CodexImagem, false) => vec![
+            "#!/bin/sh",
+            r#"d=$(dirname "$0")"#,
+            r#"printf '%s\n' "$@" > "$d/args.txt""#,
+            r#"cat > "$d/entrada.txt""#,
+            r#"mkdir -p "$CODEX_HOME/generated_images/sess""#,
+            r#"cp "$d/modelo.png" "$CODEX_HOME/generated_images/sess/ig_1.png""#,
+            "while [ $# -gt 0 ]; do",
+            r#"  if [ "$1" = "--output-last-message" ]; then echo "$CODEX_HOME/generated_images/sess/ig_1.png" > "$2"; fi"#,
+            "  shift",
+            "done",
+            r#"echo '{"type":"turn.completed"}'"#,
+        ],
+        (Falso::CodexSemImagem, true) => vec![
+            "@echo off",
+            r#"findstr "^" > nul"#,
+            ":laco",
+            r#"if "%~1"=="" goto fim"#,
+            r#"if "%~1"=="--output-last-message" echo Desculpe, nao consegui.> "%~2""#,
+            "shift",
+            "goto laco",
+            ":fim",
+            "exit /b 0",
+        ],
+        (Falso::CodexSemImagem, false) => vec![
+            "#!/bin/sh",
+            "cat > /dev/null",
+            "while [ $# -gt 0 ]; do",
+            r#"  if [ "$1" = "--output-last-message" ]; then echo 'Desculpe, nao consegui.' > "$2"; fi"#,
+            "  shift",
+            "done",
+        ],
+        (Falso::CodexCota, true) => vec!["@echo off", r#"findstr "^" > nul"#, "echo ERROR: You've hit your usage limit. Try again later. 1>&2", "exit /b 1"],
+        (Falso::CodexCota, false) => vec!["#!/bin/sh", "cat > /dev/null", r#"echo "ERROR: You've hit your usage limit. Try again later." >&2"#, "exit 1"],
+        // o copy guarda a data do original: o copy /b +,, a atualiza (a imagem do agy é procurada pela data)
+        (Falso::AgyImagem, true) => vec![
+            "@echo off",
+            r#"echo %*> "%~dp0args.txt""#,
+            r#"findstr "^" > "%~dp0entrada.txt""#,
+            r#"set b=%USERPROFILE%\.gemini\antigravity-cli\brain\conv-1"#,
+            r#"mkdir "%b%" 2>nul"#,
+            r#"copy /b "%~dp0modelo.jpg" "%b%\gato.jpg" >nul"#,
+            r#"pushd "%b%""#,
+            "copy /b gato.jpg +,, >nul",
+            "popd",
+            r#"echo {"event":"result","result":{"status":"SUCCESS","response":"pronto","conversation_id":"conv-1"}}"#,
+            "exit /b 0",
+        ],
+        (Falso::AgyImagem, false) => vec![
+            "#!/bin/sh",
+            r#"d=$(dirname "$0")"#,
+            r#"printf '%s\n' "$@" > "$d/args.txt""#,
+            r#"cat > "$d/entrada.txt""#,
+            r#"b="$HOME/.gemini/antigravity-cli/brain/conv-1""#,
+            r#"mkdir -p "$b""#,
+            r#"cp "$d/modelo.jpg" "$b/gato.jpg""#,
+            r#"for a in "$@"; do"#,
+            r#"  if [ "$a" = "-p" ]; then echo '{"status":"SUCCESS","response":"pronto","conversation_id":"conv-1"}'; exit 0; fi"#,
+            "done",
+            r#"echo '{"event":"result","result":{"status":"SUCCESS","response":"pronto","conversation_id":"conv-1"}}'"#,
+        ],
+        (Falso::AgyCota, true) => vec![
+            "@echo off",
+            r#"findstr "^" > nul"#,
+            r#"echo {"status":"ERROR","error":"RESOURCE_EXHAUSTED: image quota exceeded (429)","conversation_id":"conv-2"}"#,
+            "exit /b 0",
+        ],
+        (Falso::AgyCota, false) => vec!["#!/bin/sh", "cat > /dev/null", r#"echo '{"status":"ERROR","error":"RESOURCE_EXHAUSTED: image quota exceeded (429)","conversation_id":"conv-2"}'"#],
+        _ => return None,
+    };
+    let fim = if win { "\r\n" } else { "\n" };
+    Some(linhas.iter().map(|l| format!("{l}{fim}")).collect())
 }
 
 /// Uma pasta de teste: os programas falsos em `bin/`, o projeto em `proj/` e os dados em `dados/`.
@@ -131,7 +239,7 @@ impl Cena {
     fn falso_em(&self, d: &Path, nome: &str, f: Falso) -> PathBuf {
         std::fs::create_dir_all(d).unwrap();
         let arq = d.join(if cfg!(windows) { format!("{nome}.cmd") } else { nome.to_string() });
-        std::fs::write(&arq, script(f)).unwrap();
+        std::fs::write(&arq, script_de_imagem(f).unwrap_or_else(|| script(f).to_string())).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -187,6 +295,9 @@ impl Servidor {
             .env("PATH", cena.path(path_extra))
             .env("LOCALAPPDATA", cena.casa())
             .env("HOME", cena.casa())
+            // as pastas do Codex e do agy (onde ficam as imagens geradas) também na do teste: nunca as de verdade
+            .env("USERPROFILE", cena.casa())
+            .env("CODEX_HOME", cena.casa().join(".codex"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -296,7 +407,9 @@ fn lista_so_as_ias_ligadas_e_instaladas() {
     // no "Só quando eu pedir", a descrição diz isso; as duas dizem para que servem
     let desc = |n: usize| tools[n]["description"].as_str().unwrap().to_string();
     assert!(desc(0).contains("second opinion") && desc(0).ends_with("Only call this tool when the user explicitly asks for ChatGPT."));
-    assert!(desc(1).contains("huge logs") && desc(1).contains("images and video") && !desc(1).contains("Only call"));
+    assert!(desc(1).contains("huge logs") && desc(1).contains("PDFs, audio or video") && !desc(1).contains("Only call"));
+    // os planos (sem nenhum nos ajustes: o Gratuito) mudam o que se diz: o Luna no ChatGPT, o Hydrogen no Gemini
+    assert!(desc(0).contains("ChatGPT Free plan it runs GPT-6 Luna") && desc(1).contains("Gemini 4 Hydrogen"), "{}", desc(0));
     assert_eq!(tools[1]["inputSchema"]["required"], json!(["prompt"]));
     s.fechar();
 
@@ -494,7 +607,8 @@ fn o_agy_fora_do_path_na_pasta_padrao() {
     a.gemini = ligada(Modo::Pedir, 0, None);
     // o PATH sem nenhum falso: o agy da pasta padrão
     let mut s = Servidor::abrir(&cena, &a, None);
-    assert_eq!(s.ferramentas(1), ["pedir_ao_gemini"]);
+    // pelo agy (e o plano do Google, sem nenhum nos ajustes, o Gratuito), também a gerar_imagem
+    assert_eq!(s.ferramentas(1), ["pedir_ao_gemini", "gerar_imagem"]);
     assert_eq!(s.chamar(2, "pedir_ao_gemini", json!({"prompt": "oi"})), ("resposta do agy".to_string(), false));
     s.fechar();
     assert!(agy.parent().unwrap().join("args.txt").is_file());
@@ -518,7 +632,7 @@ fn o_agy_sem_login_e_o_agy_antigo_que_nao_escreve_nada() {
     let (texto, erro) = s.chamar(1, "pedir_ao_gemini", json!({"prompt": "oi"}));
     assert!(erro && texto.contains("agy update"), "{texto}");
     // continua na lista: pode ter sido uma vez
-    assert_eq!(s.ferramentas(2), ["pedir_ao_gemini"]);
+    assert_eq!(s.ferramentas(2), ["pedir_ao_gemini", "gerar_imagem"]);
     s.fechar();
 }
 
@@ -724,4 +838,177 @@ fn ferramentas_de_imagem_locais() {
     assert!(ponte_ias::registro::ler(&cena.dados()).is_empty());
     let hoje = ponte_ias::contagem::hoje();
     assert!(Ia::TODAS.iter().all(|ia| ponte_ias::contagem::usadas(&cena.dados(), *ia, &hoje) == 0));
+}
+
+/// Os modelos que os programas falsos de imagem "geram": um PNG com fundo transparente (o do Codex) e um JPEG (o do
+/// agy), na pasta do programa falso.
+fn modelos_de_imagem(pasta_do_falso: &Path) {
+    use image::{Rgba, RgbaImage};
+    let png = RgbaImage::from_fn(64, 48, |x, y| if (16..48).contains(&x) && (8..40).contains(&y) { Rgba([200, 40, 40, 255]) } else { Rgba([0, 0, 0, 0]) });
+    png.save(pasta_do_falso.join("modelo.png")).unwrap();
+    let jpg = image::RgbImage::from_pixel(40, 30, image::Rgb([20, 120, 220]));
+    jpg.save(pasta_do_falso.join("modelo.jpg")).unwrap();
+}
+
+fn com_planos(mut a: Ajustes, chatgpt: ponte_ias::roteamento::PlanoChatgpt, google: ponte_ias::roteamento::PlanoGoogle) -> Ajustes {
+    a.planos = ponte_ias::roteamento::Planos { chatgpt, google };
+    a
+}
+
+#[test]
+fn gerar_imagem_pelo_chatgpt_no_plus_com_referencia_e_sem_sobrescrever() {
+    use ponte_ias::roteamento::{PlanoChatgpt, PlanoGoogle};
+    let cena = Cena::nova();
+    let codex = cena.falso("codex", Falso::CodexImagem);
+    let agy = cena.falso("agy", Falso::AgyImagem);
+    modelos_de_imagem(codex.parent().unwrap());
+    modelos_de_imagem(agy.parent().unwrap());
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255])).save(cena.proj().join("ref.png")).unwrap();
+    let mut a = com_planos(cena.ajustes(), PlanoChatgpt::Plus, PlanoGoogle::Gratuito);
+    a.chatgpt = ligada(Modo::Auto, 0, Some(codex.clone()));
+    a.gemini = ligada(Modo::Pedir, 0, Some(agy.clone()));
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let r = s.pedir(1, "tools/list", json!({}));
+    let tools = r["result"]["tools"].as_array().unwrap();
+    let g = tools.iter().find(|t| t["name"] == "gerar_imagem").expect("gerar_imagem na lista");
+    let d = g["description"].as_str().unwrap();
+    assert!(d.contains("Order set in Bullpen: ChatGPT (the Codex image tool") && d.contains(", then Gemini (Nano Banana"), "{d}");
+    assert!(!d.contains("Only call this tool"), "{d}");
+    assert_eq!(g["inputSchema"]["required"], json!(["prompt", "output"]));
+    // o ChatGPT no Plus: o GPT-6.2
+    let chatgpt = tools.iter().find(|t| t["name"] == "pedir_ao_chatgpt").unwrap();
+    assert!(chatgpt["description"].as_str().unwrap().contains("ChatGPT Plus plan it runs GPT-6.2 Sol"));
+
+    let (texto, imagem, erro) = resultado_com_imagem(&mut s, 2, "gerar_imagem", json!({"prompt": "um gato vermelho", "output": "arte/gato.png", "reference": "ref.png", "transparent_background": true, "size": "32x32"}));
+    assert!(!erro, "{texto}");
+    let saida = cena.proj().join("arte").join("gato.png");
+    assert!(texto.starts_with(&format!("Imagem gerada pelo ChatGPT (a ferramenta de imagem do ChatGPT, pelo Codex CLI) e gravada em {} (64×48 pixels, PNG).", saida.display())), "{texto}");
+    assert!(texto.contains("O fundo saiu transparente.") && texto.contains("width 32 e height 32"), "{texto}");
+    let gravada = image::open(&saida).unwrap().to_rgba8();
+    assert_eq!((gravada.dimensions(), gravada.get_pixel(0, 0)[3], gravada.get_pixel(20, 20).0), ((64, 48), 0, [200, 40, 40, 255]));
+    assert_eq!(imagem.expect("a imagem junto").dimensions(), (64, 48));
+    // o comando: só leitura, os eventos em JSON, a referência anexada; o pedido com o $imagegen pela entrada
+    let pasta = codex.parent().unwrap();
+    let args = std::fs::read_to_string(pasta.join("args.txt")).unwrap();
+    for x in ["exec", "--image", "ref.png", "--sandbox", "read-only", "--json", "--output-last-message"] {
+        assert!(args.contains(x), "{x}: {args}");
+    }
+    assert!(!args.contains("workspace-write") && !args.contains("dangerously"), "{args}");
+    let entrada = std::fs::read_to_string(pasta.join("entrada.txt")).unwrap();
+    assert!(entrada.contains("$imagegen") && entrada.contains("um gato vermelho") && entrada.contains("transparent background"), "{entrada}");
+    // o arquivo existe: sem overwrite, recusado antes de chamar a IA
+    let (texto, erro) = s.chamar(3, "gerar_imagem", json!({"prompt": "outro", "output": "arte/gato.png"}));
+    assert!(erro && texto.contains("já existe") && texto.contains("overwrite"), "{texto}");
+    // fora da pasta da sessão, também
+    let (texto, erro) = s.chamar(4, "gerar_imagem", json!({"prompt": "outro", "output": cena.raiz.join("fora.png").display().to_string()}));
+    assert!(erro && texto.starts_with("só gravo dentro da pasta da sessão"), "{texto}");
+    let (texto, erro) = s.chamar(5, "gerar_imagem", json!({"prompt": "outro", "output": "arte/gato.png", "overwrite": true}));
+    assert!(!erro, "{texto}");
+    s.fechar();
+    // duas chamadas ao ChatGPT (as recusadas não contam), no registro com a ferramenta; o Gemini não foi chamado
+    let hoje = ponte_ias::contagem::hoje();
+    assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), Ia::Chatgpt, &hoje), 2);
+    assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), Ia::Gemini, &hoje), 0);
+    let reg = ponte_ias::registro::ler(&cena.dados());
+    assert_eq!(reg.len(), 2);
+    assert!(reg.iter().all(|e| e.ia == Ia::Chatgpt && e.ferramenta.as_deref() == Some("gerar_imagem") && e.erro.is_none()));
+    let locais = ponte_ias::registro::ler_locais(&cena.dados());
+    assert_eq!(locais.len(), 2);
+    assert!(locais.iter().all(|e| e.ferramenta == "gerar_imagem" && e.erro.is_some()));
+    // nada foi apagado na pasta do Codex (só lida)
+    assert!(cena.casa().join(".codex").join("generated_images").join("sess").join("ig_1.png").is_file());
+}
+
+#[test]
+fn gerar_imagem_cai_na_alternativa_quando_a_principal_esta_sem_cota() {
+    use ponte_ias::roteamento::{PlanoChatgpt, PlanoGoogle};
+    let cena = Cena::nova();
+    let codex = cena.falso("codex", Falso::CodexImagem);
+    let agy = cena.falso("agy", Falso::AgyCota);
+    modelos_de_imagem(codex.parent().unwrap());
+    // o caso Go + Gratuito: o Gemini primeiro, o ChatGPT depois
+    let mut a = com_planos(cena.ajustes(), PlanoChatgpt::Go, PlanoGoogle::Gratuito);
+    a.chatgpt = ligada(Modo::Auto, 0, Some(codex));
+    a.gemini = ligada(Modo::Auto, 0, Some(agy));
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let r = s.pedir(1, "tools/list", json!({}));
+    let g = r["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "gerar_imagem").unwrap().clone();
+    let d = g["description"].as_str().unwrap();
+    assert!(d.contains("Order set in Bullpen: Gemini (Nano Banana") && d.contains("ChatGPT Go plan, image generation may not be available"), "{d}");
+    let (texto, erro) = s.chamar(2, "gerar_imagem", json!({"prompt": "um gato", "output": "gato.png"}));
+    assert!(!erro, "{texto}");
+    assert!(texto.starts_with("Imagem gerada pelo ChatGPT"), "{texto}");
+    assert!(texto.contains("Antes, sem sucesso:\n- Gemini: o Gemini recusou por cota ou limite de uso: "), "{texto}");
+    assert!(cena.proj().join("gato.png").is_file());
+    s.fechar();
+    let hoje = ponte_ias::contagem::hoje();
+    assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), Ia::Gemini, &hoje), 1);
+    assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), Ia::Chatgpt, &hoje), 1);
+    let reg = ponte_ias::registro::ler(&cena.dados());
+    assert_eq!(reg.iter().map(|e| (e.ia, e.erro.is_some())).collect::<Vec<_>>(), [(Ia::Gemini, true), (Ia::Chatgpt, false)]);
+}
+
+#[test]
+fn gerar_imagem_pelo_agy_converte_o_jpeg_em_png() {
+    use ponte_ias::roteamento::{PlanoChatgpt, PlanoGoogle};
+    let cena = Cena::nova();
+    let agy = cena.falso("agy", Falso::AgyImagem);
+    modelos_de_imagem(agy.parent().unwrap());
+    let mut a = com_planos(cena.ajustes(), PlanoChatgpt::Nenhum, PlanoGoogle::Gratuito);
+    a.gemini = ligada(Modo::Pedir, 0, Some(agy.clone()));
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let r = s.pedir(1, "tools/list", json!({}));
+    let g = r["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "gerar_imagem").unwrap().clone();
+    // a única IA da linha está no "Só quando eu pedir"
+    assert!(g["description"].as_str().unwrap().ends_with("Only call this tool when the user explicitly asks for an image."));
+    let (texto, imagem, erro) = resultado_com_imagem(&mut s, 2, "gerar_imagem", json!({"prompt": "um céu azul", "output": "ceu.png", "transparent_background": true}));
+    assert!(!erro, "{texto}");
+    assert!(texto.starts_with("Imagem gerada pelo Gemini (o Nano Banana do Gemini, pelo Antigravity CLI)"), "{texto}");
+    assert!(texto.contains("O Gemini não faz fundo transparente") && texto.contains("background \"auto\""), "{texto}");
+    let png = std::fs::read(cena.proj().join("ceu.png")).unwrap();
+    assert_eq!(image::guess_format(&png).unwrap(), image::ImageFormat::Png);
+    assert_eq!(image::load_from_memory(&png).unwrap().to_rgba8().dimensions(), (40, 30));
+    assert!(imagem.is_some());
+    s.fechar();
+    let args = std::fs::read_to_string(agy.parent().unwrap().join("args.txt")).unwrap();
+    for x in ["--mode", "accept-edits", "--settings", "--print-timeout"] {
+        assert!(args.contains(x), "{x}: {args}");
+    }
+    assert!(!args.contains("plan") && !args.contains("dangerously") && !args.contains("--sandbox"), "{args}");
+    // o pedido chegou (pela entrada no .cmd; no -p no programa direto)
+    let entrada = std::fs::read_to_string(agy.parent().unwrap().join("entrada.txt")).unwrap();
+    assert!(format!("{args}{entrada}").contains("generate_image"), "{args}{entrada}");
+    assert!(cena.casa().join(".gemini").join("antigravity-cli").join("brain").join("conv-1").join("gato.jpg").is_file());
+}
+
+#[test]
+fn gerar_imagem_sem_imagem_sem_cota_e_fora_da_lista() {
+    use ponte_ias::roteamento::{PlanoChatgpt, PlanoGoogle};
+    let cena = Cena::nova();
+    let codex = cena.falso("codex", Falso::CodexSemImagem);
+    let cota = cena.falso_em(&cena.bin().join("cota"), "codex", Falso::CodexCota);
+    let mut a = com_planos(cena.ajustes(), PlanoChatgpt::Pro, PlanoGoogle::Nenhum);
+    a.chatgpt = ligada(Modo::Auto, 0, Some(codex));
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let (texto, erro) = s.chamar(1, "gerar_imagem", json!({"prompt": "um gato", "output": "gato.png"}));
+    assert!(erro && texto.starts_with("nenhuma IA conseguiu gerar a imagem:\n- ChatGPT: o ChatGPT respondeu, mas não gerou nenhuma imagem"), "{texto}");
+    assert!(texto.contains("Desculpe, nao consegui."), "{texto}");
+    assert!(!cena.proj().join("gato.png").exists());
+    s.fechar();
+
+    a.chatgpt.programa = Some(cota);
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let (texto, erro) = s.chamar(1, "gerar_imagem", json!({"prompt": "um gato", "output": "gato.png"}));
+    assert!(erro && texto.contains("o ChatGPT recusou por cota ou limite de uso: ") && texto.contains("usage limit"), "{texto}");
+    s.fechar();
+
+    // o ChatGPT no Gratuito não gera imagem (e o Gemini sem plano): a ferramenta nem aparece
+    let a = com_planos(a, PlanoChatgpt::Gratuito, PlanoGoogle::Nenhum);
+    let mut s = Servidor::abrir(&cena, &a, None);
+    assert_eq!(s.ferramentas(1), ["pedir_ao_chatgpt"]);
+    let (texto, erro) = s.chamar(2, "gerar_imagem", json!({"prompt": "um gato", "output": "gato.png"}));
+    assert!(erro && texto.starts_with("nenhuma IA pronta gera imagem agora"), "{texto}");
+    s.fechar();
+    let hoje = ponte_ias::contagem::hoje();
+    assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), Ia::Chatgpt, &hoje), 2);
 }
