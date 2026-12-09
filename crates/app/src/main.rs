@@ -130,7 +130,10 @@ fn main() {
         // os atalhos de teclado (os trocados em Configurações > Atalhos de teclado, de <dados>/atalhos.json)
         atalhos::iniciar(cx);
         fontes::carregar(cx);
-        cx.set_global(preferencias::Preferencias::carregar());
+        let preferencias = preferencias::Preferencias::carregar();
+        // os nomes das IAs cadastradas, para os cartões, a atividade e as permissões (o núcleo não lê as Configurações)
+        nucleo::conversa::definir_nomes_das_ias(preferencias.outras_ias.nomes_das_ias());
+        cx.set_global(preferencias);
         // o idioma da interface (o do app e o dos componentes do gpui-kit), antes de abrir qualquer janela
         preferencias::aplicar_idioma(cx);
         tema::carregar(cx);

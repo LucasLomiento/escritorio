@@ -177,7 +177,7 @@ pub fn montar(ia: Ia, programa: &Path, p: &Pedido, pasta: &Path, tmp: &Path, tem
     let texto = |p: &Path| p.to_string_lossy().into_owned();
     let pedido = texto_do_pedido(ia, p);
     let cli = Cli::do_caminho(ia, programa);
-    let mut c = Comando { ia, programa: programa.to_path_buf(), cli, args: Vec::new(), entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Texto, regras: None, modelo: None };
+    let mut c = Comando { ia, programa: programa.to_path_buf(), cli, args: Vec::new(), entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Texto, regras: None, modelo: None, api: None };
     let _ = std::fs::create_dir_all(tmp);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     match (ia, cli) {

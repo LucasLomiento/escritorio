@@ -30,22 +30,29 @@ const DESCRICAO_CHATGPT: &str = "Ask OpenAI ChatGPT (the user's Codex CLI and Ch
 
 const DESCRICAO_NEMOTRON: &str = "Ask NVIDIA Nemotron (an open model on NVIDIA's API, run through the user's Codex CLI with the user's NVIDIA API key, read-only sandbox) to do a read-only task in this project folder and return its answer. Best for high-volume, mechanical or long-input work: summarizing long logs, test or build output, or many files; translation; extraction and classification; drafting boilerplate text or commit messages; a cheap extra opinion. Not for hard architecture decisions, subtle bugs or high-quality code. The prompt and the files it reads are sent to NVIDIA's servers. It cannot edit files. Give a self-contained prompt and list the files or folders to read in `paths`. It can take minutes.";
 
+/// O começo da descrição de uma IA cadastrada (o resto é o [`roteamento::sobre_a_ia`], com o "para que serve" dela).
+fn descricao_da_propria(nome: &str) -> String {
+    format!(
+        "Ask {nome} (a model on a service the user added in Bullpen, run through the user's Codex CLI with the user's API key, read-only sandbox) to do a read-only task in this project folder and return its answer. It cannot edit files. Give a self-contained prompt and list the files or folders to read in `paths`. It can take minutes."
+    )
+}
+
 /// A definição de uma ferramenta (em inglês: é para o Claude), com o que dizer da IA no plano da pessoa.
 pub fn definicao(ia: Ia, modo: Modo, s: &Situacao) -> Value {
     let mut descricao = match ia {
-        Ia::Gemini => DESCRICAO_GEMINI,
-        Ia::Chatgpt => DESCRICAO_CHATGPT,
-        Ia::Nemotron => DESCRICAO_NEMOTRON,
-    }
-    .to_string();
+        Ia::Gemini => DESCRICAO_GEMINI.to_string(),
+        Ia::Chatgpt => DESCRICAO_CHATGPT.to_string(),
+        Ia::Nemotron => DESCRICAO_NEMOTRON.to_string(),
+        Ia::Propria(_) => descricao_da_propria(s.nome(ia)),
+    };
     descricao.push(' ');
     descricao.push_str(&roteamento::sobre_a_ia(ia, s));
     if modo == Modo::Pedir {
-        descricao.push_str(&format!(" Only call this tool when the user explicitly asks for {}.", ia.nome()));
+        descricao.push_str(&format!(" Only call this tool when the user explicitly asks for {}.", s.nome(ia)));
     }
     json!({
         "name": ia.ferramenta(),
-        "title": format!("Ask {}", ia.nome()),
+        "title": format!("Ask {}", s.nome(ia)),
         "description": descricao,
         "inputSchema": {
             "type": "object",
@@ -63,7 +70,7 @@ pub struct Servidor {
     ajustes: Ajustes,
     /// A pasta da sessão (onde o Claude Code abriu o servidor).
     pasta: PathBuf,
-    /// As IAs ligadas e prontas (o programa achado e, no Nemotron, a variável da chave da NVIDIA no ambiente).
+    /// As IAs ligadas e prontas (o programa achado e, no Nemotron e nas cadastradas, a variável da chave no ambiente).
     programas: Vec<(Ia, PathBuf)>,
     sem_login: Mutex<HashSet<Ia>>,
     saida: Mutex<Box<dyn Write + Send>>,
@@ -88,11 +95,11 @@ fn duracao(d: Duration) -> String {
 
 impl Servidor {
     /// O servidor de uma sessão: `pasta` é a pasta dela; `path`, o PATH onde procurar os programas que o app não achou.
-    /// O Nemotron só entra com a variável da chave da NVIDIA no ambiente deste processo (o Codex a herda daqui).
+    /// O Nemotron e as cadastradas só entram com a variável da chave no ambiente deste processo (o Codex a herda
+    /// daqui).
     pub fn novo(ajustes: Ajustes, pasta: PathBuf, path: Option<&OsStr>, saida: Box<dyn Write + Send>) -> Arc<Servidor> {
         traducao::definir(traducao::da_preferencia(&ajustes.idioma));
-        let chave = crate::ajustes::tem_chave_nvidia();
-        let programas = Ia::TODAS.into_iter().filter_map(|ia| ajustes.pronta(ia, path, chave).map(|p| (ia, p))).collect();
+        let programas = ajustes.todas().into_iter().filter_map(|ia| ajustes.pronta(ia, path, &crate::ajustes::tem_variavel).map(|p| (ia, p))).collect();
         Arc::new(Servidor { ajustes, pasta, programas, sem_login: Mutex::default(), saida: Mutex::new(saida), em_curso: Mutex::default() })
     }
 
@@ -230,7 +237,9 @@ impl Servidor {
             // cancelada: o cliente não espera resposta
             return (!cancelado.load(Ordering::SeqCst)).then_some(r);
         }
-        let Some((ia, programa)) = Ia::da_ferramenta(nome).and_then(|ia| self.programa(ia).map(|p| (ia, p.to_path_buf()))) else {
+        // só as prontas desta sessão (o nome que chega não cria nada)
+        let ia = self.programas.iter().map(|(ia, _)| *ia).find(|ia| ia.ferramenta() == nome);
+        let Some((ia, programa)) = ia.and_then(|ia| self.programa(ia).map(|p| (ia, p.to_path_buf()))) else {
             return Some(resultado(&trf!("ferramenta desconhecida: {nome}", nome), true));
         };
         let a = params.get("arguments").cloned().unwrap_or(Value::Null);
@@ -253,7 +262,7 @@ impl Servidor {
             anotar(0, Some(msg.clone()));
             Some(resultado(&msg, true))
         };
-        let comando = match executor::montar(ia, &programa, &pedido, &self.pasta, &dados.join("tmp"), self.ajustes.tempo_maximo(), &self.ajustes.modelo_nemotron) {
+        let comando = match executor::montar(ia, &programa, &pedido, &self.pasta, &dados.join("tmp"), self.ajustes.tempo_maximo(), &self.ajustes) {
             Ok(c) => c,
             Err(e) => return falhou(e),
         };
@@ -263,7 +272,7 @@ impl Servidor {
                 limite,
                 "limite do dia atingido: {n} chamada ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Bullpen.",
                 "limite do dia atingido: {n} chamadas ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Bullpen.",
-                ia = ia.nome()
+                ia = self.ajustes.nome(ia)
             ));
         }
         let cli = comando.cli;
@@ -288,6 +297,13 @@ impl Servidor {
     fn sem_login(&self, ia: Ia, cli: Cli) -> String {
         trava(&self.sem_login).insert(ia);
         self.enviar(&json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
+        if let Ia::Propria(_) = ia {
+            return trf!(
+                "o {servico} recusou a chave: a variável de ambiente {var} falta ou não vale. Confira a chave no serviço, rode setx {var} \"...\" num terminal e reabra o Bullpen.",
+                servico = self.ajustes.nome(ia),
+                var = self.ajustes.variavel(ia).unwrap_or("")
+            );
+        }
         match (ia, cli) {
             (Ia::Nemotron, _) => trf!(
                 "a API da NVIDIA recusou a chave: a variável de ambiente {var} falta ou não vale. Crie uma chave em build.nvidia.com, rode setx {var} \"nvapi-...\" num terminal e reabra o Bullpen.",

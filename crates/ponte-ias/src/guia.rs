@@ -29,18 +29,19 @@ pub fn montar(texto: &str, ligadas: &[(Ia, Modo)], s: &Situacao, rotas: &[Rota])
         return g;
     }
     g.push_str("\n\n");
-    g.push_str(&roteamento::guia_da_tabela(rotas));
+    g.push_str(&roteamento::guia_da_tabela(rotas, s));
     g.push_str("\n\nThe other AIs on this user's plans:\n");
-    let sobre: Vec<String> = ligadas.iter().map(|(ia, _)| format!("- {} ({}): {}", ia.nome(), ia.ferramenta(), roteamento::sobre_a_ia(*ia, s))).collect();
+    let sobre: Vec<String> = ligadas.iter().map(|(ia, _)| format!("- {} ({}): {}", s.nome(*ia), ia.ferramenta(), roteamento::sobre_a_ia(*ia, s))).collect();
     g.push_str(&sobre.join("\n"));
     let regras: Vec<String> = ligadas
         .iter()
         .map(|(ia, modo)| {
             let quando = match modo {
-                Modo::Pedir => format!("call it only when the user explicitly asks for {}", ia.nome()),
+                Modo::Pedir => format!("call it only when the user explicitly asks for {}", s.nome(*ia)),
+                _ if !ia.embutida() => "you may call it on your own when it clearly helps, but only for what the user added it for".to_string(),
                 _ => "you may call it on your own when it clearly helps".to_string(),
             };
-            format!("- {} ({}): {quando}.", ia.ferramenta_mcp(), ia.nome())
+            format!("- {} ({}): {quando}.", ia.ferramenta_mcp(), s.nome(*ia))
         })
         .collect();
     g.push_str("\n\nRules set by the user in Bullpen for this session:\n");
@@ -69,7 +70,7 @@ mod testes {
     use crate::roteamento::{Escolhas, PlanoChatgpt, PlanoGoogle, Planos, tabela};
 
     fn situacao(chatgpt: PlanoChatgpt, google: PlanoGoogle, prontas: &[Ia]) -> Situacao {
-        Situacao { planos: Planos { chatgpt, google }, prontas: prontas.to_vec(), modelo_nemotron: crate::ajustes::MODELO_NEMOTRON_PADRAO.into(), gemini_pelo_agy: true }
+        Situacao { planos: Planos { chatgpt, google }, prontas: prontas.to_vec(), modelo_nemotron: crate::ajustes::MODELO_NEMOTRON_PADRAO.into(), gemini_pelo_agy: true, ..Default::default() }
     }
 
     fn guia(texto: &str, ligadas: &[(Ia, Modo)], s: &Situacao) -> String {
@@ -109,5 +110,21 @@ mod testes {
         assert!(g.contains("- Nemotron (pedir_ao_nemotron): It runs nvidia/nemotron-3.5-super-vl-120b-a12b on NVIDIA's free API"), "{g}");
         assert!(g.contains("- mcp__bullpen__pedir_ao_nemotron (Nemotron): call it only when the user explicitly asks for Nemotron."));
         assert!(g.contains("High-volume mechanical work (translation, extraction, classification, boilerplate, commit message drafts): pedir_ao_nemotron (Nemotron)."), "{g}");
+    }
+
+    #[test]
+    fn a_cadastrada_no_guia_com_o_para_que_serve_e_a_regra_do_modo() {
+        use crate::roteamento::SobrePropria;
+        let ia = Ia::da_chave("exemplo_gu").unwrap();
+        let mut s = situacao(PlanoChatgpt::Go, PlanoGoogle::Gratuito, &[Ia::Gemini, ia]);
+        s.proprias.push(SobrePropria { ia, nome: "Exemplo IA".into(), modelo: "exemplo-chat-v2".into(), servidor: "api.exemplo.com".into(), imagens: false, para_que: "traduzir textos".into() });
+        let g = guia("", &[(Ia::Gemini, Modo::Auto), (ia, Modo::Pedir)], &s);
+        assert!(g.contains("- Exemplo IA (pedir_ao_exemplo_gu): A service the user added in Bullpen: it runs exemplo-chat-v2 on api.exemplo.com"), "{g}");
+        assert!(g.contains("The user added it for: \"traduzir textos\"."), "{g}");
+        assert!(g.contains("- mcp__bullpen__pedir_ao_exemplo_gu (Exemplo IA): call it only when the user explicitly asks for Exemplo IA."), "{g}");
+        // na tabela, só escolhida: a recomendada não a cita
+        assert!(!g.contains("pedir_ao_exemplo_gu (Exemplo IA), then") && !g.contains("then pedir_ao_exemplo_gu"), "{g}");
+        let g = guia("", &[(ia, Modo::Auto)], &s);
+        assert!(g.contains("- mcp__bullpen__pedir_ao_exemplo_gu (Exemplo IA): you may call it on your own when it clearly helps, but only for what the user added it for."), "{g}");
     }
 }

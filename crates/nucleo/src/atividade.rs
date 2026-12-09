@@ -1617,6 +1617,13 @@ mod testes {
         assert_eq!((ia.kind, ia.text.as_str(), ia.detail.as_deref()), (ActivityKind::Mcp, "Perguntando ao Gemini", Some("Resuma o log")));
         assert_eq!(describe_tool("mcp__bullpen__pedir_ao_chatgpt", &json!({})).text, "Perguntando ao ChatGPT");
         assert_eq!(describe_tool("mcp__bullpen__pedir_ao_nemotron", &json!({})).text, "Perguntando ao Nemotron");
+        // uma IA cadastrada: o nome que a pessoa deu (o app o passa ao núcleo) ou, sem ele, o id com maiúsculas
+        crate::conversa::definir_nomes_das_ias(vec![("exemplo_atividade".into(), "Exemplo IA".into())]);
+        assert_eq!(describe_tool("mcp__bullpen__pedir_ao_exemplo_atividade", &json!({ "prompt": "Traduza" })).text, "Perguntando ao Exemplo IA");
+        assert_eq!(describe_tool("mcp__bullpen__pedir_ao_sem_nome_x", &json!({})).text, "Perguntando ao Sem Nome X");
+        // o que não é um id de IA não vira IA
+        assert_ne!(describe_tool("mcp__bullpen__pedir_ao_Maiuscula", &json!({})).text, "Perguntando ao Maiuscula");
+        assert_eq!(crate::conversa::outra_ia("mcp__outro__pedir_ao_exemplo_atividade"), None);
         let gi = describe_tool("mcp__bullpen__gerar_imagem", &json!({ "prompt": "Um gato" }));
         assert_eq!((gi.text.as_str(), gi.detail.as_deref()), ("Gerando imagem", Some("Um gato")));
         assert_eq!(describe_tool("mcp__bullpen__pixelizar_imagem", &json!({ "input": "a.png" })).text, "Pixelizando imagem");

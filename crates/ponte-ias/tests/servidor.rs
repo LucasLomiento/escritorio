@@ -29,6 +29,9 @@ enum Falso {
     /// O `codex` do Nemotron: como o [`Falso::Responde`], e anota se a variável da chave chegou (só "presente", nunca o
     /// valor).
     NvidiaResponde,
+    /// O `codex` de uma IA cadastrada: como o [`Falso::NvidiaResponde`], com a variável da chave dela
+    /// (`EXEMPLO_API_KEY`).
+    PropriaResponde,
     /// O `codex` com a API da NVIDIA recusando: 401, 404 e 429 (o texto no stderr, como o Codex escreve).
     Nvidia401,
     Nvidia404,
@@ -66,6 +69,9 @@ fn script(f: Falso) -> &'static str {
         Falso::NvidiaResponde => {
             "@echo off\r\necho %*> \"%~dp0args.txt\"\r\nif defined NVIDIA_API_KEY echo presente> \"%~dp0chave.txt\"\r\nfindstr \"^\" > \"%~dp0entrada.txt\"\r\n:laco\r\nif \"%~1\"==\"\" goto fim\r\nif \"%~1\"==\"--output-last-message\" echo resposta do nemotron> \"%~2\"\r\nshift\r\ngoto laco\r\n:fim\r\nexit /b 0\r\n"
         }
+        Falso::PropriaResponde => {
+            "@echo off\r\necho %*> \"%~dp0args.txt\"\r\nif defined EXEMPLO_API_KEY echo presente> \"%~dp0chave.txt\"\r\nfindstr \"^\" > \"%~dp0entrada.txt\"\r\n:laco\r\nif \"%~1\"==\"\" goto fim\r\nif \"%~1\"==\"--output-last-message\" echo resposta da cadastrada> \"%~2\"\r\nshift\r\ngoto laco\r\n:fim\r\nexit /b 0\r\n"
+        }
         Falso::Nvidia401 => "@echo off\r\nfindstr \"^\" > nul\r\necho ERROR: unexpected status 401 Unauthorized: Authentication failed 1>&2\r\nexit /b 1\r\n",
         Falso::Nvidia404 => "@echo off\r\nfindstr \"^\" > nul\r\necho ERROR: unexpected status 404 Not Found 1>&2\r\nexit /b 1\r\n",
         Falso::Nvidia429 => "@echo off\r\nfindstr \"^\" > nul\r\necho ERROR: unexpected status 429 Too Many Requests 1>&2\r\nexit /b 1\r\n",
@@ -90,6 +96,9 @@ fn script(f: Falso) -> &'static str {
         Falso::AgyMudo => "#!/bin/sh\ncat > /dev/null\n",
         Falso::NvidiaResponde => {
             "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$d/args.txt\"\nif [ -n \"$NVIDIA_API_KEY\" ]; then echo presente > \"$d/chave.txt\"; fi\ncat > \"$d/entrada.txt\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--output-last-message\" ]; then echo \"resposta do nemotron\" > \"$2\"; fi\n  shift\ndone\n"
+        }
+        Falso::PropriaResponde => {
+            "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$d/args.txt\"\nif [ -n \"$EXEMPLO_API_KEY\" ]; then echo presente > \"$d/chave.txt\"; fi\ncat > \"$d/entrada.txt\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--output-last-message\" ]; then echo \"resposta da cadastrada\" > \"$2\"; fi\n  shift\ndone\n"
         }
         Falso::Nvidia401 => "#!/bin/sh\ncat > /dev/null\necho 'ERROR: unexpected status 401 Unauthorized: Authentication failed' >&2\nexit 1\n",
         Falso::Nvidia404 => "#!/bin/sh\ncat > /dev/null\necho 'ERROR: unexpected status 404 Not Found' >&2\nexit 1\n",
@@ -273,8 +282,11 @@ struct Servidor {
     avisos: Vec<Value>,
 }
 
-/// O valor falso da chave da NVIDIA nos testes (só no ambiente do servidor aberto aqui; nunca escrito na saída).
+/// O valor falso da chave nos testes (só no ambiente do servidor aberto aqui; nunca escrito na saída).
 const CHAVE_FALSA: &str = "nvapi-chave-falsa-de-teste";
+
+/// A variável da chave da IA cadastrada dos testes (um serviço de exemplo; nada roda de verdade).
+const VAR_EXEMPLO: &str = "EXEMPLO_API_KEY";
 
 impl Servidor {
     /// Abre sem a variável da chave da NVIDIA (mesmo que a pessoa que roda os testes a tenha).
@@ -284,10 +296,19 @@ impl Servidor {
 
     /// Abre com ou sem a variável da chave da NVIDIA (com: o [`CHAVE_FALSA`]).
     fn abrir_com(cena: &Cena, ajustes: &Ajustes, path_extra: Option<&Path>, chave: bool) -> Servidor {
+        let vars: &[&str] = if chave { &[ponte_ias::ajustes::VAR_CHAVE_NVIDIA] } else { &[] };
+        Servidor::abrir_com_variaveis(cena, ajustes, path_extra, vars)
+    }
+
+    /// Abre com as variáveis de chave dadas (cada uma com o [`CHAVE_FALSA`]); as dos testes que não foram dadas saem do
+    /// ambiente (mesmo que a pessoa que roda os testes as tenha).
+    fn abrir_com_variaveis(cena: &Cena, ajustes: &Ajustes, path_extra: Option<&Path>, vars: &[&str]) -> Servidor {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_escritorio-ias"));
-        cmd.env_remove(ponte_ias::ajustes::VAR_CHAVE_NVIDIA);
-        if chave {
-            cmd.env(ponte_ias::ajustes::VAR_CHAVE_NVIDIA, CHAVE_FALSA);
+        for v in [ponte_ias::ajustes::VAR_CHAVE_NVIDIA, VAR_EXEMPLO] {
+            cmd.env_remove(v);
+        }
+        for v in vars {
+            cmd.env(v, CHAVE_FALSA);
         }
         let mut filho = cmd
             .current_dir(cena.proj())
@@ -1011,4 +1032,136 @@ fn gerar_imagem_sem_imagem_sem_cota_e_fora_da_lista() {
     s.fechar();
     let hoje = ponte_ias::contagem::hoje();
     assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), Ia::Chatgpt, &hoje), 2);
+}
+
+/// Uma IA cadastrada de exemplo (o endereço não existe: o `codex` é falso).
+fn propria(modo: Modo, codex: Option<PathBuf>) -> ponte_ias::ajustes::IaPropria {
+    ponte_ias::ajustes::IaPropria {
+        id: "exemplo".into(),
+        nome: "Exemplo IA".into(),
+        url: "https://api.exemplo.com/v1".into(),
+        variavel: VAR_EXEMPLO.into(),
+        modelo: "exemplo-chat-v2".into(),
+        imagens: false,
+        para_que: "cheap translations and summaries".into(),
+        ajustes: ligada(modo, 0, codex),
+    }
+}
+
+#[test]
+fn a_ia_cadastrada_pelo_codex_so_com_a_variavel_dela() {
+    let cena = Cena::nova();
+    let codex = cena.falso("codex", Falso::PropriaResponde);
+    std::fs::create_dir_all(cena.proj().join("logs")).unwrap();
+    let mut a = cena.ajustes();
+    a.proprias.push(propria(Modo::Desligado, Some(codex.clone())));
+    // desligada: nada, mesmo com a variável
+    let mut s = Servidor::abrir_com_variaveis(&cena, &a, None, &[VAR_EXEMPLO]);
+    assert!(s.ferramentas(1).is_empty());
+    s.fechar();
+    // ligada, mas sem a variável dela (a da NVIDIA não serve): nada
+    a.proprias[0].ajustes.modo = Modo::Pedir;
+    let mut s = Servidor::abrir_com_variaveis(&cena, &a, None, &[ponte_ias::ajustes::VAR_CHAVE_NVIDIA]);
+    assert!(s.ferramentas(1).is_empty());
+    let (texto, erro) = s.chamar(2, "pedir_ao_exemplo", json!({"prompt": "oi"}));
+    assert!(erro && texto.contains("ferramenta desconhecida"));
+    s.fechar();
+    // com a variável: a ferramenta, com o nome, o "para que serve" e o modo
+    let mut s = Servidor::abrir_com_variaveis(&cena, &a, None, &[VAR_EXEMPLO]);
+    let r = s.pedir(1, "tools/list", json!({}));
+    let tools = r["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!((tools[0]["name"].as_str().unwrap(), tools[0]["title"].as_str().unwrap()), ("pedir_ao_exemplo", "Ask Exemplo IA"));
+    let desc = tools[0]["description"].as_str().unwrap();
+    assert!(desc.contains("exemplo-chat-v2 on api.exemplo.com") && desc.contains("\"cheap translations and summaries\"") && desc.ends_with("Only call this tool when the user explicitly asks for Exemplo IA."), "{desc}");
+    let (texto, erro) = s.chamar(2, "pedir_ao_exemplo", json!({"prompt": "Traduza o log", "paths": ["logs"]}));
+    assert_eq!((texto.as_str(), erro), ("resposta da cadastrada", false));
+    s.fechar();
+    let pasta_do_falso = codex.parent().unwrap();
+    let args = std::fs::read_to_string(pasta_do_falso.join("args.txt")).unwrap();
+    let saida_some = |x: &str| args.contains(x);
+    for x in [
+        "exec",
+        "--sandbox",
+        "read-only",
+        "--skip-git-repo-check",
+        "--ephemeral",
+        "model_provider=exemplo",
+        "model_providers.exemplo.name=Exemplo-IA",
+        "model_providers.exemplo.base_url=https://api.exemplo.com/v1",
+        "model_providers.exemplo.env_key=EXEMPLO_API_KEY",
+        "model_providers.exemplo.wire_api=responses",
+        "web_search=disabled",
+        "exemplo-chat-v2",
+        "--output-last-message",
+    ] {
+        assert!(saida_some(x), "{x}: {args}");
+    }
+    assert!(!args.contains("nvidia") && !args.contains(CHAVE_FALSA) && !args.contains("dangerously"), "{args}");
+    // a chave chega ao Codex só pelo ambiente herdado
+    assert_eq!(std::fs::read_to_string(pasta_do_falso.join("chave.txt")).unwrap().trim(), "presente");
+    assert!(!std::fs::read_to_string(pasta_do_falso.join("entrada.txt")).unwrap().contains(CHAVE_FALSA));
+    // contada pelo id e anotada no registro, sem a chave
+    let ia = Ia::da_chave("exemplo").unwrap();
+    let hoje = ponte_ias::contagem::hoje();
+    assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), ia, &hoje), 1);
+    assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), Ia::Nemotron, &hoje), 0);
+    let reg = ponte_ias::registro::ler(&cena.dados());
+    assert_eq!((reg.len(), reg[0].ia), (1, ia));
+    let bruto = std::fs::read_to_string(ponte_ias::registro::arquivo(&cena.dados())).unwrap();
+    assert!(bruto.contains("\"ia\":\"exemplo\"") && !bruto.contains(CHAVE_FALSA) && !bruto.contains(VAR_EXEMPLO));
+}
+
+#[test]
+fn os_erros_da_api_da_ia_cadastrada() {
+    let cena = Cena::nova();
+    let chamar = |f: Falso| {
+        let codex = cena.falso_em(&cena.bin().join(format!("codex-p{}", nome_do_erro(f))), "codex", f);
+        let mut a = cena.ajustes();
+        a.proprias.push(propria(Modo::Auto, Some(codex)));
+        let mut s = Servidor::abrir_com_variaveis(&cena, &a, None, &[VAR_EXEMPLO]);
+        let r = s.chamar(1, "pedir_ao_exemplo", json!({"prompt": "oi"}));
+        let lista = s.ferramentas(2);
+        s.fechar();
+        (r, lista)
+    };
+    let ((texto, erro), lista) = chamar(Falso::Nvidia401);
+    assert!(erro && texto.starts_with("o Exemplo IA recusou a chave") && texto.contains("setx EXEMPLO_API_KEY") && texto.contains("reabra o Bullpen"), "{texto}");
+    assert!(lista.is_empty());
+    let ((texto, erro), lista) = chamar(Falso::Nvidia404);
+    assert!(erro && texto.contains("exemplo-chat-v2") && texto.contains("Responses API") && texto.contains("Suas IAs"), "{texto}");
+    assert_eq!(lista, ["pedir_ao_exemplo"]);
+    let ((texto, erro), _) = chamar(Falso::Nvidia429);
+    assert!(erro && texto.contains("excesso de pedidos") && texto.contains("Exemplo IA"), "{texto}");
+}
+
+#[test]
+fn o_modelo_escolhido_do_chatgpt_e_do_gemini_vai_ao_programa() {
+    let cena = Cena::nova();
+    let codex = cena.falso("codex", Falso::Responde);
+    let agy = cena.falso("agy", Falso::AgyResponde);
+    let mut a = cena.ajustes();
+    a.chatgpt = ligada(Modo::Auto, 0, Some(codex.clone()));
+    a.gemini = ligada(Modo::Auto, 0, Some(agy.clone()));
+    a.modelo_chatgpt = "gpt-6.2-sol".into();
+    a.modelo_gemini = "gemini-4-hydrogen-high".into();
+    let mut s = Servidor::abrir(&cena, &a, None);
+    assert_eq!(s.chamar(1, "pedir_ao_chatgpt", json!({"prompt": "oi"})), ("resposta do arquivo".to_string(), false));
+    assert_eq!(s.chamar(2, "pedir_ao_gemini", json!({"prompt": "oi"})), ("resposta do agy".to_string(), false));
+    // a descrição do ChatGPT diz o modelo
+    let r = s.pedir(3, "tools/list", json!({}));
+    let desc = r["result"]["tools"][0]["description"].as_str().unwrap().to_string();
+    assert!(desc.contains("it runs GPT-6.2 Sol (gpt-6.2-sol), the model the user chose in Bullpen") && desc.contains("not included in this plan"), "{desc}");
+    s.fechar();
+    let args = std::fs::read_to_string(codex.parent().unwrap().join("args.txt")).unwrap();
+    assert!(args.contains("-m gpt-6.2-sol") || args.contains("-m\ngpt-6.2-sol"), "{args}");
+    assert!(!args.contains("model_provider") && !args.contains("--ephemeral"), "{args}");
+    let args = std::fs::read_to_string(agy.parent().unwrap().join("args.txt")).unwrap();
+    assert!(args.contains("--model gemini-4-hydrogen-high") || args.contains("--model\ngemini-4-hydrogen-high"), "{args}");
+    // um id que não vale: o erro, sem rodar
+    a.modelo_chatgpt = "gpt 6".into();
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let (texto, erro) = s.chamar(1, "pedir_ao_chatgpt", json!({"prompt": "oi"}));
+    assert!(erro && texto.starts_with("o modelo do ChatGPT não é válido"), "{texto}");
+    s.fechar();
 }
