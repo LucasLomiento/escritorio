@@ -1,22 +1,59 @@
 //! A janela principal: barra de cima, barra lateral (salas e agentes), o centro e a barra de atividade de baixo.
 //! Medidas e cores tiradas do app original (client/src/ui/visual.css e companhia), em pixels lógicos.
 
+pub(crate) mod atualizacao_ui;
+#[cfg(test)]
+mod testes_arrasto;
+#[cfg(test)]
+mod testes_menu_abas;
+#[cfg(test)]
+mod testes_busca;
+#[cfg(test)]
+mod testes_salas_fixas;
+#[cfg(test)]
+mod testes_subprojetos;
+#[cfg(test)]
+mod testes_larguras;
+#[cfg(test)]
+mod testes_jogadores;
+#[cfg(test)]
+mod testes_atalhos;
+#[cfg(test)]
+mod testes_historico_pasta;
+#[cfg(test)]
+mod testes_vazios;
+#[cfg(test)]
+mod testes_clonar;
 mod avisos_ui;
+// os atalhos de qualquer lugar para a conversa: o foco na caixa e a sessão nova
+mod atalhos_conversa;
+// "Clonar repositório…" no "+" da barra lateral e no menu do projeto vazio
+mod clonar;
+// os pedidos da IDE para o Claude (corrigir um erro, resolver os conflitos)
+mod pedidos_claude;
+// o clique numa edição da conversa: o diff do arquivo na IDE
+mod abrir_diff;
+mod fechar_ui;
 mod historico_ui;
+mod larguras;
+mod lugares;
 mod menus;
+mod reabrir;
 mod uso_ui;
 mod mensagem_ui;
 mod meu_dia_ui;
 mod tarefas_ui;
 mod personagem_ui;
+mod vazios;
 
 use crate::escritorio::Escritorio;
 use crate::janela_movel::Caixa;
+use crate::lugar_conversa::Lugar;
 use crate::modelo::{self, GrupoSala, No, TipoEstado};
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, px, svg, Animation, AnimationExt, AnyElement, AppContext, Context, Entity, FontWeight, Hsla, Image, ImageFormat, InteractiveElement, IntoElement,
+    div, img, px, svg, Animation, AnimationExt, AnyElement, AppContext, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
 };
 use gpui::KeyDownEvent;
@@ -25,17 +62,8 @@ use gpui_kit::component::{Sizable, Size};
 use nucleo::tipos::{AgentInfo, AgentKind, AgentStatus, OfficeSnapshot};
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
-/// A largura padrão da barra lateral e os limites de quando a pessoa puxa a borda dela.
-const LARGURA_LATERAL: f32 = 300.0;
-const LATERAL_MIN: f32 = 220.0;
-const LATERAL_MAX: f32 = 560.0;
-
-/// A borda da barra lateral sendo puxada (a largura segue o mouse).
-#[derive(Clone, Copy)]
-struct ArrastoLateral;
 const ALTURA_TOPO: f32 = 40.0;
 const ALTURA_RODAPE: f32 = 28.0;
 /// O feed de atividade aberto (acima da barra de atividade).
@@ -89,12 +117,6 @@ pub struct ArrastoAgente {
     pub sala: String,
 }
 
-/// Uma sala arrastada na barra lateral (para mudar a ordem).
-#[derive(Clone)]
-pub struct ArrastoSala {
-    pub id: String,
-}
-
 /// Um projeto arrastado dentro da sala dele (para mudar a ordem).
 #[derive(Clone)]
 pub struct ArrastoProjeto {
@@ -129,13 +151,20 @@ impl Render for FantasmaAgente {
 #[derive(Clone, Default)]
 struct Interface {
     recolhidas: HashSet<String>,
+    /// As salas mostradas como projeto separado mesmo com a pasta dentro da de outra.
+    soltas: HashSet<String>,
     secoes_fechadas: HashSet<String>,
     feed_aberto: bool,
     terminal_separado: bool,
     caixa_terminal: Option<crate::janela_movel::Caixa>,
     ordem_salas: Vec<String>,
     ordem_projetos: BTreeMap<String, Vec<String>>,
+    /// O terminal encaixado embaixo: a altura e as abas abertas nele.
+    altura_painel: Option<f32>,
+    painel: Vec<crate::painel::Aba>,
+    /// A largura da barra lateral e a do painel da esquerda da IDE (a mesma em todos os projetos), puxadas pela borda.
     largura_lateral: Option<f32>,
+    largura_arvore: Option<f32>,
 }
 
 pub struct Principal {
@@ -143,20 +172,27 @@ pub struct Principal {
     busca: Entity<InputState>,
     consulta: String,
     recolhidas: HashSet<String>,
+    /// Os subprojetos mostrados como projeto separado (no primeiro nível, mesmo com a pasta dentro da de outro projeto;
+    /// `salasSoltas` no interface.json).
+    soltas: HashSet<String>,
+    /// Os projetos vazios (só nome, sem pasta) com os projetos postos neles (`projetos-vazios.json`, `vazios.rs`).
+    vazios: Vec<crate::vazios::Vazio>,
     /// Projetos fechados dentro das salas ("<sala>\n<projeto>").
     secoes_fechadas: HashSet<String>,
     /// A ordem das salas na barra lateral escolhida arrastando (as que não estão aqui vêm depois, na ordem de chegada).
     ordem_salas: Vec<String>,
     /// A ordem dos projetos de cada sala escolhida arrastando (sala -> projetos).
     ordem_projetos: BTreeMap<String, Vec<String>>,
-    /// A largura da barra lateral (a pessoa puxa a borda dela).
-    largura_lateral: f32,
     selecionado: Option<String>,
     lateral_aberta: bool,
-    logo: Arc<Image>,
     avatares: crate::avatar::Avatares,
-    conversa: Entity<crate::conversa::Conversa>,
-    conversa_aberta: bool,
+    /// O painel de baixo (as abas das sessões do Claude, como o painel do VS Code) e a janela
+    /// solta por cima da IDE (uma sessão), e se estão abertos. As sessões nas abas do editor ficam com a IDE
+    /// (`lugares.rs`).
+    painel: Entity<crate::conversa::Conversa>,
+    painel_aberto: bool,
+    solta: Entity<crate::conversa::Conversa>,
+    solta_aberta: bool,
     /// Terminal em janela separada ligado (as conversas abrem lá até "Voltar para dentro do Escritório").
     terminal_separado: bool,
     /// A janela separada (se aberta) e as outras janelas de conversa.
@@ -166,6 +202,8 @@ pub struct Principal {
     projeto_ativo: Option<(String, String)>,
     /// O histórico de sessões aberto (o popover do relógio).
     historico: Option<historico_ui::HistoricoAberto>,
+    /// O histórico de conversas da pasta aberto pelo painel do projeto (`historico_ui.rs`).
+    historico_pasta: Option<(Entity<crate::historico_pasta::HistoricoPasta>, Subscription)>,
     /// A janela "Meu dia" aberta (e o estado dela).
     meu_dia: Option<meu_dia_ui::MeuDia>,
     /// As tarefas de todos os projetos (o botão de lista) e quantas estão atrasadas ou são para hoje.
@@ -173,8 +211,28 @@ pub struct Principal {
     tarefas_urgentes: usize,
     /// O editor de personagem (lápis do painel do agente) aberto.
     personagem: Option<crate::personagem::EditorPersonagem>,
+    /// A jogada do jogador de corpo inteiro que a gaveta mostrou por último e quando (`animar_jogador`).
+    jogador_visto: Option<(arte::Jogada, std::time::Instant)>,
+    /// O timer que anda os quadros do jogador (some quando a gaveta para de aparecer).
+    animacao_jogador: Option<gpui::Task<()>>,
     /// A caixa guardada da janela da conversa solta (arrastada ou redimensionada).
     caixa_salva: Option<crate::janela_movel::Caixa>,
+    /// O terminal encaixado embaixo da IDE: a altura escolhida, o arrasto da borda de cima (y do mouse e altura no
+    /// começo), a altura da área central no último quadro e as abas como foram guardadas.
+    altura_painel: f32,
+    pegada_painel: Option<(f32, f32)>,
+    altura_central: f32,
+    painel_salvo: Vec<crate::painel::Aba>,
+    /// A barra lateral (`larguras.rs`): a largura escolhida, o arrasto da borda (onde o botão desceu e a largura no
+    /// começo), o x onde ele desceu e a largura da janela no último quadro. E a largura do painel da esquerda da IDE
+    /// (`None`: a padrão), que vai para cada IDE nova.
+    largura_lateral: f32,
+    pegada_lateral: Option<(f32, f32)>,
+    x_apertou_lateral: f32,
+    largura_janela: f32,
+    largura_arvore: Option<f32>,
+    /// Onde a interface fica guardada (`<dados>/interface.json`; nos testes, uma pasta temporária).
+    arquivo_interface: std::path::PathBuf,
     /// O painel do agente à direita (id do agente) e o estado dele.
     gaveta: Option<String>,
     estado_gaveta: crate::gaveta::EstadoGaveta,
@@ -190,6 +248,17 @@ pub struct Principal {
     /// As Configurações abertas e o volume (o controle deslizante delas).
     config_aberta: bool,
     volume: Entity<gpui_kit::component::slider::SliderState>,
+    /// O comando do editor externo "Outro", nas Configurações.
+    comando_editor: Entity<InputState>,
+    /// Os campos de Configurações > Outras IAs (o limite do dia de cada uma e o guia).
+    campos_outras_ias: crate::outras_ias::Campos,
+    /// A categoria escolhida na barra lateral das Configurações e o campo de busca delas.
+    config_categoria: crate::configuracoes::Categoria,
+    config_busca: Entity<InputState>,
+    /// Configurações > Atalhos de teclado (a lista e a captura da tecla).
+    editor_atalhos: Entity<crate::atalhos::editor::EditorAtalhos>,
+    /// O idioma dos textos de exemplo (placeholder) dos campos que vivem com a janela: trocar o idioma os refaz.
+    idioma_campos: traducao::Idioma,
     /// O feed de atividade aberto (embaixo, acima da barra de atividade), a rolagem dele e quantos eventos tinha.
     feed_aberto: bool,
     feed_rolagem: gpui::ScrollHandle,
@@ -208,6 +277,8 @@ pub struct Principal {
     envios: std::collections::HashMap<String, mensagem_ui::EstadoEnvio>,
     /// A IDE da sala selecionada (id da sala, vista).
     ide: Option<(String, Entity<crate::ide::Ide>)>,
+    /// Fechando a janela com abas não salvas (e a opção de guardá-las desligada): os nomes, para a pergunta.
+    pergunta_fechar: Option<Vec<String>>,
     /// Escala da tela (o avatar é desenhado já nela).
     escala_tela: f32,
     /// Esta vista (para os menus e campos chamarem de volta).
@@ -215,16 +286,24 @@ pub struct Principal {
     /// O menu de contexto aberto e o campo flutuante (renomear, projeto).
     menu: Option<crate::menu::Menu>,
     form: Option<menus::Form>,
+    /// A caixa de clonar um repositório (`principal/clonar.rs`).
+    clonar: Option<clonar::Clonar>,
     /// Os avisos no canto, o agendador dos sons e o título da janela.
     toasts: crate::avisos::Toasts,
     agendador: crate::avisos::Agendador,
+    /// O limite das notificações do sistema e as que estão na tela (etiqueta → tipo), para tirar as que já não valem.
+    limite_notificacoes: crate::notificacoes::Limite,
+    notificadas: std::collections::HashMap<String, crate::notificacoes::Tipo>,
     titulo: String,
+    /// As pastas que iriam para as salas fixas (os testes não têm núcleo).
+    #[cfg(test)]
+    fixadas_no_teste: Vec<String>,
     _subs: Vec<Subscription>,
 }
 
 impl Principal {
     pub fn novo(escritorio: Entity<Escritorio>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let busca = cx.new(|cx| InputState::new(window, cx).placeholder("Buscar agente, projeto ou conta"));
+        let busca = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Agente, projeto, grupo ou conta")));
         let subs = vec![
             cx.observe(&escritorio, |_, _, cx| cx.notify()),
             cx.subscribe_in(&escritorio, window, |this: &mut Principal, _, ev: &crate::escritorio::AvisosNovos, window, cx| this.receber_avisos(&ev.0, window, cx)),
@@ -235,51 +314,47 @@ impl Principal {
                 }
             }),
         ];
-        let interface = Self::ler_interface();
-        let conversa = cx.new(|cx| {
-            let mut c = crate::conversa::Conversa::nova();
-            c.ligar_escritorio(escritorio.clone(), cx);
-            c.solta = interface.caixa_terminal;
-            c
-        });
+        let interface = Self::ler_interface(&Self::arquivo_interface_padrao());
         let fraca = cx.entity().downgrade();
-        let (f1, f2, f3, f4) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca.clone());
-        conversa.update(cx, |c, _| {
-            c.ao_abrir_agente = Some(std::rc::Rc::new(move |agente, cx| {
-                let _ = f1.update(cx, |this: &mut Principal, cx| {
-                    this.selecionado = Some(agente);
-                    this.abrir_conversa(cx);
-                    cx.notify();
-                });
-            }));
-            // os pedidos que vêm de dentro da conversa rodam depois do update dela (aqui se mexe nela de novo)
-            c.ao_fechar = Some(Box::new(move |_, cx| {
-                let f = fraca.clone();
-                cx.defer(move |cx| {
-                    let _ = f.update(cx, |this: &mut Principal, cx| {
-                        this.fechar_conversa(cx);
-                        cx.notify();
-                    });
-                });
-            }));
-            c.ao_separar = Some(std::rc::Rc::new(move |agente, _, cx| {
-                let f = f2.clone();
-                cx.defer(move |cx| {
-                    let _ = f.update(cx, |this: &mut Principal, cx| this.separar_conversa(agente, cx));
-                });
-            }));
-            c.ao_outra_janela = Some(std::rc::Rc::new(move |id, cx| {
-                let _ = f3.update(cx, |this: &mut Principal, cx| this.abrir_outra_janela(id, cx));
-            }));
-            c.ao_mudar_caixa = Some(std::rc::Rc::new(move |cx| {
-                let _ = f4.update(cx, |this: &mut Principal, cx| {
-                    this.caixa_salva = this.conversa.read(cx).solta;
-                    this.gravar_interface();
-                });
-            }));
+        let painel = lugares::criar_conversa(Lugar::Embaixo, escritorio.clone(), fraca.clone(), cx);
+        painel.update(cx, |c, _| c.painel = interface.painel.clone());
+        let solta = lugares::criar_conversa(Lugar::Janela, escritorio.clone(), fraca.clone(), cx);
+        solta.update(cx, |c, _| c.solta = interface.caixa_terminal);
+        // Ctrl+` (ou Ctrl+J) abre e fecha o painel de baixo, com o foco em qualquer lugar da janela (no editor, na árvore ou
+        // no próprio terminal: a tecla não chega ao programa). No teclado ABNT2, a tecla à esquerda do 1 é a do apóstrofo.
+        let janela = window.window_handle();
+        let sub_teclas = cx.intercept_keystrokes(move |ev, window, cx| {
+            use crate::atalhos::{bate, Acao};
+            let k = &ev.keystroke;
+            if window.window_handle() != janela {
+                return;
+            }
+            // Ctrl+Shift+T (o do VS Code): reabre a última aba fechada do editor, de qualquer foco: a tecla não chega ao
+            // programa
+            if bate(cx, Acao::ReabrirAba, k) {
+                let _ = fraca.update(cx, |p: &mut Principal, cx| p.reabrir_aba_fechada(cx));
+                cx.stop_propagation();
+                return;
+            }
+            // a caixa da conversa e a sessão nova, de qualquer foco (`principal/atalhos_conversa.rs`)
+            if bate(cx, Acao::FocarCaixa, k) {
+                let _ = fraca.update(cx, |p: &mut Principal, cx| p.focar_caixa_da_conversa(window, cx));
+                cx.stop_propagation();
+                return;
+            }
+            if bate(cx, Acao::NovaSessao, k) {
+                let _ = fraca.update(cx, |p: &mut Principal, cx| p.nova_sessao_pelo_atalho(cx));
+                cx.stop_propagation();
+                return;
+            }
+            // Ctrl+` e Ctrl+J, os dois do VS Code (no ABNT2 a tecla do ` chega como ')
+            if !bate(cx, Acao::AlternarPainel, k) {
+                return;
+            }
+            let _ = fraca.update(cx, |p: &mut Principal, cx| p.alternar_painel(window, cx));
+            cx.stop_propagation();
         });
-        let logo = Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/brand/logo-mark@4x.png").to_vec()));
-        let Interface { recolhidas, secoes_fechadas, feed_aberto, terminal_separado, ordem_salas, ordem_projetos, largura_lateral, .. } = interface.clone();
+        let Interface { recolhidas, soltas, secoes_fechadas, feed_aberto, terminal_separado, ordem_salas, ordem_projetos, .. } = interface.clone();
         let vol_inicial = crate::preferencias::Preferencias::global(cx).volume as f32;
         let volume = cx.new(|_| gpui_kit::component::slider::SliderState::new().min(0.).max(100.).step(5.).default_value(vol_inicial));
         let sub_volume = cx.subscribe(&volume, |_, _, ev: &gpui_kit::component::slider::SliderEvent, cx| {
@@ -288,10 +363,42 @@ impl Principal {
                 crate::preferencias::Preferencias::mudar(cx, |p| p.volume = n);
             }
         });
+        let cmd_inicial = crate::preferencias::Preferencias::global(cx).editor_comando.clone();
+        let comando_editor = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Comando do editor, ex.: subl -n")).default_value(cmd_inicial));
+        let sub_editor = cx.subscribe(&comando_editor, |_, campo, ev: &InputEvent, cx| {
+            if let InputEvent::Change = ev {
+                let v = campo.read(cx).value().to_string();
+                crate::preferencias::Preferencias::mudar(cx, |p| p.editor_comando = v);
+            }
+        });
+        let (campos_outras_ias, subs_outras_ias) = crate::outras_ias::Campos::novo(window, cx);
+        let config_busca = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Pesquisar configurações")));
+        let sub_config_busca = cx.subscribe(&config_busca, |_, _, ev: &InputEvent, cx| {
+            if let InputEvent::Change = ev {
+                cx.notify();
+            }
+        });
+        // fechar a janela: o texto não salvo da IDE fica guardado (ou, com a opção desligada, ela pergunta antes)
+        {
+            let f = cx.entity().downgrade();
+            window.on_window_should_close(cx, move |_, cx| f.update(cx, |p: &mut Principal, cx| p.pode_fechar(cx)).unwrap_or(true));
+        }
         // caminhos clicados na conversa e nos terminais abrem na IDE (a da sala onde o caminho fica)
         {
             let f = cx.entity().downgrade();
             cx.set_global(crate::links_ui::AbrirNaIde(std::rc::Rc::new(move |abs, pos, cx| f.update(cx, |p: &mut Principal, cx| p.abrir_na_ide(&abs, pos, cx)).unwrap_or(false))));
+        }
+        // e as edições da conversa abrem o diff do arquivo
+        {
+            let f = cx.entity().downgrade();
+            cx.set_global(crate::links_ui::AbrirDiffNaIde(std::rc::Rc::new(move |abs, pos, cx| f.update(cx, |p: &mut Principal, cx| p.abrir_diff_na_ide(&abs, pos, cx)).unwrap_or(false))));
+        }
+        // "Corrigir com o Claude" e "Resolver conflitos com o Claude" da IDE vão para a conversa nativa da pasta
+        {
+            let f = cx.entity().downgrade();
+            cx.set_global(crate::pedir_ao_claude::PedirAoClaude(std::rc::Rc::new(move |pedido, cx| {
+                f.update(cx, |p: &mut Principal, cx| p.pedir_ao_claude(pedido, cx)).unwrap_or_else(|_| Err(String::new()))
+            })));
         }
         // desenvolvimento: abre a conversa de um agente ao iniciar (para as fotos de comparação)
         let abrir = std::env::var("ESCRITORIO_RS_ABRIR").ok();
@@ -300,26 +407,41 @@ impl Principal {
             busca,
             consulta: String::new(),
             recolhidas,
+            soltas,
+            vazios: crate::vazios::ler(&Self::arquivo_interface_padrao().with_file_name(crate::vazios::ARQUIVO)),
             secoes_fechadas,
             ordem_salas,
             ordem_projetos,
-            largura_lateral: largura_lateral.unwrap_or(LARGURA_LATERAL).clamp(LATERAL_MIN, LATERAL_MAX),
             selecionado: None,
             lateral_aberta: true,
-            logo,
             avatares: Default::default(),
-            conversa,
-            conversa_aberta: false,
+            painel,
+            painel_aberto: false,
+            solta,
+            solta_aberta: false,
             terminal_separado,
             separada: None,
             extras: Vec::new(),
             caixa_salva: interface.caixa_terminal,
+            altura_painel: interface.altura_painel.unwrap_or(crate::painel::ALTURA_PADRAO),
+            pegada_painel: None,
+            altura_central: 800.,
+            painel_salvo: interface.painel.clone(),
+            largura_lateral: interface.largura_lateral.unwrap_or(larguras::LATERAL_PADRAO),
+            pegada_lateral: None,
+            x_apertou_lateral: 0.,
+            largura_janela: f32::from(window.viewport_size().width),
+            largura_arvore: interface.largura_arvore,
+            arquivo_interface: Self::arquivo_interface_padrao(),
             projeto_ativo: None,
             personagem: None,
+            jogador_visto: None,
+            animacao_jogador: None,
             meu_dia: None,
             todas_tarefas: None,
             tarefas_urgentes: 0,
             historico: None,
+            historico_pasta: None,
             gaveta: None,
             estado_gaveta: Default::default(),
             gaveta_sala: None,
@@ -329,6 +451,12 @@ impl Principal {
             ajuda_aberta: false,
             config_aberta: false,
             volume,
+            comando_editor,
+            campos_outras_ias,
+            config_categoria: Default::default(),
+            config_busca,
+            editor_atalhos: cx.new(|cx| crate::atalhos::editor::EditorAtalhos::novo(window, cx)),
+            idioma_campos: traducao::idioma(),
             feed_aberto,
             feed_rolagem: gpui::ScrollHandle::new(),
             lateral_rolagem: gpui::ScrollHandle::new(),
@@ -341,16 +469,23 @@ impl Principal {
             rascunhos: Default::default(),
             envios: Default::default(),
             ide: None,
+            pergunta_fechar: None,
             escala_tela: window.scale_factor(),
             eu: cx.entity().downgrade(),
             menu: None,
             form: None,
+            clonar: None,
             toasts: Default::default(),
             agendador: Default::default(),
+            limite_notificacoes: Default::default(),
+            notificadas: Default::default(),
             titulo: String::new(),
-            _subs: { let mut subs = subs; subs.push(sub_volume); subs },
+            #[cfg(test)]
+            fixadas_no_teste: Vec::new(),
+            _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs.push(sub_config_busca); subs.push(sub_teclas); subs.extend(subs_outras_ias); subs },
         };
         p.vigiar_tarefas(cx);
+        p.ligar_notificacoes(window, cx);
         // desenvolvimento: uma sessão nova ao iniciar, só na primeira janela (a reaberta pela bandeja não abre outra)
         static NOVA_FEITA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let nova = std::env::var("ESCRITORIO_RS_NOVA").ok().filter(|_| !NOVA_FEITA.swap(true, std::sync::atomic::Ordering::Relaxed));
@@ -402,6 +537,7 @@ impl Principal {
         let botao = |id: &'static str, nome: &str, ativo: bool| {
             div()
                 .id(id)
+                .debug_selector(move || id.into())
                 .size(px(28.))
                 .flex()
                 .items_center()
@@ -426,7 +562,7 @@ impl Principal {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(botao("lateral", "panel-left", self.lateral_aberta).tooltip(crate::dica::dica("Painel lateral ( [ )")).on_click(cx.listener(|this, _, _, cx| {
+                    .child(botao("lateral", "panel-left", self.lateral_aberta).tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Painel lateral"), crate::atalhos::Acao::AlternarLateral))).on_click(cx.listener(|this, _, _, cx| {
                         this.lateral_aberta = !this.lateral_aberta;
                         cx.notify();
                     })))
@@ -436,9 +572,8 @@ impl Principal {
                             .items_center()
                             .gap(px(8.))
                             .pr(px(2.))
-                            .child(img(self.logo.clone()).size(px(22.)))
-                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child("Escritório"))
-                            .child(div().size(px(7.)).rounded_full().bg(t.sucesso)),
+                            .child(img(crate::marca::imagem()).size(px(22.)))
+                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child("Crew")),
                     ),
             )
             .child(
@@ -447,9 +582,9 @@ impl Principal {
                     .items_center()
                     .gap(px(2.))
                     .ml(px(14.))
-                    .when(mostra_agentes, |d| d.child(contador(c.agentes, if c.agentes == 1 { "agente" } else { "agentes" }, t.texto, t.apagado)))
-                    .child(contador(c.trabalhando, "trabalhando", t.texto, t.apagado))
-                    .when(mostra_salas, |d| d.child(contador(c.subagentes, if c.subagentes == 1 { "subagente" } else { "subagentes" }, t.texto, t.apagado)))
+                    .when(mostra_agentes, |d| d.child(contador(c.agentes, if c.agentes == 1 { tr!("agente") } else { tr!("agentes") }, t.texto, t.apagado)))
+                    .child(contador(c.trabalhando, tr!("trabalhando"), t.texto, t.apagado))
+                    .when(mostra_salas, |d| d.child(contador(c.subagentes, if c.subagentes == 1 { tr!("subagente") } else { tr!("subagentes") }, t.texto, t.apagado)))
                     .when(c.shells > 0, |d| {
                         d.child(
                             div()
@@ -477,13 +612,13 @@ impl Principal {
                             .px(px(7.))
                             .py(px(3.))
                             .rounded(px(6.))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(if ativo { t.texto } else { t.fraco }).child(esperando.to_string()))
-                            .when(ativo, |d| d.child(div().size(px(6.)).rounded_full().bg(t.st_esperando)))
+                            // como os outros contadores (o número e a palavra), na cor de quem espera você
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(if ativo { t.st_esperando } else { t.fraco }).child(esperando.to_string()))
                             .child(
                                 div()
                                     .text_size(px(12.5))
                                     .text_color(if ativo { t.st_esperando } else { t.apagado })
-                                    .child(if esperando == 1 { "precisa de você" } else { "precisam de você" }),
+                                    .child(if esperando == 1 { tr!("precisa de você") } else { tr!("precisam de você") }),
                             )
                     }),
             )
@@ -497,7 +632,7 @@ impl Principal {
                     .child(
                         botao("tarefas", "list-checks", self.todas_tarefas.is_some())
                             .relative()
-                            .tooltip(crate::dica::dica("Tarefas de todos os projetos"))
+                            .tooltip(crate::dica::dica(tr!("Tarefas de todos os projetos")))
                             .on_click(cx.listener(|this, _, _, cx| this.alternar_todas_tarefas(cx)))
                             .when(self.tarefas_urgentes > 0, |d| {
                                 d.child(
@@ -520,20 +655,27 @@ impl Principal {
                                 )
                             }),
                     )
-                    .child(botao("estatisticas", "chart-column", self.meu_dia.is_some()).tooltip(crate::dica::dica("Meu dia: para onde foi o tempo (D)")).on_click(cx.listener(|this, _, _, cx| this.alternar_meu_dia(cx))))
-                    .child(botao("historico", "rotate-ccw-clock", self.historico.is_some()).tooltip(crate::dica::dica("Histórico de sessões")).on_click(cx.listener(|this, _, window, cx| this.alternar_historico(window, cx))))
+                    .child(botao("estatisticas", "chart-column", self.meu_dia.is_some()).tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Meu dia: para onde foi o tempo"), crate::atalhos::Acao::MeuDia))).on_click(cx.listener(|this, _, _, cx| this.alternar_meu_dia(cx))))
+                    .child(botao("historico", "rotate-ccw-clock", self.historico.is_some()).tooltip(crate::dica::dica(tr!("Histórico de sessões"))).on_click(cx.listener(|this, _, window, cx| this.alternar_historico(window, cx))))
                     .children(self.botao_externos(snap, &t, cx))
-                    .child(botao("novo-agente", "user-plus", self.novo.is_some()).tooltip(crate::dica::dica("Novo agente: começa uma sessão do Claude Code")).on_click(cx.listener(|this, _, _, cx| {
+                    .child(botao("novo-agente", "user-plus", self.novo.is_some()).tooltip(crate::dica::dica(tr!("Novo agente: começa uma sessão do Claude Code"))).on_click(cx.listener(|this, _, _, cx| {
                         this.novo = if this.novo.is_some() { None } else { Some(crate::novo_agente::NovoAgente::novo()) };
                         this.externos_aberto = false;
                         cx.notify();
                     })))
-                    .child(botao("feed", "panel-bottom", self.feed_aberto).tooltip(crate::dica::dica("Feed de atividade ( ] )")).on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx))))
-                    .child(botao("configuracoes", "settings", self.config_aberta).tooltip(crate::dica::dica("Configurações")).on_click(cx.listener(|this, _, _, cx| {
+                    .child(botao("feed", "panel-bottom", self.feed_aberto).tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Feed de atividade"), crate::atalhos::Acao::AlternarFeed))).on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx))))
+                    .child(botao("configuracoes", "settings", self.config_aberta).tooltip(crate::dica::dica(tr!("Configurações"))).on_click(cx.listener(|this, _, window, cx| {
                         this.config_aberta = !this.config_aberta;
+                        if this.config_aberta {
+                            // abre com a busca vazia e o cursor nela, como no VS Code
+                            this.config_busca.update(cx, |c, cx| {
+                                c.set_value("", window, cx);
+                                c.focus(window, cx);
+                            });
+                        }
                         cx.notify();
                     })))
-                    .child(botao("ajuda", "circle-question-mark", self.ajuda_aberta).tooltip(crate::dica::dica("Ajuda (?)")).on_click(cx.listener(|this, _, _, cx| {
+                    .child(botao("ajuda", "circle-question-mark", self.ajuda_aberta).tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Ajuda"), crate::atalhos::Acao::Ajuda))).on_click(cx.listener(|this, _, _, cx| {
                         this.ajuda_aberta = !this.ajuda_aberta;
                         cx.notify();
                     }))),
@@ -608,18 +750,18 @@ impl Principal {
                 .hover(|d| d.bg(t.el_hover))
                 .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if destaque { t.texto } else { t.texto })
+                .text_color(t.texto)
                 .child(rotulo)
         };
         let itens: Vec<AnyElement> = lista
             .iter()
             .map(|e| {
                 let estado = match e.status {
-                    AgentStatus::Working => "trabalhando",
-                    AgentStatus::Waiting => "precisa de você",
-                    AgentStatus::Shell => "esperando o shell",
-                    AgentStatus::Offline => "parado",
-                    _ => "pronto",
+                    AgentStatus::Working => tr!("trabalhando"),
+                    AgentStatus::Waiting => tr!("precisa de você"),
+                    AgentStatus::Shell => tr!("esperando o shell"),
+                    AgentStatus::Offline => tr!("parado"),
+                    _ => tr!("pronto"),
                 };
                 let desde = if agora - e.status_since >= 60_000 { format!(" · {}", modelo::format_duration(agora - e.status_since)) } else { String::new() };
                 let atividade = e.activity.as_ref().map(|a| format!(" · {a}")).unwrap_or_default();
@@ -653,14 +795,14 @@ impl Principal {
                             .flex()
                             .flex_none()
                             .gap(px(6.))
-                            .child(botao(format!("imp:{}", e.id), "Importar", true).on_click(cx.listener(move |this, _, _, cx| {
+                            .child(botao(format!("imp:{}", e.id), tr!("Importar"), true).on_click(cx.listener(move |this, _, _, cx| {
                                 let id = id1.clone();
                                 this.escritorio.read(cx).no_nucleo(move |n| {
                                     let _ = n.importar_externo(&id);
                                 });
                             })))
                             .when(!e.ignorada, |d| {
-                                d.child(botao(format!("ign:{}", e.id), "Não importar", false).on_click(cx.listener(move |this, _, _, cx| {
+                                d.child(botao(format!("ign:{}", e.id), tr!("Não importar"), false).on_click(cx.listener(move |this, _, _, cx| {
                                     let id = id2.clone();
                                     this.escritorio.read(cx).no_nucleo(move |n| {
                                         let _ = n.ignorar_externo(&id);
@@ -694,8 +836,8 @@ impl Principal {
                     .px(px(14.))
                     .pt(px(12.))
                     .pb(px(8.))
-                    .child(div().font_weight(FontWeight::BOLD).child("Sessões abertas fora do Escritório"))
-                    .child(div().text_size(px(12.)).text_color(t.apagado).child("Importar para a barra lateral? Elas aparecem lá como as abertas aqui.")),
+                    .child(div().font_weight(FontWeight::BOLD).child(tr!("Sessões abertas fora do Crew")))
+                    .child(div().text_size(px(12.)).text_color(t.apagado).child(tr!("Importar para a barra lateral? Elas aparecem lá como as abertas aqui."))),
             )
             .child(div().flex().flex_col().px(px(6.)).children(itens))
             .child(
@@ -708,7 +850,7 @@ impl Principal {
                     .border_t_1()
                     .border_color(t.linha)
                     .when(pendentes >= 2, |d| {
-                        d.child(botao("imp-todas".into(), "Importar todas", false).on_click(cx.listener(move |this, _, _, cx| {
+                        d.child(botao("imp-todas".into(), tr!("Importar todas"), false).on_click(cx.listener(move |this, _, _, cx| {
                             let ids = ids.clone();
                             this.escritorio.read(cx).no_nucleo(move |n| {
                                 for id in ids {
@@ -740,7 +882,7 @@ impl Principal {
                                     .justify_center()
                                     .when(mostrar_todas, |d| d.bg(t.destaque).child(icone("check").size(px(11.)).text_color(t.elevado))),
                             )
-                            .child("Mostrar sempre (sem perguntar)"),
+                            .child(tr!("Mostrar sempre (sem perguntar)")),
                     ),
             )
             .into_any_element()
@@ -753,39 +895,19 @@ impl Principal {
         self.linhas_lateral.borrow_mut().clear();
         let t = Tema::global(cx).clone();
         let filtro = modelo::Filtro { consulta: self.consulta.clone(), ..Default::default() };
-        let mut grupos = modelo::agrupar_salas(snap, &filtro);
-        let ordem = Rc::new(self.salas_em_ordem(snap));
-        grupos.sort_by_key(|g| ordem.iter().position(|x| *x == g.sala.id).unwrap_or(usize::MAX));
-        let salas: Vec<AnyElement> = grupos.iter().map(|g| self.sala(g, &ordem, snap, agora, cx).into_any_element()).collect();
+        // os subprojetos (as salas com a pasta dentro da de outra) ficam dentro dela; os projetos vazios em cima
+        let itens = self.itens_da_lateral(snap, &filtro);
+        let salas: Vec<AnyElement> = itens.iter().map(|i| self.item_da_lateral(i, snap, agora, cx)).collect();
         div()
-            .relative()
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(self.largura_lateral))
+            .relative()
+            .debug_selector(|| "lateral".into())
+            .w(px(self.lateral_px()))
             .h_full()
             .border_r_1()
             .border_color(t.linha)
-            // a borda da direita puxa a largura (clique duplo volta à padrão)
-            .child(
-                div()
-                    .id("lateral-borda")
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right(px(-4.))
-                    .w(px(7.))
-                    .cursor(gpui::CursorStyle::ResizeLeftRight)
-                    .hover(|d| d.bg(com_alfa(t.destaque, 0.35)))
-                    .on_drag(ArrastoLateral, |_, _, _, cx| cx.new(|_| crate::janela_movel::Nada))
-                    .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
-                        if e.click_count() >= 2 {
-                            this.largura_lateral = LARGURA_LATERAL;
-                            this.gravar_interface();
-                            cx.notify();
-                        }
-                    })),
-            )
             .child(
                 // busca
                 div()
@@ -799,6 +921,26 @@ impl Principal {
                     .child(icone("search").size(px(14.)).text_color(t.apagado))
                     .child(
                         div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.busca).appearance(false).bordered(false).with_size(Size::Size(px(13. / 0.875)))),
+                    )
+                    // o "+": Adicionar projeto… (uma pasta qualquer vira sala fixa, que fica mesmo sem sessão) e Adicionar
+                    // projeto vazio… (só o nome, para juntar projetos)
+                    .child(
+                        div()
+                            .id("adicionar-sala")
+                            .debug_selector(|| "adicionar-sala".into())
+                            .flex_none()
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .hover(|d| d.bg(t.el_hover))
+                            .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
+                                let p = e.position();
+                                this.menu_da_lateral(f32::from(p.x) - 10., f32::from(p.y) + 12., cx);
+                            }))
+                            .tooltip(crate::dica::dica(tr!("Adicionar projeto…")))
+                            .child(icone("plus").size(px(14.)).text_color(t.apagado)),
                     )
                     .child(
                         div()
@@ -820,19 +962,42 @@ impl Principal {
             .child(
                 div()
                     .id("lista-de-salas")
+                    .debug_selector(|| "lista-de-salas".into())
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.lateral_rolagem)
                     // arrastando perto da borda de cima ou de baixo, a lista rola sozinha (para alcançar a sala fora da vista)
                     .on_drag_move::<ArrastoAgente>(cx.listener(|this, e: &gpui::DragMoveEvent<ArrastoAgente>, _, cx| this.rolar_no_arrasto(e.event.position, e.bounds, cx)))
-                    .on_drag_move::<ArrastoSala>(cx.listener(|this, e: &gpui::DragMoveEvent<ArrastoSala>, _, cx| this.rolar_no_arrasto(e.event.position, e.bounds, cx)))
+                    .on_drag_move::<vazios::ArrastoSala>(cx.listener(|this, e: &gpui::DragMoveEvent<vazios::ArrastoSala>, _, cx| this.rolar_no_arrasto(e.event.position, e.bounds, cx)))
                     .on_drag_move::<ArrastoProjeto>(cx.listener(|this, e: &gpui::DragMoveEvent<ArrastoProjeto>, _, cx| this.rolar_no_arrasto(e.event.position, e.bounds, cx)))
                     .pt(px(6.))
                     .px(px(6.))
-                    .pb(px(12.))
-                    .child(div().flex().flex_col().gap(px(6.)).children(salas)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_h_full()
+                            .child(div().flex().flex_col().gap(px(6.)).children(salas))
+                            // o espaço vazio embaixo das salas: o botão direito oferece Adicionar projeto…; soltar um
+                            // projeto arrastado aqui o tira do projeto vazio
+                            .child(
+                                div()
+                                    .id("lateral-vazio")
+                                    .debug_selector(|| "lateral-vazio".into())
+                                    .flex_1()
+                                    .min_h(px(36.))
+                                    .rounded(px(6.))
+                                    .drag_over::<vazios::ArrastoSala>(move |s, _, _, _| s.bg(t.selecionado))
+                                    .on_drop(cx.listener(|this, a: &vazios::ArrastoSala, _, cx| this.mover_sala_para_vazio(a.id.clone(), None, cx)))
+                                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                                        this.menu_da_lateral(f32::from(e.position.x), f32::from(e.position.y), cx);
+                                    })),
+                            ),
+                    ),
             )
+            // a borda direita puxa a largura (guardada ao soltar)
+            .child(self.alca_lateral(&t, cx))
     }
 
     /// Rola a lista de salas o mínimo para o agente ficar à vista (com folga), pelo lugar dele no último quadro.
@@ -903,12 +1068,23 @@ impl Principal {
         .detach();
     }
 
-    fn sala(&self, g: &GrupoSala, ordem: &Rc<Vec<String>>, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A pasta pessoal (não abriga subprojetos).
+    fn casa(snap: &OfficeSnapshot) -> Option<String> {
+        snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()))
+    }
+
+    /// Uma sala na barra lateral e, embaixo das conversas dela, os subprojetos (um degrau para dentro).
+    fn sala(&self, s: &modelo::SalaArvore, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> AnyElement {
+        let g: &GrupoSala = &s.grupo;
         let t = Tema::global(cx).clone();
         let id = g.sala.id.clone();
         let recolhida = self.recolhidas.contains(&id);
         let cor = cor_da_sala(g.sala.seed);
-        let presentes = g.agentes.iter().filter(|a| a.status != AgentStatus::Offline).count();
+        // recolhida, a contagem e o ponto de espera contam os subprojetos também
+        let presentes = if recolhida { s.presentes_com_filhos() } else { g.agentes.iter().filter(|a| a.status != AgentStatus::Offline).count() };
+        let esperando = recolhida && s.alguem_esperando();
+        // ninguém ligado (contando os subprojetos): o nome apagado, como as conversas paradas
+        let adormecida = s.presentes_com_filhos() == 0;
         let filtrando = !self.consulta.trim().is_empty();
         let com_projetos = !g.sala.projects.is_empty();
         let projetos = self.projetos_em_ordem(&g.sala);
@@ -919,9 +1095,9 @@ impl Principal {
                 let mut itens: Vec<AnyElement> = Vec::new();
                 let chave = format!("{}\n{}", id, secao.projeto.map(|p| p.id.as_str()).unwrap_or(""));
                 let fechada = com_projetos && self.secoes_fechadas.contains(&chave);
-                // "Sem projeto" vazio não aparece; sem projetos na sala, a seção não tem cabeçalho
+                // "Sem grupo" vazio não aparece; sem projetos na sala, a seção não tem cabeçalho
                 if com_projetos && !(secao.projeto.is_none() && secao.nos.is_empty()) {
-                    let nome = secao.projeto.map(|p| p.name.clone()).unwrap_or_else(|| "Sem projeto".into());
+                    let nome = secao.projeto.map(|p| p.name.clone()).unwrap_or_else(|| tr!("Sem grupo").into());
                     let pasta = secao.projeto.and_then(|p| p.folder.clone()).map(|f| format!("{f}/")).unwrap_or_default();
                     let n = secao.nos.len();
                     let sem = secao.projeto.is_none();
@@ -1072,31 +1248,55 @@ impl Principal {
                 );
             }
         }
+        // a sala sem nenhuma sessão nem projeto (a fixa, que fica mesmo vazia): o aviso apagado, que abre a sala
+        if !recolhida && g.agentes.is_empty() && !com_projetos && s.filhos.is_empty() {
+            let abrir = id.clone();
+            corpo.push(
+                div()
+                    .id(SharedString::from(format!("sala-vazia:{id}")))
+                    .debug_selector(|| format!("sala-vazia:{id}"))
+                    .pl(px(24.))
+                    .pr(px(8.))
+                    .py(px(3.))
+                    .rounded(px(6.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(t.apagado)
+                    .hover(|d| d.bg(t.hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.abrir_sala(&abrir, cx);
+                        cx.notify();
+                    }))
+                    .child(tr!("Nenhuma sessão. Clique para abrir a IDE ou comece uma Nova sessão."))
+                    .into_any_element(),
+            );
+        }
         let (alternar, alternar2) = (id.clone(), id.clone());
         let (menu_sala, novo_proj) = (id.clone(), id.clone());
+        let (arrasto, nome_arrasto) = (vazios::ArrastoSala { id: id.clone() }, g.sala.name.clone());
         let grupo = SharedString::from(format!("sala-g:{id}"));
         let (sala_a, sala_b, sala_o, sala_r) = (id.clone(), id.clone(), id.clone(), id.clone());
-        let (ordem_o, nome_arrasto) = (ordem.clone(), g.sala.name.clone());
+        let ordem_o = Rc::new(self.salas_em_ordem(snap));
         div()
             .id(SharedString::from(format!("bloco-sala:{id}")))
             .flex()
             .flex_col()
             .rounded(px(8.))
-            // uma conversa de outra sala solta aqui passa a aparecer nesta sala (a pasta dela não muda)
+            // uma conversa de outro projeto solta aqui passa a aparecer neste (a pasta dela não muda)
             .drag_over::<ArrastoAgente>(move |s, a, _, _| if a.sala != sala_a { s.bg(com_alfa(cor, 0.12)) } else { s })
             .on_drop(cx.listener(move |this, a: &ArrastoAgente, _, cx| {
                 if a.sala != sala_b {
                     this.mover_para_sala(a.id.clone(), sala_b.clone(), None, cx);
                 }
             }))
-            // a sala arrastada vai para o lugar desta
-            .drag_over::<ArrastoSala>(move |s, a, _, _| linha_de_soltar(s, &ordem_o, &a.id, &sala_o, true, t.destaque))
-            .on_drop(cx.listener(move |this, a: &ArrastoSala, _, cx| this.reordenar_sala(&a.id, &sala_r, cx)))
+            // o projeto arrastado vai para o lugar deste (entre irmãos: no mesmo projeto vazio ou fora deles)
+            .drag_over::<vazios::ArrastoSala>(move |s, a, _, _| linha_de_soltar(s, &ordem_o, &a.id, &sala_o, true, t.destaque))
+            .on_drop(cx.listener(move |this, a: &vazios::ArrastoSala, _, cx| this.reordenar_sala(&a.id, &sala_r, cx)))
             .child(
                 div()
                     .id(SharedString::from(format!("sala:{id}")))
+                    .debug_selector(|| format!("sala:{id}"))
                     .group(grupo.clone())
-                    .on_drag(ArrastoSala { id: id.clone() }, move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome_arrasto.clone() }))
                     .relative()
                     .flex()
                     .items_center()
@@ -1105,6 +1305,8 @@ impl Principal {
                     .pr(px(8.))
                     .rounded(px(6.))
                     .hover(|d| d.bg(t.hover))
+                    // arrastar o cabeçalho leva o projeto para dentro de um projeto vazio (`vazios.rs`)
+                    .on_drag(arrasto, move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome_arrasto.clone() }))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                         if ev.click_count() >= 2 {
                             this.alternar_sala(&alternar);
@@ -1116,7 +1318,7 @@ impl Principal {
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                         this.menu_da_sala(&menu_sala, f32::from(e.position.x), f32::from(e.position.y), cx);
                     }))
-                    // "Novo projeto nesta sala": à direita do nome, aparece com o mouse em cima do cabeçalho
+                    // "Novo grupo neste projeto": à direita do nome, aparece com o mouse em cima do cabeçalho
                     .child(
                         div()
                             .id(SharedString::from(format!("sala-novo-proj:{id}")))
@@ -1139,7 +1341,7 @@ impl Principal {
                                     this.abrir_projeto(menus::ModoProjeto::Criar { sala, agente: None }, f32::from(p.x) - 120., f32::from(p.y) + 14., window, cx);
                                 }
                             }))
-                            .tooltip(crate::dica::dica("Novo projeto nesta sala"))
+                            .tooltip(crate::dica::dica(tr!("Novo grupo neste projeto")))
                             .child(icone("folder-plus").size(px(14.)).text_color(t.apagado)),
                     )
                     // o quadradinho da cor da sala; com o mouse em cima (ou recolhida), a setinha que recolhe no lugar dele
@@ -1147,6 +1349,7 @@ impl Principal {
                     .child(
                         div()
                             .id(SharedString::from(format!("sala-seta:{id}")))
+                            .debug_selector(|| format!("sala-seta:{id}"))
                             .absolute()
                             .left(px(4.))
                             .top(px(6.))
@@ -1166,21 +1369,39 @@ impl Principal {
                     .child(
                         div()
                             .flex()
-                            .items_baseline()
+                            .items_center()
                             .gap(px(7.))
                             .min_w_0()
-                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).truncate().child(g.sala.name.clone()))
-                            .child(div().text_size(px(12.)).text_color(t.apagado).child(presentes.to_string()))
-                            // fixa: fica mesmo vazia (o menu da sala solta)
-                            .when(g.sala.pinned, |d| d.child(icone("pin").flex_none().self_center().size(px(11.)).text_color(t.apagado)))
-                            // recolhida com alguém esperando você dentro: o ponto piscando
-                            .when(recolhida && g.agentes.iter().any(|a| a.status == AgentStatus::Waiting), |d| {
+                            .line_height(px(18.))
+                            // buscando, o subprojeto mostra o caminho das salas-mães antes do nome
+                            .when(!s.acima.is_empty(), |d| {
                                 d.child(
                                     div()
+                                        .id(SharedString::from(format!("sala-caminho:{id}")))
+                                        .debug_selector(|| format!("sala-caminho:{id}"))
+                                        .flex_shrink(1.)
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(t.apagado)
+                                        .child(format!("{} /", s.acima.join(" / "))),
+                                )
+                            })
+                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(if adormecida { t.apagado } else { t.texto }).truncate().child(g.sala.name.clone()))
+                            // fixa: o alfinete discreto (fica mesmo sem sessão)
+                            .when(g.sala.pinned, |d| d.child(div().id(SharedString::from(format!("sala-fixa:{id}"))).debug_selector(|| format!("sala-fixa:{id}")).flex_none().child(icone("pin").size(px(11.)).text_color(t.fraco))))
+                            // (meio pixel abaixo: a letra menor que o nome fica com a base na mesma linha)
+                            .child(div().mt(px(1.)).text_size(px(12.)).text_color(t.apagado).child(presentes.to_string()))
+                            // recolhida com alguém esperando você dentro: o ponto piscando
+                            .when(esperando, |d| {
+                                d.child(
+                                    div()
+                                        .id(SharedString::from(format!("sala-espera:{id}")))
+                                        .debug_selector(|| format!("sala-espera:{id}"))
                                         .flex_none()
-                                        .self_center()
-                                        .ml(px(2.))
-                                        .size(px(7.))
+                                        // no meio das letras minúsculas, não no meio da caixa da linha (um pouco acima)
+                                        .mt(px(2.))
+                                        .size(px(6.))
                                         .rounded_full()
                                         .bg(t.st_esperando)
                                         .with_animation(SharedString::from(format!("espera-sala:{id}")), Animation::new(Duration::from_millis(1400)).repeat(), |d, delta| {
@@ -1191,11 +1412,13 @@ impl Principal {
                             }),
                     ),
             )
-            // sala fixada sem ninguém: diz o que dá para fazer com ela
-            .when(!recolhida && !filtrando && !com_projetos && g.nos.is_empty(), |d| {
-                d.child(div().pl(px(24.)).pr(px(8.)).pb(px(6.)).text_size(px(12.)).text_color(t.apagado).child("Vazia: arraste uma conversa para cá."))
-            })
             .child(div().flex().flex_col().pb(px(2.)).children(corpo))
+            // os subprojetos, um degrau para dentro (somem com a sala recolhida)
+            .when(!recolhida && !s.filhos.is_empty(), |d| {
+                let filhos: Vec<AnyElement> = s.filhos.iter().map(|f| self.sala(f, snap, agora, cx)).collect();
+                d.child(div().debug_selector(|| format!("subprojetos:{id}")).flex().flex_col().gap(px(6.)).pl(px(14.)).children(filhos))
+            })
+            .into_any_element()
     }
 
     /// Os agentes (principais e subagentes) na ordem em que aparecem na barra lateral, sem os das salas recolhidas e dos
@@ -1203,15 +1426,15 @@ impl Principal {
     fn agentes_na_lateral(&self, snap: &OfficeSnapshot) -> Vec<String> {
         let filtro = modelo::Filtro { consulta: self.consulta.clone(), ..Default::default() };
         let filtrando = !self.consulta.trim().is_empty();
-        let mut grupos = modelo::agrupar_salas(snap, &filtro);
-        let ordem = self.salas_em_ordem(snap);
-        grupos.sort_by_key(|g| ordem.iter().position(|x| *x == g.sala.id).unwrap_or(usize::MAX));
-        let mut ids = Vec::new();
-        for g in grupos.iter().filter(|g| !self.recolhidas.contains(&g.sala.id)) {
-            let projetos = self.projetos_em_ordem(&g.sala);
+        fn sala(p: &Principal, s: &modelo::SalaArvore, filtrando: bool, ids: &mut Vec<String>) {
+            let g = &s.grupo;
+            if p.recolhidas.contains(&g.sala.id) {
+                return;
+            }
+            let projetos = p.projetos_em_ordem(&g.sala);
             for secao in modelo::secoes_da_sala(&projetos, &g.nos, filtrando) {
                 let chave = format!("{}\n{}", g.sala.id, secao.projeto.map(|p| p.id.as_str()).unwrap_or(""));
-                if !projetos.is_empty() && self.secoes_fechadas.contains(&chave) {
+                if !projetos.is_empty() && p.secoes_fechadas.contains(&chave) {
                     continue;
                 }
                 for no in secao.nos {
@@ -1219,8 +1442,34 @@ impl Principal {
                     ids.extend(no.subs.iter().map(|s| s.id.clone()));
                 }
             }
+            for f in &s.filhos {
+                sala(p, f, filtrando, ids);
+            }
+        }
+        let mut ids = Vec::new();
+        for item in self.itens_da_lateral(snap, &filtro) {
+            match &item {
+                crate::vazios::ItemLateral::Sala(s) => sala(self, s, filtrando, &mut ids),
+                crate::vazios::ItemLateral::Vazio(v) if !self.recolhidas.contains(&v.id) => {
+                    for s in &v.filhos {
+                        sala(self, s, filtrando, &mut ids);
+                    }
+                }
+                crate::vazios::ItemLateral::Vazio(_) => {}
+            }
         }
         ids
+    }
+
+    /// O snapshot com a vaga de cada sala trocada pela posição dela na ordem escolhida arrastando: a árvore da barra
+    /// lateral (os projetos vazios, os subprojetos) põe os irmãos na ordem das vagas.
+    pub(super) fn snap_na_ordem(&self, snap: &OfficeSnapshot) -> OfficeSnapshot {
+        let ordem = self.salas_em_ordem(snap);
+        let mut s = snap.clone();
+        for r in &mut s.rooms {
+            r.slot = ordem.iter().position(|x| *x == r.id).unwrap_or(usize::MAX) as _;
+        }
+        s
     }
 
     /// As salas na ordem da barra lateral: a escolhida arrastando e, depois, as outras na ordem de chegada.
@@ -1274,39 +1523,63 @@ impl Principal {
         salas.sort();
         let mut secoes: Vec<&String> = self.secoes_fechadas.iter().collect();
         secoes.sort();
+        let mut soltas: Vec<&String> = self.soltas.iter().collect();
+        soltas.sort();
         let v = serde_json::json!({
             "salasRecolhidas": salas,
+            "salasSoltas": soltas,
             "secoesFechadas": secoes,
             "feedAberto": self.feed_aberto,
             "terminalSeparado": self.terminal_separado,
             "caixaTerminal": self.caixa_salva,
             "ordemDasSalas": self.ordem_salas,
             "ordemDosProjetos": self.ordem_projetos,
-            "larguraLateral": (self.largura_lateral != LARGURA_LATERAL).then_some(self.largura_lateral),
+            "alturaPainel": self.altura_painel,
+            "painel": self.painel_salvo,
+            "larguraLateral": self.largura_lateral,
+            "larguraArvore": self.largura_arvore,
         });
-        let arq = nucleo::Config::padrao().dados.join("interface.json");
+        let arq = &self.arquivo_interface;
         if let Some(d) = arq.parent() {
             let _ = std::fs::create_dir_all(d);
         }
         let tmp = arq.with_extension("json.tmp");
         if std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap_or_default()).is_ok() {
-            let _ = std::fs::rename(&tmp, &arq);
+            let _ = std::fs::rename(&tmp, arq);
         }
     }
 
-    fn ler_interface() -> Interface {
-        let arq = nucleo::Config::padrao().dados.join("interface.json");
+    #[cfg(not(test))]
+    fn arquivo_interface_padrao() -> std::path::PathBuf {
+        nucleo::Config::padrao().dados.join("interface.json")
+    }
+
+    /// Nos testes, cada janela com o seu arquivo numa pasta temporária: os testes rodam juntos e um não pode ler o que
+    /// o outro gravou (nem os dados de verdade, se faltar o `XDG_DATA_HOME`).
+    #[cfg(test)]
+    fn arquivo_interface_padrao() -> std::path::PathBuf {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::env::temp_dir().join(format!("escritorio-teste-{}-{n}", std::process::id())).join("interface.json")
+    }
+
+    fn ler_interface(arq: &std::path::Path) -> Interface {
         let v: serde_json::Value = std::fs::read_to_string(arq).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let lista = |k: &str| -> HashSet<String> { v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
         Interface {
             recolhidas: lista("salasRecolhidas"),
+            soltas: lista("salasSoltas"),
             secoes_fechadas: lista("secoesFechadas"),
             feed_aberto: v.get("feedAberto").and_then(|x| x.as_bool()).unwrap_or(false),
             terminal_separado: v.get("terminalSeparado").and_then(|x| x.as_bool()).unwrap_or(false),
             caixa_terminal: v.get("caixaTerminal").and_then(|x| serde_json::from_value(x.clone()).ok()),
             ordem_salas: v.get("ordemDasSalas").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
             ordem_projetos: v.get("ordemDosProjetos").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
-            largura_lateral: v.get("larguraLateral").and_then(|x| x.as_f64()).map(|x| x as f32),
+            altura_painel: v.get("alturaPainel").and_then(|x| x.as_f64()).map(|x| x as f32),
+            // os terminais comuns das versões que os tinham saem; as sessões ficam
+            painel: v.get("painel").map(crate::painel::abas_guardadas).unwrap_or_default(),
+            largura_lateral: v.get("larguraLateral").and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite()),
+            largura_arvore: v.get("larguraArvore").and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite()),
         }
     }
 
@@ -1329,7 +1602,7 @@ impl Principal {
                         .into_any_element()
                 })
                 .collect();
-            let legenda = if no.sub_total == 1 { "1 subagente".to_string() } else { format!("{} subagentes", no.sub_total) };
+            let legenda = trn!(no.sub_total, "{n} subagente", "{n} subagentes");
             el = el.child(
                 div()
                     .flex()
@@ -1434,7 +1707,7 @@ impl Principal {
         // aberto; com o Claude rodando num terminal daqui, fica à vista (pisca se ele espera você)
         let grupo = SharedString::from(format!("linha:{}", a.id));
         let botao_terminal = (!sub && a.status != AgentStatus::Offline).then(|| {
-            let aberto = self.conversa_aberta && self.conversa.read(cx).agente_id.as_deref() == Some(a.id.as_str());
+            let aberto = self.a_vista(&a.id, cx);
             let vivo = snap.ptys.iter().any(|p| p.agent_id == a.id && !p.shell && p.exited_at.is_none());
             let id_t = a.id.clone();
             let cor_vivo = crate::tema::misturar(t.st_trabalhando, t.apagado, 0.7);
@@ -1448,17 +1721,10 @@ impl Principal {
                 .items_center()
                 .justify_center()
                 .rounded(px(6.))
-                .tooltip(crate::dica::dica(if esperando { "Terminal: precisa de você" } else { "Terminal" }))
+                .tooltip(crate::dica::dica(if esperando { tr!("Terminal: precisa de você") } else { "Terminal" }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    let aberto = this.conversa_aberta && this.conversa.read(cx).agente_id.as_deref() == Some(id_t.as_str());
-                    if aberto {
-                        this.fechar_conversa(cx);
-                    } else {
-                        this.selecionado = Some(id_t.clone());
-                        this.abrir_ide_do_selecionado(cx);
-                        this.abrir_conversa(cx);
-                    }
+                    this.alternar_agente(id_t.clone(), cx);
                     cx.notify();
                 }));
             let icone_t = |cor: Hsla| icone("square-terminal").size(px(15.)).text_color(cor);
@@ -1490,6 +1756,7 @@ impl Principal {
         div()
             .id(SharedString::from(format!("agente:{}", a.id)))
             .child(medida)
+            .debug_selector(|| format!("agente:{}", a.id))
             .group(grupo.clone())
             .when(!sub, |d| d.on_drag(arrasto, move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome_arrasto.clone() })))
             .relative()
@@ -1528,7 +1795,7 @@ impl Principal {
                     .justify_center()
                     .bg(t.el_fundo)
                     .when(apagado, |d| d.opacity(0.6))
-                    .child(img(self.avatares.de(a, escala)).flex_none().size(px(40.)))
+                    .child(img(self.avatares.no_estado(a, status, escala)).flex_none().size(px(40.)))
             })
             .child(
                 div()
@@ -1605,40 +1872,29 @@ impl Principal {
         if self.ide.as_ref().is_some_and(|(id, _)| *id == sala.id) {
             return;
         }
-        let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+        // as abas da sala que sai ficam guardadas (voltam quando ela voltar)
+        if let Some((_, velha)) = &self.ide {
+            velha.update(cx, |i, cx| {
+                i.guardar_abas(cx);
+                // o texto não salvo também (os editores saem com a IDE; voltam quando a sala voltar)
+                i.guardar_nao_salvos(true, cx);
+            });
+        }
+        let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
         let curto = modelo::caminho_curto(&sala.path, casa.as_deref());
         let (raiz, nome) = (std::path::PathBuf::from(&sala.path), sala.name.clone());
         let ide = cx.new(|cx| crate::ide::Ide::nova(raiz, nome, curto, cx));
-        // "Mandar para o terminal": a menção vai para a sessão deste projeto (a conversa aberta ou a de um agente vivo)
+        // a largura do painel da esquerda é a mesma em todos os projetos
+        self.ligar_largura_da_ide(&ide, cx);
+        // "Mandar para o terminal": a menção vai para a sessão deste projeto (uma aba do editor, o painel, a janela solta
+        // ou a de um agente vivo)
         let (fraca, sala_id) = (self.eu.clone(), sala.id.clone());
         ide.update(cx, |i, _| {
             i.ao_mencionar = Some(std::rc::Rc::new(move |texto, _, cx| fraca.update(cx, |p, cx| p.mencionar_na_sala(&sala_id, texto, cx)).unwrap_or(false)));
+            // as abas das sessões (guardadas, fechadas, arrastadas)
+            self.ligar_ide_as_conversas(i);
         });
         self.ide = Some((sala.id.clone(), ide));
-    }
-
-    /// Escreve a menção no terminal interativo de uma sessão da sala: a conversa aberta (aqui ou numa janela
-    /// separada), senão a de um agente com sessão viva daqui (abre a conversa dele).
-    fn mencionar_na_sala(&mut self, sala_id: &str, texto: String, cx: &mut Context<Self>) -> bool {
-        let abertas = std::iter::once(self.conversa_aberta.then(|| self.conversa.downgrade()))
-            .chain(std::iter::once(self.separada.as_ref().map(|(_, c)| c.clone())))
-            .flatten();
-        for c in abertas {
-            let Some(c) = c.upgrade() else { continue };
-            if c.read(cx).pasta_id().as_deref() == Some(sala_id) && c.update(cx, |c, cx| c.colar(texto.clone(), cx)) {
-                return true;
-            }
-        }
-        let snap = self.escritorio.read(cx).snapshot.clone();
-        // a menção é relativa à pasta da IDE: vai para uma sessão que roda nela (levada para outra sala ou não)
-        let vivo = snap.ptys.iter().filter(|p| !p.shell && p.exited_at.is_none()).find(|p| snap.agents.iter().any(|a| a.id == p.agent_id && modelo::pasta_do_agente(a) == sala_id));
-        let Some(p) = vivo else { return false };
-        self.selecionado = Some(p.agent_id.clone());
-        self.abrir_conversa(cx);
-        self.conversa.update(cx, |c, cx| {
-            c.colar(texto, cx);
-        });
-        true
     }
 
     /// Abre um caminho (absoluto) na IDE: a sala é a de pasta mais longa que o contém.
@@ -1649,7 +1905,7 @@ impl Principal {
             // fora de todas as salas: pasta no gerenciador de arquivos; arquivo numa aba avulsa da IDE aberta (ou da sala
             // do agente selecionado)
             if abs.is_dir() {
-                return std::process::Command::new("xdg-open").arg(abs).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok();
+                return terminal::links::abrir_no_sistema_em_fundo(abs.as_os_str().to_owned());
             }
             if self.ide.is_none() {
                 let sala_do_agente = self.selecionado.as_ref().and_then(|id| snap.agents.iter().find(|a| &a.id == id)).and_then(|a| snap.rooms.iter().find(|r| r.id == a.room_id)).cloned();
@@ -1672,7 +1928,7 @@ impl Principal {
         true
     }
 
-    /// Clique no nome de um projeto: a IDE vai para a subpasta dele ("Sem projeto": a sala inteira).
+    /// Clique no nome de um projeto: a IDE vai para a subpasta dele ("Sem grupo": a sala inteira).
     fn focar_projeto(&mut self, sala_id: &str, projeto: Option<&nucleo::tipos::ProjectInfo>, cx: &mut Context<Self>) {
         let snap = self.escritorio.read(cx).snapshot.clone();
         let Some(sala) = snap.rooms.iter().find(|r| r.id == sala_id).cloned() else { return };
@@ -1689,26 +1945,10 @@ impl Principal {
         cx.notify();
     }
 
-    /// Abre a conversa do agente selecionado: na janela flutuante daqui ou, com o terminal separado ligado, na janela
-    /// separada.
-    fn abrir_conversa(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.selecionado.clone() else { return };
-        if self.terminal_separado && self.mostrar_na_separada(id.clone(), cx) {
-            return;
-        }
-        self.conversa_aberta = true;
-        self.conversa.update(cx, |c, cx| c.seguir(id, cx));
-    }
-
-    fn fechar_conversa(&mut self, cx: &mut Context<Self>) {
-        self.conversa_aberta = false;
-        self.conversa.update(cx, |c, _| c.parar());
-    }
-
     /// Mostra o agente na janela separada (abre a janela se precisar); `false` se não deu para abrir.
     fn mostrar_na_separada(&mut self, id: String, cx: &mut Context<Self>) -> bool {
-        if let Some((h, c)) = self.separada.clone() {
-            if let Some(c) = c.upgrade() {
+        if let Some((h, c)) = self.separada.clone()
+            && let Some(c) = c.upgrade() {
                 let endereco = c.update(cx, |c, cx| {
                     c.seguir(id.clone(), cx);
                     c.endereco_hypr.clone()
@@ -1716,7 +1956,6 @@ impl Principal {
                 crate::janela_conversa::trazer(h, endereco, cx);
                 return true;
             }
-        }
         let fraca = cx.entity().downgrade();
         match crate::janela_conversa::abrir(self.escritorio.clone(), id, crate::conversa::Fora::Separada, 0., fraca, cx) {
             Some(j) => {
@@ -1725,35 +1964,6 @@ impl Principal {
             }
             None => false,
         }
-    }
-
-    /// Botão da barra: leva a conversa para a janela separada (e as próximas também abrem lá).
-    fn separar_conversa(&mut self, agente: Option<String>, cx: &mut Context<Self>) {
-        self.terminal_separado = true;
-        self.gravar_interface();
-        self.fechar_conversa(cx);
-        if let Some(id) = agente {
-            if !self.mostrar_na_separada(id.clone(), cx) {
-                // sem janela: continua aqui dentro
-                self.terminal_separado = false;
-                self.gravar_interface();
-                self.selecionado = Some(id);
-                self.abrir_conversa(cx);
-            }
-        }
-        cx.notify();
-    }
-
-    /// "Voltar para dentro do Escritório" (na janela separada): desliga e abre aqui o que ela mostrava.
-    pub(crate) fn voltar_para_dentro(&mut self, agente: Option<String>, cx: &mut Context<Self>) {
-        self.terminal_separado = false;
-        self.separada = None;
-        self.gravar_interface();
-        if let Some(id) = agente {
-            self.selecionado = Some(id);
-            self.abrir_conversa(cx);
-        }
-        cx.notify();
     }
 
     /// Mais uma janela de conversa, já no agente (as outras continuam como estão), um pouco deslocada.
@@ -1789,7 +1999,7 @@ impl Principal {
             (e.snapshot.clone(), e.sessoes())
         };
         let Some(s) = s else {
-            self.erro_sala = Some("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).".into());
+            self.erro_sala = Some(tr!("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).").into());
             return;
         };
         // a sala pelo id (ou, no desenvolvimento, uma pasta qualquer)
@@ -1807,7 +2017,7 @@ impl Principal {
                     if continuar {
                         s.continuar_ultima(&caminho, conta.as_deref(), sessoes::Abrir::default())
                     } else {
-                        s.criar_terminal(sessoes::NovaSessao { cwd: caminho.clone(), conta, prompt, ..Default::default() })
+                        s.criar(sessoes::NovaSessao { cwd: caminho.clone(), conta, prompt, ..Default::default() })
                     }
                 })
                 .await;
@@ -1834,32 +2044,33 @@ impl Principal {
             return;
         }
         if novo.gravando.is_some() || novo.transcrevendo {
-            novo.status = Some(("Espere o ditado terminar.".into(), true));
+            novo.status = Some((tr!("Espere o ditado terminar.").into(), true));
             cx.notify();
             return;
         }
         let Some((pasta, pedido)) = novo.pedido(cx) else {
-            novo.status = Some(("Escolha o projeto.".into(), true));
+            novo.status = Some((tr!("Escolha o projeto.").into(), true));
             cx.notify();
             return;
         };
         if !std::path::Path::new(&pasta).is_dir() {
-            novo.status = Some((format!("Não abriu: a pasta {pasta} não existe."), true));
+            novo.status = Some((trf!("Não abriu: a pasta {pasta} não existe.", pasta), true));
             cx.notify();
             return;
         }
         let Some(s) = self.escritorio.read(cx).sessoes() else {
-            novo.status = Some(("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).".into(), true));
+            novo.status = Some((tr!("As sessões só abrem com o app lendo o ~/.claude (sem os modos de desenvolvimento).").into(), true));
             cx.notify();
             return;
         };
         let arquivos: Vec<std::path::PathBuf> = novo.anexos.iter().map(|a| a.caminho.clone()).collect();
+        let controle_remoto = Some(novo.controle_remoto.unwrap_or(crate::preferencias::Preferencias::global(cx).controle_remoto));
         novo.ocupado = true;
         novo.status = Some((
             match arquivos.len() {
-                0 => "Abrindo…".to_string(),
-                1 => "Guardando o anexo…".to_string(),
-                n => format!("Guardando os anexos ({n})…"),
+                0 => tr!("Abrindo…").to_string(),
+                1 => tr!("Guardando o anexo…").to_string(),
+                n => trf!("Guardando os anexos ({n})…", n),
             },
             false,
         ));
@@ -1870,12 +2081,12 @@ impl Principal {
                 .background_executor()
                 .spawn(async move {
                     let id: String = format!("{:x}", agora ^ (std::process::id() as i64)).chars().rev().take(8).collect();
-                    let caminhos = crate::novo_agente::gravar_anexos(&crate::novo_agente::pasta_dos_anexos(), &format!("{}-{id}", crate::novo_agente::carimbo(agora)), &arquivos).map_err(|e| format!("Não abriu: os anexos não foram guardados ({e})"))?;
+                    let caminhos = crate::novo_agente::gravar_anexos(&crate::novo_agente::pasta_dos_anexos(), &format!("{}-{id}", crate::novo_agente::carimbo(agora)), &arquivos).map_err(|e| trf!("Não abriu: os anexos não foram guardados ({e})", e))?;
                     let pedido = match (pedido, caminhos.is_empty()) {
                         (p, true) => p,
                         (p, false) => Some(crate::novo_agente::pedido_com_anexos(p.as_deref().unwrap_or(""), &caminhos)),
                     };
-                    s.criar_terminal(sessoes::NovaSessao { cwd: pasta, prompt: pedido, ..Default::default() }).map_err(|e| format!("Não abriu: {}", e.mensagem))
+                    s.criar(sessoes::NovaSessao { cwd: pasta, prompt: pedido, controle_remoto, ..Default::default() }).map_err(|e| trf!("Não abriu: {erro}", erro = e.mensagem))
                 })
                 .await;
             let _ = this.update(cx, |p: &mut Principal, cx| {
@@ -1903,19 +2114,38 @@ impl Principal {
         use crate::novo_agente::AcaoNovo;
         let Some(novo) = self.novo.as_mut() else { return };
         match acao {
+            AcaoNovo::ControleRemoto => {
+                let padrao = crate::preferencias::Preferencias::global(cx).controle_remoto;
+                novo.controle_remoto = Some(!novo.controle_remoto.unwrap_or(padrao));
+            }
             AcaoNovo::Tirar(i) => {
                 if i < novo.anexos.len() {
                     novo.anexos.remove(i);
                 }
             }
             AcaoNovo::Anexar => {
-                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Anexar".into()) });
+                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("Anexar").into()) });
                 cx.spawn(async move |this, cx| {
                     let Ok(Ok(Some(caminhos))) = escolha.await else { return };
                     let _ = this.update(cx, |p: &mut Principal, cx| {
                         if let Some(n) = p.novo.as_mut() {
                             n.status = None;
                             n.juntar(&caminhos);
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            AcaoNovo::Procurar => {
+                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr!("Escolher").into()) });
+                cx.spawn_in(window, async move |this, cx| {
+                    // cancelar o diálogo não muda nada
+                    let Ok(Ok(Some(pastas))) = escolha.await else { return };
+                    let Some(pasta) = pastas.into_iter().next() else { return };
+                    let _ = this.update_in(cx, |p: &mut Principal, window, cx| {
+                        if let Some(n) = p.novo.as_mut() {
+                            n.usar_pasta(&pasta, window, cx);
                         }
                         cx.notify();
                     });
@@ -1929,7 +2159,7 @@ impl Principal {
                 if let Some(g) = novo.gravando.take() {
                     let Some(w) = novo.whisper.clone() else { return };
                     novo.transcrevendo = true;
-                    novo.status = Some(("Transcrevendo…".into(), false));
+                    novo.status = Some((tr!("Transcrevendo…").into(), false));
                     cx.spawn_in(window, async move |this, cx| {
                         let r = cx
                             .background_executor()
@@ -1944,12 +2174,12 @@ impl Principal {
                             if let Some(n) = p.novo.as_mut() {
                                 n.transcrevendo = false;
                                 match r {
-                                    Ok((texto, _)) if texto.trim().is_empty() => n.status = Some(("Não entendi nada na gravação.".into(), true)),
+                                    Ok((texto, _)) if texto.trim().is_empty() => n.status = Some((tr!("Não entendi nada na gravação.").into(), true)),
                                     Ok((texto, idioma)) => {
                                         n.inserir_ditado(&texto, window, cx);
                                         n.status = Some((crate::ditado::aviso_pronto(&idioma).into(), false));
                                     }
-                                    Err(e) => n.status = Some((format!("O ditado não saiu: {e}"), true)),
+                                    Err(e) => n.status = Some((trf!("O ditado não saiu: {e}", e), true)),
                                 }
                             }
                             cx.notify();
@@ -1960,7 +2190,7 @@ impl Principal {
                     match crate::ditado::Gravacao::comecar() {
                         Ok(g) => {
                             novo.gravando = Some(g);
-                            novo.status = Some(("Gravando: fale e clique em Parar.".into(), false));
+                            novo.status = Some((tr!("Gravando: fale e clique em Parar.").into(), false));
                             // o relógio do botão e o limite de 3 minutos
                             cx.spawn_in(window, async move |this, cx| loop {
                                 cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
@@ -1982,7 +2212,7 @@ impl Principal {
                             })
                             .detach();
                         }
-                        Err(e) => novo.status = Some((format!("O ditado não saiu: {e}"), true)),
+                        Err(e) => novo.status = Some((trf!("O ditado não saiu: {e}", e), true)),
                     }
                 }
             }
@@ -1995,8 +2225,8 @@ impl Principal {
             let sala = snap.rooms.iter().find(|r| &r.id == sid)?;
             let t = Tema::global(cx).clone();
             let fraca = cx.entity().downgrade();
-            let (f1, f2, f3) = (fraca.clone(), fraca.clone(), fraca);
-            let (s2, s3) = (sid.clone(), sid.clone());
+            let (f1, f2, f3, f4) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca);
+            let (s2, s3, s4) = (sid.clone(), sid.clone(), sid.clone());
             return Some(crate::gaveta::render_sala(
                 sala,
                 snap,
@@ -2019,12 +2249,22 @@ impl Principal {
                     let s3 = s3.clone();
                     let _ = f3.update(cx, |this: &mut Principal, cx| this.sessao_na_sala(s3, false, cx));
                 },
+                move |pos, w, cx| {
+                    let s4 = s4.clone();
+                    let _ = f4.update(cx, |this: &mut Principal, cx| this.alternar_historico_pasta(&s4, pos, w, cx));
+                },
             ));
         }
         let id = self.gaveta.as_ref()?;
         let a = snap.agents.iter().find(|a| &a.id == id)?;
         let t = Tema::global(cx).clone();
         let historia = self.escritorio.read(cx).historia.clone();
+        // o jogador de corpo inteiro na jogada do estado (o mesmo que a barra lateral mostra), animado
+        let status = if modelo::shell_wait_in(a, &snap.agents, agora).is_some() { AgentStatus::Shell } else { a.status };
+        let jogo = self.avatares.jogadores().then(|| (crate::avatar::jogada(status), crate::avatar::relogio_ms()));
+        if let Some((j, _)) = jogo {
+            self.animar_jogador(j, cx);
+        }
         let (id1, id2) = (a.id.clone(), a.id.clone());
         let acoes = crate::gaveta::AcoesGaveta {
             fechar: Box::new(self.agir(|this, _, cx| {
@@ -2056,7 +2296,7 @@ impl Principal {
                 self.agir(move |this, w, cx| this.alternar_personagem(&id, w, cx))
             }),
         };
-        let editor = self.personagem.as_ref().filter(|e| e.agente == a.id).map(|e| crate::personagem::render(e, a.custom, &t, self.acoes_personagem()));
+        let editor = self.personagem.as_ref().filter(|e| e.agente == a.id).map(|e| crate::personagem::render(e, a.custom, jogo, &t, self.acoes_personagem()));
         let a = a.clone();
         let caixa = self.caixa_mensagem(&a, window, cx);
         Some(crate::gaveta::render(&a, snap, &historia, agora, &self.estado_gaveta, &self.avatares, self.escala_tela, &t, acoes, editor, caixa))
@@ -2092,14 +2332,14 @@ impl Principal {
         };
         let nome = a.name.clone();
         let t = cx.background_executor().spawn(async move {
-            let n = nucleo_fonte.ok_or("as sessões só abrem com o app lendo o ~/.claude")?;
+            let n = nucleo_fonte.ok_or(tr!("as sessões só abrem com o app lendo o ~/.claude"))?;
             if a.guardado || a.status == AgentStatus::Offline {
-                let ok = n.lock().map_err(|_| "o núcleo travou")?.remover(&id);
-                return if ok { Ok(()) } else { Err("agente não encontrado".to_string()) };
+                let ok = n.lock().map_err(|_| tr!("o núcleo travou"))?.remover(&id);
+                return if ok { Ok(()) } else { Err(tr!("agente não encontrado").to_string()) };
             }
-            let s = s.ok_or("para demitir um agente trabalhando, o terminal precisa estar ligado")?;
+            let s = s.ok_or(tr!("para demitir um agente trabalhando, o terminal precisa estar ligado"))?;
             s.encerrar_agente(&id).map_err(|e| e.mensagem)?;
-            n.lock().map_err(|_| "o núcleo travou")?.demitido(&id);
+            n.lock().map_err(|_| tr!("o núcleo travou"))?.demitido(&id);
             Ok::<(), String>(())
         });
         cx.spawn(async move |this, cx| {
@@ -2123,8 +2363,8 @@ impl Principal {
 
     fn centro(&self, snap: &OfficeSnapshot, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tema::global(cx).clone();
-        let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
-        // as salas na ordem da barra lateral; o clique abre a sala (a IDE e o painel dela)
+        let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
+        // os projetos na ordem da barra lateral; o clique abre o projeto (a IDE e o painel dele)
         let linhas: Vec<AnyElement> = self
             .salas_em_ordem(snap)
             .into_iter()
@@ -2154,11 +2394,11 @@ impl Principal {
         let vazio = linhas.is_empty();
         let (titulo, texto) = if vazio {
             (
-                "Seu escritório está vazio",
-                "Cada sessão do Claude Code vira um agente aqui, na sala do projeto dele. Comece uma pelo Novo agente ou rode claude num terminal: ela aparece sozinha.",
+                tr!("Seu escritório está vazio"),
+                tr!("Cada sessão do Claude Code vira um agente aqui, no projeto da pasta dele. Comece uma pelo Novo agente ou rode claude num terminal: ela aparece sozinha."),
             )
         } else {
-            ("Escolha um projeto", "Clique numa sala ou num agente na barra lateral para ver os arquivos, as alterações e o histórico do projeto.")
+            (tr!("Escolha um projeto"), tr!("Clique num projeto ou num agente na barra lateral para ver os arquivos, as alterações e o histórico."))
         };
         div()
             .flex_1()
@@ -2193,7 +2433,7 @@ impl Principal {
                             cx.notify();
                         }))
                         .child(icone("user-plus").size(px(15.)).text_color(t.texto))
-                        .child("Novo agente"),
+                        .child(tr!("Novo agente")),
                 )
             })
             .when(!vazio, |d| d.child(div().mt(px(22.)).w(px(560.)).max_w_full().flex().flex_col().gap(px(2.)).children(linhas)))
@@ -2202,14 +2442,13 @@ impl Principal {
     /// Os atalhos do app original: [ ] / ? T P e Esc em cascata.
     fn atalho(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         use gpui_kit::component::WindowExt;
+        use crate::atalhos::{bate, Acao};
         let k = &e.keystroke;
         let m = &k.modifiers;
-        if m.control || m.alt || m.platform {
-            return;
-        }
-        let em_campo = window.focused_input(cx).is_some() || self.conversa.read(cx).terminal_em_foco(window, cx);
+        let sem_mod = !m.control && !m.alt && !m.platform;
+        let em_campo = window.focused_input(cx).is_some() || self.terminal_em_foco(window, cx);
         // menu aberto: ↑ ↓ marcam um item, Enter escolhe (a ação roda depois, fora deste update)
-        if let Some(menu) = self.menu.as_mut() {
+        if sem_mod && let Some(menu) = self.menu.as_mut() {
             match k.key.as_str() {
                 "up" | "down" => {
                     menu.mover(if k.key == "down" { 1 } else { -1 });
@@ -2227,7 +2466,7 @@ impl Principal {
                 _ => {}
             }
         }
-        if k.key == "escape" {
+        if k.key == "escape" && sem_mod {
             // Esc em cascata: os painéis por cima, a conversa, o painel da direita, a seleção
             if self.menu.is_some() {
                 self.menu = None;
@@ -2239,6 +2478,8 @@ impl Principal {
                 self.meu_dia = None;
             } else if self.todas_tarefas.is_some() {
                 self.todas_tarefas = None;
+            } else if self.historico_pasta.is_some() {
+                self.historico_pasta = None;
             } else if self.historico.is_some() {
                 if !self.limpar_busca_do_historico(window, cx) {
                     self.historico = None;
@@ -2252,11 +2493,19 @@ impl Principal {
             } else if self.ajuda_aberta {
                 self.ajuda_aberta = false;
             } else if self.config_aberta {
-                self.config_aberta = false;
+                // com texto na busca, o Esc limpa a busca; o próximo fecha (antes, o menu e a confirmação dos atalhos)
+                if !self.editor_atalhos.update(cx, |e, cx| e.fechar_por_cima(cx)) {
+                    if self.config_busca.read(cx).value().is_empty() {
+                        self.config_aberta = false;
+                    } else {
+                        self.config_busca.update(cx, |c, cx| c.set_value("", window, cx));
+                    }
+                }
             } else if em_campo {
                 window.focus(&self.foco, cx);
-            } else if self.conversa_aberta {
-                self.fechar_conversa(cx);
+            } else if self.solta_aberta {
+                // o painel embaixo e a aba do editor não saem com Esc (como no VS Code): Ctrl+`, Ctrl+W ou o "×"
+                self.fechar_solta(cx);
             } else if self.gaveta.is_some() || self.gaveta_sala.is_some() {
                 self.gaveta = None;
                 self.gaveta_sala = None;
@@ -2271,6 +2520,7 @@ impl Principal {
         }
         // ↑ ↓ andam pelos agentes da barra lateral (como aparecem nela); Enter abre o terminal do escolhido
         match k.key.as_str() {
+            _ if !sem_mod => {}
             "up" | "down" => {
                 let snap = self.escritorio.read(cx).snapshot.clone();
                 let ids = self.agentes_na_lateral(&snap);
@@ -2281,10 +2531,13 @@ impl Principal {
                     (Some(i), "down") => Some((i + 1).min(ids.len().saturating_sub(1))),
                     (Some(i), _) => Some(i.saturating_sub(1)),
                 };
+                // o terminal do anterior à vista no painel de baixo (ou na janela solta) passa a mostrar o novo; as abas do
+                // editor não (cada seta abriria mais uma)
+                let seguir = self.selecionado.as_ref().is_some_and(|s| matches!(self.onde_esta(s, cx), Some(Lugar::Embaixo | Lugar::Janela)) && self.a_vista(s, cx));
                 if let Some(id) = prox.and_then(|i| ids.get(i)).cloned() {
                     self.revelar_na_lateral(&id);
                     self.selecionar_e_mostrar(&id, cx);
-                    if self.conversa_aberta {
+                    if seguir {
                         self.abrir_conversa(cx);
                     }
                 }
@@ -2298,55 +2551,51 @@ impl Principal {
             }
             _ => {}
         }
-        let ch = k.key_char.as_deref().unwrap_or(k.key.as_str());
-        match ch {
-            "[" => self.lateral_aberta = !self.lateral_aberta,
-            "]" => {
-                self.alternar_feed(cx);
+        // as teclas da janela (Configurações > Atalhos de teclado), fora de campos e terminais
+        if bate(cx, Acao::AlternarLateral, k) {
+            self.lateral_aberta = !self.lateral_aberta;
+        } else if bate(cx, Acao::AlternarFeed, k) {
+            self.alternar_feed(cx);
+            return;
+        } else if bate(cx, Acao::BuscarAgente, k) {
+            self.busca.update(cx, |b, cx| b.focus(window, cx));
+        } else if bate(cx, Acao::Ajuda, k) {
+            self.ajuda_aberta = !self.ajuda_aberta;
+        } else if bate(cx, Acao::MeuDia, k) {
+            self.alternar_meu_dia(cx);
+            return;
+        } else if bate(cx, Acao::TerminalDoAgente, k) {
+            if let Some(id) = self.selecionado.clone() {
+                self.alternar_agente(id, cx);
+            }
+        } else if bate(cx, Acao::ProximoPedido, k) {
+            // o próximo pedido de permissão ou pergunta (o que espera há mais tempo)
+            let snap = self.escritorio.read(cx).snapshot.clone();
+            let mut esperando: Vec<_> = snap.agents.iter().filter(|a| a.status == AgentStatus::Waiting && a.kind == nucleo::tipos::AgentKind::Main).collect();
+            esperando.sort_by_key(|a| a.status_since);
+            let atual = self.selecionado.clone();
+            let prox = esperando.iter().position(|a| Some(&a.id) == atual.as_ref()).map(|i| (i + 1) % esperando.len()).unwrap_or(0);
+            if let Some(a) = esperando.get(prox) {
+                self.selecionado = Some(a.id.clone());
+                self.abrir_ide_do_selecionado(cx);
+                self.abrir_conversa(cx);
+            }
+        } else if bate(cx, Acao::MoverAgente, k) {
+            // mover o agente escolhido para outro projeto: o menu abre ao lado da linha dele, já com o teclado
+            let Some(id) = self.selecionado.clone() else { return };
+            let principal = self.escritorio.read(cx).snapshot.agents.iter().any(|a| a.id == id && a.kind == nucleo::tipos::AgentKind::Main);
+            if !principal {
                 return;
             }
-            "/" => self.busca.update(cx, |b, cx| b.focus(window, cx)),
-            "?" => self.ajuda_aberta = !self.ajuda_aberta,
-            "d" | "D" => {
-                self.alternar_meu_dia(cx);
-                return;
+            self.revelar_na_lateral(&id);
+            let linha = self.linhas_lateral.borrow().get(&id).copied();
+            let (x, y) = linha.map(|b| (f32::from(b.left()) + 56., f32::from(b.bottom()))).unwrap_or((80., 120.));
+            self.menu_mover_para_sala(&id, x, y, cx);
+            if let Some(m) = self.menu.as_mut() {
+                m.mover(1);
             }
-            "t" | "T" => {
-                if self.conversa_aberta {
-                    self.fechar_conversa(cx);
-                } else if self.selecionado.is_some() {
-                    self.abrir_conversa(cx);
-                }
-            }
-            "m" | "M" => {
-                // mover o agente escolhido para outra sala: o menu abre ao lado da linha dele, já com o teclado
-                let Some(id) = self.selecionado.clone() else { return };
-                let principal = self.escritorio.read(cx).snapshot.agents.iter().any(|a| a.id == id && a.kind == nucleo::tipos::AgentKind::Main);
-                if !principal {
-                    return;
-                }
-                self.revelar_na_lateral(&id);
-                let linha = self.linhas_lateral.borrow().get(&id).copied();
-                let (x, y) = linha.map(|b| (f32::from(b.left()) + 56., f32::from(b.bottom()))).unwrap_or((80., 120.));
-                self.menu_mover_para_sala(&id, x, y, cx);
-                if let Some(m) = self.menu.as_mut() {
-                    m.mover(1);
-                }
-            }
-            "p" | "P" => {
-                // o próximo pedido de permissão ou pergunta (o que espera há mais tempo)
-                let snap = self.escritorio.read(cx).snapshot.clone();
-                let mut esperando: Vec<_> = snap.agents.iter().filter(|a| a.status == AgentStatus::Waiting && a.kind == nucleo::tipos::AgentKind::Main).collect();
-                esperando.sort_by_key(|a| a.status_since);
-                let atual = self.selecionado.clone();
-                let prox = esperando.iter().position(|a| Some(&a.id) == atual.as_ref()).map(|i| (i + 1) % esperando.len()).unwrap_or(0);
-                if let Some(a) = esperando.get(prox) {
-                    self.selecionado = Some(a.id.clone());
-                    self.abrir_ide_do_selecionado(cx);
-                    self.abrir_conversa(cx);
-                }
-            }
-            _ => return,
+        } else {
+            return;
         }
         cx.notify();
     }
@@ -2428,14 +2677,14 @@ impl Principal {
             .flex_col()
             .flex_none()
             .h(px(ALTURA_FEED))
-            .when(self.lateral_aberta, |d| d.ml(px(self.largura_lateral)))
+            .when(self.lateral_aberta, |d| d.ml(px(self.lateral_px())))
             .border_t_1()
             .border_color(t.linha)
             .overflow_y_scroll()
             .py(px(4.))
             .px(px(6.))
             .text_size(px(12.5))
-            .when(vazio, |d| d.child(div().p(px(12.)).text_color(t.apagado).child("Os eventos dos agentes aparecem aqui assim que acontecem.")))
+            .when(vazio, |d| d.child(div().p(px(12.)).text_color(t.apagado).child(tr!("Os eventos dos agentes aparecem aqui assim que acontecem."))))
             .children(linhas)
     }
 
@@ -2466,7 +2715,7 @@ impl Principal {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.texto)
                     .on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx)))
-                    .child("Atividade"),
+                    .child(tr!("Atividade")),
             )
             .child(div().flex_1().min_w_0().truncate().text_color(t.apagado).child(ultima.unwrap_or_default()))
             .children(self.ide.as_ref().and_then(|(_, ide)| ide.read(cx).status(cx)).map(|st| {
@@ -2481,8 +2730,9 @@ impl Principal {
                     .children(st.cursor.map(|c| div().text_color(t.apagado).child(c)))
                     .children(st.linhas.map(|l| div().text_color(t.apagado).child(l)))
                     .child(div().text_color(t.apagado).child(st.info))
-                    .when(st.sujo, |d| d.child(div().text_color(t.vc_modificado).child("não salvo · Ctrl+S")))
-                    .when(st.somente_leitura, |d| d.child(div().text_color(t.apagado).child("somente leitura")))
+                    .children(st.lsp.map(|l| l.desenhar(&t)))
+                    .when(st.sujo, |d| d.child(div().text_color(t.vc_modificado).child(trf!("não salvo · {tecla}", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::Salvar)))))
+                    .when(st.somente_leitura, |d| d.child(div().text_color(t.apagado).child(tr!("somente leitura"))))
                     .when(st.editor, |d| {
                         d.child(
                             div()
@@ -2507,25 +2757,50 @@ fn cor_ciano(t: &Tema) -> Hsla {
 impl Render for Principal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.escala_tela = window.scale_factor();
+        self.avatares.definir_estilo(cx.try_global::<crate::preferencias::Preferencias>().is_none_or(|p| p.jogadores()));
         let janela = window.viewport_size();
+        self.largura_janela = f32::from(janela.width);
+        self.fim_do_arrasto_lateral(cx);
         let t = Tema::global(cx).clone();
         let (snap, agora) = {
             let e = self.escritorio.read(cx);
             (e.snapshot.clone(), e.agora)
         };
         self.atualizar_titulo(&snap, window);
+        if self.idioma_campos != traducao::idioma() {
+            self.idioma_campos = traducao::idioma();
+            self.busca.update(cx, |c, cx| c.set_placeholder(tr!("Agente, projeto, grupo ou conta"), window, cx));
+            self.comando_editor.update(cx, |c, cx| c.set_placeholder(tr!("Comando do editor, ex.: subl -n"), window, cx));
+            self.config_busca.update(cx, |c, cx| c.set_placeholder(tr!("Pesquisar configurações"), window, cx));
+        }
+        self.limpar_notificacoes(window.is_window_active(), cx);
         let toasts = self.render_toasts(&snap, cx);
         let form = self.render_form(window, cx);
+        let clonar = self.render_clonar(window, cx);
         let menu = self.render_menu(window, cx);
         let meu_dia = self.render_meu_dia(window, cx);
         let todas_tarefas = self.render_todas_tarefas(window, cx);
         let historico = self.render_historico(window, cx);
-        // a janela da conversa: no lugar (no meio da área livre, até 920×719, encolhendo com a janela), solta (arrastada
-        // ou redimensionada; pode ir por cima da barra lateral) ou na tela toda (abaixo da barra de cima)
-        let caixa_conversa = self.conversa_aberta.then(|| {
+        // as sessões nas abas do editor ficam com a IDE (`lugares.rs`); ela sabe se o painel de baixo está aberto (é ele
+        // que recebe a aba arrastada; fechado, aparece a faixa "Painel de baixo")
+        if let Some((_, ide)) = &self.ide
+            && ide.read(cx).painel_aberto != self.painel_aberto
+        {
+            let aberto = self.painel_aberto;
+            ide.update(cx, |i, cx| {
+                i.painel_aberto = aberto;
+                cx.notify();
+            });
+        }
+        // o painel encaixado embaixo da IDE, e a janela solta: no lugar (no meio da área livre, até 920×719, encolhendo
+        // com a janela), solta (arrastada ou redimensionada; pode ir por cima da barra lateral) ou na tela toda (abaixo
+        // da barra de cima)
+        self.altura_central = f32::from(janela.height) - ALTURA_TOPO - ALTURA_RODAPE - if self.feed_aberto { ALTURA_FEED } else { 0. };
+        let painel = self.painel_aberto.then(|| (crate::painel::limitar_altura(self.altura_painel, self.altura_central), self.painel.read(cx).max));
+        let caixa_conversa = self.solta_aberta.then(|| {
             let (largura, altura) = (f32::from(janela.width), f32::from(janela.height));
             let (max, solta) = {
-                let c = self.conversa.read(cx);
+                let c = self.solta.read(cx);
                 (c.max, c.solta)
             };
             let caixa = if max {
@@ -2533,7 +2808,7 @@ impl Render for Principal {
             } else if let Some(b) = solta {
                 crate::janela_movel::limitar(b, largura, altura, ALTURA_TOPO)
             } else {
-                let lateral = if self.lateral_aberta { self.largura_lateral } else { 0. };
+                let lateral = if self.lateral_aberta { self.lateral_px() } else { 0. };
                 let gaveta = if self.gaveta.is_some() || self.gaveta_sala.is_some() { crate::gaveta::LARGURA } else { 0. };
                 let livre_w = (largura - lateral - gaveta).max(320.);
                 let livre_h = (altura - ALTURA_TOPO - ALTURA_RODAPE).max(240.);
@@ -2541,9 +2816,13 @@ impl Render for Principal {
                 let h = (livre_h - 32.).min(719.);
                 Caixa { x: lateral + (livre_w - w) / 2., y: ALTURA_TOPO + ((livre_h - h) / 2.).min(120.), w, h }
             };
-            self.conversa.update(cx, |c, _| c.caixa_atual = caixa);
+            self.solta.update(cx, |c, _| c.caixa_atual = caixa);
             (caixa, max)
         });
+        // as Configurações fecharam com a captura de uma tecla (ou o menu dos atalhos) aberta: fecha junto
+        if !self.config_aberta {
+            self.editor_atalhos.update(cx, |e, cx| e.fechar_tudo(cx));
+        }
         div()
             .track_focus(&self.foco)
             // Esc durante um arrasto cancela o arrasto: na captura, antes do terminal em foco (que mandaria o Esc ao Claude)
@@ -2554,38 +2833,38 @@ impl Render for Principal {
                 }
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.atalho(e, window, cx)))
-            // puxando a borda da barra lateral
-            .on_drag_move::<ArrastoLateral>(cx.listener(|this, e: &gpui::DragMoveEvent<ArrastoLateral>, _, cx| {
-                let w = f32::from(e.event.position.x).clamp(LATERAL_MIN, LATERAL_MAX).round();
-                if (w - this.largura_lateral).abs() >= 1. {
-                    this.largura_lateral = w;
-                    cx.notify();
-                }
-            }))
-            .on_drop(cx.listener(|this, _: &ArrastoLateral, _, cx| {
-                this.gravar_interface();
-                cx.notify();
-            }))
             // arrastando a janela da conversa (pela barra ou por uma borda)
             .on_drag_move::<crate::janela_movel::Arrasto>(cx.listener(|this, e: &gpui::DragMoveEvent<crate::janela_movel::Arrasto>, window, cx| {
-                let Some(p) = this.conversa.read(cx).pegada else { return };
+                let Some(p) = this.solta.read(cx).pegada else { return };
                 let v = window.viewport_size();
                 let caixa = crate::janela_movel::arrastar(&p, e.event.position, f32::from(v.width), f32::from(v.height), ALTURA_TOPO);
-                this.conversa.update(cx, |c, cx| {
+                this.solta.update(cx, |c, cx| {
                     c.solta = Some(caixa);
                     cx.notify();
                 });
                 cx.notify();
             }))
+            // puxando a borda direita da barra lateral
+            .on_drag_move::<larguras::ArrastoLateral>(cx.listener(|this, e: &gpui::DragMoveEvent<larguras::ArrastoLateral>, _, cx| this.puxar_lateral(e, cx)))
+            // puxando a borda de cima do terminal encaixado
+            .on_drag_move::<crate::painel::ArrastoPainel>(cx.listener(|this, e: &gpui::DragMoveEvent<crate::painel::ArrastoPainel>, _, cx| {
+                let Some((y0, h0)) = this.pegada_painel else { return };
+                let dy = f32::from(e.event.position.y) - y0;
+                this.altura_painel = crate::painel::limitar_altura(h0 - dy, this.altura_central);
+                cx.notify();
+            }))
             .on_mouse_up(
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
+                    if this.pegada_painel.take().is_some() {
+                        this.gravar_interface();
+                    }
                     let (pegada, solta) = {
-                        let c = this.conversa.read(cx);
+                        let c = this.solta.read(cx);
                         (c.pegada.is_some(), c.solta)
                     };
                     if pegada {
-                        this.conversa.update(cx, |c, _| c.pegada = None);
+                        this.solta.update(cx, |c, _| c.pegada = None);
                         if solta != this.caixa_salva {
                             this.caixa_salva = solta;
                             this.gravar_interface();
@@ -2616,47 +2895,109 @@ impl Render for Principal {
                             .min_w_0()
                             .h_full()
                             .flex()
+                            .flex_col()
                             // a janela estreita: a IDE fica dentro do espaço dela, sem passar por baixo da gaveta
                             .overflow_hidden()
-                            .child(match &self.ide {
-                                Some((_, ide)) => div().flex_1().min_w_0().h_full().child(ide.clone()).into_any_element(),
-                                None => self.centro(&snap, cx).into_any_element(),
+                            // a IDE em cima (some com o painel maximizado) e o terminal encaixado embaixo
+                            .when(!painel.is_some_and(|(_, max)| max), |d| {
+                                d.child(div().flex_1().min_h_0().w_full().flex().child(match &self.ide {
+                                    Some((_, ide)) => div().flex_1().min_w_0().h_full().child(ide.clone()).into_any_element(),
+                                    None => self.centro(&snap, cx).into_any_element(),
+                                }))
                             })
-
+                            .children(painel.map(|(h, max)| {
+                                div()
+                                    .relative()
+                                    .w_full()
+                                    .when(max, |d| d.flex_1().min_h_0())
+                                    .when(!max, |d| d.flex_none().h(px(h)))
+                                    .child(self.painel.clone())
+                                    // a borda de cima puxa a altura (guardada ao soltar)
+                                    .when(!max, |d| {
+                                        d.child(
+                                            div()
+                                                .id("painel:alca")
+                                                .absolute()
+                                                .top(px(-3.))
+                                                .left_0()
+                                                .right_0()
+                                                .h(px(6.))
+                                                .cursor(gpui::CursorStyle::ResizeUpDown)
+                                                .on_mouse_down(
+                                                    gpui::MouseButton::Left,
+                                                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                                                        this.pegada_painel = Some((f32::from(e.position.y), h));
+                                                        cx.stop_propagation();
+                                                    }),
+                                                )
+                                                .on_drag(crate::painel::ArrastoPainel, |_, _, _, cx| cx.new(|_| crate::janela_movel::Nada)),
+                                        )
+                                    })
+                            })),
                     )
                     .children(self.render_gaveta(&snap, agora, window, cx)),
             )
             .when(self.feed_aberto, |d| d.child(self.painel_feed(&snap, agora, cx)))
             .child(self.rodape(&snap, cx))
+            .children(self.render_pergunta_fechar(&t, cx))
             // a janela da conversa, com as alças de redimensionar nas bordas (fora da tela toda)
             .children(caixa_conversa.map(|(b, max)| {
-                let c = self.conversa.clone();
+                let c = self.solta.clone();
+                let ide = self.ide.as_ref().map(|(_, i)| i.downgrade());
                 div()
+                    .id("janela-conversa")
                     .absolute()
                     .left(px(b.x))
                     .top(px(b.y))
                     .w(px(b.w))
                     .h(px(b.h))
-                    .child(self.conversa.clone())
+                    // por cima da IDE: o que fica embaixo não recebe o mouse (nem a conversa arrastada pela barra dela)
+                    .occlude()
+                    .on_drag_move(move |ev: &gpui::DragMoveEvent<crate::ide::ArrastoAba>, _, cx| {
+                        if ev.bounds.contains(&ev.event.position)
+                            && let Some(ide) = ide.as_ref()
+                        {
+                            let _ = ide.update(cx, |i, cx| i.limpar_alvo(cx));
+                        }
+                    })
+                    .child(self.solta.clone())
                     .when(!max, |d| {
                         d.children(crate::janela_movel::alcas("conversa", move |borda, mouse, _, cx| {
                             c.update(cx, |c, _| c.pegada = Some(crate::janela_movel::Pegada { mouse, caixa: c.caixa_atual, borda: Some(borda) }));
                         }))
                     })
             }))
-            // as Configurações, ancoradas no canto de cima; um clique fora fecha
+            // as Configurações, no meio da janela por cima de tudo (um clique fora fecha)
             .when(self.config_aberta, |d| {
-                let (f1, f2) = (cx.entity().downgrade(), cx.entity().downgrade());
+                let (f1, f2, f3, f4) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
                 let prefs = crate::preferencias::Preferencias::global(cx).clone();
                 let todas = snap.meta.externos_mostrar_todas;
-                let painel = crate::configuracoes::render(
+                // a busca das Configurações filtra também a lista dos atalhos ("ctrl+j")
+                let de_fora = crate::configuracoes::filtro_dos_atalhos(self.config_busca.read(cx).value().as_ref());
+                if self.editor_atalhos.read(cx).de_fora != de_fora {
+                    self.editor_atalhos.update(cx, |e, _| e.de_fora = de_fora);
+                }
+                d.child(crate::configuracoes::render(
                     &t,
                     &prefs,
                     todas,
+                    self.config_categoria,
+                    &self.config_busca,
                     &self.volume,
+                    &self.comando_editor,
+                    &self.campos_outras_ias,
+                    &self.editor_atalhos,
                     move |_, cx| {
                         let _ = f1.update(cx, |p: &mut Principal, cx| {
                             p.config_aberta = false;
+                            cx.notify();
+                        });
+                    },
+                    // a categoria clicada na barra lateral (a busca se limpa)
+                    move |c, w, cx| {
+                        let _ = f4.update(cx, |p: &mut Principal, cx| {
+                            p.config_categoria = c;
+                            p.config_busca.update(cx, |b, cx| b.set_value("", w, cx));
                             cx.notify();
                         });
                     },
@@ -2666,30 +3007,30 @@ impl Render for Principal {
                             p.escritorio.read(cx).no_nucleo(move |n| n.configurar_externos(nova));
                         });
                     },
-                );
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(ALTURA_TOPO))
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-                            this.config_aberta = false;
+                    // "Instalar" em Atualizações: fecha as Configurações; a confirmação (se houver sessões) vai no aviso
+                    move |_, cx| {
+                        let _ = f3.update(cx, |p: &mut Principal, cx| {
+                            p.config_aberta = false;
+                            p.pedir_instalar(cx);
                             cx.notify();
-                        })),
-                )
-                .child(painel)
+                        });
+                    },
+                    cx,
+                ))
             })
             // a ajuda, no meio da janela
             .when(self.ajuda_aberta, |d| {
                 let fraca = cx.entity().downgrade();
-                d.child(crate::ajuda::render(&t, move |_, cx| {
-                    let _ = fraca.update(cx, |p: &mut Principal, cx| {
-                        p.ajuda_aberta = false;
-                        cx.notify();
-                    });
-                }))
+                d.child(crate::ajuda::render(
+                    &t,
+                    move |_, cx| {
+                        let _ = fraca.update(cx, |p: &mut Principal, cx| {
+                            p.ajuda_aberta = false;
+                            cx.notify();
+                        });
+                    },
+                    cx,
+                ))
             })
             // o painel do Novo agente por cima de tudo; um clique fora dele fecha
             .when(self.novo.is_some(), |d| {
@@ -2763,8 +3104,10 @@ impl Render for Principal {
             .children(meu_dia)
             .children(todas_tarefas)
             .children(historico)
+            .children(self.historico_pasta.as_ref().map(|(h, _)| h.clone()))
             .children(toasts)
             .children(form)
+            .children(clonar)
             .children(menu)
     }
 }

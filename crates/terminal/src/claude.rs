@@ -128,10 +128,11 @@ pub fn parte_viva_com<T>(term: &Term<T>, sem_plano: bool) -> Option<(usize, usiz
             ini = y;
         }
     }
-    if sem_plano && let Some(p) = (ini..=fim).find(|&i| textos[i].contains("Here is Claude's plan")) {
-        if let Some(r) = (p + 1..=fim).find(|&i| regua(&textos[i], cols)) {
-            ini = r;
-        }
+    if sem_plano
+        && let Some(p) = (ini..=fim).find(|&i| textos[i].contains("Here is Claude's plan"))
+        && let Some(r) = (p + 1..=fim).find(|&i| regua(&textos[i], cols))
+    {
+        ini = r;
     }
     ini = ini.max(limite);
     let cursor = grade.cursor.point.line.0;

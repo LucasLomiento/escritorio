@@ -101,19 +101,19 @@ const CURTOS: [HairStyle; 2] = [HairStyle::Bald, HairStyle::Buzz];
 pub fn conflito(a: &Aparencia, chave: &str, v: &str) -> Option<&'static str> {
     if chave == "accessory" {
         if (v == "cap" || v == "beanie") && ALTOS.contains(&a.hair_style) {
-            return Some("Não combina com este cabelo");
+            return Some(tr!("Não combina com este cabelo"));
         }
         if v == "bow" && CURTOS.contains(&a.hair_style) {
-            return Some("Não combina com este cabelo");
+            return Some(tr!("Não combina com este cabelo"));
         }
     }
     if chave == "hairStyle" {
         let h = HairStyle::do_texto(v)?;
         if matches!(a.accessory, Accessory::Cap | Accessory::Beanie) && ALTOS.contains(&h) {
-            return Some("Não combina com o boné ou o gorro");
+            return Some(tr!("Não combina com o boné ou o gorro"));
         }
         if a.accessory == Accessory::Bow && CURTOS.contains(&h) {
-            return Some("Não combina com o laço");
+            return Some(tr!("Não combina com o laço"));
         }
     }
     None
@@ -124,11 +124,10 @@ pub fn ajustar(a: &mut Aparencia) {
     for chave in ["top", "topAccent", "accessoryColor"] {
         let lista = opcoes(a, chave);
         let atual = valor(a, chave);
-        if !lista.contains(&atual) {
-            if let Some(p) = lista.first() {
+        if !lista.contains(&atual)
+            && let Some(p) = lista.first() {
                 definir(a, chave, p);
             }
-        }
     }
 }
 
@@ -144,7 +143,8 @@ pub fn pecas_mudadas(base: &Aparencia, editada: &Aparencia) -> serde_json::Map<S
     out
 }
 
-/// Uma linha do editor: a peça, o rótulo e se é cor (bolinhas) ou estilo (botões com nome).
+/// Uma linha do editor: a peça, o rótulo (em português; `traducao::traduzir` ao mostrar) e se é cor (bolinhas) ou
+/// estilo (botões com nome).
 pub struct Linha {
     pub chave: &'static str,
     pub rotulo: &'static str,
@@ -153,68 +153,92 @@ pub struct Linha {
 
 /// Os grupos do editor, na ordem do app original.
 pub const GRUPOS: &[(&str, &[Linha])] = &[
-    ("Pele", &[Linha { chave: "skin", rotulo: "Tom", cor: true }]),
-    ("Cabelo", &[Linha { chave: "hairStyle", rotulo: "Estilo", cor: false }, Linha { chave: "hair", rotulo: "Cor", cor: true }]),
-    ("Barba", &[Linha { chave: "facialHair", rotulo: "Estilo", cor: false }]),
-    ("Olhos", &[Linha { chave: "eyes", rotulo: "Cor", cor: true }]),
+    (tm!("Pele"), &[Linha { chave: "skin", rotulo: tm!("Tom"), cor: true }]),
+    (tm!("Cabelo"), &[Linha { chave: "hairStyle", rotulo: tm!("Estilo"), cor: false }, Linha { chave: "hair", rotulo: tm!("Cor"), cor: true }]),
+    (tm!("Barba"), &[Linha { chave: "facialHair", rotulo: tm!("Estilo"), cor: false }]),
+    (tm!("Olhos"), &[Linha { chave: "eyes", rotulo: tm!("Cor"), cor: true }]),
     (
-        "Parte de cima",
+        tm!("Parte de cima"),
         &[
-            Linha { chave: "topStyle", rotulo: "Estilo", cor: false },
-            Linha { chave: "top", rotulo: "Cor", cor: true },
-            Linha { chave: "topAccent", rotulo: "Detalhe", cor: true },
+            Linha { chave: "topStyle", rotulo: tm!("Estilo"), cor: false },
+            Linha { chave: "top", rotulo: tm!("Cor"), cor: true },
+            Linha { chave: "topAccent", rotulo: tm!("Detalhe"), cor: true },
         ],
     ),
-    ("Parte de baixo", &[Linha { chave: "bottomStyle", rotulo: "Estilo", cor: false }, Linha { chave: "bottom", rotulo: "Cor", cor: true }]),
-    ("Sapatos", &[Linha { chave: "shoes", rotulo: "Cor", cor: true }]),
-    ("Acessório", &[Linha { chave: "accessory", rotulo: "Tipo", cor: false }, Linha { chave: "accessoryColor", rotulo: "Cor", cor: true }]),
+    (tm!("Parte de baixo"), &[Linha { chave: "bottomStyle", rotulo: tm!("Estilo"), cor: false }, Linha { chave: "bottom", rotulo: tm!("Cor"), cor: true }]),
+    (tm!("Sapatos"), &[Linha { chave: "shoes", rotulo: tm!("Cor"), cor: true }]),
+    (tm!("Acessório"), &[Linha { chave: "accessory", rotulo: tm!("Tipo"), cor: false }, Linha { chave: "accessoryColor", rotulo: tm!("Cor"), cor: true }]),
 ];
+
+/// Os grupos do editor quando os agentes são jogadores: sem o que o uniforme não usa (o estilo da roupa e a parte de
+/// baixo) e com os nomes do uniforme. As chaves são as mesmas: as peças salvas valem nos dois estilos.
+pub const GRUPOS_JOGADOR: &[(&str, &[Linha])] = &[
+    (tm!("Pele"), &[Linha { chave: "skin", rotulo: tm!("Tom"), cor: true }]),
+    (tm!("Cabelo"), &[Linha { chave: "hairStyle", rotulo: tm!("Estilo"), cor: false }, Linha { chave: "hair", rotulo: tm!("Cor"), cor: true }]),
+    (tm!("Barba"), &[Linha { chave: "facialHair", rotulo: tm!("Estilo"), cor: false }]),
+    (tm!("Olhos"), &[Linha { chave: "eyes", rotulo: tm!("Cor"), cor: true }]),
+    (
+        tm!("Camisa do time"),
+        &[Linha { chave: "top", rotulo: tm!("Cor"), cor: true }, Linha { chave: "topAccent", rotulo: tm!("Número"), cor: true }],
+    ),
+    (tm!("Chuteiras"), &[Linha { chave: "shoes", rotulo: tm!("Cor"), cor: true }]),
+    (tm!("Acessório"), &[Linha { chave: "accessory", rotulo: tm!("Tipo"), cor: false }, Linha { chave: "accessoryColor", rotulo: tm!("Cor"), cor: true }]),
+];
+
+/// As opções de uma peça no editor do jogador: como [`opcoes`], mas só os acessórios que aparecem com o boné do time.
+pub fn opcoes_jogador(a: &Aparencia, chave: &str) -> Vec<String> {
+    let mut v = opcoes(a, chave);
+    if chave == "accessory" {
+        v.retain(|x| matches!(Accessory::do_texto(x), Some(Accessory::None | Accessory::Glasses | Accessory::Sunglasses | Accessory::Earrings)));
+    }
+    v
+}
 
 /// A linha aparece com esta aparência? (sem acessório, não há cor de acessório para escolher)
 pub fn linha_visivel(chave: &str, a: &Aparencia) -> bool {
     !(chave == "accessoryColor" && a.accessory == Accessory::None)
 }
 
-/// Rótulo em português de um estilo.
+/// Rótulo de um estilo, no idioma da interface.
 pub fn rotulo_estilo(chave: &str, v: &str) -> String {
     let r = match (chave, v) {
-        ("hairStyle", "short") => "Curto",
-        ("hairStyle", "buzz") => "Raspado",
-        ("hairStyle", "spiky") => "Espetado",
-        ("hairStyle", "side_part") => "Repartido",
-        ("hairStyle", "curly") => "Cacheado",
-        ("hairStyle", "afro") => "Black power",
-        ("hairStyle", "bob") => "Chanel",
-        ("hairStyle", "long") => "Longo",
-        ("hairStyle", "ponytail") => "Rabo de cavalo",
-        ("hairStyle", "bun") => "Coque",
-        ("hairStyle", "pigtails") => "Maria-chiquinha",
-        ("hairStyle", "mohawk") => "Moicano",
-        ("hairStyle", "bald") => "Careca",
-        ("hairStyle", "wavy") => "Ondulado",
-        ("topStyle", "tshirt") => "Camiseta",
-        ("topStyle", "hoodie") => "Moletom",
-        ("topStyle", "shirt_tie") => "Camisa e gravata",
-        ("topStyle", "sweater") => "Suéter",
-        ("topStyle", "jacket") => "Jaqueta",
-        ("topStyle", "blouse") => "Blusa",
-        ("topStyle", "polo") => "Polo",
-        ("bottomStyle", "pants") => "Calça",
-        ("bottomStyle", "shorts") => "Bermuda",
-        ("bottomStyle", "skirt") => "Saia",
-        ("accessory", "none") => "Nenhum",
-        ("accessory", "glasses") => "Óculos",
-        ("accessory", "sunglasses") => "Óculos escuros",
-        ("accessory", "headphones") => "Fone",
-        ("accessory", "cap") => "Boné",
-        ("accessory", "beanie") => "Gorro",
-        ("accessory", "earrings") => "Brincos",
-        ("accessory", "bow") => "Laço",
-        ("facialHair", "none") => "Sem barba",
-        ("facialHair", "stubble") => "Por fazer",
-        ("facialHair", "beard") => "Barba",
-        ("facialHair", "mustache") => "Bigode",
-        ("facialHair", "goatee") => "Cavanhaque",
+        ("hairStyle", "short") => tr!("Curto"),
+        ("hairStyle", "buzz") => tr!("Raspado"),
+        ("hairStyle", "spiky") => tr!("Espetado"),
+        ("hairStyle", "side_part") => tr!("Repartido"),
+        ("hairStyle", "curly") => tr!("Cacheado"),
+        ("hairStyle", "afro") => tr!("Black power"),
+        ("hairStyle", "bob") => tr!("Chanel"),
+        ("hairStyle", "long") => tr!("Longo"),
+        ("hairStyle", "ponytail") => tr!("Rabo de cavalo"),
+        ("hairStyle", "bun") => tr!("Coque"),
+        ("hairStyle", "pigtails") => tr!("Maria-chiquinha"),
+        ("hairStyle", "mohawk") => tr!("Moicano"),
+        ("hairStyle", "bald") => tr!("Careca"),
+        ("hairStyle", "wavy") => tr!("Ondulado"),
+        ("topStyle", "tshirt") => tr!("Camiseta"),
+        ("topStyle", "hoodie") => tr!("Moletom"),
+        ("topStyle", "shirt_tie") => tr!("Camisa e gravata"),
+        ("topStyle", "sweater") => tr!("Suéter"),
+        ("topStyle", "jacket") => tr!("Jaqueta"),
+        ("topStyle", "blouse") => tr!("Blusa"),
+        ("topStyle", "polo") => tr!("Polo"),
+        ("bottomStyle", "pants") => tr!("Calça"),
+        ("bottomStyle", "shorts") => tr!("Bermuda"),
+        ("bottomStyle", "skirt") => tr!("Saia"),
+        ("accessory", "none") => tr!("Nenhum"),
+        ("accessory", "glasses") => tr!("Óculos"),
+        ("accessory", "sunglasses") => tr!("Óculos escuros"),
+        ("accessory", "headphones") => tr!("Fone"),
+        ("accessory", "cap") => tr!("Boné"),
+        ("accessory", "beanie") => tr!("Gorro"),
+        ("accessory", "earrings") => tr!("Brincos"),
+        ("accessory", "bow") => tr!("Laço"),
+        ("facialHair", "none") => tr!("Sem barba"),
+        ("facialHair", "stubble") => tr!("Por fazer"),
+        ("facialHair", "beard") => tr!("Barba"),
+        ("facialHair", "mustache") => tr!("Bigode"),
+        ("facialHair", "goatee") => tr!("Cavanhaque"),
         _ => return v.to_string(),
     };
     r.to_string()
@@ -235,6 +259,17 @@ mod testes {
         assert!(cores.contains(&e.top.as_str()));
         let p = pecas_mudadas(&base, &e);
         assert_eq!(p.get("topStyle").and_then(|v| v.as_str()), Some(estilo));
+    }
+
+    #[test]
+    fn editor_do_jogador_usa_as_mesmas_pecas() {
+        // as chaves do jogador existem no editor das pessoas (o JSON salvo vale nos dois)
+        let todas: Vec<&str> = GRUPOS.iter().flat_map(|(_, l)| l.iter().map(|l| l.chave)).collect();
+        assert!(GRUPOS_JOGADOR.iter().flat_map(|(_, l)| l.iter()).all(|l| todas.contains(&l.chave)));
+        let a = aparencia_da_semente(3, Some(Look::F), false, None);
+        let acess = opcoes_jogador(&a, "accessory");
+        assert!(acess.contains(&"glasses".to_string()) && !acess.contains(&"cap".to_string()));
+        assert_eq!(opcoes_jogador(&a, "skin"), opcoes(&a, "skin"));
     }
 
     #[test]

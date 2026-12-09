@@ -91,7 +91,7 @@ impl Historico {
                 }
             }
         }
-        todas.sort_by(|a, b| b.4.cmp(&a.4));
+        todas.sort_by_key(|c| std::cmp::Reverse(c.4));
         todas.truncate(HISTORY_LIMIT);
         let manter: std::collections::HashSet<PathBuf> = todas.iter().map(|c| c.3.clone()).collect();
         self.cache.retain(|p, _| manter.contains(p));
@@ -111,7 +111,7 @@ impl Historico {
             }
             out.push(SessaoRecente { account: conta, session_id: sessao, project_dir, project: meta.project, title: meta.title, first_at: meta.first_at, last_at: meta.last_at.unwrap_or(mt), size: tam, agent_id: agente, caminho });
         }
-        out.sort_by(|a, b| b.last_at.cmp(&a.last_at));
+        out.sort_by_key(|s| std::cmp::Reverse(s.last_at));
         out
     }
 }
@@ -137,6 +137,13 @@ fn ler_trecho(f: &mut std::fs::File, ini: u64, len: u64) -> std::io::Result<Stri
 
 /// Lê o começo e o fim do transcript e tira projeto, título e horários.
 pub fn ler_meta(caminho: &Path, tamanho: u64) -> std::io::Result<Meta> {
+    ler_meta_e_pedidos(caminho, tamanho).map(|(m, _)| m)
+}
+
+/// Como [`ler_meta`], com os pedidos do usuário que estão no trecho lido (o começo e o fim do transcript, sem reler
+/// nada), para a busca do histórico da pasta. Cada um já limpo pelo leitor da conversa; juntos, até [`PEDIDOS_MAX`]
+/// caracteres.
+pub fn ler_meta_e_pedidos(caminho: &Path, tamanho: u64) -> std::io::Result<(Meta, Vec<String>)> {
     let mut f = std::fs::File::open(caminho)?;
     let (cabeca, cauda) = if tamanho <= HEAD_BYTES + TAIL_BYTES {
         let l = linhas(&ler_trecho(&mut f, 0, tamanho)?, false, false);
@@ -167,23 +174,45 @@ pub fn ler_meta(caminho: &Path, tamanho: u64) -> std::io::Result<Meta> {
         }
     }
     let project = cabeca.iter().filter(|l| l.contains("\"cwd\"")).find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()?.get("cwd")?.as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
-    let title = title_of(&st).or_else(|| primeiro_prompt(&cabeca));
-    Ok(Meta { project, title, first_at: st.first_at, last_at: st.last_at })
+    let mut pedidos = pedidos_do_usuario(&cabeca, PEDIDOS_MAX);
+    let title = title_of(&st).or_else(|| pedidos.first().map(|p| crate::atividade::truncate(p, TITLE_MAX)));
+    if cauda != cabeca {
+        let resto = PEDIDOS_MAX.saturating_sub(pedidos.iter().map(|p| p.chars().count()).sum());
+        for p in pedidos_do_usuario(&cauda, resto) {
+            if !pedidos.contains(&p) {
+                pedidos.push(p);
+            }
+        }
+    }
+    Ok((Meta { project, title, first_at: st.first_at, last_at: st.last_at }, pedidos))
 }
 
-/// Sem título no transcript: o primeiro prompt (já limpo pelo leitor da conversa).
-fn primeiro_prompt(linhas: &[String]) -> Option<String> {
+/// Quanto texto dos pedidos do usuário cada conversa guarda para a busca (caracteres).
+pub const PEDIDOS_MAX: usize = 4000;
+
+/// Os pedidos do usuário nas linhas (já limpos pelo leitor da conversa), até `max` caracteres ao todo.
+fn pedidos_do_usuario(linhas: &[String], max: usize) -> Vec<String> {
     let mut p = crate::conversa::TerminalParser::new();
+    let mut out = Vec::new();
+    let mut total = 0;
     for l in linhas {
+        if total >= max {
+            break;
+        }
         for e in p.push(l) {
-            if let crate::tipos::TerminalEntry::User { text, .. } = e {
-                if !text.trim().is_empty() {
-                    return Some(crate::atividade::truncate(&text, TITLE_MAX));
+            let resto = max.saturating_sub(total);
+            if let crate::tipos::TerminalEntry::User { text, .. } = e
+                && resto > 0
+            {
+                let t = crate::atividade::truncate(&text, resto);
+                if !t.is_empty() {
+                    total += t.chars().count();
+                    out.push(t);
                 }
             }
         }
     }
-    None
+    out
 }
 
 #[cfg(test)]

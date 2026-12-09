@@ -7,6 +7,19 @@ use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
 
+thread_local! {
+    /// A fonte dos blocos de código quando o texto em volta não é monoespaçado (a conversa nativa); None: herda.
+    static FONTE_CODIGO: std::cell::RefCell<Option<SharedString>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Monta `f` com os blocos de código nesta fonte (e volta ao normal no fim).
+pub fn com_fonte_de_codigo<R>(fonte: Option<SharedString>, f: impl FnOnce() -> R) -> R {
+    let antes = FONTE_CODIGO.with(|c| c.replace(fonte));
+    let r = f();
+    FONTE_CODIGO.with(|c| *c.borrow_mut() = antes);
+    r
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum MdInline {
     Text(String),
@@ -326,10 +339,10 @@ fn tokenize_chars(src: &[char]) -> Vec<MdInline> {
             i = j + run;
             continue;
         }
-        if ch == '[' {
-            if let Some(close) = find(src, &[']'], i + 1) {
-                if close > i + 1 && src.get(close + 1) == Some(&'(') {
-                    if let Some(end) = find(src, &[')'], close + 2) {
+        if ch == '['
+            && let Some(close) = find(src, &[']'], i + 1)
+                && close > i + 1 && src.get(close + 1) == Some(&'(')
+                    && let Some(end) = find(src, &[')'], close + 2) {
                         let href_full = s(close + 2, end).trim().to_string();
                         let href = href_full.split(" \"").next().unwrap_or("").to_string();
                         if !href_full.is_empty() && !href.chars().any(char::is_whitespace) {
@@ -338,20 +351,16 @@ fn tokenize_chars(src: &[char]) -> Vec<MdInline> {
                             continue;
                         }
                     }
-                }
-            }
-        }
         if (ch == '*' || ch == '_') && src.get(i + 1) == Some(&ch) {
             let prev = if i == 0 { None } else { Some(src[i - 1]) };
             let abre = !is_space(src.get(i + 2).copied()) && (ch == '*' || !is_word(prev));
             let close = if abre { find(src, &[ch, ch], i + 2) } else { None };
-            if let Some(c) = close {
-                if c > i + 2 && !src[c - 1].is_whitespace() && (ch == '*' || !is_word(src.get(c + 2).copied())) {
+            if let Some(c) = close
+                && c > i + 2 && !src[c - 1].is_whitespace() && (ch == '*' || !is_word(src.get(c + 2).copied())) {
                     out.push(MdInline::Strong(tokenize_chars(&src[i + 2..c])));
                     i = c + 2;
                     continue;
                 }
-            }
             push_text(&mut out, &format!("{ch}{ch}"));
             i += 2;
             continue;
@@ -359,15 +368,13 @@ fn tokenize_chars(src: &[char]) -> Vec<MdInline> {
         if ch == '*' || ch == '_' {
             let prev = if i == 0 { None } else { Some(src[i - 1]) };
             let abre = !is_space(src.get(i + 1).copied()) && (ch == '*' || !is_word(prev));
-            if abre {
-                if let Some(c) = find_single_close(src, i + 1, ch) {
-                    if c > i + 1 {
+            if abre
+                && let Some(c) = find_single_close(src, i + 1, ch)
+                    && c > i + 1 {
                         out.push(MdInline::Em(tokenize_chars(&src[i + 1..c])));
                         i = c + 1;
                         continue;
                     }
-                }
-            }
         }
         push_text(&mut out, &ch.to_string());
         i += 1;
@@ -569,14 +576,12 @@ fn com_links(s: String, mut r: Vec<(Range<usize>, HighlightStyle)>, md: Vec<(Ran
         s.hash(&mut h);
         h.finish()
     };
-    if let Some((hid, ix)) = crate::links_ui::sob_mouse() {
-        if hid == id {
-            if let Some((rg, _, _)) = links.get(ix) {
+    if let Some((hid, ix)) = crate::links_ui::sob_mouse()
+        && hid == id
+            && let Some((rg, _, _)) = links.get(ix) {
                 let sub = vec![(rg.clone(), HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }), ..Default::default() })];
                 r = gpui::combine_highlights(r, sub).collect();
             }
-        }
-    }
     let faixas: Vec<Range<usize>> = links.iter().map(|(rg, _, _)| rg.clone()).collect();
     let faixas2 = faixas.clone();
     let cwd = ctx.clone();
@@ -629,6 +634,7 @@ pub fn render_com(src: &str, cores: &CoresMd, ctx: &CtxLinks) -> AnyElement {
                 .pt(px(if lang.is_empty() { 7. } else { 18. }))
                 .text_color(cores.bloco_texto)
                 .when_some_lang(lang, cores.apagado)
+                .when_some_fonte(FONTE_CODIGO.with(|c| c.borrow().clone()))
                 // a linha comprida quebra (como na tela do Claude), em vez de sumir na borda
                 .child(div().min_w_0().child(texto_com_links(&text, ctx)))
                 .into_any_element(),
@@ -678,6 +684,7 @@ pub fn render_com(src: &str, cores: &CoresMd, ctx: &CtxLinks) -> AnyElement {
 
 trait ComLinguagem {
     fn when_some_lang(self, lang: String, cor: Hsla) -> Self;
+    fn when_some_fonte(self, fonte: Option<SharedString>) -> Self;
 }
 
 impl ComLinguagem for gpui::Div {
@@ -686,6 +693,13 @@ impl ComLinguagem for gpui::Div {
             return self;
         }
         self.child(div().absolute().top(px(3.)).right(px(8.)).text_size(px(10.5)).text_color(cor).child(SharedString::from(lang)))
+    }
+
+    fn when_some_fonte(self, fonte: Option<SharedString>) -> Self {
+        match fonte {
+            Some(f) => self.font_family(f).text_size(px(12.5)),
+            None => self,
+        }
     }
 }
 
@@ -740,6 +754,9 @@ pub fn tarefa(texto: &str) -> Option<(bool, &str)> {
     let resto = &texto[3..];
     (resto.is_empty() || resto.starts_with(' ')).then(|| (feita, resto.trim_start()))
 }
+
+#[cfg(test)]
+mod testes_links;
 
 #[cfg(test)]
 mod testes {

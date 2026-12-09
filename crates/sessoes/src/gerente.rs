@@ -16,20 +16,21 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nucleo::tipos::{Ms, NativoEstado, NativoNaFila, PermissionRequestInfo, PtyInfo};
+use nucleo::tipos::{AgentInfo, AgentKind, Ms, NativoEstado, NativoNaFila, PermissionRequestInfo, PtyInfo};
 use serde_json::Value;
 
 use crate::comum::{self, MODO_TUBO, Spec};
 use crate::conexao;
 use crate::eventos::{Evento, Eventos};
 use crate::js::{self, len16};
+use crate::memoria::{AjustesDaConversa, Memoria, modelo_valido, modo_valido};
 use crate::nativo::protocolo::{Imagem, VAR_NATIVO, args_nativos};
 use crate::nativo::sessao::SessaoNativa;
 use crate::permissoes::{Decisao, Registro, ResultadoDecisao};
 use crate::procinfo::{self, ProcInfo, RegisteredProc};
 use crate::processo::{Abridor, DoProcesso, Erro, Processo};
 use crate::tela::Tela;
-use crate::ultima::{e_id_de_sessao, ultima_conversa};
+use crate::ultima::{conversa_gravada, e_id_de_sessao, modo_gravado, ultima_conversa};
 
 /// Terminais encerrados continuam na lista por um tempo, para a tela final ainda poder ser vista.
 const EXITED_KEEP_MS: Ms = 10 * 60_000;
@@ -109,6 +110,9 @@ pub struct NovaSessao {
     /// Nome da sessão (`claude -n`).
     pub nome: Option<String>,
     pub modo: Option<ModoSessao>,
+    /// Remote Control do Claude Code (`--remote-control`, ver [`Config::controle_remoto`]): `None` = o padrão da
+    /// configuração.
+    pub controle_remoto: Option<bool>,
 }
 
 type Fn0<T> = Arc<dyn Fn() -> T + Send + Sync>;
@@ -117,6 +121,19 @@ pub type BuscaAgente = Arc<dyn Fn(&str) -> Option<AgenteRef> + Send + Sync>;
 
 /// Os argumentos a mais do `claude` de uma sessão, pela pasta dela.
 pub type ArgsClaude = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
+
+/// O nome de uma sessão no Remote Control, pela pasta e pelo agente (retomar, bifurcar, assumir; `None` numa sessão nova).
+pub type NomeRemoto = Arc<dyn Fn(&str, Option<&str>) -> Option<String> + Send + Sync>;
+
+/// O começo dos nomes que o Claude Code inventa no Remote Control, pela pasta da sessão (ver [`Config::prefixo_remoto`]).
+pub type PrefixoRemoto = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// A variável do Claude Code com o começo dos nomes que ele inventa no Remote Control (`--remote-control-session-name-
+/// prefix`; o padrão é o nome do computador).
+pub const VAR_PREFIXO_REMOTO: &str = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX";
+
+/// O shell escolhido (programa e argumentos), ou `None` para o automático.
+pub type EscolhaDeShell = Arc<dyn Fn() -> Option<(PathBuf, Vec<String>)> + Send + Sync>;
 
 /// Configuração das sessões.
 #[derive(Clone)]
@@ -133,11 +150,46 @@ pub struct Config {
     pub shell: Option<PathBuf>,
     /// Sessões novas, retomadas, copiadas e assumidas abrem nativas, a não ser que o pedido diga `Terminal`.
     pub nativo: bool,
+    /// O mesmo, perguntado a cada abertura (a preferência "Abrir sessões em"); sem ele, vale [`Config::nativo`].
+    pub nativo_padrao: Option<Fn0<bool>>,
     /// Variáveis a mais no ambiente das sessões (ex.: `ESCRITORIO_PORT` da portinha dos plugins deste app).
     pub env_extra: BTreeMap<String, String>,
     /// Argumentos a mais do `claude` nas sessões no terminal, pela pasta da sessão (ex.: o contexto das tarefas do
     /// projeto). Vão antes do resto (o `--resume` e o pedido).
     pub args_claude: Option<ArgsClaude>,
+    /// As outras IAs (o ChatGPT e o Gemini do usuário, pelo servidor MCP do app; ver `ponte-ias`): os argumentos a mais
+    /// do `claude` (`--mcp-config=<arquivo>` e `--append-system-prompt <guia>`), pela pasta da sessão, no terminal e na
+    /// conversa nativa, em toda abertura (nova, continuar, retomar, bifurcar, assumir, restaurar). Perguntado a cada
+    /// abertura; vazio (nenhuma IA ligada e instalada) não muda nada. O guia se junta ao `--append-system-prompt` que já
+    /// houver ([`juntar_args`]).
+    pub outras_ias: Option<ArgsClaude>,
+    /// Remote Control do Claude Code nas sessões no terminal (`claude --remote-control <nome>`: dá para seguir a conversa
+    /// pelo app Claude no celular ou em claude.ai/code; quem conecta é o Claude Code). Perguntado a cada abertura; o
+    /// pedido de uma sessão nova pode dizer o contrário ([`NovaSessao::controle_remoto`]). Na conversa nativa, o mesmo
+    /// pelo pedido `remote_control` logo depois do initialize.
+    pub controle_remoto: Option<Fn0<bool>>,
+    /// As sugestões de próximo pedido na conversa nativa (`--prompt-suggestions`: depois de cada turno, o Claude Code
+    /// prevê o próximo pedido, gastando um pouco da cota do plano). Perguntado a cada abertura de uma sessão nativa;
+    /// sem a função, desligado.
+    pub sugestoes: Option<Fn0<bool>>,
+    /// O nome da sessão no Remote Control, só quando o usuário escolheu um (renomear no app). Sem nome, quem dá o título
+    /// é o Claude Code, como no `claude --remote-control` do shell: o nome da conversa (`/rename`, `-n`), senão o título
+    /// automático dela, senão a última mensagem, e ele mesmo atualiza o título nas primeiras mensagens. Com nome, o
+    /// título fica esse (o Claude Code para de dar título sozinho).
+    pub nome_remoto: Option<NomeRemoto>,
+    /// O começo do nome provisório que o Claude Code dá à sessão no Remote Control antes da primeira mensagem (a
+    /// variável [`VAR_PREFIXO_REMOTO`]; o padrão dele é o nome do computador). Não troca a que o usuário já definiu.
+    pub prefixo_remoto: Option<PrefixoRemoto>,
+    /// O modo de permissão das conversas novas (a preferência "Modo de permissão inicial", o `initialPermissionMode` da
+    /// extensão do VS Code), perguntado a cada abertura: vazio (ou sem a função) = o padrão do Claude Code, sem
+    /// `--permission-mode`. As conversas retomadas voltam no modo que tinham ([`Config::memoria`]).
+    pub modo_inicial: Option<Fn0<String>>,
+    /// O arquivo onde ficam o modo, o Remote Control, o modelo e o esforço de cada conversa ([`crate::memoria`]), na
+    /// pasta de dados do app. `None` = só na memória (testes).
+    pub memoria: Option<PathBuf>,
+    /// O shell escolhido para os terminais comuns (programa e argumentos), perguntado a cada abertura; `None` (ou sem a
+    /// função) = o automático ([`Config::shell`] e os padrões do sistema).
+    pub escolha_de_shell: Option<EscolhaDeShell>,
     /// Os agentes do Escritório (para retomar, copiar, encerrar e assumir).
     pub agente: Option<BuscaAgente>,
     /// Sessões abertas agora (ficam de fora do "continuar conversa").
@@ -172,8 +224,17 @@ impl Config {
             env: None,
             shell: None,
             nativo: true,
+            nativo_padrao: None,
             env_extra: BTreeMap::new(),
             args_claude: None,
+            outras_ias: None,
+            controle_remoto: None,
+            sugestoes: None,
+            nome_remoto: None,
+            prefixo_remoto: None,
+            modo_inicial: None,
+            memoria: None,
+            escolha_de_shell: None,
             agente: None,
             sessoes_vivas: None,
             subagente_visivel: None,
@@ -205,6 +266,10 @@ struct Pty {
     tela: Option<Tela>,
     assinantes: Vec<Sender<Saida>>,
     nativa: Option<SessaoNativa>,
+    /// Terminal do Claude: os ajustes com que ele abriu (anotados na conversa quando o id dela aparece) e o que o
+    /// transcript dizia da primeira vez (a sessão, o modo e o modelo; uma mudança depois disso é sua).
+    abertura: Option<AjustesDaConversa>,
+    visto: Option<(String, Option<String>, Option<String>)>,
 }
 
 #[derive(Default)]
@@ -239,6 +304,12 @@ struct Abertura {
     prompt: Option<String>,
     nome: Option<String>,
     nativo: bool,
+    /// Remote Control pedido (`None` = o padrão da configuração).
+    remoto: Option<bool>,
+    /// O agente de onde a sessão vem (o nome dela no Remote Control).
+    agente: Option<String>,
+    /// A conversa cujos ajustes valem, sem `resume` (retomar uma sessão que acabou antes da primeira mensagem).
+    origem: Option<String>,
 }
 
 /// "Assumir" em andamento: pedidos repetidos do mesmo agente esperam o primeiro e recebem o mesmo resultado.
@@ -256,6 +327,7 @@ struct Interno {
     eventos: Eventos,
     tomadas: Mutex<HashMap<String, Arc<Tomada>>>,
     agora: Fn0<Ms>,
+    memoria: Arc<Memoria>,
 }
 
 /// As sessões vivas. Barato de clonar (todas as cópias são o mesmo gerente).
@@ -272,7 +344,7 @@ fn clamp(v: Option<u16>, min: u16, max: u16, padrao: u16) -> u16 {
     v.unwrap_or(padrao).clamp(min, max)
 }
 
-/// `path.resolve` de um caminho absoluto: tira `.` e `..` sem olhar o disco.
+/// `path.resolve` de um caminho absoluto: tira `.` e `..` sem olhar o disco (no Windows, mantém o disco, `C:\`).
 fn normalizar(p: &Path) -> PathBuf {
     let mut out = PathBuf::from("/");
     for c in p.components() {
@@ -281,14 +353,26 @@ fn normalizar(p: &Path) -> PathBuf {
                 out.pop();
             }
             Component::Normal(n) => out.push(n),
+            #[cfg(windows)]
+            Component::Prefix(pre) => out = PathBuf::from(pre.as_os_str()),
+            #[cfg(windows)]
+            Component::RootDir => out.push(std::path::MAIN_SEPARATOR_STR),
             _ => {}
         }
     }
     out
 }
 
+#[cfg(unix)]
 pub fn e_executavel(p: &Path) -> bool {
     p.is_file() && rustix::fs::access(p, rustix::fs::Access::EXEC_OK).is_ok()
+}
+
+/// No Windows, o que roda direto (sem o `cmd.exe`): um `.exe` ou `.com`. Os atalhos `.cmd` e `.bat` (o `claude` do npm)
+/// ficam de fora: passar o pedido do usuário pelo `cmd.exe` exigiria escapar tudo o que ele interpreta.
+#[cfg(windows)]
+pub fn e_executavel(p: &Path) -> bool {
+    p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com"))
 }
 
 impl Sessoes {
@@ -296,6 +380,7 @@ impl Sessoes {
         let eventos = Eventos::novo();
         let registro = Registro::novo(eventos.clone()).com_subagentes(cfg.subagente_visivel.clone());
         let agora: Fn0<Ms> = cfg.agora.clone().unwrap_or_else(|| Arc::new(js::agora_ms));
+        let cfg_memoria = cfg.memoria.clone();
         let abridor: Abridor = cfg.abridor.clone().unwrap_or_else(|| {
             let comando = cfg.guardiao.clone();
             Arc::new(move |spec: &Spec| conexao::abrir_guardiao(&comando, spec).map(|c| c as Arc<dyn Processo>))
@@ -309,6 +394,7 @@ impl Sessoes {
                 eventos,
                 tomadas: Mutex::new(HashMap::new()),
                 agora,
+                memoria: Arc::new(Memoria::nova(cfg_memoria)),
             }),
         }
     }
@@ -339,13 +425,13 @@ impl Sessoes {
     }
 
     fn achar(&self, id: &str) -> Result<Arc<Mutex<Pty>>, Erro> {
-        trava(&self.int.lista).ptys.iter().find(|(i, _)| i == id).map(|(_, p)| p.clone()).ok_or_else(|| Erro::novo(404, "terminal não encontrado"))
+        trava(&self.int.lista).ptys.iter().find(|(i, _)| i == id).map(|(_, p)| p.clone()).ok_or_else(|| Erro::novo(404, tr!("terminal não encontrado")))
     }
 
     fn rodando(&self, id: &str) -> Result<Arc<Mutex<Pty>>, Erro> {
         let p = self.achar(id)?;
         if trava(&p).info.exited_at.is_some() {
-            return Err(Erro::novo(409, "o terminal já foi encerrado"));
+            return Err(Erro::novo(409, tr!("o terminal já foi encerrado")));
         }
         Ok(p)
     }
@@ -361,6 +447,15 @@ impl Sessoes {
             .map(|(_, p)| p.clone())
     }
 
+    /// O agente tem uma sessão do Claude aberta aqui que já acabou (o processo dele saiu)? O id do agente leva o PID do
+    /// processo (`<conta>:<pid>`): esse agente acabou, mesmo que o escritório ainda não tenha visto.
+    fn saiu_daqui(&self, agente: &str) -> bool {
+        trava(&self.int.lista).ptys.iter().any(|(_, p)| {
+            let p = trava(p);
+            !p.info.shell && p.info.agent_id == agente && p.info.exited_at.is_some()
+        })
+    }
+
     fn tirar(&self, id: &str) {
         trava(&self.int.lista).ptys.retain(|(i, _)| i != id);
     }
@@ -373,15 +468,15 @@ impl Sessoes {
         if let Some(prompt) = &p.prompt
             && (len16(prompt) > 64 * 1024 || prompt.contains('\0'))
         {
-            return Err(Erro::novo(400, "pedido inválido"));
+            return Err(Erro::novo(400, tr!("pedido inválido")));
         }
         if let Some(nome) = &p.nome
             && (js::trim(nome).is_empty() || len16(nome) > 120 || nome.contains(['\0', '\n', '\r']))
         {
-            return Err(Erro::novo(400, "nome inválido"));
+            return Err(Erro::novo(400, tr!("nome inválido")));
         }
         let (plano, _vaga) = self.planejar(&p.cwd, p.conta.as_deref(), p.cols, p.rows)?;
-        self.abrir(plano, Abertura { prompt: p.prompt, nome: p.nome, nativo: self.nativo_para(p.modo), ..Default::default() })
+        self.abrir(plano, Abertura { prompt: p.prompt, nome: p.nome, nativo: self.nativo_para(p.modo), remoto: p.controle_remoto, ..Default::default() })
     }
 
     /// Conversa nativa nova (ver [`Sessoes::criar`]).
@@ -399,11 +494,30 @@ impl Sessoes {
     /// Terminal comum, sem o Claude: o shell do sistema na pasta pedida, para rodar comandos. Mesmo guardião e mesmo
     /// limite dos terminais do Claude; o ambiente é o de uma sessão da conta (um `claude` rodado nele usa a mesma conta).
     pub fn criar_shell(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>) -> Result<PtyInfo, Erro> {
+        self.criar_shell_com(cwd, conta, cols, rows, None)
+    }
+
+    /// Como [`Sessoes::criar_shell`], com o shell pedido (o programa e os argumentos, de `shells::opcoes`; a setinha do
+    /// "+" do painel) no lugar do escolhido nas Configurações. `None`, ou um que não existe mais: o das Configurações.
+    pub fn criar_shell_com(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>, shell: Option<(PathBuf, Vec<String>)>) -> Result<PtyInfo, Erro> {
+        self.criar_shell_dizendo(cwd, conta, cols, rows, shell).map(|(info, _)| info)
+    }
+
+    /// Como [`Sessoes::criar_shell_com`], dizendo também com que programa (e argumentos) o shell abriu: o pedido, o das
+    /// Configurações ou o automático. O app guarda para reabrir o terminal com o mesmo shell (depois de reiniciar o
+    /// computador, por exemplo), mesmo que as Configurações mudem.
+    pub fn criar_shell_dizendo(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>, shell: Option<(PathBuf, Vec<String>)>) -> Result<(PtyInfo, (PathBuf, Vec<String>)), Erro> {
         let (plano, _vaga) = self.planejar(cwd, conta, cols, rows)?;
         let env = self.ambiente(&plano.conta);
-        let file = self.shell_bin(&env)?;
-        let spec = Spec { file: file.to_string_lossy().into_owned(), args: Vec::new(), cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
-        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, format!("não consegui abrir o terminal: {e}")))?;
+        let valido = |(p, _): &(PathBuf, Vec<String>)| p.is_absolute() && e_executavel(p);
+        let escolhido = shell.filter(valido).or_else(|| self.int.cfg.escolha_de_shell.as_ref().and_then(|f| f()).filter(valido));
+        let (file, args) = match escolhido {
+            Some(x) => x,
+            None => (self.shell_bin(&env)?, Vec::new()),
+        };
+        let programa = (file.clone(), args.clone());
+        let spec = Spec { file: file.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
+        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o terminal: {e}", e)))?;
         let pid = proc.pid();
         let id = self.proximo_id(pid);
         let info = PtyInfo {
@@ -423,7 +537,7 @@ impl Sessoes {
         };
         self.inserir_terminal(info.clone(), proc, plano.cols, plano.rows);
         self.int.eventos.emitir(Evento::Lista);
-        Ok(info)
+        Ok((info, programa))
     }
 
     /// A conversa mais recente da pasta na conta (fora as abertas agora), para o "continuar conversa".
@@ -435,17 +549,52 @@ impl Sessoes {
     /// Retoma a conversa mais recente da pasta (`claude --resume <sessão>`), na conta pedida.
     pub fn continuar_ultima(&self, cwd: &str, conta: Option<&str>, a: Abrir) -> Result<PtyInfo, Erro> {
         let (plano, _vaga) = self.planejar(cwd, conta, a.cols, a.rows)?;
-        let (sessao, _) = ultima_conversa(&plano.conta.dir, &plano.cwd, &self.vivas()).ok_or_else(|| Erro::novo(404, "nenhuma conversa anterior nesta pasta"))?;
+        let (sessao, _) = ultima_conversa(&plano.conta.dir, &plano.cwd, &self.vivas()).ok_or_else(|| Erro::novo(404, tr!("nenhuma conversa anterior nesta pasta")))?;
         self.abrir(plano, Abertura { resume: Some(sessao), nativo: self.nativo_para(a.modo), ..Default::default() })
     }
 
+    /// Retoma uma conversa qualquer da conta (`claude --resume <sessão>`) na pasta dela: o histórico da pasta, como o da
+    /// extensão do VS Code. Já retomada aqui e ainda aberta: devolve essa (não abre a mesma conversa duas vezes).
+    pub fn retomar_sessao(&self, cwd: &str, conta: Option<&str>, sessao: &str, a: Abrir) -> Result<PtyInfo, Erro> {
+        if !e_id_de_sessao(sessao) {
+            return Err(Erro::novo(400, tr!("sessão sem id válido para retomar")));
+        }
+        if let Some(p) = self.aberta_aqui(sessao) {
+            return Ok(p);
+        }
+        let (plano, _vaga) = self.planejar(cwd, conta, a.cols, a.rows)?;
+        if !conversa_gravada(&plano.conta.dir, sessao) {
+            return Err(Erro::novo(404, tr!("conversa não encontrada nesta conta")));
+        }
+        self.abrir(plano, Abertura { resume: Some(sessao.to_string()), nativo: self.nativo_para(a.modo), ..Default::default() })
+    }
+
+    /// Conversa separada a partir de uma conversa qualquer da conta (`--resume <sessão> --fork-session`), na pasta dela.
+    pub fn bifurcar_sessao(&self, cwd: &str, conta: Option<&str>, sessao: &str, a: Abrir) -> Result<PtyInfo, Erro> {
+        if !e_id_de_sessao(sessao) {
+            return Err(Erro::novo(400, tr!("sessão sem id válido para copiar")));
+        }
+        let (plano, _vaga) = self.planejar(cwd, conta, a.cols, a.rows)?;
+        if !conversa_gravada(&plano.conta.dir, sessao) {
+            return Err(Erro::novo(404, tr!("conversa não encontrada nesta conta")));
+        }
+        self.abrir(plano, Abertura { resume: Some(sessao.to_string()), fork: true, nativo: self.nativo_para(a.modo), ..Default::default() })
+    }
+
+    /// A sessão do Claude aberta aqui (e ainda rodando) que retomou a conversa.
+    fn aberta_aqui(&self, sessao: &str) -> Option<PtyInfo> {
+        let l = trava(&self.int.lista);
+        l.ptys.iter().map(|(_, p)| trava(p)).find(|p| p.info.exited_at.is_none() && p.info.resumed.as_deref() == Some(sessao)).map(|p| p.info.clone())
+    }
+
     /// Continua aqui a conversa de um agente parado (a sessão acabou), com `claude --resume <sessão>` na pasta e na
-    /// conta dele.
+    /// conta dele. Se a sessão acabou antes da primeira mensagem, não há conversa gravada para retomar: abre uma
+    /// sessão nova ali mesmo (sem `resumed`).
     pub fn retomar(&self, agente: &str, a: Abrir) -> Result<PtyInfo, Erro> {
-        let ag = self.agente(agente).filter(|x| x.principal).ok_or_else(|| Erro::novo(404, "agente não encontrado"))?;
-        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, "pasta do agente desconhecida"))?;
+        let ag = self.agente(agente).filter(|x| x.principal).ok_or_else(|| Erro::novo(404, tr!("agente não encontrado")))?;
+        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, tr!("pasta do agente desconhecida")))?;
         if !e_id_de_sessao(&ag.session_id) {
-            return Err(Erro::novo(409, "sessão sem id válido para retomar"));
+            return Err(Erro::novo(409, tr!("sessão sem id válido para retomar")));
         }
         {
             let l = trava(&self.int.lista);
@@ -457,7 +606,8 @@ impl Sessoes {
             }
         }
         let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
-        self.abrir(plano, Abertura { resume: Some(ag.session_id), nativo: self.nativo_para(a.modo), ..Default::default() })
+        let resume = conversa_gravada(&plano.conta.dir, &ag.session_id).then(|| ag.session_id.clone());
+        self.abrir(plano, Abertura { resume, nativo: self.nativo_para(a.modo), agente: Some(ag.id), origem: Some(ag.session_id), ..Default::default() })
     }
 
     /// Conversa separada a partir da de um agente (`claude --resume <sessão> --fork-session`), na mesma pasta e conta,
@@ -467,20 +617,20 @@ impl Sessoes {
         if let Some(sub) = ag.as_ref().filter(|x| !x.principal) {
             ag = sub.pai.as_deref().and_then(|p| self.agente(p));
         }
-        let ag = ag.filter(|x| x.principal).ok_or_else(|| Erro::novo(404, "agente não encontrado"))?;
-        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, "pasta do agente desconhecida"))?;
+        let ag = ag.filter(|x| x.principal).ok_or_else(|| Erro::novo(404, tr!("agente não encontrado")))?;
+        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, tr!("pasta do agente desconhecida")))?;
         if !e_id_de_sessao(&ag.session_id) {
-            return Err(Erro::novo(409, "sessão sem id válido para copiar"));
+            return Err(Erro::novo(409, tr!("sessão sem id válido para copiar")));
         }
         let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
-        self.abrir(plano, Abertura { resume: Some(ag.session_id), fork: true, nativo: self.nativo_para(a.modo), ..Default::default() })
+        self.abrir(plano, Abertura { resume: Some(ag.session_id), fork: true, nativo: self.nativo_para(a.modo), agente: Some(ag.id), ..Default::default() })
     }
 
     fn nativo_para(&self, modo: Option<ModoSessao>) -> bool {
         match modo {
             Some(ModoSessao::Terminal) => false,
             Some(ModoSessao::Nativo) => true,
-            None => self.int.cfg.nativo,
+            None => self.int.cfg.nativo_padrao.as_ref().map_or(self.int.cfg.nativo, |f| f()),
         }
     }
 
@@ -504,15 +654,15 @@ impl Sessoes {
         // sai na hora.
         let bin = &self.int.cfg.claude_bin;
         if !e_executavel(bin) {
-            return Err(Erro::novo(503, format!("o executável do Claude Code não roda: {} (confira o ESCRITORIO_CLAUDE_BIN)", bin.display())));
+            return Err(Erro::novo(503, trf!("o executável do Claude Code não roda: {bin} (confira o ESCRITORIO_CLAUDE_BIN)", bin = bin.display())));
         }
         let p = Path::new(cwd);
         if cwd.is_empty() || !p.is_absolute() {
-            return Err(Erro::novo(400, "informe a pasta do projeto (caminho absoluto)"));
+            return Err(Erro::novo(400, tr!("informe a pasta do projeto (caminho absoluto)")));
         }
         let cwd = normalizar(p);
         if !cwd.is_dir() {
-            return Err(Erro::novo(400, format!("pasta não encontrada: {}", cwd.display())));
+            return Err(Erro::novo(400, trf!("pasta não encontrada: {pasta}", pasta = cwd.display())));
         }
         let contas = (self.int.cfg.contas)();
         let conta = match conta {
@@ -520,11 +670,11 @@ impl Sessoes {
             None => contas.iter().find(|c| c.padrao).or(contas.first()),
         }
         .cloned()
-        .ok_or_else(|| Erro::novo(400, "conta desconhecida"))?;
+        .ok_or_else(|| Erro::novo(400, tr!("conta desconhecida")))?;
         let mut l = trava(&self.int.lista);
         let rodando = l.ptys.iter().filter(|(_, p)| trava(p).info.exited_at.is_none()).count();
         if rodando + l.reservadas >= MAX_PTYS {
-            return Err(Erro::novo(429, format!("limite de {MAX_PTYS} terminais abertos")));
+            return Err(Erro::novo(429, trf!("limite de {max} terminais abertos", max = MAX_PTYS)));
         }
         l.reservadas += 1;
         let vaga = Vaga { int: Arc::downgrade(&self.int) };
@@ -555,6 +705,17 @@ impl Sessoes {
         env
     }
 
+    /// O começo dos nomes provisórios do Remote Control (o projeto), se o usuário não pôs o dele no ambiente.
+    fn prefixo_remoto(&self, env: &mut BTreeMap<String, String>, cwd: &str) {
+        if env.keys().any(|k| k.eq_ignore_ascii_case(VAR_PREFIXO_REMOTO)) {
+            return;
+        }
+        if let Some(p) = self.int.cfg.prefixo_remoto.as_ref().and_then(|f| f(cwd)).map(|p| prefixo_limpo(&p)).filter(|p| !p.is_empty()) {
+            env.insert(VAR_PREFIXO_REMOTO.into(), p);
+        }
+    }
+
+    #[cfg(unix)]
     fn shell_bin(&self, env: &BTreeMap<String, String>) -> Result<PathBuf, Erro> {
         let pedido = self.int.cfg.shell.clone().or_else(|| env.get("SHELL").map(PathBuf::from));
         for c in [pedido, Some(PathBuf::from("/bin/bash")), Some(PathBuf::from("/bin/sh"))].into_iter().flatten() {
@@ -562,16 +723,47 @@ impl Sessoes {
                 return Ok(c);
             }
         }
-        Err(Erro::novo(503, "não achei um shell para abrir (defina SHELL)"))
+        Err(Erro::novo(503, tr!("não achei um shell para abrir (defina SHELL)")))
+    }
+
+    /// No Windows: o shell da configuração; senão o PowerShell 7 (`pwsh`), o Windows PowerShell e, por fim, o `cmd.exe`
+    /// (`%COMSPEC%`). O `$SHELL` do Git Bash (`/bin/bash`) não é um caminho do Windows: só vale se existir como está.
+    #[cfg(windows)]
+    fn shell_bin(&self, env: &BTreeMap<String, String>) -> Result<PathBuf, Erro> {
+        let var = |k: &str| env.iter().find(|(c, _)| c.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone());
+        let no_path = |nome: &str| -> Option<PathBuf> { var("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(nome)).find(|f| e_executavel(f))) };
+        let raiz = var("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        let candidatos = [
+            self.int.cfg.shell.clone(),
+            var("SHELL").map(PathBuf::from),
+            no_path("pwsh.exe"),
+            Some(Path::new(&raiz).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")),
+            var("COMSPEC").map(PathBuf::from),
+            Some(Path::new(&raiz).join(r"System32\cmd.exe")),
+        ];
+        for c in candidatos.into_iter().flatten() {
+            if c.is_absolute() && e_executavel(&c) {
+                return Ok(c);
+            }
+        }
+        Err(Erro::novo(503, tr!("não achei um shell para abrir (defina SHELL)")))
     }
 
     fn abrir(&self, plano: Plano, p: Abertura) -> Result<PtyInfo, Erro> {
         if p.nativo {
             return self.abrir_nativa(plano, p);
         }
-        let env = self.ambiente(&plano.conta);
+        let mut env = self.ambiente(&plano.conta);
+        self.prefixo_remoto(&mut env, &plano.cwd);
+        let ajustes = self.ajustes_da_abertura(&plano, &p);
         // o pedido vai depois de `--`: um pedido "doctor" ou "-x" continua sendo pedido
         let mut args: Vec<String> = self.int.cfg.args_claude.as_ref().map(|f| f(&plano.cwd)).unwrap_or_default();
+        juntar_args(&mut args, self.args_outras_ias(&plano.cwd));
+        if ajustes.remoto == Some(true) {
+            let nome = p.nome.clone().or_else(|| self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&plano.cwd, p.agente.as_deref())));
+            args.push(arg_remoto(nome.as_deref()));
+        }
+        args.extend(ajustes.args());
         args.extend(match &p.resume {
             Some(r) => {
                 let mut a = vec!["--resume".to_string(), r.clone()];
@@ -592,11 +784,78 @@ impl Sessoes {
             }
         });
         let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
-        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, format!("não consegui abrir o Claude Code: {e}")))?;
+        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;
         let info = self.info_nova(&plano, proc.pid(), &p, false);
-        self.inserir_terminal(info.clone(), proc, plano.cols, plano.rows);
+        let pty = self.inserir_terminal(info.clone(), proc, plano.cols, plano.rows);
+        trava(&pty).abertura = Some(ajustes);
         self.int.eventos.emitir(Evento::Lista);
         Ok(info)
+    }
+
+    /// Os argumentos das outras IAs para uma sessão nesta pasta (vazio sem a função ou sem nenhuma ligada).
+    fn args_outras_ias(&self, cwd: &str) -> Vec<String> {
+        self.int.cfg.outras_ias.as_ref().map(|f| f(cwd)).unwrap_or_default()
+    }
+
+    /// Os ajustes com que a sessão abre: os lembrados da conversa (retomar, continuar, copiar, trocar de modo,
+    /// assumir), senão o modo que o próprio Claude Code anotou no transcript dela; numa conversa nova, o modo inicial
+    /// das Configurações. O Remote Control: o do pedido (Novo agente), senão o lembrado, senão o das Configurações.
+    fn ajustes_da_abertura(&self, plano: &Plano, p: &Abertura) -> AjustesDaConversa {
+        let origem = p.resume.as_deref().or(p.origem.as_deref());
+        let mut a = origem.and_then(|s| self.int.memoria.ler(s)).unwrap_or_default();
+        if a.modo.is_none() {
+            a.modo = match (&p.resume, origem) {
+                (Some(r), _) => modo_gravado(&plano.conta.dir, r),
+                (None, None) => self.int.cfg.modo_inicial.as_ref().map(|f| f()),
+                (None, Some(_)) => None,
+            };
+        }
+        a.modo = a.modo.as_deref().and_then(modo_valido).map(String::from);
+        a.modelo = a.modelo.filter(|m| modelo_valido(m));
+        a.remoto = Some(p.remoto.or(a.remoto).unwrap_or_else(|| self.int.cfg.controle_remoto.as_ref().is_some_and(|f| f())));
+        a.em = 0;
+        a
+    }
+
+    /// Os ajustes lembrados de uma conversa (o modo, o Remote Control, o modelo e o esforço com que ela volta).
+    pub fn ajustes_da_conversa(&self, sessao: &str) -> Option<AjustesDaConversa> {
+        self.int.memoria.ler(sessao)
+    }
+
+    /// Anota, nas conversas abertas aqui no terminal, o que o transcript mostra (o agente principal de cada uma, como o
+    /// núcleo leu): da primeira vez que o id da conversa aparece, os ajustes com que ela abriu; depois, o modo e o
+    /// modelo quando mudam (o Shift+Tab e o `/model` no Claude Code). Chamado a cada leitura do escritório.
+    pub fn anotar_terminais(&self, agentes: &[AgentInfo]) {
+        let ptys: Vec<Arc<Mutex<Pty>>> = trava(&self.int.lista).ptys.iter().map(|(_, p)| p.clone()).collect();
+        for pty in ptys {
+            let mut p = trava(&pty);
+            if p.nativa.is_some() || p.info.shell || p.info.exited_at.is_some() {
+                continue;
+            }
+            let Some(ag) = agentes.iter().find(|a| a.id == p.info.agent_id && a.kind == AgentKind::Main && e_id_de_sessao(&a.session_id)) else { continue };
+            let modo = ag.permission_mode.as_deref().and_then(modo_valido).map(String::from);
+            let modelo = ag.model.clone().filter(|m| modelo_valido(m));
+            let mut d = AjustesDaConversa::default();
+            match &mut p.visto {
+                Some((s, m0, mo0)) if *s == ag.session_id => {
+                    if modo.is_some() && modo != *m0 {
+                        d.modo = modo.clone();
+                        *m0 = modo;
+                    }
+                    if modelo.is_some() && modelo != *mo0 {
+                        d.modelo = modelo.clone();
+                        *mo0 = modelo;
+                    }
+                }
+                _ => {
+                    d = p.abertura.clone().unwrap_or_default();
+                    p.visto = Some((ag.session_id.clone(), modo, modelo));
+                }
+            }
+            if !d.vazio() {
+                self.int.memoria.mudar(&ag.session_id, &d, (self.int.agora)());
+            }
+        }
     }
 
     /// Sessão nativa: o Claude no modo estruturado (sem pty), pelo guardião em modo tubo. O pedido do Novo agente vai como
@@ -604,15 +863,25 @@ impl Sessoes {
     fn abrir_nativa(&self, plano: Plano, p: Abertura) -> Result<PtyInfo, Erro> {
         let mut env = self.ambiente(&plano.conta);
         env.insert(VAR_NATIVO.into(), "1".into());
-        let args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref());
+        self.prefixo_remoto(&mut env, &plano.cwd);
+        // o Remote Control (do pedido, da conversa ou da preferência), como no terminal: pedido logo depois do initialize
+        let ajustes = self.ajustes_da_abertura(&plano, &p);
+        let remoto = ajustes.remoto == Some(true);
+        let nome_remoto = if remoto { p.nome.clone().or_else(|| self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&plano.cwd, p.agente.as_deref()))) } else { None };
+        let sugestoes = self.int.cfg.sugestoes.as_ref().is_some_and(|f| f());
+        let mut args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref(), &ajustes, sugestoes);
+        juntar_args(&mut args, self.args_outras_ias(&plano.cwd));
         let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: Some(MODO_TUBO.into()) };
-        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, format!("não consegui abrir o Claude Code: {e}")))?;
+        let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;
         let info = self.info_nova(&plano, proc.pid(), &p, true);
-        let pty = self.inserir_nativa(info.clone(), proc);
+        let pty = self.inserir_nativa(info.clone(), proc, ajustes);
         {
             let mut g = trava(&pty);
             if let Some(n) = g.nativa.as_mut() {
                 n.iniciar();
+                if remoto {
+                    let _ = n.controle_remoto(true, nome_remoto.as_deref());
+                }
                 if let Some(prompt) = p.prompt.as_deref().filter(|x| !js::trim(x).is_empty()) {
                     let _ = n.enviar(prompt, Vec::new());
                 }
@@ -646,7 +915,7 @@ impl Sessoes {
     }
 
     fn inserir_terminal(&self, info: PtyInfo, proc: Arc<dyn Processo>, cols: u16, rows: u16) -> Arc<Mutex<Pty>> {
-        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: Some(Tela::nova(cols, rows)), assinantes: Vec::new(), nativa: None }));
+        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: Some(Tela::nova(cols, rows)), assinantes: Vec::new(), nativa: None, abertura: None, visto: None }));
         trava(&self.int.lista).ptys.push((info.id.clone(), pty.clone()));
         // terminal guardado: o guardião guarda o PtyInfo para reconectar com o mesmo id
         proc.registrar(&info);
@@ -654,9 +923,19 @@ impl Sessoes {
         pty
     }
 
-    fn inserir_nativa(&self, info: PtyInfo, proc: Arc<dyn Processo>) -> Arc<Mutex<Pty>> {
-        let nativa = SessaoNativa::nova(proc.clone(), info.id.clone(), info.agent_id.clone(), info.cwd.clone(), self.int.registro.clone(), self.int.eventos.clone(), self.int.agora.clone());
-        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: None, assinantes: Vec::new(), nativa: Some(nativa) }));
+    fn inserir_nativa(&self, info: PtyInfo, proc: Arc<dyn Processo>, abertura: AjustesDaConversa) -> Arc<Mutex<Pty>> {
+        let nativa = SessaoNativa::nova(
+            proc.clone(),
+            info.id.clone(),
+            info.agent_id.clone(),
+            info.cwd.clone(),
+            self.int.registro.clone(),
+            self.int.eventos.clone(),
+            self.int.agora.clone(),
+            self.int.memoria.clone(),
+            abertura,
+        );
+        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: None, assinantes: Vec::new(), nativa: Some(nativa), abertura: None, visto: None }));
         trava(&self.int.lista).ptys.push((info.id.clone(), pty.clone()));
         proc.registrar(&info);
         self.ligar(&pty, &proc);
@@ -719,7 +998,7 @@ impl Sessoes {
             }
             let info = PtyInfo { exited_at: None, exit_code: None, ..info };
             if info.nativo {
-                self.inserir_nativa(info.clone(), proc);
+                self.inserir_nativa(info.clone(), proc, AjustesDaConversa::default());
             } else {
                 self.inserir_terminal(info.clone(), proc, cols, rows);
             }
@@ -740,12 +1019,12 @@ impl Sessoes {
     /// Teclas para o terminal.
     pub fn entrada(&self, id: &str, dados: &str) -> Result<(), Erro> {
         if len16(dados) > ENTRADA_MAX {
-            return Err(Erro::novo(400, "entrada inválida"));
+            return Err(Erro::novo(400, tr!("entrada inválida")));
         }
         let p = self.rodando(id)?;
         let p = trava(&p);
         if p.nativa.is_some() {
-            return Err(Erro::novo(409, "sessão nativa: mande pela caixa de mensagem"));
+            return Err(Erro::novo(409, tr!("sessão nativa: mande pela caixa de mensagem")));
         }
         p.proc.escrever(dados);
         Ok(())
@@ -771,7 +1050,7 @@ impl Sessoes {
         let p = self.achar(id)?;
         let mut p = trava(&p);
         if p.nativa.is_some() {
-            return Err(Erro::novo(409, "sessão nativa: sem tela de terminal"));
+            return Err(Erro::novo(409, tr!("sessão nativa: sem tela de terminal")));
         }
         let (tx, rx) = mpsc::channel();
         let t = p.tela.as_mut().map(|t| (t.serializar(), t.colunas() as u16, t.linhas() as u16)).unwrap_or_default();
@@ -818,7 +1097,7 @@ impl Sessoes {
     fn com_nativa<T>(&self, id: &str, f: impl FnOnce(&mut SessaoNativa) -> Result<T, Erro>) -> Result<T, Erro> {
         let p = self.achar(id)?;
         let mut p = trava(&p);
-        let n = p.nativa.as_mut().ok_or_else(|| Erro::novo(409, "não é uma sessão nativa"))?;
+        let n = p.nativa.as_mut().ok_or_else(|| Erro::novo(409, tr!("não é uma sessão nativa")))?;
         f(n)
     }
 
@@ -844,6 +1123,48 @@ impl Sessoes {
         self.com_nativa(id, |n| n.mudar_modelo(modelo))
     }
 
+    /// O esforço da sessão nativa (só nesta sessão: nada é gravado nas configurações do Claude Code).
+    pub fn mudar_esforco(&self, id: &str, nivel: &str) -> Result<(), Erro> {
+        self.com_nativa(id, |n| n.mudar_esforco(nivel))
+    }
+
+    /// Liga ou desliga o Remote Control de uma sessão nativa (o pedido `remote_control`; quem conecta é o Claude Code).
+    /// Ligando, o nome da sessão em claude.ai/code é o que o usuário deu ao agente; sem um, o Claude Code dá o título
+    /// (ver [`Config::nome_remoto`]), como no terminal.
+    pub fn controle_remoto(&self, id: &str, ligar: bool) -> Result<(), Erro> {
+        let (cwd, agente) = {
+            let p = self.achar(id)?;
+            let p = trava(&p);
+            (p.info.cwd.clone(), p.info.agent_id.clone())
+        };
+        let nome = if ligar { self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&cwd, Some(&agente))) } else { None };
+        self.com_nativa(id, |n| n.controle_remoto(ligar, nome.as_deref()))
+    }
+
+    /// O agente foi renomeado no app: nas conversas nativas dele abertas aqui com o Remote Control ligado, o nome vai
+    /// para o Claude Code (`rename_session`), que troca o título no app do celular e em claude.ai/code (e grava o nome
+    /// na conversa, como o `/rename`). No terminal não há como: o título de lá segue o do Claude Code (o `/rename`
+    /// digitado nele vale) até a sessão ser reaberta com o nome novo. Devolve quantas sessões receberam o nome.
+    pub fn renomear_remoto(&self, agente: &str, titulo: &str) -> usize {
+        if js::trim(titulo).is_empty() {
+            return 0;
+        }
+        let ptys: Vec<Arc<Mutex<Pty>>> = trava(&self.int.lista).ptys.iter().map(|(_, p)| p.clone()).collect();
+        let mut n = 0;
+        for pty in ptys {
+            let mut p = trava(&pty);
+            if p.info.agent_id != agente || p.info.exited_at.is_some() {
+                continue;
+            }
+            if let Some(s) = p.nativa.as_mut().filter(|s| s.remoto_ligado())
+                && s.renomear(titulo).is_ok()
+            {
+                n += 1;
+            }
+        }
+        n
+    }
+
     /// Troca a sessão de modo, continuando a mesma conversa: da nativa para o Claude Code de verdade num terminal (para o
     /// que só existe lá) ou de volta. Encerra o processo atual, espera ele sair e retoma (`--resume`) no outro modo.
     pub fn trocar_modo(&self, id: &str, a: Abrir) -> Result<PtyInfo, Erro> {
@@ -855,20 +1176,20 @@ impl Sessoes {
             (nativo, sessao, p.info.clone())
         };
         let sessao = sessao.or_else(|| self.agente(&info.agent_id).map(|a| a.session_id)).or(info.resumed.clone());
-        let sessao = sessao.filter(|s| e_id_de_sessao(s)).ok_or_else(|| Erro::novo(409, "a sessão ainda não tem id para continuar no outro modo"))?;
+        let sessao = sessao.filter(|s| e_id_de_sessao(s)).ok_or_else(|| Erro::novo(409, tr!("a sessão ainda não tem id para continuar no outro modo")))?;
         trava(&pty).proc.matar();
         let saiu = || trava(&pty).info.exited_at.is_some();
         if !esperar(TAKEOVER_WAIT, saiu) {
             if procinfo::pid_alive(info.pid) {
-                crate::filho::sinal(info.pid, rustix::process::Signal::KILL);
+                crate::filho::matar_pid(info.pid);
             }
             if !esperar(FORCE_WAIT, saiu) {
-                return Err(Erro::novo(500, "a sessão não encerrou para trocar de modo"));
+                return Err(Erro::novo(500, tr!("a sessão não encerrou para trocar de modo")));
             }
         }
-        let falhou = |e: Erro| Erro::novo(500, format!("a sessão foi encerrada, mas não abriu no outro modo ({e}); para continuar: claude --resume {sessao}"));
+        let falhou = |e: Erro| Erro::novo(500, trf!("a sessão foi encerrada, mas não abriu no outro modo ({e}); para continuar: claude --resume {sessao}", e, sessao));
         let (plano, _vaga) = self.planejar(&info.cwd, Some(&info.account), a.cols, a.rows).map_err(falhou)?;
-        self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(info.agent_id.clone()), nativo, ..Default::default() }).map_err(falhou)
+        self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(info.agent_id.clone()), nativo, agente: Some(info.agent_id.clone()), ..Default::default() }).map_err(falhou)
     }
 
     // ------------------------------------------------------------------ permissões
@@ -912,16 +1233,19 @@ impl Sessoes {
 
     // ------------------------------------------------------------------ sessões de fora
 
-    /// Encerra um agente principal. Aberto aqui: fecha a sessão. Aberto noutro terminal: encerra o processo, mas só se o
-    /// registro de sessões da conta confirmar que aquele PID é aquela sessão (e o processo vivo começou quando o registro
-    /// diz e é o Claude Code).
+    /// Encerra um agente principal. Aberto aqui: fecha a sessão (se ela já acabou aqui, não há o que encerrar). Aberto
+    /// noutro terminal: encerra o processo, mas só se o registro de sessões da conta confirmar que aquele PID é aquela
+    /// sessão (e o processo vivo começou quando o registro diz e é o Claude Code).
     pub fn encerrar_agente(&self, agente: &str) -> Result<(), Erro> {
         if let Some(p) = self.por_agente(agente) {
             trava(&p).proc.matar();
             return Ok(());
         }
+        if self.saiu_daqui(agente) {
+            return Ok(());
+        }
         let ext = self.externo(agente)?;
-        self.encerrar_externo(&ext).map_err(|e| Erro::novo(500, format!("não consegui encerrar a sessão: {e}")))
+        self.encerrar_externo(&ext).map_err(|e| Erro::novo(500, trf!("não consegui encerrar a sessão: {e}", e)))
     }
 
     /// Assume uma sessão aberta noutro terminal: encerra o processo de lá, espera ele sair e continua a mesma conversa aqui
@@ -944,7 +1268,7 @@ impl Sessoes {
             while r.is_none() {
                 r = tomada.pronto.wait(r).unwrap_or_else(|e| e.into_inner());
             }
-            return r.clone().unwrap_or_else(|| Err(Erro::novo(500, "tomada perdida")));
+            return r.clone().unwrap_or_else(|| Err(Erro::novo(500, tr!("tomada perdida"))));
         }
         let r = self.tomar(agente, a);
         *trava(&tomada.resultado) = Some(r.clone());
@@ -957,34 +1281,37 @@ impl Sessoes {
         if let Some(p) = self.por_agente(agente) {
             return Ok(trava(&p).info.clone());
         }
+        if self.saiu_daqui(agente) {
+            return Err(Erro::novo(409, tr!("esta sessão já acabou; para seguir com ela, use Continuar conversa")));
+        }
         let ag = self.agente_principal(agente)?;
         if !e_id_de_sessao(&ag.session_id) {
-            return Err(Erro::novo(409, "sessão sem id válido para retomar"));
+            return Err(Erro::novo(409, tr!("sessão sem id válido para retomar")));
         }
-        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, "não sei a pasta desta sessão"))?;
+        let cwd = ag.cwd.clone().ok_or_else(|| Erro::novo(409, tr!("não sei a pasta desta sessão")))?;
         // a vaga fica reservada enquanto a sessão de lá encerra
         let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
         let ext = self.externo(agente)?;
-        self.encerrar_externo(&ext).map_err(|e| Erro::novo(500, format!("não consegui encerrar a sessão no outro terminal: {e}")))?;
+        self.encerrar_externo(&ext).map_err(|e| Erro::novo(500, trf!("não consegui encerrar a sessão no outro terminal: {e}", e)))?;
         let saiu = || !procinfo::pid_alive(ext.pid);
         if !esperar(TAKEOVER_WAIT, saiu) {
             // Não saiu a tempo: encerra à força (se ainda for o mesmo processo) e espera mais um pouco.
             if self.ainda_o_mesmo(ext.pid, &ext.proc) {
-                crate::filho::sinal(ext.pid, rustix::process::Signal::KILL);
+                crate::filho::matar_pid(ext.pid);
             }
             if !esperar(FORCE_WAIT, saiu) {
-                return Err(Erro::novo(500, "a sessão no outro terminal não encerrou nem à força; ela continua aberta lá"));
+                return Err(Erro::novo(500, tr!("a sessão no outro terminal não encerrou nem à força; ela continua aberta lá")));
             }
         }
         let sessao = ag.session_id.clone();
-        self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(agente.to_string()), nativo: self.nativo_para(a.modo), ..Default::default() })
-            .map_err(|e| Erro::novo(500, format!("a sessão foi encerrada no outro terminal, mas não abriu aqui ({e}); para continuar: claude --resume {sessao}")))
+        self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(agente.to_string()), nativo: self.nativo_para(a.modo), agente: Some(agente.to_string()), ..Default::default() })
+            .map_err(|e| Erro::novo(500, trf!("a sessão foi encerrada no outro terminal, mas não abriu aqui ({e}); para continuar: claude --resume {sessao}", e, sessao)))
     }
 
     fn agente_principal(&self, id: &str) -> Result<AgenteRef, Erro> {
-        let ag = self.agente(id).ok_or_else(|| Erro::novo(404, "agente não encontrado"))?;
+        let ag = self.agente(id).ok_or_else(|| Erro::novo(404, tr!("agente não encontrado")))?;
         if !ag.principal {
-            return Err(Erro::novo(400, "só dá para encerrar ou assumir o agente principal de uma sessão"));
+            return Err(Erro::novo(400, tr!("só dá para encerrar ou assumir o agente principal de uma sessão")));
         }
         Ok(ag)
     }
@@ -993,26 +1320,26 @@ impl Sessoes {
     /// sistema (o processo com esse PID começou quando o registro diz e é o Claude Code).
     fn externo(&self, agente: &str) -> Result<Externo, Erro> {
         let ag = self.agente_principal(agente)?;
-        let sem = || Erro::novo(400, "agente sem processo conhecido");
+        let sem = || Erro::novo(400, tr!("agente sem processo conhecido"));
         let (conta_id, pid) = ag.id.rsplit_once(':').ok_or_else(sem)?;
         let pid: u32 = pid.parse().ok().filter(|p| *p > 0 && pid.bytes().all(|b| b.is_ascii_digit())).ok_or_else(sem)?;
         if conta_id != ag.conta || conta_id.is_empty() {
             return Err(sem());
         }
-        let conta = (self.int.cfg.contas)().into_iter().find(|c| c.id == ag.conta).ok_or_else(|| Erro::novo(400, "conta desconhecida"))?;
-        let fechada = || Erro::novo(409, "a sessão não está mais aberta");
+        let conta = (self.int.cfg.contas)().into_iter().find(|c| c.id == ag.conta).ok_or_else(|| Erro::novo(400, tr!("conta desconhecida")))?;
+        let fechada = || Erro::novo(409, tr!("a sessão não está mais aberta"));
         let texto = std::fs::read_to_string(conta.dir.join("sessions").join(format!("{pid}.json"))).map_err(|_| fechada())?;
         let r: Value = serde_json::from_str(&texto).map_err(|_| fechada())?;
         if r.get("sessionId").and_then(Value::as_str) != Some(ag.session_id.as_str()) {
-            return Err(Erro::novo(409, "o processo não é mais desta sessão"));
+            return Err(Erro::novo(409, tr!("o processo não é mais desta sessão")));
         }
         if !procinfo::pid_alive(pid) {
             return Err(fechada());
         }
         let reg = RegisteredProc { started_at: r.get("startedAt").and_then(Value::as_f64), proc_start: r.get("procStart").and_then(Value::as_str).map(str::to_string) };
-        let proc = procinfo::read_proc_info(pid).ok_or_else(|| Erro::novo(409, "não consegui conferir o processo desta sessão (talvez já tenha encerrado)"))?;
+        let proc = procinfo::read_proc_info(pid).ok_or_else(|| Erro::novo(409, tr!("não consegui conferir o processo desta sessão (talvez já tenha encerrado)")))?;
         if !procinfo::same_process(&reg, &proc) {
-            return Err(Erro::novo(409, format!("o processo {pid} não é mais esta sessão do Claude Code (registro antigo?)")));
+            return Err(Erro::novo(409, trf!("o processo {pid} não é mais esta sessão do Claude Code (registro antigo?)", pid)));
         }
         let job = (r.get("kind").and_then(Value::as_str) == Some("bg"))
             .then(|| r.get("jobId").and_then(Value::as_str))
@@ -1030,12 +1357,11 @@ impl Sessoes {
         {
             return Ok(());
         }
-        let pid = rustix::process::Pid::from_raw(ext.pid as i32).ok_or("pid inválido")?;
-        rustix::process::kill_process(pid, rustix::process::Signal::TERM).map_err(|e| e.to_string())
+        crate::filho::encerrar_pid(ext.pid).map_err(|e| e.to_string())
     }
 
     fn parar_fundo(&self, job: &str, conta: &Conta) -> Result<(), String> {
-        let mut filho = Command::new(&self.int.cfg.claude_bin)
+        let mut filho = crate::sem_janela(&mut Command::new(&self.int.cfg.claude_bin))
             .args(["stop", job])
             .env_clear()
             .envs(self.ambiente(conta))
@@ -1048,13 +1374,13 @@ impl Sessoes {
         loop {
             match filho.try_wait() {
                 Ok(Some(s)) if s.success() => return Ok(()),
-                Ok(Some(s)) => return Err(format!("claude stop saiu com {s}")),
+                Ok(Some(s)) => return Err(trf!("claude stop saiu com {s}", s)),
                 Ok(None) if Instant::now() < limite => thread::sleep(Duration::from_millis(50)),
                 _ => {
                     // o processo que este app abriu agora, pelo PID dele
                     let _ = filho.kill();
                     let _ = filho.wait();
-                    return Err("claude stop não respondeu".into());
+                    return Err(tr!("claude stop não respondeu").into());
                 }
             }
         }
@@ -1084,6 +1410,65 @@ impl Drop for Vaga {
 }
 
 /// Espera `cond` ficar verdadeira por até `ate` (de 100 em 100 ms).
+/// Junta argumentos a mais do `claude` aos de uma sessão. O `--append-system-prompt` vale uma vez só na linha (o
+/// último ganharia): um segundo se junta ao texto do primeiro, separado por uma linha em branco.
+pub fn juntar_args(args: &mut Vec<String>, extra: Vec<String>) {
+    const APPEND: &str = "--append-system-prompt";
+    let mut it = extra.into_iter();
+    while let Some(a) = it.next() {
+        if a == APPEND
+            && let Some(texto) = it.next()
+        {
+            match args.iter().position(|x| x == APPEND).filter(|i| i + 1 < args.len()) {
+                Some(i) => {
+                    let antes = std::mem::take(&mut args[i + 1]);
+                    args[i + 1] = if antes.is_empty() { texto } else { format!("{antes}\n\n{texto}") };
+                }
+                None => args.extend([a, texto]),
+            }
+        } else {
+            args.push(a);
+        }
+    }
+}
+
+/// `--remote-control=<nome>` (com `=`: o valor é opcional na linha do Claude Code, e um nome começando com "-" ou um
+/// pedido logo depois não se confundem), ou só `--remote-control` sem um nome que preste. O nome vai numa linha só,
+/// sem caracteres de controle, com até 60 caracteres.
+pub fn arg_remoto(nome: Option<&str>) -> String {
+    let limpo: String = nome.unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let limpo: String = limpo.chars().take(60).collect::<String>().trim().to_string();
+    if limpo.is_empty() { "--remote-control".into() } else { format!("--remote-control={limpo}") }
+}
+
+/// O começo dos nomes provisórios do Remote Control: o Claude Code deixa só letras e números ASCII (o resto vira "-"),
+/// então os acentos saem antes ("Escritório" fica "Escritorio", não "escrit-rio"). Até 40 caracteres.
+pub fn prefixo_limpo(nome: &str) -> String {
+    let sem: String = nome
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'Á' | 'À' | 'Â' | 'Ã' | 'Ä' | 'Å' => 'A',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'É' | 'È' | 'Ê' | 'Ë' => 'E',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'Í' | 'Ì' | 'Î' | 'Ï' => 'I',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'Ó' | 'Ò' | 'Ô' | 'Õ' | 'Ö' => 'O',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'Ú' | 'Ù' | 'Û' | 'Ü' => 'U',
+            'ç' => 'c',
+            'Ç' => 'C',
+            'ñ' => 'n',
+            'Ñ' => 'N',
+            c if c.is_ascii_alphanumeric() => c,
+            _ => '-',
+        })
+        .collect();
+    let partes: Vec<&str> = sem.split('-').filter(|p| !p.is_empty()).collect();
+    partes.join("-").chars().take(40).collect::<String>().trim_end_matches('-').to_string()
+}
+
 fn esperar(ate: Duration, cond: impl Fn() -> bool) -> bool {
     let limite = Instant::now() + ate;
     loop {

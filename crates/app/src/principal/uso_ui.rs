@@ -6,7 +6,8 @@ use nucleo::tipos::{AccountInfo, UsageStatus, UsageWindow};
 
 const DIA: i64 = 86_400_000;
 
-/// A janela pronta para mostrar: a porcentagem (None = renovada depois da leitura) e o reinício.
+/// A janela pronta para mostrar: a porcentagem (None = renovada depois da leitura) e o reinício (o ícone de girar vai
+/// na frente, no desenho).
 struct Janela {
     pct: Option<f64>,
     reinicio: String,
@@ -35,14 +36,14 @@ fn janela(w: Option<&UsageWindow>, buscado: i64, agora: i64, periodo: i64) -> Op
         None => agora - buscado >= periodo,
     };
     if renovada {
-        return Some(Janela { pct: None, reinicio: "↻ renovada".into() });
+        return Some(Janela { pct: None, reinicio: tr!("renovada").into() });
     }
     let pct = w.utilization.clamp(0., 100.).round();
     let reinicio = match w.resets_at {
         None => String::new(),
         Some(r) if r - agora < DIA => {
             let d = r - agora;
-            format!("↻ {}", if d < 60_000 { "em menos de 1 min".to_string() } else { format!("em {}", duracao(d)) })
+            if d < 60_000 { tr!("em menos de 1 min").to_string() } else { trf!("em {tempo}", tempo = duracao(d)) }
         }
         Some(r) => {
             use chrono::{Datelike, TimeZone};
@@ -50,9 +51,11 @@ fn janela(w: Option<&UsageWindow>, buscado: i64, agora: i64, periodo: i64) -> Op
             let hora = x.format("%H:%M");
             let semana = ["seg.", "ter.", "qua.", "qui.", "sex.", "sáb.", "dom."];
             if (x.date_naive() - h.date_naive()).num_days() == 1 {
-                format!("↻ amanhã, {hora}")
+                trf!("amanhã, {hora}", hora)
+            } else if traducao::ingles() {
+                format!("{}, {hora}", traducao::dia_da_semana(x.weekday().num_days_from_sunday(), true))
             } else {
-                format!("↻ {}, {hora}", semana[x.weekday().num_days_from_monday() as usize])
+                format!("{}, {hora}", semana[x.weekday().num_days_from_monday() as usize])
             }
         }
     };
@@ -62,22 +65,22 @@ fn janela(w: Option<&UsageWindow>, buscado: i64, agora: i64, periodo: i64) -> Op
 fn ha(at: i64, agora: i64) -> String {
     let d = agora - at;
     if d < 5_000 {
-        "agora".into()
+        tr!("agora").into()
     } else if d < 60_000 {
-        format!("há {} s", d / 1000)
+        trf!("há {n} s", n = d / 1000)
     } else if d < 3_600_000 {
-        format!("há {} min", d / 60_000)
+        trf!("há {n} min", n = d / 60_000)
     } else if d < DIA {
-        format!("há {} h", d / 3_600_000)
+        trf!("há {n} h", n = d / 3_600_000)
     } else {
-        format!("há {} d", d / DIA)
+        trf!("há {n} d", n = d / DIA)
     }
 }
 
-/// Quanto cabe de cada cartão de conta na barra de cima.
+/// Quanto cabe de cada cartão de conta na barra de cima (o nome e a pasta da conta ficam na dica).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Cartao {
-    /// a pasta da conta, as barras e o "↻ em …"
+    /// as barras e o reinício ("em …")
     Cheio,
     /// as barras
     Compacto,
@@ -99,7 +102,7 @@ pub(super) fn tamanho_do_cartao(largura: f32, contas: usize) -> Cartao {
 
 impl Principal {
     /// Os cartões das contas (só com a opção ligada). A janela estreita encolhe os cartões em vez de deixar eles por
-    /// cima dos botões: primeiro saem a pasta da conta e o "↻ em …", depois as barras (ficam as porcentagens).
+    /// cima dos botões: primeiro sai o reinício ("em …"), depois as barras (ficam as porcentagens).
     pub(super) fn cartoes_de_uso(&self, contas: &[AccountInfo], largura: f32, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !crate::preferencias::Preferencias::global(cx).mostrar_uso || contas.is_empty() {
             return None;
@@ -107,42 +110,45 @@ impl Principal {
         let tamanho = tamanho_do_cartao(largura, contas.len());
         let agora = crate::escritorio::agora_ms();
         let nivel = |p: f64| if p >= 80. { t.erro } else if p >= 50. { t.aviso } else { t.sucesso };
+        // cada linha com a altura da letra: as duas cabem na barra de cima, centradas, sem encostar nas bordas
+        let linha = |apagado: bool| div().flex().items_center().h(px(13.)).text_size(px(10.5)).line_height(px(13.)).when(apagado, |d| d.opacity(0.55));
         let medidor = |rotulo: &'static str, j: Option<Janela>, apagado: bool| {
             let (pct, reinicio) = match &j {
                 Some(j) => (j.pct, j.reinicio.clone()),
                 None => (None, String::new()),
             };
             let cor = pct.map(nivel).unwrap_or(t.apagado);
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .h(px(11.))
-                .text_size(px(9.5))
-                .line_height(px(11.))
-                .when(apagado, |d| d.opacity(0.55))
-                .child(div().w(px(36.)).flex_none().text_color(t.apagado).child(rotulo))
+            linha(apagado)
+                .gap(px(8.))
+                .child(div().w(px(42.)).flex_none().text_color(t.apagado).child(rotulo))
                 // a barra em pedaços (como o app original), com a parte usada na cor do nível
-                .child(div().flex_1().h(px(6.)).relative().child(div().absolute().inset_0().flex().gap(px(1.)).children((0..20).map(|i| {
+                .child(div().flex_1().h(px(5.)).flex().gap(px(1.)).children((0..20).map(|i| {
                     let cheio = pct.is_some_and(|p| (i as f64) < (p / 5.).floor().max(if p > 0. { 1. } else { 0. }));
-                    div().flex_1().h_full().bg(if cheio { cor } else { t.tinta(0.1) })
-                }))))
-                .child(div().w(px(32.)).flex_none().flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_size(px(10.)).text_color(if pct.is_some() { cor } else { t.apagado }).child(pct.map(|p| format!("{p}%")).unwrap_or_else(|| "—".into())))
-                .when(tamanho == Cartao::Cheio, |d| d.child(div().w(px(78.)).flex_none().truncate().text_color(t.apagado).child(reinicio)))
+                    div().flex_1().h_full().rounded(px(1.)).bg(if cheio { cor } else { t.tinta(0.1) })
+                })))
+                .child(div().w(px(32.)).flex_none().flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(if pct.is_some() { cor } else { t.apagado }).child(pct.map(|p| format!("{p}%")).unwrap_or_else(|| "—".into())))
+                // o reinício com o ícone de girar (o "↻" em texto saía torto nesse tamanho)
+                .when(tamanho == Cartao::Cheio, |d| {
+                    d.child(
+                        div()
+                            .w(px(86.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.))
+                            .text_color(t.apagado)
+                            .when(!reinicio.is_empty(), |d| d.child(icone("rotate-cw").flex_none().size(px(9.)).text_color(t.apagado)))
+                            .child(div().min_w_0().truncate().child(reinicio)),
+                    )
+                })
         };
         // só as porcentagens (a janela estreita)
         let mini = |rotulo: &'static str, j: Option<Janela>, apagado: bool| {
             let pct = j.and_then(|j| j.pct);
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .h(px(11.))
-                .text_size(px(9.5))
-                .line_height(px(11.))
-                .when(apagado, |d| d.opacity(0.55))
+            linha(apagado)
+                .gap(px(6.))
                 .child(div().w(px(30.)).flex_none().text_color(t.apagado).child(rotulo))
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(10.)).text_color(pct.map(nivel).unwrap_or(t.apagado)).child(pct.map(|p| format!("{p}%")).unwrap_or_else(|| "—".into())))
+                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(pct.map(nivel).unwrap_or(t.apagado)).child(pct.map(|p| format!("{p}%")).unwrap_or_else(|| "—".into())))
         };
         Some(
             div()
@@ -155,7 +161,16 @@ impl Principal {
                     let com_janelas = u.is_some_and(|u| u.five_hour.is_some() || u.seven_day.is_some());
                     let antigo = com_janelas && a.usage_status != UsageStatus::Ok;
                     let cor = crate::tema::cor(&a.color).unwrap_or(t.apagado);
-                    let sub = a.email.clone().unwrap_or_else(|| a.config_dir.clone());
+                    // o nome, a conta e a idade dos números na dica: o cartão fica só com o quadrado e as barras
+                    let mut dica = a.name.clone();
+                    if let Some(e) = &a.email {
+                        dica.push_str(&format!(" · {e}"));
+                    } else if !a.config_dir.is_empty() {
+                        dica.push_str(&format!(" · {}", a.config_dir));
+                    }
+                    if let Some(u) = u.filter(|_| antigo) {
+                        dica.push_str(&format!("\n{}", trf!("Atualizado {quando}", quando = ha(u.fetched_at, agora))));
+                    }
                     div()
                         .id(SharedString::from(format!("uso:{}", a.id)))
                         .flex()
@@ -167,36 +182,24 @@ impl Principal {
                             Cartao::Mini => d.flex_none(),
                         })
                         .px(px(8.))
-                        .py(px(2.))
                         .rounded(px(6.))
-                        .child(div().flex_none().size(px(24.)).rounded(px(5.)).bg(cor).flex().items_center().justify_center().font_weight(FontWeight::BOLD).text_size(px(12.)).text_color(gpui::rgb(0x111111)).child(a.short.clone()))
+                        .tooltip(crate::dica::dica(dica))
+                        .child(div().flex_none().size(px(22.)).rounded(px(5.)).bg(cor).flex().items_center().justify_center().font_weight(FontWeight::BOLD).text_size(px(11.5)).text_color(gpui::rgb(0x111111)).child(a.short.clone()))
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(1.))
+                                .justify_center()
+                                .gap(px(3.))
                                 .flex_1()
                                 .min_w_0()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_baseline()
-                                        .gap(px(6.))
-                                        .min_w_0()
-                                        .h(px(13.))
-                                        .line_height(px(13.))
-                                        .text_size(px(11.))
-                                        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(a.name.clone()))
-                                        .when(tamanho == Cartao::Cheio, |d| d.child(div().min_w_0().truncate().text_size(px(10.5)).text_color(t.fraco).child(sub)))
-                                        .when_some(u.filter(|_| antigo), |d, u| d.child(div().flex_none().ml_auto().text_size(px(10.)).text_color(t.aviso).child(ha(u.fetched_at, agora)))),
-                                )
                                 .when(com_janelas, |d| {
                                     let u = u.expect("com janelas");
                                     let (j5, j7) = (janela(u.five_hour.as_ref(), u.fetched_at, agora, 5 * 3_600_000), janela(u.seven_day.as_ref(), u.fetched_at, agora, 7 * DIA));
                                     if tamanho == Cartao::Mini {
-                                        d.child(mini("5h", j5, antigo)).child(mini("Sem.", j7, antigo))
+                                        d.child(mini("5h", j5, antigo)).child(mini(tr!("Sem."), j7, antigo))
                                     } else {
-                                        d.child(medidor("5h", j5, antigo)).child(medidor("Semana", j7, antigo))
+                                        d.child(medidor("5h", j5, antigo)).child(medidor(tr!("Semana"), j7, antigo))
                                     }
                                 })
                                 .when(!com_janelas && tamanho != Cartao::Mini, |d| {
@@ -207,7 +210,7 @@ impl Principal {
                                             .gap(px(8.))
                                             .text_size(px(11.5))
                                             .text_color(t.apagado)
-                                            .child("sem dados de uso")
+                                            .child(tr!("sem dados de uso"))
                                             .child(
                                                 div()
                                                     .id(SharedString::from(format!("uso-ativar:{}", a.id)))
@@ -217,7 +220,7 @@ impl Principal {
                                                         this.ajuda_aberta = true;
                                                         cx.notify();
                                                     }))
-                                                    .child("Como ativar"),
+                                                    .child(tr!("Como ativar")),
                                             ),
                                     )
                                 }),

@@ -27,7 +27,7 @@ pub enum Tipo {
     Link,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Entrada {
     pub nome: String,
     /// Caminho relativo à raiz, com "/".
@@ -72,7 +72,7 @@ fn dentro(raiz: &Path, p: &Path) -> bool {
 /// existe, aberto por um link de fora da sala). Só a aba usa isto (ler, salvar, a versão no disco); criar, renomear,
 /// apagar e mover continuam presos à pasta da sala.
 pub fn resolver_aba(raiz: &Path, caminho: &str) -> Option<PathBuf> {
-    if caminho.starts_with('/') && !caminho.contains('\0') {
+    if nucleo::caminhos::e_absoluto(caminho) && !caminho.contains('\0') {
         let real = std::fs::canonicalize(caminho).ok()?;
         return real.is_file().then_some(real);
     }
@@ -256,35 +256,29 @@ pub fn nome_da_linguagem(l: &str) -> &'static str {
         "css" => "CSS",
         "html" => "HTML",
         "sql" => "SQL",
-        _ => "Texto",
+        _ => tr!("Texto"),
     }
-}
-
-/// O ícone da árvore (como `client/src/ide/icones.ts`: livro no Markdown, pastas abertas e fechadas).
-pub fn icone_do_arquivo(nome: &str) -> &'static str {
-    let n = nome.to_lowercase();
-    if n.ends_with(".md") || n.ends_with(".markdown") {
-        return "book-open";
-    }
-    if n.ends_with(".json") || n.ends_with(".toml") || n.ends_with(".yaml") || n.ends_with(".yml") {
-        return "file-cog";
-    }
-    if [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp"].iter().any(|e| n.ends_with(e)) {
-        return "file-image";
-    }
-    if [".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".py", ".go", ".c", ".h", ".cpp", ".java", ".sh", ".css", ".html", ".lua"].iter().any(|e| n.ends_with(e)) {
-        return "file-code";
-    }
-    "file"
 }
 
 // ---------------------------------------------------------------- a vista
 
+pub mod busca;
 pub mod escrita;
 pub mod git;
+pub mod git_acoes;
+pub mod git_clonar;
+pub mod git_remotos;
+pub mod github;
+// a aba Git: as leituras (o grafo, a busca, comparar, o histórico do arquivo, o blame) e o que reescreve
+pub mod git_grafo;
+pub mod git_reescrever;
+pub mod icones;
+pub mod visor3d;
 mod vista;
+#[cfg(test)]
+pub(crate) use vista::testes_arrasto;
 
-pub use vista::{pontuar, texto_da_mencao, Ide};
+pub use vista::{agente_do_id, id_da_conversa, iniciar_linguagens, RenomearSimbolo, mudar_rigor_python, pontuar, rigor_python_do_vscode, texto_da_mencao, ArrastoAba, Fechada, Ide, PedidoConversa, DE_FORA, DE_PAINEL};
 
 /// Um arquivo da árvore sendo arrastado (para o terminal: o caminho vai colado nele).
 #[derive(Clone, Debug)]
@@ -293,6 +287,9 @@ pub struct ArrastoArquivo {
     /// Saindo da janela vira um arrasto do sistema (Nautilus, Slack…) com estes arquivos: a seleção, se o item faz
     /// parte dela; senão, só ele.
     pub todos: Vec<std::path::PathBuf>,
+    /// Arrastado da árvore da IDE: a pasta da sala e os itens (relativos a ela), para mover ou copiar soltando numa
+    /// pasta da mesma árvore (`ide/vista/arvore_arrasto.rs`). Das Alterações, None.
+    pub da_arvore: Option<(std::path::PathBuf, Vec<String>)>,
 }
 
 /// O que segue o mouse durante o arrasto: o nome do arquivo.

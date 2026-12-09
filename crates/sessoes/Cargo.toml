@@ -5,16 +5,24 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+traducao = { path = "../traducao" }
 nucleo = { path = "../nucleo" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"
-libc = "0.2"
-rustix = { version = "1", features = ["pty", "termios", "process", "fs", "stdio", "rand"] }
 alacritty_terminal = "0.26"
 # o ⚠️ com duas colunas, como no terminal da interface
 grade = { path = "../grade" }
 sha1_smol = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["pty", "termios", "process", "fs", "stdio", "rand"] }
+
+# no Windows: o ConPTY, o socket AF_UNIX do Windows 10+ e a API do sistema (processos, Job Objects)
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Pipes", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_Registry"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -139,7 +139,7 @@ impl Principal {
                 tt.projetos[k].lista = l;
                 tt.erro = None;
             }
-            Err(e) => tt.erro = Some(format!("Não consegui gravar: {e}")),
+            Err(e) => tt.erro = Some(trf!("Não consegui gravar: {e}", e)),
         }
         self.tarefas_urgentes = urgentes(&tt.projetos);
         cx.notify();
@@ -149,7 +149,7 @@ impl Principal {
     fn ir_para_tarefas(&mut self, sala: PathBuf, nome: String, cx: &mut Context<Self>) {
         let snap = self.escritorio.read(cx).snapshot.clone();
         let caminho = sala.to_string_lossy().to_string();
-        let room = snap.rooms.iter().find(|r| r.path.trim_end_matches('/') == caminho.trim_end_matches('/')).cloned().or_else(|| {
+        let room = snap.rooms.iter().find(|r| r.path.trim_end_matches(nucleo::caminhos::SEPARADORES) == caminho.trim_end_matches(nucleo::caminhos::SEPARADORES)).cloned().or_else(|| {
             serde_json::from_value::<nucleo::tipos::RoomInfo>(serde_json::json!({ "id": caminho, "name": nome, "path": caminho })).ok()
         });
         let Some(room) = room else { return };
@@ -168,7 +168,7 @@ impl Principal {
     /// As feitas de todos os projetos por dia; dentro do dia, por projeto (o nome leva às tarefas dele) e por seção.
     fn feitas_de_todos(&self, tt: &TodasTarefas, t: &Tema, ui: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hoje = tf::hoje();
-        let cores: Vec<(String, gpui::Hsla)> = self.escritorio.read(cx).snapshot.rooms.iter().map(|r| (r.path.trim_end_matches('/').to_string(), cor_da_sala(r.seed))).collect();
+        let cores: Vec<(String, gpui::Hsla)> = self.escritorio.read(cx).snapshot.rooms.iter().map(|r| (r.path.trim_end_matches(nucleo::caminhos::SEPARADORES).to_string(), cor_da_sala(r.seed))).collect();
         let mut out = Vec::new();
         let grupos = tf::feitas_por_dia(tt.projetos.iter().enumerate().flat_map(|(k, p)| p.lista.tarefas.iter().enumerate().map(move |(i, t)| ((k, i), t))));
         for (dia, itens) in grupos {
@@ -181,7 +181,7 @@ impl Principal {
                 let p = &tt.projetos[k];
                 let do_projeto: Vec<usize> = itens.iter().filter(|(x, _)| *x == k).map(|(_, i)| *i).collect();
                 let c = p.sala.to_string_lossy();
-                let cor = cores.iter().find(|(x, _)| x == c.trim_end_matches('/')).map(|(_, c)| *c).unwrap_or(t.apagado);
+                let cor = cores.iter().find(|(x, _)| x == c.trim_end_matches(nucleo::caminhos::SEPARADORES)).map(|(_, c)| *c).unwrap_or(t.apagado);
                 let (sala, nome) = (p.sala.clone(), p.nome.clone());
                 out.push(
                     div()
@@ -196,7 +196,7 @@ impl Principal {
                         .text_color(t.texto)
                         .font_weight(FontWeight::SEMIBOLD)
                         .hover(|d| d.bg(t.hover))
-                        .tooltip(crate::dica::dica("Abrir as tarefas deste projeto"))
+                        .tooltip(crate::dica::dica(tr!("Abrir as tarefas deste projeto")))
                         .on_click(cx.listener(move |this, _, _, cx| this.ir_para_tarefas(sala.clone(), nome.clone(), cx)))
                         .child(div().size(px(8.)).rounded(px(2.)).bg(cor))
                         .child(p.nome.clone())
@@ -220,10 +220,10 @@ impl Principal {
         let largura = (f32::from(v.width) - 32.).min(820.);
         let altura = (f32::from(v.height) * 0.9).min(900.);
         let hoje = tf::hoje();
-        let cores: Vec<(String, gpui::Hsla)> = self.escritorio.read(cx).snapshot.rooms.iter().map(|r| (r.path.trim_end_matches('/').to_string(), cor_da_sala(r.seed))).collect();
+        let cores: Vec<(String, gpui::Hsla)> = self.escritorio.read(cx).snapshot.rooms.iter().map(|r| (r.path.trim_end_matches(nucleo::caminhos::SEPARADORES).to_string(), cor_da_sala(r.seed))).collect();
         let cor_do_projeto = |sala: &PathBuf| {
             let c = sala.to_string_lossy();
-            cores.iter().find(|(p, _)| p == c.trim_end_matches('/')).map(|(_, c)| *c).unwrap_or(t.apagado)
+            cores.iter().find(|(p, _)| p == c.trim_end_matches(nucleo::caminhos::SEPARADORES)).map(|(_, c)| *c).unwrap_or(t.apagado)
         };
         // (urgência ou sem prazo, prazo, projeto, tarefa)
         let mut itens: Vec<(Option<Urgencia>, Option<chrono::NaiveDate>, usize, usize)> = Vec::new();
@@ -237,7 +237,7 @@ impl Principal {
             }
         }
         itens.sort_by_key(|x| (x.0.is_none(), x.0, x.1, x.2, x.3));
-        let grupos: [(Option<Urgencia>, &str); 5] = [(Some(Urgencia::Atrasada), "Atrasadas"), (Some(Urgencia::Hoje), "Hoje"), (Some(Urgencia::Semana), "Esta semana"), (Some(Urgencia::Depois), "Mais para frente"), (None, "Sem prazo")];
+        let grupos: [(Option<Urgencia>, &str); 5] = [(Some(Urgencia::Atrasada), tr!("Atrasadas")), (Some(Urgencia::Hoje), tr!("Hoje")), (Some(Urgencia::Semana), tr!("Esta semana")), (Some(Urgencia::Depois), tr!("Mais para frente")), (None, tr!("Sem prazo"))];
         let mut corpo: Vec<AnyElement> = Vec::new();
         let feitas: usize = tt.projetos.iter().map(|p| p.lista.tarefas.iter().filter(|t| t.feita).count()).sum();
         let grupos: Vec<(Option<Urgencia>, &str)> = if tt.vendo_feitas { Vec::new() } else { grupos.to_vec() };
@@ -313,7 +313,7 @@ impl Principal {
                                 .text_size(px(ui * 0.8))
                                 .text_color(t.apagado)
                                 .hover(|d| d.bg(t.hover).text_color(t.texto))
-                                .tooltip(crate::dica::dica("Abrir as tarefas deste projeto"))
+                                .tooltip(crate::dica::dica(tr!("Abrir as tarefas deste projeto")))
                                 .on_click(cx.listener(move |this, _, _, cx| this.ir_para_tarefas(sala.clone(), nome.clone(), cx)))
                                 .child(div().size(px(7.)).rounded(px(2.)).bg(cor))
                                 .child(p.nome.clone()),
@@ -329,12 +329,12 @@ impl Principal {
         let abertas = itens.len();
         let vazio = if tt.vendo_feitas { feitas == 0 } else { itens.is_empty() };
         let resumo = if !tt.carregado {
-            "Carregando…".to_string()
+            tr!("Carregando…").to_string()
         } else if vazio || tt.vendo_feitas {
             String::new()
         } else {
             let projetos = itens.iter().map(|x| x.2).collect::<HashSet<_>>().len();
-            format!("{} abertas em {} {}", itens.len(), projetos, if projetos == 1 { "projeto" } else { "projetos" })
+            if projetos == 1 { trf!("{n} abertas em 1 projeto", n = itens.len()) } else { trf!("{n} abertas em {projetos} projetos", n = itens.len(), projetos) }
         };
         Some(
             div()
@@ -370,11 +370,11 @@ impl Principal {
                                 .gap(px(12.))
                                 .px(px(22.))
                                 .pt(px(16.))
-                                .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child("Tarefas"))
+                                .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child(tr!("Tarefas")))
                                 .child(div().text_color(t.apagado).child(resumo))
                                 .child(div().flex_1())
                                 .child(troca(
-                                    [("Abertas", abertas, !tt.vendo_feitas), ("Feitas", feitas, tt.vendo_feitas)],
+                                    [(tr!("Abertas"), abertas, !tt.vendo_feitas), (tr!("Feitas"), feitas, tt.vendo_feitas)],
                                     &t,
                                     cx.listener(|this, i: &usize, _, cx| {
                                         if let Some(tt) = this.todas_tarefas.as_mut() {
@@ -417,8 +417,8 @@ impl Principal {
                                             .items_center()
                                             .gap(px(6.))
                                             .text_color(t.apagado)
-                                            .child(div().text_color(t.texto).child(if tt.vendo_feitas { "Nada marcado como feito ainda" } else { "Nenhuma tarefa aberta" }))
-                                            .child("Cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). As de todos aparecem aqui, por prazo."),
+                                            .child(div().text_color(t.texto).child(if tt.vendo_feitas { tr!("Nada marcado como feito ainda") } else { tr!("Nenhuma tarefa aberta") }))
+                                            .child(tr!("Cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). As de todos aparecem aqui, por prazo.")),
                                     )
                                 })
                                 .children(corpo),

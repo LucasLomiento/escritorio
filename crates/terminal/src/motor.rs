@@ -175,6 +175,20 @@ impl Motor {
         self.celula_px = celula;
     }
 
+    /// "Limpar terminal", como o do VS Code (o `clear()` do xterm.js): o histórico e a tela somem, menos a linha do
+    /// cursor (o prompt), que sobe para o alto com o cursor onde estava. O programa não fica sabendo.
+    pub fn limpar_tela(&mut self) {
+        let linha = self.term.grid().cursor.point.line.0.max(0);
+        if linha > 0 {
+            // CSI n S: rola a tela n linhas para cima (o que sai vai para o histórico, apagado logo abaixo)
+            self.parser.advance(&mut self.term, format!("\x1b[{linha}S").as_bytes());
+            let col = self.term.grid().cursor.point.column.0;
+            self.parser.advance(&mut self.term, format!("\x1b[1;{}H", col + 1).as_bytes());
+        }
+        self.term.grid_mut().clear_history();
+        self.term.scroll_display(alacritty_terminal::grid::Scroll::Bottom);
+    }
+
     /// O texto colado como o xterm.js manda: quebras de linha viram CR e, se o programa pediu, vai entre colchetes
     /// (`CSI 200~` … `CSI 201~`).
     pub fn colagem(&self, texto: &str) -> String {
@@ -188,13 +202,44 @@ impl Motor {
         }
     }
 
+    /// O texto para rodar no programa (o "Rodar no terminal" do editor): a colagem dele, sem as quebras de linha do fim,
+    /// e o Enter. Com a colagem entre colchetes, as várias linhas entram juntas e o Enter roda tudo.
+    pub fn para_rodar(&self, texto: &str) -> String {
+        format!("{}\r", self.colagem(texto.trim_end_matches(['\n', '\r'])))
+    }
+
     /// O texto de uma linha da tela visível (0 = a de cima), sem os espaços do fim.
     pub fn linha_visivel(&self, i: usize) -> String {
         let grade = self.term.grid();
         if i >= grade.screen_lines() {
             return String::new();
         }
-        let linha = Line(i as i32 - grade.display_offset() as i32);
+        self.texto_da_linha(Line(i as i32 - grade.display_offset() as i32))
+    }
+
+    /// As últimas `n` linhas de texto (o histórico e a tela, sem as cores), sem as linhas em branco do fim. Na tela
+    /// alternativa (um programa de tela cheia), a dele.
+    pub fn ultimas_linhas(&self, n: usize) -> Vec<String> {
+        let grade = self.term.grid();
+        let (topo, fundo) = (grade.topmost_line().0, grade.bottommost_line().0);
+        let mut v: Vec<String> = Vec::new();
+        let mut l = fundo;
+        // de baixo para cima, até juntar `n` (as em branco do fim não contam)
+        while l >= topo && v.len() < n + grade.screen_lines() {
+            v.push(self.texto_da_linha(Line(l)));
+            l -= 1;
+        }
+        v.reverse();
+        while v.last().is_some_and(|x| x.is_empty()) {
+            v.pop();
+        }
+        let tirar = v.len().saturating_sub(n);
+        v.drain(..tirar);
+        v
+    }
+
+    fn texto_da_linha(&self, linha: Line) -> String {
+        let grade = self.term.grid();
         let row = &grade[linha];
         let mut s = String::new();
         for c in 0..grade.columns() {
@@ -225,6 +270,21 @@ mod testes {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn ultimas_linhas_do_historico_e_da_tela() {
+        let mut m = Motor::novo(20, 3);
+        let cores = Cores::default();
+        m.alimentar(b"um\r\ndois\r\ntres\r\nquatro\r\ncinco", &cores);
+        // "um" e "dois" já subiram para o histórico
+        assert_eq!(m.ultimas_linhas(10), vec!["um", "dois", "tres", "quatro", "cinco"]);
+        assert_eq!(m.ultimas_linhas(2), vec!["quatro", "cinco"]);
+        // as em branco do fim não contam
+        let mut m = Motor::novo(20, 5);
+        m.alimentar(b"a\r\n\r\nb\r\n", &cores);
+        assert_eq!(m.ultimas_linhas(10), vec!["a", "", "b"]);
+        assert!(Motor::novo(20, 5).ultimas_linhas(10).is_empty());
     }
 
     #[test]
@@ -272,6 +332,15 @@ mod testes {
     }
 
     #[test]
+    fn rodar_cola_e_manda_o_enter() {
+        let mut m = Motor::novo(20, 5);
+        assert_eq!(m.para_rodar("ls -la\n"), "ls -la\r");
+        m.alimentar(b"\x1b[?2004h", &Cores::default());
+        assert_eq!(m.para_rodar("ls"), "\x1b[200~ls\x1b[201~\r");
+        assert_eq!(m.para_rodar("cd /tmp\r\nls\r\n\n"), "\x1b[200~cd /tmp\rls\x1b[201~\r");
+    }
+
+    #[test]
     fn historico_e_caracteres_largos() {
         let mut m = Motor::novo(10, 3);
         let cores = Cores::default();
@@ -293,6 +362,28 @@ mod testes {
         assert_eq!((m.cols(), m.linhas()), (30, 8));
         assert_eq!(m.linha_visivel(0), "");
         assert_eq!(m.colagem("a"), "a");
+    }
+
+    #[test]
+    fn limpar_tela_deixa_so_a_linha_do_cursor_no_alto() {
+        let mut m = Motor::novo(20, 4);
+        let cores = Cores::default();
+        for i in 0..10 {
+            m.alimentar(format!("saida {i}\r\n").as_bytes(), &cores);
+        }
+        m.alimentar(b"PS C:\\> dir", &cores);
+        assert!(m.term.grid().history_size() > 0);
+        m.limpar_tela();
+        assert_eq!(m.term.grid().history_size(), 0);
+        assert_eq!((0..4).map(|i| m.linha_visivel(i)).collect::<Vec<_>>(), ["PS C:\\> dir", "", "", ""]);
+        // o cursor continua no fim do que foi digitado: o que vier depois segue na mesma linha
+        m.alimentar(b" /w", &cores);
+        assert_eq!(m.linha_visivel(0), "PS C:\\> dir /w");
+        // com o cursor já no alto, só o histórico sai
+        let mut m = Motor::novo(20, 4);
+        m.alimentar(b"$ ", &cores);
+        m.limpar_tela();
+        assert_eq!(m.linha_visivel(0), "$");
     }
 
     #[test]

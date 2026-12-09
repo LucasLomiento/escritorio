@@ -16,8 +16,16 @@
 //! vista.update(cx, |v, cx| { v.limpar(cx); v.redimensionar_para(a.cols, a.rows, cx); v.alimentar(a.tela.as_bytes(), cx) });
 //! ```
 
+// o texto visível (a caixa da busca) em tr!/trf!, com o inglês em crates/traducao/en/terminal.toml
+#[macro_use]
+extern crate traducao;
+
+#[cfg(windows)]
+pub mod area_de_transferencia;
+pub mod busca;
 pub mod caixas;
 pub mod claude;
+pub mod colagem;
 pub mod links;
 pub mod cores;
 mod emoji;
@@ -28,9 +36,20 @@ pub mod teclas;
 mod vista;
 
 pub use cores::Cores;
-pub use vista::{EventoTerminal, Fonte, TerminalView};
+pub use colagem::citar_caminho;
+pub use vista::{EventoTerminal, Fonte, GravarImagem, TerminalView};
 
 gpui::actions!(terminal, [TabNoTerminal, TabParaTrasNoTerminal]);
+
+/// As teclas que o próprio terminal trata (buscar, copiar, colar, rolar), do jeito que o app as configurou: o app põe
+/// este global; sem ele, valem as padrão ([`teclas::atalho`]). O resto das teclas vai ao programa.
+#[derive(Clone)]
+pub struct AtalhosDoTerminal(pub std::rc::Rc<QualAtalho>);
+
+/// A pergunta do [`AtalhosDoTerminal`]: a tecla é de qual atalho do terminal (`None`: vai ao programa).
+pub type QualAtalho = dyn Fn(&gpui::Keystroke, &gpui::App) -> Option<teclas::Atalho>;
+
+impl gpui::Global for AtalhosDoTerminal {}
 
 static LARGURA_CELULA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 

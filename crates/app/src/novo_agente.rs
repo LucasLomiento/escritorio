@@ -32,8 +32,12 @@ pub struct AnexoNovo {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AcaoNovo {
     Anexar,
+    /// Escolher a pasta do projeto no seletor de pastas do sistema.
+    Procurar,
     Tirar(usize),
     Ditar,
+    /// Liga ou desliga o Remote Control desta sessão.
+    ControleRemoto,
 }
 
 /// "820 B", "12 KB", "1,5 MB"
@@ -43,7 +47,7 @@ pub fn tamanho(n: u64) -> String {
     } else if n < 1024 * 1024 {
         format!("{} KB", (n as f64 / 1024.).round())
     } else {
-        format!("{:.1} MB", n as f64 / 1024. / 1024.).replace('.', ",")
+        traducao::decimal(format!("{:.1} MB", n as f64 / 1024. / 1024.))
     }
 }
 
@@ -66,8 +70,7 @@ pub fn nome_seguro(raw: &str) -> String {
 
 /// A pasta dos anexos deste app (`$XDG_DATA_HOME/escritorio-rs/anexos`).
 pub fn pasta_dos_anexos() -> PathBuf {
-    let base = std::env::var("XDG_DATA_HOME").ok().filter(|x| x.starts_with('/')).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())).join(".local/share"));
-    base.join("escritorio-rs").join("anexos")
+    nucleo::Config::padrao().dados.join("anexos")
 }
 
 /// Copia os anexos para uma pasta nova (700; arquivos 600), com nomes únicos. Devolve os caminhos, na ordem.
@@ -98,7 +101,7 @@ pub fn gravar_anexos(raiz: &Path, carimbo: &str, arquivos: &[PathBuf]) -> Result
         }
         usados.insert(nome.to_lowercase());
         let destino = pasta.join(&nome);
-        let dados = std::fs::read(a).map_err(|e| format!("não deu para ler {}: {e}", a.display()))?;
+        let dados = std::fs::read(a).map_err(|e| trf!("não deu para ler {arquivo}: {e}", arquivo = a.display(), e))?;
         let mut op = std::fs::OpenOptions::new();
         op.write(true).create_new(true);
         #[cfg(unix)]
@@ -116,7 +119,7 @@ pub fn pedido_com_anexos(pedido: &str, caminhos: &[PathBuf]) -> String {
         return pedido.to_string();
     }
     let lista: Vec<String> = caminhos.iter().map(|p| format!("- {}", p.display())).collect();
-    let cabeca = if caminhos.len() == 1 { "Anexo enviado pelo Escritório (leia antes de começar):" } else { "Anexos enviados pelo Escritório (leia antes de começar):" };
+    let cabeca = if caminhos.len() == 1 { tr!("Anexo enviado pelo Crew (leia antes de começar):") } else { tr!("Anexos enviados pelo Crew (leia antes de começar):") };
     let antes = if pedido.trim().is_empty() { String::new() } else { format!("{}\n\n", pedido.trim_end()) };
     format!("{antes}{cabeca}\n{}", lista.join("\n"))
 }
@@ -141,7 +144,7 @@ pub fn pastas(snap: &OfficeSnapshot) -> Vec<Pasta> {
         let e = ultima.entry(a.room_id.as_str()).or_default();
         *e = (*e).max(a.last_event_at);
     }
-    let mut salas: Vec<_> = snap.rooms.iter().filter(|r| r.path.starts_with('/')).collect();
+    let mut salas: Vec<_> = snap.rooms.iter().filter(|r| nucleo::caminhos::e_absoluto(&r.path)).collect();
     salas.sort_by_key(|r| std::cmp::Reverse(ultima.get(r.id.as_str()).copied().unwrap_or(0)));
     let mut vistas = std::collections::HashSet::new();
     salas
@@ -158,7 +161,7 @@ pub fn ha_quanto(at: i64, agora: i64) -> String {
     }
     let d = (agora - at).max(0);
     if d < 60_000 {
-        "agora".into()
+        tr!("agora").into()
     } else if d < 3_600_000 {
         format!("{} min", d / 60_000)
     } else if d < 86_400_000 {
@@ -180,11 +183,13 @@ pub struct NovoAgente {
     pub gravando: Option<crate::ditado::Gravacao>,
     pub transcrevendo: bool,
     pub ocupado: bool,
+    /// Remote Control nesta sessão (`None` = o padrão das Configurações).
+    pub controle_remoto: Option<bool>,
 }
 
 impl NovoAgente {
     pub fn novo() -> Self {
-        let mut n = NovoAgente { escolhida: None, outra: false, caminho: None, pedido: None, status: None, anexos: Vec::new(), whisper: crate::ditado::whisper(), gravando: None, transcrevendo: false, ocupado: false };
+        let mut n = NovoAgente { escolhida: None, outra: false, caminho: None, pedido: None, status: None, anexos: Vec::new(), whisper: crate::ditado::whisper(), gravando: None, transcrevendo: false, ocupado: false, controle_remoto: None };
         // só para os testes na tela (o seletor de arquivos do sistema abriria fora do Xvfb)
         if let Ok(v) = std::env::var("ESCRITORIO_RS_TESTE_ANEXOS") {
             n.juntar(&v.split(':').filter(|x| !x.is_empty()).map(PathBuf::from).collect::<Vec<_>>());
@@ -196,7 +201,7 @@ impl NovoAgente {
     pub fn juntar(&mut self, caminhos: &[PathBuf]) {
         for p in caminhos {
             if self.anexos.len() >= ANEXOS_MAX {
-                self.status = Some((format!("No máximo {ANEXOS_MAX} anexos por pedido."), true));
+                self.status = Some((trf!("No máximo {n} anexos por pedido.", n = ANEXOS_MAX), true));
                 break;
             }
             let Ok(m) = std::fs::metadata(p) else { continue };
@@ -205,7 +210,7 @@ impl NovoAgente {
             }
             let nome = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             if m.len() > ANEXO_MAX_BYTES {
-                self.status = Some((format!("{nome} passa de 15 MB."), true));
+                self.status = Some((trf!("{nome} passa de 15 MB.", nome), true));
                 continue;
             }
             let imagem = crate::conversa::tipo_de_imagem(p).and_then(|t| {
@@ -239,10 +244,10 @@ impl NovoAgente {
 
     fn garantir_campos(&mut self, window: &mut Window, cx: &mut App) {
         if self.caminho.is_none() {
-            self.caminho = Some(cx.new(|cx| InputState::new(window, cx).placeholder("Caminho da pasta")));
+            self.caminho = Some(cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Caminho da pasta"))));
         }
         if self.pedido.is_none() {
-            self.pedido = Some(cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 8).placeholder("O que o agente deve fazer (opcional)")));
+            self.pedido = Some(cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 8).placeholder(tr!("O que o agente deve fazer (opcional)"))));
         }
     }
 
@@ -253,12 +258,24 @@ impl NovoAgente {
         }
     }
 
+    /// A pasta escolhida no seletor do sistema vai para o campo do caminho (que continua lá para mexer à mão).
+    pub fn usar_pasta(&mut self, pasta: &Path, window: &mut Window, cx: &mut App) {
+        self.garantir_campos(window, cx);
+        self.outra = true;
+        self.status = None;
+        if let Some(c) = self.caminho.clone() {
+            let v = pasta.to_string_lossy().to_string();
+            c.update(cx, |c, cx| c.set_value(v, window, cx));
+        }
+    }
+
     /// A pasta e o pedido escolhidos (`None` se falta a pasta).
     pub fn pedido(&self, cx: &App) -> Option<(String, Option<String>)> {
         let pasta = if self.outra {
             let c = self.caminho.as_ref()?.read(cx).value().trim().to_string();
-            let casa = std::env::var("HOME").unwrap_or_default();
-            if let Some(r) = c.strip_prefix("~/") { format!("{casa}/{r}") } else { c }
+            let casa = nucleo::caminhos::casa();
+            let da_casa = c.strip_prefix('~').filter(|r| r.starts_with(nucleo::caminhos::SEPARADORES)).map(|r| r[1..].to_string());
+            if let Some(r) = da_casa { Path::new(&casa).join(r).to_string_lossy().into_owned() } else { c }
         } else {
             self.escolhida.clone()?
         };
@@ -289,7 +306,7 @@ impl NovoAgente {
         if self.escolhida.is_none() && !self.outra {
             self.escolhida = lista.first().map(|p| p.caminho.clone());
         }
-        let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+        let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
         let rotulo = |s: &str| div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(s.to_string());
         let itens: Vec<AnyElement> = lista
             .iter()
@@ -315,6 +332,8 @@ impl NovoAgente {
             })
             .collect();
         let esc_outra = ao_escolher.clone();
+        let (procurar1, procurar2) = (ao_agir.clone(), ao_agir.clone());
+        let link = |id: &'static str, texto: &'static str| div().id(id).flex_none().px(px(8.)).py(px(4.)).rounded(px(6.)).text_color(t.destaque).hover(|d| d.bg(t.hover)).child(texto);
         let caminho = self.caminho.clone().expect("criado acima");
         let pedido = self.pedido.clone().expect("criado acima");
         let veu = t.tinta(0.04);
@@ -341,7 +360,7 @@ impl NovoAgente {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().text_size(px(15.)).font_weight(FontWeight::BOLD).child("Novo agente"))
+                    .child(div().flex_1().text_size(px(15.)).font_weight(FontWeight::BOLD).child(tr!("Novo agente")))
                     .child(
                         div()
                             .id("novo-fechar")
@@ -355,23 +374,27 @@ impl NovoAgente {
                             .child(svg().path("icons/x.svg").size(px(14.)).text_color(t.fraco)),
                     ),
             )
-            .child(rotulo("Projeto"))
+            .child(rotulo(tr!("Projeto")))
             .child(div().id("novo-pastas").flex().flex_col().max_h(px(220.)).overflow_y_scroll().children(itens))
+            // outra pasta: o seletor de pastas do sistema, ou o caminho digitado
             .child(if self.outra {
-                div().px(px(8.)).py(px(4.)).rounded(px(6.)).border_1().border_color(t.linha).child(Input::new(&caminho).appearance(false).bordered(false)).into_any_element()
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().flex_1().min_w_0().px(px(8.)).py(px(4.)).rounded(px(6.)).border_1().border_color(t.linha).child(Input::new(&caminho).appearance(false).bordered(false)))
+                    .child(link("novo-procurar", tr!("Procurar…")).on_click(cx.listener(move |v, _, w, cx| procurar1(v, AcaoNovo::Procurar, w, cx))))
+                    .into_any_element()
             } else {
                 div()
-                    .id("novo-outra")
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(px(6.))
-                    .text_color(t.destaque)
-                    .hover(|d| d.bg(t.hover))
-                    .on_click(cx.listener(move |v, _, w, cx| esc_outra(v, None, w, cx)))
-                    .child("+ Outra pasta")
+                    .flex()
+                    .items_center()
+                    .child(link("novo-outra", tr!("+ Outra pasta…")).on_click(cx.listener(move |v, _, w, cx| procurar2(v, AcaoNovo::Procurar, w, cx))))
+                    .child(div().flex_1())
+                    .child(link("novo-digitar", tr!("Digitar o caminho")).text_size(px(12.)).on_click(cx.listener(move |v, _, w, cx| esc_outra(v, None, w, cx))))
                     .into_any_element()
             })
-            .child(rotulo("Pedido"))
+            .child(rotulo(tr!("Pedido")))
             .child(div().px(px(8.)).py(px(6.)).rounded(px(6.)).border_1().border_color(t.linha).child(Textarea::new(&pedido).appearance(false).bordered(false)))
             .child({
                 let botao = |id: &'static str, icone: &'static str, texto: String, aceso: bool| {
@@ -395,13 +418,13 @@ impl NovoAgente {
                     .gap(px(8.))
                     .when(self.whisper.is_some(), |d| {
                         let rotulo = match (&self.gravando, self.transcrevendo) {
-                            (Some(g), _) => format!("Parar {}", crate::ditado::tempo(g.inicio.elapsed())),
-                            (None, true) => "Transcrevendo…".to_string(),
-                            (None, false) => "Ditar".to_string(),
+                            (Some(g), _) => trf!("Parar {tempo}", tempo = crate::ditado::tempo(g.inicio.elapsed())),
+                            (None, true) => tr!("Transcrevendo…").to_string(),
+                            (None, false) => tr!("Ditar").to_string(),
                         };
                         d.child(botao("novo-ditar", "mic", rotulo, self.gravando.is_some()).on_click(cx.listener(move |v, _, w, cx| a1(v, AcaoNovo::Ditar, w, cx))))
                     })
-                    .child(botao("novo-anexar", "paperclip", "Anexar".into(), false).on_click(cx.listener(move |v, _, w, cx| a2(v, AcaoNovo::Anexar, w, cx))))
+                    .child(botao("novo-anexar", "paperclip", tr!("Anexar").into(), false).on_click(cx.listener(move |v, _, w, cx| a2(v, AcaoNovo::Anexar, w, cx))))
             })
             .when(!self.anexos.is_empty(), |d| {
                 d.child(div().flex().flex_col().gap(px(2.)).children(self.anexos.iter().enumerate().map(|(i, a)| {
@@ -437,11 +460,35 @@ impl NovoAgente {
                         )
                 })))
             })
+            .child({
+                let remoto = self.controle_remoto.unwrap_or(crate::preferencias::Preferencias::global(cx).controle_remoto);
+                let alternar = ao_agir.clone();
+                div()
+                    .id("novo-remoto")
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(4.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .hover(|d| d.bg(t.hover))
+                    .on_click(cx.listener(move |v, _, w, cx| alternar(v, AcaoNovo::ControleRemoto, w, cx)))
+                    .child(crate::configuracoes::trilho(remoto, t))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(tr!("Acesso pelo celular (Remote Control)")))
+                            .child(div().text_size(px(11.5)).text_color(t.apagado).child(tr!("Continue a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code."))),
+                    )
+            })
             .child(
                 div()
                     .text_size(px(12.))
                     .text_color(t.apagado)
-                    .child("Abre o Claude Code num terminal do Escritório, na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos."),
+                    .child(tr!("Abre o Claude Code no Crew (no terminal ou na conversa, como escolhido nas Configurações), na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos.")),
             )
             .children(self.status.clone().map(|(s, erro)| div().text_size(px(12.)).text_color(if erro { t.erro } else { t.apagado }).child(s)))
             .child(
@@ -457,7 +504,7 @@ impl NovoAgente {
                         .hover(|d| d.bg(t.el_hover))
                         .font_weight(FontWeight::SEMIBOLD)
                         .on_click(cx.listener(move |v, _, w, cx| ao_comecar(v, w, cx)))
-                        .child("Começar"),
+                        .child(tr!("Começar")),
                 ),
             )
             .into_any_element()
@@ -476,8 +523,8 @@ mod testes {
         assert_eq!(nome_seguro("../a/.oculto:x.png"), "oculto_x.png");
         assert_eq!(nome_seguro("   "), "arquivo");
         let p = pedido_com_anexos("arrumar o login", &[PathBuf::from("/a/b.png")]);
-        assert_eq!(p, "arrumar o login\n\nAnexo enviado pelo Escritório (leia antes de começar):\n- /a/b.png");
-        assert_eq!(pedido_com_anexos("", &[PathBuf::from("/a"), PathBuf::from("/b")]), "Anexos enviados pelo Escritório (leia antes de começar):\n- /a\n- /b");
+        assert_eq!(p, "arrumar o login\n\nAnexo enviado pelo Crew (leia antes de começar):\n- /a/b.png");
+        assert_eq!(pedido_com_anexos("", &[PathBuf::from("/a"), PathBuf::from("/b")]), "Anexos enviados pelo Crew (leia antes de começar):\n- /a\n- /b");
         let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/teste/anexos-teste");
         let _ = std::fs::remove_dir_all(&raiz);
         std::fs::create_dir_all(&raiz).unwrap();

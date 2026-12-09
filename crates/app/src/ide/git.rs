@@ -1,4 +1,5 @@
-//! O git de um projeto (port de `server/ide/git.ts`): só comandos de leitura, sempre com GIT_OPTIONAL_LOCKS=0 (o status
+//! O git de um projeto (port de `server/ide/git.ts`): só comandos de leitura (os que mudam algo ficam em
+//! `git_acoes.rs`), sempre com GIT_OPTIONAL_LOCKS=0 (o status
 //! não pega o lock do índice, então não briga com o git que o Claude estiver rodando), sem prompt e sem fsmonitor.
 //! Caminhos sempre depois de "--" e relativos à pasta da sala ("./caminho" no git show). Tudo bloqueia: rodar fora da
 //! thread da interface.
@@ -19,7 +20,8 @@ pub enum Tipo {
     Renomeado,
     Novo,
     Conflito,
-    MudouTipo,
+    /// Mudou de tipo (arquivo comum ↔ link simbólico): o `T` do git.
+    Transformado,
 }
 
 impl Tipo {
@@ -32,7 +34,7 @@ impl Tipo {
             Tipo::Renomeado => "R",
             Tipo::Novo => "U",
             Tipo::Conflito => "!",
-            Tipo::MudouTipo => "T",
+            Tipo::Transformado => "T",
         }
     }
 }
@@ -45,6 +47,10 @@ pub struct Mudanca {
     pub tipo: Tipo,
     pub mais: Option<u32>,
     pub menos: Option<u32>,
+    /// Há mudança no índice (entra no próximo commit: a caixa marcada do painel do git).
+    pub indice: bool,
+    /// Há mudança fora do índice (no disco, ainda não preparada). Com as duas, o arquivo está preparado em parte.
+    pub disco: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -84,8 +90,25 @@ pub enum Lados {
     Grande,
 }
 
+/// O `git` do sistema, sem janela. Nos testes, a busca do repositório para em `target/teste` (o
+/// `GIT_CEILING_DIRECTORIES`): uma pasta de teste sem `.git` nunca cai no repositório do próprio código.
+pub(crate) fn comando() -> Command {
+    let mut c = Command::new("git");
+    sessoes::sem_janela(&mut c);
+    #[cfg(test)]
+    c.env("GIT_CEILING_DIRECTORIES", pasta_de_testes());
+    c
+}
+
+/// `target/teste`, onde ficam os repositórios dos testes.
+#[cfg(test)]
+pub(crate) fn pasta_de_testes() -> std::path::PathBuf {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(Path::parent).expect("raiz do workspace");
+    raiz.join("target").join("teste")
+}
+
 fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let o = Command::new("git")
+    let o = comando()
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "-c", "color.ui=false"])
         .args(args)
         .current_dir(cwd)
@@ -117,7 +140,7 @@ fn tipo_de(x: char, y: char) -> Tipo {
         'D' => Tipo::Apagado,
         _ if y == 'D' => Tipo::Apagado,
         'R' | 'C' => Tipo::Renomeado,
-        'T' => Tipo::MudouTipo,
+        'T' => Tipo::Transformado,
         _ => Tipo::Modificado,
     }
 }
@@ -151,17 +174,20 @@ pub fn ler_status_v2(out: &str) -> Status {
             let xy: Vec<char> = partes.get(1).unwrap_or(&"..").chars().collect();
             let pula = if linha.starts_with('1') { 8 } else { 10 };
             let caminho = partes.get(pula..).map(|p| p.join(" ")).unwrap_or_default();
-            let tipo = if linha.starts_with('u') { Tipo::Conflito } else { tipo_de(xy[0], xy[1]) };
-            st.mudancas.push(Mudanca { caminho, orig: None, tipo, mais: None, menos: None });
+            let conflito = linha.starts_with('u');
+            let tipo = if conflito { Tipo::Conflito } else { tipo_de(xy[0], xy[1]) };
+            let (indice, disco) = if conflito { (false, true) } else { (xy[0] != '.', xy[1] != '.') };
+            st.mudancas.push(Mudanca { caminho, orig: None, tipo, mais: None, menos: None, indice, disco });
         } else if linha.starts_with("2 ") {
             // 2 XY sub mH mI mW hH hI Xscore caminho \0 caminhoAntigo
             let partes: Vec<&str> = linha.split(' ').collect();
+            let xy: Vec<char> = partes.get(1).unwrap_or(&"..").chars().collect();
             let caminho = partes.get(9..).map(|p| p.join(" ")).unwrap_or_default();
             let orig = campos.get(i).map(|s| s.to_string());
             i += 1;
-            st.mudancas.push(Mudanca { caminho, orig, tipo: Tipo::Renomeado, mais: None, menos: None });
+            st.mudancas.push(Mudanca { caminho, orig, tipo: Tipo::Renomeado, mais: None, menos: None, indice: xy[0] != '.', disco: xy[1] != '.' });
         } else if let Some(c) = linha.strip_prefix("? ") {
-            st.mudancas.push(Mudanca { caminho: c.to_string(), orig: None, tipo: Tipo::Novo, mais: None, menos: None });
+            st.mudancas.push(Mudanca { caminho: c.to_string(), orig: None, tipo: Tipo::Novo, mais: None, menos: None, indice: false, disco: true });
         }
     }
     st
@@ -201,8 +227,8 @@ pub fn status(cwd: &Path) -> Option<Status> {
     let out = texto(git(cwd, &["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--", "."])?);
     let mut st = ler_status_v2(&out);
     // +/− em relação ao último commit (o que mudou desde ele, no índice ou não)
-    if st.head.is_some() {
-        if let Some(n) = git(cwd, &["diff", "--numstat", "-z", "-M", "HEAD", "--", "."]) {
+    if st.head.is_some()
+        && let Some(n) = git(cwd, &["diff", "--numstat", "-z", "-M", "HEAD", "--", "."]) {
             let num = ler_numstat(&texto(n));
             for c in &mut st.mudancas {
                 if let Some((a, r)) = num.get(&c.caminho) {
@@ -211,7 +237,6 @@ pub fn status(cwd: &Path) -> Option<Status> {
                 }
             }
         }
-    }
     // os caminhos do git são relativos à raiz do repositório; a sala pode ser uma subpasta dele
     let prefixo = git(cwd, &["rev-parse", "--show-prefix"]).map(texto).unwrap_or_default().trim().to_string();
     if !prefixo.is_empty() {
@@ -294,7 +319,7 @@ pub fn lados(cwd: &Path, rel: &str, orig: Option<&str>, r: Option<&str>) -> Opti
                 Some(_) => return Some(Lados::Binario),
                 None => None,
             };
-            (mostrar(cwd, "HEAD", &orig), disco, "HEAD".to_string(), "no disco".to_string())
+            (mostrar(cwd, "HEAD", &orig), disco, "HEAD".to_string(), tr!("no disco").to_string())
         }
     };
     let grande = |b: &Option<Vec<u8>>| b.as_ref().is_some_and(|b| b.len() as u64 > super::MAX_TEXT_BYTES);
@@ -367,11 +392,11 @@ pub fn ler_name_status(out: &str) -> Vec<Mudanca> {
             let orig = campos.get(i).map(|x| x.to_string());
             let caminho = campos.get(i + 1).unwrap_or(&"").to_string();
             i += 2;
-            files.push(Mudanca { caminho, orig, tipo: Tipo::Renomeado, mais: None, menos: None });
+            files.push(Mudanca { caminho, orig, tipo: Tipo::Renomeado, mais: None, menos: None, indice: false, disco: false });
         } else {
             let caminho = campos.get(i).unwrap_or(&"").to_string();
             i += 1;
-            files.push(Mudanca { caminho, orig: None, tipo: tipo_de(letra, '.'), mais: None, menos: None });
+            files.push(Mudanca { caminho, orig: None, tipo: tipo_de(letra, '.'), mais: None, menos: None, indice: false, disco: false });
         }
     }
     files
@@ -382,7 +407,7 @@ pub fn ignorados(cwd: &Path, caminhos: &[String]) -> HashSet<String> {
     if caminhos.is_empty() {
         return HashSet::new();
     }
-    let Ok(mut filho) = Command::new("git")
+    let Ok(mut filho) = comando()
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "check-ignore", "-z", "--stdin"])
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -409,7 +434,7 @@ mod testes {
 
     #[test]
     fn status_v2_com_branch_renomeado_e_novo() {
-        let out = "# branch.oid 1234567890abcdef\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\01 .M N... 100644 100644 100644 aaa bbb src/a.rs\02 R. N... 100644 100644 100644 aaa bbb R100 novo nome.rs\0velho.rs\0? solto.txt\0u UU N... 1 2 3 4 h1 h2 h3 briga.rs\0";
+        let out = "# branch.oid 1234567890abcdef\x00# branch.head main\x00# branch.upstream origin/main\x00# branch.ab +2 -1\x001 .M N... 100644 100644 100644 aaa bbb src/a.rs\x002 R. N... 100644 100644 100644 aaa bbb R100 novo nome.rs\x00velho.rs\x00? solto.txt\x00u UU N... 1 2 3 4 h1 h2 h3 briga.rs\x00";
         let st = ler_status_v2(out);
         assert_eq!(st.branch.as_deref(), Some("main"));
         assert_eq!(st.head.as_deref(), Some("12345678"));
@@ -424,7 +449,7 @@ mod testes {
 
     #[test]
     fn numstat_com_renomeado_e_binario() {
-        let out = "3\t1\tsrc/a.rs\0-\t-\timg.png\05\t0\t\0velho.rs\0novo.rs\0";
+        let out = "3\t1\tsrc/a.rs\x00-\t-\timg.png\x005\t0\t\x00velho.rs\x00novo.rs\x00";
         let m = ler_numstat(out);
         assert_eq!(m.get("src/a.rs"), Some(&(3, 1)));
         assert!(!m.contains_key("img.png"));

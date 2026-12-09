@@ -1,6 +1,9 @@
 //! Sessões de verdade: o guardião (o binário `sessoes-guardiao` deste crate), o shell num pty e um Claude Code falso
 //! (`tests/claude-falso.mjs`, que fala stream-json e nunca chama modelo). Tudo numa pasta temporária própria (sockets,
-//! conta do Claude, projeto); processo só se encerra pelo PID que o próprio teste criou.
+//! conta do Claude, projeto); processo só se encerra pelo PID que o próprio teste criou. (No Windows:
+//! `integracao_windows.rs`.)
+
+#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -330,7 +333,7 @@ fn conversa_nativa_mensagem_resposta_permissao_pergunta_recusa_e_interrupcao() {
     let p = s.pedidos()[0].clone();
     assert_eq!(s.responder(&p.id, Decisao::Recusar { motivo: Some("agora não".into()), interromper: false }), ResultadoDecisao::Ok);
     assert!(parado(&s, &info.id, 10_000));
-    assert!(amb.transcripts().contains("Entendido, não rodei. (Recusado pelo usuário no Escritório: agora não)"));
+    assert!(amb.transcripts().contains("Entendido, não rodei. (Recusado pelo usuário no Crew: agora não)"));
 
     // interromper uma resposta longa
     s.nativo_enviar(&info.id, "um texto longo", vec![]).unwrap();

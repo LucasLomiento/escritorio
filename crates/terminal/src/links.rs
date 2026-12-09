@@ -24,7 +24,12 @@ fn re_web() -> &'static Regex {
 fn re_caminho() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?:~/|\.{1,2}/|/)?(?:[\w@+.-]+/)*[\w@+-][\w@+.-]*\.[A-Za-z][\w-]{0,11}(?::\d+(?::\d+)?)?|(?:~/|\.{1,2}/|/)?(?:[\w@+.-]+/)+[\w@+.-]*").expect("regex fixa")
+        if cfg!(windows) {
+            // também `\` e o disco (`C:\x\y.rs`, `src\a.ts:12`)
+            Regex::new(r"(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w@+.-]+[\\/])*[\w@+-][\w@+.-]*\.[A-Za-z][\w-]{0,11}(?::\d+(?::\d+)?)?|(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w@+.-]+[\\/])+[\w@+.-]*").expect("regex fixa")
+        } else {
+            Regex::new(r"(?:~/|\.{1,2}/|/)?(?:[\w@+.-]+/)*[\w@+-][\w@+.-]*\.[A-Za-z][\w-]{0,11}(?::\d+(?::\d+)?)?|(?:~/|\.{1,2}/|/)?(?:[\w@+.-]+/)+[\w@+.-]*").expect("regex fixa")
+        }
     })
 }
 
@@ -79,10 +84,73 @@ pub fn normalizar_url(u: &str) -> Option<String> {
     Some(com.replacen("://0.0.0.0", "://localhost", 1))
 }
 
-/// Abre no navegador do sistema (o app em si não acessa nada).
-pub fn abrir_url(u: &str) -> bool {
+/// Abre no navegador do sistema (o app em si não acessa nada), numa thread à parte. No Windows, o
+/// `ShellExecuteW` pode rodar o laço de mensagens da thread (COM, DDE) enquanto espera o navegador; na thread da
+/// janela, isso chama a janela de novo no meio do clique, com a GPUI já emprestada, e o panic dentro do wndproc
+/// derruba o app (0xc0000409). A GPUI faz o mesmo no `open_url` dela.
+pub fn abrir_url_em_fundo(u: &str) -> bool {
     let Some(url) = normalizar_url(u) else { return false };
-    std::process::Command::new("xdg-open").arg(url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok()
+    abrir_no_sistema_em_fundo(std::ffi::OsString::from(url))
+}
+
+/// `abrir_no_sistema` numa thread à parte (veja `abrir_url_em_fundo`): quem chama de dentro de um clique da janela usa
+/// esta. `false` se nem a thread abriu.
+pub fn abrir_no_sistema_em_fundo(alvo: std::ffi::OsString) -> bool {
+    std::thread::Builder::new()
+        .name("abrir-no-sistema".into())
+        .spawn(move || {
+            #[cfg(windows)]
+            let _com = Com::iniciar();
+            abrir_no_sistema(&alvo);
+        })
+        .is_ok()
+}
+
+/// O COM da thread (apartamento simples, sem DDE do OLE1), como o `ShellExecuteW` pede; desfeito no fim.
+#[cfg(windows)]
+struct Com(bool);
+
+#[cfg(windows)]
+impl Com {
+    fn iniciar() -> Self {
+        use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+        // SAFETY: sem ponteiro; a thread é nossa e o par CoUninitialize vem no Drop só se deu certo.
+        let r = unsafe { CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) };
+        Com(r >= 0)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: par do CoInitializeEx bem-sucedido nesta mesma thread.
+            unsafe { windows_sys::Win32::System::Com::CoUninitialize() };
+        }
+    }
+}
+
+/// Abre um endereço, arquivo ou pasta com o programa padrão do sistema: o `xdg-open` no Linux; no Windows, o
+/// `ShellExecuteW` (sem passar pelo `cmd.exe`, que interpretaria o `&` de um endereço).
+#[cfg(not(windows))]
+pub fn abrir_no_sistema(alvo: &std::ffi::OsStr) -> bool {
+    std::process::Command::new("xdg-open").arg(alvo).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok()
+}
+
+#[cfg(windows)]
+pub fn abrir_no_sistema(alvo: &std::ffi::OsStr) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let largo = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (verbo, alvo) = (largo(std::ffi::OsStr::new("open")), largo(alvo));
+    if alvo[..alvo.len() - 1].contains(&0) {
+        return false;
+    }
+    // SAFETY: textos terminados em zero, vivos durante a chamada; sem janela-mãe.
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verbo.as_ptr(), alvo.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    // acima de 32 é sucesso (o "handle" devolvido é só um código)
+    r as isize > 32
 }
 
 /// O caminho absoluto e a linha/coluna de um candidato (relativo a `cwd`, absoluto ou com ~/); None se não der.
@@ -106,9 +174,10 @@ pub fn resolver(texto: &str, cwd: &Path, casa: Option<&Path>) -> Option<(PathBuf
     if t.is_empty() {
         return None;
     }
-    let abs = if let Some(r) = t.strip_prefix("~/") {
+    let da_casa = t.strip_prefix("~/").or_else(|| if cfg!(windows) { t.strip_prefix("~\\") } else { None });
+    let abs = if let Some(r) = da_casa {
         casa?.join(r)
-    } else if t.starts_with('/') {
+    } else if t.starts_with('/') || Path::new(&t).is_absolute() {
         PathBuf::from(&t)
     } else {
         cwd.join(&t)
@@ -173,5 +242,32 @@ mod testes {
         assert_eq!(resolver("../b.md:3", cwd, None), Some((PathBuf::from("/home/x/b.md"), Some((3, 1)))));
         assert_eq!(resolver("~/Work/c", cwd, Some(Path::new("/home/x"))), Some((PathBuf::from("/home/x/Work/c"), None)));
         assert_eq!(normalizar_url("0.0.0.0:8080/x").as_deref(), Some("http://localhost:8080/x"));
+    }
+
+    #[test]
+    fn endereco_com_token_de_asteriscos_e_acentos_em_volta() {
+        // o texto que fechava o app: o `***` sai do fim do endereço; os trechos caem em limites de caractere
+        let t = "Para ver em 3D: http://127.0.0.1:3245/86b42d2a-4b7b?token=*** (a montagem com 2 módulos, as peças em modelos\\bandeja-cabos\\bandeja_cabos.py):";
+        let a = achados(t);
+        assert_eq!(a[0].texto, "http://127.0.0.1:3245/86b42d2a-4b7b?token=");
+        for x in &a {
+            assert!(t.is_char_boundary(x.ini) && t.is_char_boundary(x.fim), "{x:?}");
+            assert_eq!(&t[x.ini..x.fim], x.texto);
+        }
+        assert_eq!(normalizar_url(&a[0].texto).as_deref(), Some("http://127.0.0.1:3245/86b42d2a-4b7b?token="));
+        assert_eq!(normalizar_url("http://x/a b"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn caminhos_do_windows() {
+        let a = achados(r"editei C:\proj\src\a.rs:12:5 e src\b.ts, veja .\c.md");
+        let textos: Vec<&str> = a.iter().map(|x| x.texto.as_str()).collect();
+        assert_eq!(textos, vec![r"C:\proj\src\a.rs:12:5", r"src\b.ts", r".\c.md"]);
+        let cwd = Path::new(r"C:\proj");
+        assert_eq!(resolver(r"C:\proj\src\a.rs:12:5", cwd, None), Some((PathBuf::from(r"C:\proj\src\a.rs"), Some((12, 5)))));
+        assert_eq!(resolver(r"C:\proj\b.md:3", cwd, None), Some((PathBuf::from(r"C:\proj\b.md"), Some((3, 1)))));
+        assert_eq!(resolver(r"src\b.ts", cwd, None), Some((PathBuf::from(r"C:\proj\src\b.ts"), None)));
+        assert_eq!(resolver(r"~\Work\c", cwd, Some(Path::new(r"C:\Users\x"))), Some((PathBuf::from(r"C:\Users\x\Work\c"), None)));
     }
 }

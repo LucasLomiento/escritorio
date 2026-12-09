@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+/// Abre um caminho absoluto na IDE, com a linha e a coluna; `false` se não é de nenhuma sala.
+pub type AbreCaminho = Rc<dyn Fn(PathBuf, Option<(u32, u32)>, &mut App) -> bool>;
+
 /// Quem abre um caminho (absoluto) na IDE, com a linha e a coluna: a janela principal. `false` se não é de nenhuma
 /// sala.
-pub struct AbrirNaIde(pub Rc<dyn Fn(PathBuf, Option<(u32, u32)>, &mut App) -> bool>);
+pub struct AbrirNaIde(pub AbreCaminho);
 
 impl Global for AbrirNaIde {}
 
@@ -22,8 +25,22 @@ pub fn abrir_caminho(abs: PathBuf, pos: Option<(u32, u32)>, cx: &mut App) -> boo
     }
 }
 
+/// Quem abre o diff do git de um arquivo (absoluto) na IDE, como o clique numa edição da conversa: a janela principal.
+/// Sem diff, abre o arquivo na linha e coluna. `false` se não abriu.
+pub struct AbrirDiffNaIde(pub AbreCaminho);
+
+impl Global for AbrirDiffNaIde {}
+
+/// Abre o diff do arquivo na IDE (sem quem atenda o diff, abre o arquivo).
+pub fn abrir_diff(abs: PathBuf, pos: Option<(u32, u32)>, cx: &mut App) -> bool {
+    match cx.try_global::<AbrirDiffNaIde>().map(|g| g.0.clone()) {
+        Some(f) => f(abs, pos, cx),
+        None => abrir_caminho(abs, pos, cx),
+    }
+}
+
 pub fn casa() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    Some(PathBuf::from(nucleo::caminhos::casa()))
 }
 
 thread_local! {
@@ -37,11 +54,10 @@ thread_local! {
 pub fn existe(p: &Path) -> Option<bool> {
     EXISTE.with(|m| {
         let mut m = m.borrow_mut();
-        if let Some((v, em)) = m.get(p) {
-            if em.elapsed() < Duration::from_secs(5) {
+        if let Some((v, em)) = m.get(p)
+            && em.elapsed() < Duration::from_secs(5) {
                 return *v;
             }
-        }
         if m.len() > 4000 {
             m.clear();
         }
@@ -57,9 +73,7 @@ pub fn caminho_valido(texto: &str, cwd: &Path) -> Option<(PathBuf, Option<(u32, 
     let casa = casa();
     let (abs, pos) = terminal::links::resolver(texto, cwd, casa.as_deref())?;
     // a raiz sozinha ("/") não vale como link
-    if abs.parent().is_none() {
-        return None;
-    }
+    abs.parent()?;
     existe(&abs)?;
     Some((abs, pos))
 }
@@ -67,12 +81,26 @@ pub fn caminho_valido(texto: &str, cwd: &Path) -> Option<(PathBuf, Option<(u32, 
 /// Abre o que foi clicado: endereço no navegador; caminho na IDE.
 pub fn abrir(texto: &str, web: bool, cwd: Option<&Path>, cx: &mut App) {
     if web {
-        terminal::links::abrir_url(texto);
+        abrir_endereco(texto);
         return;
     }
     if let Some((abs, pos)) = cwd.and_then(|c| caminho_valido(texto, c)) {
         abrir_caminho(abs, pos, cx);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Nos testes, os endereços "abertos" ficam aqui: o navegador nunca abre.
+    pub static ABERTOS_NO_TESTE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Abre o endereço no navegador fora do clique (veja `terminal::links::abrir_url_em_fundo`).
+fn abrir_endereco(u: &str) {
+    #[cfg(test)]
+    ABERTOS_NO_TESTE.with(|a| a.borrow_mut().push(u.to_string()));
+    #[cfg(not(test))]
+    terminal::links::abrir_url_em_fundo(u);
 }
 
 pub fn sob_mouse() -> Option<(u64, usize)> {

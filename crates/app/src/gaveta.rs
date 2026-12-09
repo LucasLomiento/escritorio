@@ -2,6 +2,7 @@
 //! sala, o estado, "Abrir terminal", o que ele faz agora, os subagentes e a linha do tempo.
 
 use crate::avatar::Avatares;
+use crate::menu::AoClicar;
 use crate::modelo::{self, TipoEstado};
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
@@ -15,18 +16,18 @@ const PASSO_LINHA_DO_TEMPO: usize = 15;
 pub fn tempo_relativo(at: i64, agora: i64) -> String {
     let d = agora - at;
     if d < 5_000 {
-        return "agora".into();
+        return tr!("agora").into();
     }
     if d < 60_000 {
-        return format!("há {} s", d / 1_000);
+        return trf!("há {n} s", n = d / 1_000);
     }
     if d < 3_600_000 {
-        return format!("há {} min", d / 60_000);
+        return trf!("há {n} min", n = d / 60_000);
     }
     if d < 86_400_000 {
-        return format!("há {} h", d / 3_600_000);
+        return trf!("há {n} h", n = d / 3_600_000);
     }
-    format!("há {} d", d / 86_400_000)
+    trf!("há {n} d", n = d / 86_400_000)
 }
 
 pub struct EstadoGaveta {
@@ -47,17 +48,20 @@ impl Default for EstadoGaveta {
 /// O tempo para confirmar o Demitir (o segundo clique).
 pub const CONFIRMAR_DEMITIR: std::time::Duration = std::time::Duration::from_millis(3_500);
 
+/// Clique duplo no nome, com o ponto do clique (x, y).
+pub type AoRenomear = Box<dyn Fn(f32, f32, &mut gpui::Window, &mut gpui::App)>;
+
 /// As ações do painel que mexem fora dele.
 pub struct AcoesGaveta {
-    pub fechar: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
-    pub detalhes: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
-    pub mais: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
-    pub terminal: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
-    pub demitir: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
+    pub fechar: AoClicar,
+    pub detalhes: AoClicar,
+    pub mais: AoClicar,
+    pub terminal: AoClicar,
+    pub demitir: AoClicar,
     /// Clique duplo no nome: renomear a conversa (o ponto embaixo do nome).
-    pub renomear: Box<dyn Fn(f32, f32, &mut gpui::Window, &mut gpui::App)>,
+    pub renomear: AoRenomear,
     /// O lápis: o editor de personagem.
-    pub personagem: Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>,
+    pub personagem: AoClicar,
 }
 
 fn secao(t: &Tema, titulo: &str, extra: Option<String>) -> gpui::Div {
@@ -116,7 +120,7 @@ pub fn render(
     let demissivel = a.kind == nucleo::tipos::AgentKind::Main && (a.guardado || (a.provider != Some(nucleo::tipos::Provider::Codex) && !a.id.starts_with("demo:")));
     let trabalhando = !a.guardado && a.status != AgentStatus::Offline;
     let confirmando = estado.confirmar_demitir.is_some_and(|ate| std::time::Instant::now() < ate);
-    let rotulo_demitir = if confirmando { if trabalhando { "Encerrar e demitir?" } else { "Demitir mesmo?" } } else { "Demitir" };
+    let rotulo_demitir = if confirmando { if trabalhando { tr!("Encerrar e demitir?") } else { tr!("Demitir mesmo?") } } else { tr!("Demitir") };
     let conta = snap.accounts.iter().find(|c| c.id == a.account);
     let sala = snap.rooms.iter().find(|r| r.id == a.room_id);
     let fora_da_pasta = a.cwd.as_deref().filter(|c| nucleo::modelo::salas::normalize_cwd(c) != a.room_id).map(|c| {
@@ -134,23 +138,43 @@ pub fn render(
     };
     let escala = (4.0 * escala_tela).round() as u32;
 
-    // o boneco grande e o nome
+    // o boneco grande e o nome: o jogador de corpo inteiro na jogada do estado (animado pela `Principal`) ou o busto
+    // da pessoa
+    let boneco = if avatares.jogadores() {
+        div()
+            .id("gaveta-jogador")
+            .debug_selector(|| "gaveta-jogador".into())
+            .flex_none()
+            .mt(px(10.))
+            .w(px(76.))
+            .h(px(106.))
+            .rounded(px(10.))
+            .overflow_hidden()
+            .flex()
+            .items_end()
+            .justify_center()
+            .pb(px(2.))
+            .bg(t.el_fundo)
+            .child(img(avatares.corpo(a, status, (3.0 * escala_tela).round() as u32, crate::avatar::relogio_ms())).flex_none().w(px(72.)).h(px(102.)))
+    } else {
+        div()
+            .id("gaveta-avatar")
+            .debug_selector(|| "gaveta-avatar".into())
+            .flex_none()
+            .mt(px(26.))
+            .size(px(76.))
+            .rounded(px(10.))
+            .overflow_hidden()
+            .flex()
+            .items_end()
+            .justify_center()
+            .bg(t.el_fundo)
+            .child(img(avatares.de(a, escala)).flex_none().size(px(80.)))
+    };
     let heroi = div()
         .flex()
         .gap(px(14.))
-        .child(
-            div()
-                .flex_none()
-                .mt(px(26.))
-                .size(px(76.))
-                .rounded(px(10.))
-                .overflow_hidden()
-                .flex()
-                .items_end()
-                .justify_center()
-                .bg(t.el_fundo)
-                .child(img(avatares.de(a, escala)).flex_none().size(px(80.))),
-        )
+        .child(boneco)
         .child(
             div()
                 .flex_1()
@@ -218,7 +242,7 @@ pub fn render(
                                 ))
                                 .child(div().text_size(px(12.)).text_color(t.apagado).child(modelo::role_label(a))),
                         )
-                        .children(estado.erro_demitir.clone().map(|e| div().mt(px(6.)).text_size(px(12.)).text_color(t.erro).child(format!("Não deu: {e}")))),
+                        .children(estado.erro_demitir.clone().map(|e| div().mt(px(6.)).text_size(px(12.)).text_color(t.erro).child(trf!("Não deu: {e}", e)))),
                 )
                 .child(
                     div()
@@ -237,7 +261,7 @@ pub fn render(
                         .gap(px(6.))
                         .mt(px(5.))
                         .text_size(px(12.5))
-                        .child(div().text_color(t.apagado).child("Sala"))
+                        .child(div().text_color(t.apagado).child(tr!("Projeto")))
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.destaque).child(sala.map(|s| s.name.clone()).unwrap_or_default())),
                 )
                 // levada para outra sala: a pasta onde ela roda (e é retomada) continua a de onde começou
@@ -276,15 +300,15 @@ pub fn render(
         .hover(|d| d.bg(t.el_hover))
         .on_click(move |_, w, cx| ao_terminal(w, cx))
         .child(svg().path("icons/square-terminal.svg").size(px(18.)).text_color(t.texto))
-        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.texto).child("Abrir terminal"))
-        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(t.texto).child(if a.status == AgentStatus::Offline { "parado" } else { "ao vivo" }))
+        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.texto).child(tr!("Abrir terminal")))
+        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(t.texto).child(if a.status == AgentStatus::Offline { tr!("parado") } else { tr!("ao vivo") }))
         .child(div().flex_1())
         .child(div().px(px(5.)).rounded(px(4.)).border_1().border_color(t.linha).text_size(px(10.5)).text_color(t.apagado).child("T"));
 
     // agora
     let agora_sec = a.activity.as_ref().map(|x| {
         let detalhe = x.detail.clone().filter(|d| !d.trim().is_empty());
-        secao(t, "Agora", None)
+        secao(t, tr!("Agora"), None)
             .child(
                 div()
                     .flex()
@@ -320,7 +344,7 @@ pub fn render(
                         .text_size(px(11.5))
                         .text_color(t.destaque)
                         .on_click(move |_, w, cx| ao_detalhes(w, cx))
-                        .child(if estado.detalhes_abertos { "▾ Detalhes" } else { "▸ Detalhes" }),
+                        .child(if estado.detalhes_abertos { tr!("▾ Detalhes") } else { tr!("▸ Detalhes") }),
                 )
                 .when(estado.detalhes_abertos, |d| {
                     d.child(
@@ -343,7 +367,7 @@ pub fn render(
     // subagentes
     let subs: Vec<&AgentInfo> = snap.agents.iter().filter(|s| s.parent_id.as_deref() == Some(a.id.as_str())).collect();
     let subs_sec = (!subs.is_empty()).then(|| {
-        secao(t, "Subagentes", Some(subs.len().to_string())).children(subs.iter().map(|s| {
+        secao(t, tr!("Subagentes"), Some(subs.len().to_string())).children(subs.iter().map(|s| {
             let est = modelo::estado_da_linha(s, s.status, agora);
             let cor = match est.tipo {
                 TipoEstado::Trabalhando => t.st_trabalhando,
@@ -421,7 +445,7 @@ pub fn render(
     };
     let sep = gpui::hsla(0.61, 0.33, 0.73, 0.06);
     let tl_sec = (total > 0).then(|| {
-        secao(t, "Linha do tempo", Some(total.to_string()))
+        secao(t, tr!("Linha do tempo"), Some(total.to_string()))
             .child(div().flex().flex_col().children(historia.iter().take(mostradas).enumerate().map(|(i, x)| linha_tl(x, i == 0, sep))))
             .when(mostradas < total, |d| {
                 d.child(
@@ -439,14 +463,14 @@ pub fn render(
                         .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .on_click(move |_, w, cx| ao_mais(w, cx))
-                        .child(format!("Mostrar mais {}", (total - mostradas).min(PASSO_LINHA_DO_TEMPO))),
+                        .child(trf!("Mostrar mais {n}", n = (total - mostradas).min(PASSO_LINHA_DO_TEMPO))),
                 )
             })
     });
 
     // números
     let st = &a.stats;
-    let numeros = secao(t, "Estatísticas", None).child(
+    let numeros = secao(t, tr!("Estatísticas"), None).child(
         div()
             .flex()
             .flex_col()
@@ -454,14 +478,14 @@ pub fn render(
             .text_size(px(12.5))
             .children(
                 [
-                    ("Ferramentas usadas", st.tool_calls.to_string()),
-                    ("Tokens de entrada", formatar_tokens(st.tokens_in)),
-                    ("Tokens de saída", formatar_tokens(st.tokens_out)),
-                    ("Custo estimado", st.cost_usd.map(|c| format!("US$ {c:.2}")).unwrap_or_else(|| "—".into())),
-                    ("Linhas", format!("+{} −{}", st.lines_added.unwrap_or(0), st.lines_removed.unwrap_or(0))),
-                    ("Subagentes disparados", st.subagents.to_string()),
-                    ("Modelo", a.model.clone().unwrap_or_else(|| "—".into())),
-                    ("Permissões", a.permission_mode.clone().unwrap_or_else(|| "padrão".into())),
+                    (tr!("Ferramentas usadas"), st.tool_calls.to_string()),
+                    (tr!("Tokens de entrada"), formatar_tokens(st.tokens_in)),
+                    (tr!("Tokens de saída"), formatar_tokens(st.tokens_out)),
+                    (tr!("Custo estimado"), st.cost_usd.map(|c| trf!("US$ {valor}", valor = format!("{c:.2}"))).unwrap_or_else(|| "—".into())),
+                    (tr!("Linhas"), format!("+{} −{}", st.lines_added.unwrap_or(0), st.lines_removed.unwrap_or(0))),
+                    (tr!("Subagentes disparados"), st.subagents.to_string()),
+                    (tr!("Modelo"), a.model.clone().unwrap_or_else(|| "—".into())),
+                    (tr!("Permissões"), a.permission_mode.clone().unwrap_or_else(|| tr!("padrão").into())),
                 ]
                 .into_iter()
                 .map(|(k, v)| div().flex().justify_between().child(div().text_color(t.apagado).child(k)).child(div().text_color(t.texto).child(v))),
@@ -484,7 +508,7 @@ pub fn render(
                 .h(px(36.))
                 .pl(px(14.))
                 .pr(px(4.))
-                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Agente"))
+                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Agente")))
                 .child(
                     div()
                         .id("gaveta-fechar")
@@ -512,7 +536,7 @@ pub fn render(
                 .child(linha_estado)
                 .child(botao_terminal)
                 .children(agora_sec)
-                .children(caixa_mensagem.map(|c| secao(t, "Mandar mensagem", None).child(c)))
+                .children(caixa_mensagem.map(|c| secao(t, tr!("Mandar mensagem"), None).child(c)))
                 .children(subs_sec)
                 .children(tl_sec)
                 .child(numeros),
@@ -525,23 +549,9 @@ pub fn formatar_tokens(n: u64) -> String {
         return n.to_string();
     }
     if n < 1_000_000 {
-        return format!("{:.1} mil", n as f64 / 1_000.0).replace('.', ",");
+        return trf!("{n} mil", n = traducao::decimal(format!("{:.1}", n as f64 / 1_000.0)));
     }
-    format!("{:.1} mi", n as f64 / 1_000_000.0).replace('.', ",")
-}
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    #[test]
-    fn tempo_relativo_como_no_app_atual() {
-        assert_eq!(tempo_relativo(0, 3_000), "agora");
-        assert_eq!(tempo_relativo(0, 9_000), "há 9 s");
-        assert_eq!(tempo_relativo(0, 34 * 60_000), "há 34 min");
-        assert_eq!(tempo_relativo(0, 5 * 3_600_000), "há 5 h");
-        assert_eq!(tempo_relativo(0, 2 * 86_400_000), "há 2 d");
-    }
+    trf!("{n} mi", n = traducao::decimal(format!("{:.1}", n as f64 / 1_000_000.0)))
 }
 
 /// O painel da sala (clique no nome da sala): cor, nome, pasta, conta, "Continuar conversa", "Nova sessão", os agentes
@@ -558,12 +568,13 @@ pub fn render_sala(
     ao_fechar: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     ao_continuar: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     ao_nova: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    ao_historico: impl Fn((f32, f32), &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    let casa = snap.meta.casa.clone().or_else(|| std::env::var("HOME").ok());
+    let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
     let agentes: Vec<&AgentInfo> = snap.agents.iter().filter(|a| a.room_id == sala.id).collect();
     let conta = sala.account.as_ref().and_then(|id| snap.accounts.iter().find(|c| &c.id == id)).or(snap.accounts.first());
     let botao = |id: &'static str, rotulo: &'static str| {
-        div().id(id).h(px(28.)).px(px(10.)).flex().items_center().rounded(px(6.)).bg(t.el_fundo).hover(|d| d.bg(t.el_hover)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(rotulo)
+        div().id(id).debug_selector(move || id.to_string()).h(px(28.)).px(px(10.)).flex().items_center().rounded(px(6.)).bg(t.el_fundo).hover(|d| d.bg(t.el_hover)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(rotulo)
     };
     let mut recentes: Vec<(&AgentInfo, &Activity)> = agentes.iter().flat_map(|a| a.recent.iter().map(move |x| (*a, x))).collect();
     recentes.sort_by_key(|(_, x)| std::cmp::Reverse(x.at));
@@ -602,7 +613,7 @@ pub fn render_sala(
                 .h(px(36.))
                 .pl(px(14.))
                 .pr(px(4.))
-                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Sala"))
+                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Projeto")))
                 .child(
                     div()
                         .id("sala-fechar")
@@ -642,11 +653,30 @@ pub fn render_sala(
                         .flex()
                         .gap(px(6.))
                         .mt(px(10.))
-                        .child(botao("sala-continuar", "Continuar conversa").on_click(move |_, w, cx| ao_continuar(w, cx)))
-                        .child(botao("sala-nova", "Nova sessão").on_click(move |_, w, cx| ao_nova(w, cx))),
+                        .child(botao("sala-continuar", tr!("Continuar conversa")).on_click(move |_, w, cx| ao_continuar(w, cx)))
+                        .child(botao("sala-nova", tr!("Nova sessão")).on_click(move |_, w, cx| ao_nova(w, cx)))
+                        // o histórico de conversas da pasta (o relógio da extensão do VS Code): retomar uma fechada
+                        .child(
+                            div()
+                                .id("sala-historico")
+                                .debug_selector(|| "sala-historico".to_string())
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.))
+                                .bg(t.el_fundo)
+                                .hover(|d| d.bg(t.el_hover))
+                                .tooltip(crate::dica::dica(tr!("Conversas desta pasta (retomar uma fechada)")))
+                                .on_click(move |e, w, cx| {
+                                    let p = e.position();
+                                    ao_historico((f32::from(p.x) - 380., f32::from(p.y) + 16.), w, cx)
+                                })
+                                .child(svg().path("icons/rotate-ccw-clock.svg").size(px(15.)).text_color(t.texto)),
+                        ),
                 )
                 .children(erro.map(|e| div().mt(px(8.)).text_size(px(12.)).text_color(t.erro).child(e)))
-                .child(secao(t, "Agentes", Some(agentes.len().to_string())).children(agentes.iter().map(|a| {
+                .child(secao(t, tr!("Agentes"), Some(agentes.len().to_string())).children(agentes.iter().map(|a| {
                     let est = modelo::estado_da_linha(a, a.status, agora);
                     let cor = match est.tipo {
                         TipoEstado::Trabalhando => t.st_trabalhando,
@@ -690,7 +720,7 @@ pub fn render_sala(
                         )
                 })))
                 .when(!recentes.is_empty(), |d| {
-                    d.child(secao(t, "Atividade recente", None).children(recentes.iter().take(12).map(|(a, x)| {
+                    d.child(secao(t, tr!("Atividade recente"), None).children(recentes.iter().take(12).map(|(a, x)| {
                         div()
                             .flex()
                             .items_center()
@@ -703,4 +733,18 @@ pub fn render_sala(
                 }),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn tempo_relativo_como_no_app_atual() {
+        assert_eq!(tempo_relativo(0, 3_000), "agora");
+        assert_eq!(tempo_relativo(0, 9_000), "há 9 s");
+        assert_eq!(tempo_relativo(0, 34 * 60_000), "há 34 min");
+        assert_eq!(tempo_relativo(0, 5 * 3_600_000), "há 5 h");
+        assert_eq!(tempo_relativo(0, 2 * 86_400_000), "há 2 d");
+    }
 }

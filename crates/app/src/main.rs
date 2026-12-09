@@ -1,16 +1,33 @@
 //! Escritório em Rust: a barra lateral com os agentes do Claude Code, a IDE e os terminais, num app só (GPUI).
 
+// No Windows, um programa de janela: abrir o app não abre um console junto (e os guardiões, o mesmo programa, também
+// rodam sem console; o terminal deles é o pseudoconsole).
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+// os textos da interface: tr!, trf!, trn! e tm! (crates/traducao)
+#[macro_use]
+extern crate traducao;
+
 mod ajuda;
+mod atalhos;
+#[cfg(windows)]
+mod ativacao;
+mod atualizacao;
 mod avatar;
 mod avisos;
+// o ícone na bandeja (StatusNotifierItem, só no Linux)
+#[cfg(target_os = "linux")]
 mod bandeja;
+mod colagem;
 mod configuracoes;
 mod ditado;
+mod editor_externo;
 mod conversa;
 mod dica;
 mod escritorio;
 mod fontes;
 mod gaveta;
+mod historico_pasta;
 mod hypr;
 mod ide;
 mod janela_conversa;
@@ -23,13 +40,26 @@ mod modelo;
 mod nativo_ui;
 mod personagem;
 mod plugins;
+mod notificacoes;
+mod outras_ias;
 mod novo_agente;
+mod lugar_conversa;
+mod marca;
+mod painel;
+// "Corrigir com o Claude" e "Resolver conflitos com o Claude" (o pedido que a IDE manda à conversa)
+mod pedir_ao_claude;
+mod panico;
 mod preferencias;
 mod principal;
 mod selecao;
+mod seletor_pasta;
 mod tarefas;
 mod tema;
+mod tema_semantico;
+mod tema_vscode;
+mod terminal_externo;
 mod terminal_ui;
+mod vazios;
 
 use gpui::{px, size, AnyWindowHandle, App, AppContext, Bounds, Entity, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions};
 
@@ -51,6 +81,18 @@ impl log::Log for Registro {
 
 fn ligar_registro() {
     let Ok(nivel) = std::env::var("ESCRITORIO_RS_LOG") else { return };
+    // sem console próprio no Windows: aberto de um terminal, as mensagens vão para ele (se a saída de erros não foi
+    // redirecionada, o que já funciona sozinho)
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn AttachConsole(processo: u32) -> i32;
+        }
+        const DO_PAI: u32 = u32::MAX;
+        // SAFETY: só liga este processo ao console de quem o abriu, se houver um; sem console, não faz nada.
+        unsafe { AttachConsole(DO_PAI) };
+    }
     let filtro = nivel.trim().parse().unwrap_or(log::LevelFilter::Warn);
     if log::set_boxed_logger(Box::new(Registro(filtro))).is_ok() {
         log::set_max_level(filtro);
@@ -58,23 +100,58 @@ fn ligar_registro() {
 }
 
 fn main() {
+    // um panic vira registro em <dados>/panico.txt (no Windows, um panic no wndproc da GPUI fecha o app sem mensagem)
+    panico::instalar();
     // o modo guardião (o processo que segura um terminal vivo) vem antes de tudo: antes de qualquer thread ou da GPUI
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    // o idioma das Configurações já vale para o guardião (que o guarda até a sessão acabar) e para o que vem antes da janela
+    traducao::definir(traducao::da_preferencia(&preferencias::Preferencias::carregar().idioma));
     if args.get(1).is_some_and(|a| a == "guardiao") {
         sessoes::guardiao::rodar(&args[2..]);
     }
+    // aberto pelo clique numa notificação (`escritorio-rs://agente/…`): com o app já aberto, entrega o clique a ele e
+    // sai (sem segunda janela); senão, este processo vira o app e seleciona o agente
+    #[cfg(windows)]
+    let ativado = ativacao::da_linha_de_comando(&args);
     ligar_registro();
+    #[cfg(windows)]
+    {
+        if let Some(url) = &ativado {
+            if ativacao::entregar_ao_aberto(url) {
+                return;
+            }
+            // aberto pelo Windows, a pasta atual seria a dele: a pessoal, como no atalho do instalador
+            let _ = std::env::set_current_dir(nucleo::caminhos::casa());
+        }
+        ativacao::ouvir();
+        if let Some(c) = ativado.as_deref().and_then(notificacoes::ler_ativacao) {
+            notificacoes::clicou(c);
+        }
+    }
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
-        // os textos dos componentes (busca no editor, linhas recolhidas do diff) em português
-        gpui_kit::component::set_locale("pt-BR");
         terminal::registrar_teclas(cx);
+        // os atalhos de teclado (os trocados em Configurações > Atalhos de teclado, de <dados>/atalhos.json)
+        atalhos::iniciar(cx);
         fontes::carregar(cx);
         cx.set_global(preferencias::Preferencias::carregar());
+        // o idioma da interface (o do app e o dos componentes do gpui-kit), antes de abrir qualquer janela
+        preferencias::aplicar_idioma(cx);
         tema::carregar(cx);
+        // trocar o tema no VS Code (ou no Zed) troca aqui
+        tema::vigiar(cx);
+        // no Windows, o AppUserModelID (o toast das notificações precisa dele); antes de abrir a janela
+        notificacoes::iniciar(cx);
+        // os servidores de linguagem da IDE (abrem quando um arquivo da linguagem abre)
+        ide::iniciar_linguagens(cx);
+        // só no Windows: procura um instalador novo na pasta escolhida nas Configurações (ao abrir e a cada 30 min)
+        principal::atualizacao_ui::iniciar(cx);
         let escritorio = escritorio::Escritorio::novo(cx);
         let janela = abrir_principal(escritorio.clone(), cx).expect("abrir a janela");
+        #[cfg(target_os = "linux")]
         bandeja::ligar(escritorio, janela, cx);
+        #[cfg(not(target_os = "linux"))]
+        let _ = (escritorio, janela);
     });
 }
 
@@ -83,10 +160,16 @@ pub(crate) fn abrir_principal(escritorio: Entity<escritorio::Escritorio>, cx: &m
     let tamanho = size(px(1600.), px(1000.));
     let opcoes = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, tamanho, cx))),
-        titlebar: Some(TitlebarOptions { title: Some("Escritório".into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions { title: Some("Crew".into()), ..Default::default() }),
         window_background: WindowBackgroundAppearance::Transparent,
         app_id: Some("escritorio-rs".into()),
         ..Default::default()
     };
-    gpui_kit::open_window(opcoes, cx, move |window, cx| cx.new(|cx| principal::Principal::novo(escritorio, window, cx))).ok().map(|(janela, _)| janela)
+    gpui_kit::open_window(opcoes, cx, move |window, cx| {
+        // o logo no ícone da janela
+        marca::icone_da_janela(window);
+        cx.new(|cx| principal::Principal::novo(escritorio, window, cx))
+    })
+    .ok()
+    .map(|(janela, _)| janela)
 }

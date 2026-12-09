@@ -9,23 +9,60 @@ name = "escritorio-rs"
 path = "src/main.rs"
 
 [dependencies]
+traducao = { path = "../traducao" }
 gpui-kit = { version = "0.12", features = ["tree-sitter-languages"] }
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 nucleo = { path = "../nucleo" }
 arte = { path = "../arte" }
 sessoes = { path = "../sessoes" }
 terminal = { path = "../terminal" }
+modelo3d = { path = "../modelo3d" }
+linguagens = { path = "../linguagens" }
+# as outras IAs (o servidor MCP do app e o que ele precisa nos argumentos do claude)
+ponte-ias = { path = "../ponte-ias" }
+anyhow = "1"
+futures = "0.3"
 similar = "2.7"
 base64 = "0.22"
 serde_json = "1"
 log = "0.4"
 regex = "1"
+# Buscar nos arquivos (Ctrl+Shift+F): percorrer respeitando o .gitignore e os globs de incluir/excluir (as do ripgrep, já no Cargo.lock)
+ignore = "0.4"
+globset = "0.4"
 unicode-normalization = "0.1"
-image = { version = "0.25", default-features = false, features = ["png"] }
+# o print colado vira PNG (o bitmap do Windows) e vai para um arquivo
+image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
 smallvec = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
+# o SHA-256 do instalador da atualização por pasta (a 0.10, que já está no Cargo.lock)
+sha2 = "0.10"
+# as consultas de realce do gpui-kit com as palavras de controle separadas (a mesma versão que ele usa)
+tree-sitter = "0.26"
+
+[dev-dependencies]
+tempfile = "3"
+# os testes de arrastar com o mouse (TestAppContext: os eventos passam pelo mesmo caminho do mouse de verdade)
+gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }
+
+[target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
-# o ícone na bandeja (StatusNotifierItem); o mesmo zbus/async-io que a GPUI já usa
+
+# o ícone na bandeja do Linux (StatusNotifierItem); o mesmo zbus/async-io que a GPUI já usa
+[target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 async-channel = "2"
+
+# o ícone e a versão no executável do Windows (o build.rs não faz nada nos outros sistemas)
+[build-dependencies]
+embed-resource = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Media_Audio", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }
+# o toast das notificações, o registro do AppUserModelID e o seletor de pastas que abre numa pasta (as mesmas versões e
+# recursos que a GPUI já usa)
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows-registry = "0.6"
+# o HWND das janelas da GPUI, para trocar o ícone pelo logo escolhido (a mesma versão que a GPUI usa)
+raw-window-handle = "0.6"

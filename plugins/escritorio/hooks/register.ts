@@ -1,4 +1,4 @@
-// Mod do Escritório (Claude Code 2.1.287+): liga cada sessão ao escritório sem ler a conversa.
+// Mod do Crew, antes Escritório (Claude Code 2.1.287+): liga cada sessão ao escritório sem ler a conversa.
 //
 // Derivado do Habblaud (Márcio Junior, MIT). Faz três coisas pequenas, e `claude plugin validate` lista exatamente o
 // que o módulo chama (a saída está no plugins/README.md):
@@ -229,17 +229,17 @@ export function statusText(waiting: readonly WaitingAgent[]): string | undefined
 export function summaryText(s: Summary, url: string): string {
   const agents = s.agents === 1 ? '1 agente' : `${s.agents} agentes`
   const waiting = s.waiting.length === 0 ? 'ninguém precisa de você' : s.waiting.length === 1 ? '1 precisa de você' : `${s.waiting.length} precisam de você`
-  const lines = [`Escritório ${s.version} em ${url}`, `${agents} · ${s.working} trabalhando · ${waiting}`]
+  const lines = [`Crew ${s.version} em ${url}`, `${agents} · ${s.working} trabalhando · ${waiting}`]
   for (const w of s.waiting) lines.push(`✋ ${w.name} (${w.room}): ${w.waitingFor}${w.answerable ? ' · dá para responder pelo escritório' : ''}`)
   return lines.join('\n')
 }
 
 export function offlineText(url: string): string {
-  return `O Escritório não respondeu em ${url}. Abra o Escritório e tente de novo.`
+  return `O Crew não respondeu em ${url}. Abra o Crew e tente de novo.`
 }
 
 export function outdatedText(url: string): string {
-  return `O Escritório em ${url} está numa versão sem a rota do mod. Atualize o Escritório (instalar.sh) e tente de novo.`
+  return `O Crew em ${url} está numa versão sem a rota do mod. Atualize o Crew (instalar.sh) e tente de novo.`
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -371,7 +371,7 @@ async function escritorioText($: EngineInterface): Promise<string> {
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     try {
-      await $.command.register({ name: 'escritorio', description: 'Resumo do Escritório: quantos agentes, quem trabalha e quem precisa de você' })
+      await $.command.register({ name: 'escritorio', description: 'Resumo do Crew: quantos agentes, quem trabalha e quem precisa de você' })
     } catch {
       // sem o comando, o resto segue
     }

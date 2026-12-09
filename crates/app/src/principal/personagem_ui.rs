@@ -47,7 +47,7 @@ impl Principal {
         }
         let (nome, seed, parts) = e.pedido(cx);
         if nome.is_empty() {
-            e.erro = Some("Dê um nome ao personagem.".into());
+            e.erro = Some(tr!("Dê um nome ao personagem.").into());
             cx.notify();
             return;
         }
@@ -57,7 +57,7 @@ impl Principal {
         let t = self.escritorio.read(cx).com_nucleo(cx, move |n| n.salvar_personagem(&id, &nome, seed, Some(parts)));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let r = t.await.unwrap_or(Err("o Escritório não respondeu".into()));
+            let r = t.await.unwrap_or(Err(tr!("o Crew não respondeu").into()));
             let _ = this.update(cx, |p: &mut Principal, cx| {
                 match r {
                     Ok(()) => p.personagem = None,
@@ -89,7 +89,7 @@ impl Principal {
         let id = e.agente.clone();
         let t = self.escritorio.read(cx).com_nucleo(cx, move |n| n.personagem_sorteado(&id));
         cx.spawn(async move |this, cx| {
-            let r = t.await.unwrap_or(Err("o Escritório não respondeu".into()));
+            let r = t.await.unwrap_or(Err(tr!("o Crew não respondeu").into()));
             let _ = this.update(cx, |p: &mut Principal, cx| {
                 match r {
                     Ok(()) => p.personagem = None,
@@ -104,5 +104,38 @@ impl Principal {
             });
         })
         .detach();
+    }
+
+    /// O jogador de corpo inteiro (na gaveta e na prévia do editor) anda: um timer no ritmo da jogada que redesenha
+    /// enquanto a gaveta estiver aparecendo e para sozinho quando ela some (nada roda com o jogador fora da tela).
+    pub(super) fn animar_jogador(&mut self, jogada: arte::Jogada, cx: &mut Context<Self>) {
+        // o relógio do executor (nos testes, o de mentira)
+        self.jogador_visto = Some((jogada, cx.background_executor().now()));
+        if self.animacao_jogador.is_some() {
+            return;
+        }
+        self.animacao_jogador = Some(cx.spawn(async move |this, cx| {
+            let mut espera = jogada.duracao_ms();
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(espera as u64)).await;
+                let seguir = this
+                    .update(cx, |p: &mut Principal, cx| match p.jogador_visto {
+                        // desenhada há pouco: o próximo quadro (no ritmo da jogada de agora)
+                        Some((j, quando)) if cx.background_executor().now().duration_since(quando) < std::time::Duration::from_millis(1_500) => {
+                            espera = j.duracao_ms();
+                            cx.notify();
+                            true
+                        }
+                        _ => {
+                            p.animacao_jogador = None;
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !seguir {
+                    break;
+                }
+            }
+        }));
     }
 }

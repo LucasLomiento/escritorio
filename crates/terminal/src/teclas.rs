@@ -1,6 +1,7 @@
 //! Teclas do GPUI para o que o terminal manda ao programa: a tabela do xterm.js 6 (`evaluateKeyboardEvent`, a que o
 //! app original usa) mais as teclas do foot.ini que o app original repete (`client/src/ui/ptypane.ts`): Shift+Enter e
-//! Alt+Shift+Enter em CSI-u, copiar com Ctrl+Shift+C / Ctrl+Insert e colar com Ctrl+Shift+V / Shift+Insert.
+//! Alt+Shift+Enter em CSI-u, copiar com Ctrl+Shift+C / Ctrl+Insert e colar com Ctrl+Shift+V / Shift+Insert (no
+//! Windows, também Ctrl+V).
 //!
 //! O texto comum (letras sem Ctrl nem Alt, acentos, a escrita do Mozc) não passa por aqui: vem pelo tratador de
 //! entrada do GPUI ([`gpui::EntityInputHandler`]), que também recebe a composição das teclas mortas e do IME.
@@ -16,6 +17,8 @@ pub const ALT_SHIFT_ENTER: &str = "\x1b[13;4u";
 /// Teclas que o próprio terminal trata (não vão ao programa).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Atalho {
+    /// Ctrl+F: a busca do terminal.
+    Buscar,
     Copiar,
     Colar,
     /// Shift+PgUp: sobe uma tela no histórico.
@@ -24,9 +27,12 @@ pub enum Atalho {
     PaginaAbaixo,
 }
 
-/// O atalho desta tecla, se for um.
+/// O atalho desta tecla pelas teclas padrão (o app troca pelas configuradas: [`crate::AtalhosDoTerminal`]).
 pub fn atalho(t: &Keystroke) -> Option<Atalho> {
     let m = &t.modifiers;
+    if t.key == "f" && m.control && !m.shift && !m.alt && !m.platform {
+        return Some(Atalho::Buscar);
+    }
     if m.platform {
         return None;
     }
@@ -34,12 +40,26 @@ pub fn atalho(t: &Keystroke) -> Option<Atalho> {
     match t.key.as_str() {
         "c" if ctrl && shift && !alt => Some(Atalho::Copiar),
         "insert" if ctrl && !shift => Some(Atalho::Copiar),
-        "copy" => Some(Atalho::Copiar),
+        "copy" | "paste" => atalho_fixo(t),
         "v" if ctrl && shift && !alt => Some(Atalho::Colar),
+        // no Windows, Ctrl+V também cola (como no Terminal do Windows e no VS Code): o Claude Code de lá não usa o
+        // Ctrl+V (cola imagem com Alt+V), e o print colado vira um arquivo (ver `colagem.rs`)
+        "v" if cfg!(windows) && ctrl && !alt => Some(Atalho::Colar),
         "insert" if shift && !ctrl => Some(Atalho::Colar),
-        "paste" => Some(Atalho::Colar),
         "pageup" if shift => Some(Atalho::PaginaAcima),
         "pagedown" if shift => Some(Atalho::PaginaAbaixo),
+        _ => None,
+    }
+}
+
+/// As teclas de copiar e colar dos teclados que as têm (não mudam com os atalhos configurados).
+pub fn atalho_fixo(t: &Keystroke) -> Option<Atalho> {
+    if t.modifiers.platform {
+        return None;
+    }
+    match t.key.as_str() {
+        "copy" => Some(Atalho::Copiar),
+        "paste" => Some(Atalho::Colar),
         _ => None,
     }
 }
@@ -295,6 +315,7 @@ mod testes {
         assert_eq!(atalho(&tecla("v", "cs", None)), Some(Atalho::Colar));
         assert_eq!(atalho(&tecla("insert", "s", None)), Some(Atalho::Colar));
         assert_eq!(atalho(&tecla("paste", "", None)), Some(Atalho::Colar));
+        assert_eq!(atalho(&tecla("v", "c", None)), if cfg!(windows) { Some(Atalho::Colar) } else { None });
         // Ctrl+C sem Shift é o ^C do programa
         assert_eq!(atalho(&tecla("c", "c", None)), None);
         assert_eq!(seq("c", "cs"), None);

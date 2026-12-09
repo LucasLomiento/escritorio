@@ -7,6 +7,9 @@
 #   TEMA_ZED=~/.config/zed/themes/x.json ferramentas/demo/rodar.sh :143   (um tema do Zed para as cores)
 #   ROTEIRO= PEDIDO=pergunta ferramentas/demo/rodar.sh :143   (o Claude falso sem a conversa pronta, com um pedido)
 #   AVISOS_FALSOS=1 ...   (pw-play e notify-send falsos: os avisos vão para target/demo/avisos.log, sem som nem notificação)
+#   DEMO_LANG=pt_BR.UTF-8 ...   (o idioma da interface; sem ele, C.UTF-8, que dá o inglês)
+#   WAYLAND_DEMO=/run/user/1000/wayland-1 ...   (abre na tela de verdade, pelo Wayland, em vez do display X; os dados
+#                                    continuam os do mundo falso, sem rede)
 #   DBUS_DEMO=unix:path=/mnt/repo/target/... ...   (o D-Bus da sessão do app: um barramento de teste, para o ícone da
 #                                    bandeja com a barra falsa de ferramentas/bandeja-falsa.py)
 #   CLAUDE_REAL=1 PEDIDO=plano ...   (o Claude Code de verdade, com a API falsa de ferramentas/api-falsa.mjs e a conversa
@@ -48,7 +51,7 @@ exec unshare --user --map-root-user --mount --net --propagation private sh -eu -
   cd /home/ana
   CAMINHO=/usr/local/bin:/usr/bin:/bin
   [ -n "${AVISOS_FALSOS:-}" ] && CAMINHO="/mnt/repo/ferramentas/demo/falsos:$CAMINHO"
-  exec unshare --user --map-user=1000 --map-group=1000 env -i PATH="$CAMINHO" LANG=C.UTF-8 DISPLAY="$2" HOME="$HOME" USER=ana LOGNAME=ana \
+  exec unshare --user --map-user=1000 --map-group=1000 env -i PATH="$CAMINHO" LANG="${DEMO_LANG:-C.UTF-8}" DISPLAY="$2" ${WAYLAND_DEMO:+WAYLAND_DISPLAY=$WAYLAND_DEMO} HOME="$HOME" USER=ana LOGNAME=ana \
     XDG_DATA_HOME="$XDG_DATA_HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
     ESCRITORIO_CLAUDE_DIRS="$ESCRITORIO_CLAUDE_DIRS" ESCRITORIO_ACCOUNTS="$ESCRITORIO_ACCOUNTS" ESCRITORIO_RS_PORTA="$ESCRITORIO_RS_PORTA" \
     ESCRITORIO_CLAUDE_BIN="$CLAUDE_BIN" CLAUDE_FALSO_ROTEIRO="${ROTEIRO-/mnt/repo/ferramentas/demo/roteiro-pix.mjs}" API_FALSA_PORTA=4800 \

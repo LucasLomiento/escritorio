@@ -20,7 +20,7 @@ else
   docker run --rm --cpu-shares=256 --user "$(id -u):$(id -g)" \
     -v "$RAIZ:/src:ro" -v "$RAIZ/target/docker/target:/alvo" -v "$RAIZ/target/docker/cargo:/cargo" \
     -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/alvo -w /src \
-    escritorio-rs-pacote nice -n 19 cargo build --release --locked -p escritorio
+    escritorio-rs-pacote nice -n 19 cargo build --release --locked -p escritorio -p ponte-ias
   BIN="$RAIZ/target/docker/target/release/escritorio-rs"
 fi
 
@@ -29,13 +29,16 @@ P="$SAIDA/escritorio-rs"
 mkdir -p "$P/bin" "$P/libexec" "$P/share"
 cp "$BIN" "$P/libexec/escritorio-rs"
 strip "$P/libexec/escritorio-rs" 2>/dev/null || true
+# o servidor MCP das outras IAs (crates/ponte-ias), ao lado do programa
+cp "$(dirname "$BIN")/escritorio-ias" "$P/libexec/escritorio-ias"
+strip "$P/libexec/escritorio-ias" 2>/dev/null || true
 cp "$RAIZ/bin/escritorio-rs" "$RAIZ/bin/abrir-escritorio" "$P/bin/"
 cp "$RAIZ/crates/app/assets/brand/icon-512.png" "$P/share/escritorio-rs.png"
 cp -r "$RAIZ/plugins" "$P/plugins"
 rm -rf "$P/plugins/"*/.claude-plugin/types "$P/plugins/"*/tsconfig.json
 cp "$RAIZ/instalar.sh" "$RAIZ/LICENSE" "$RAIZ/NOTICE.md" "$RAIZ/README.md" "$P/"
 echo "$VERSAO" > "$P/VERSION"
-chmod 755 "$P/bin/"* "$P/libexec/escritorio-rs" "$P/instalar.sh"
+chmod 755 "$P/bin/"* "$P/libexec/escritorio-rs" "$P/libexec/escritorio-ias" "$P/instalar.sh"
 
 GLIBC="$(objdump -T "$P/libexec/escritorio-rs" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
 echo "glibc mínima: $GLIBC"

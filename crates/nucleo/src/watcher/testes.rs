@@ -638,9 +638,9 @@ fn sessao_fechada_principal_vai_embora_subagentes_saem_junto_sala_some() {
     let id = c.boot_with_session(100, "sess-a");
     c.sub_file("sess-a", "s1", json!({ "agentType": "Explore", "toolUseId": "t1" }), &[l::prompt("x", ag("s1"))], None);
     c.poll();
-    c.close_session(100);
+    // Um sumiço instantâneo do registro (arquivo sendo regravado, processo vivo) não fecha a sessão...
+    fs::remove_file(c.dir.join("sessions/100.json")).unwrap();
     c.poll();
-    // Um sumiço instantâneo do registro não fecha a sessão...
     assert_eq!(c.agent(&id).unwrap().status, AgentStatus::Working);
     c.advance(2_000);
     c.poll();
@@ -654,6 +654,18 @@ fn sessao_fechada_principal_vai_embora_subagentes_saem_junto_sala_some() {
     c.office.commit();
     assert!(c.office.snapshot().agents.is_empty());
     assert!(c.office.snapshot().rooms.is_empty());
+}
+
+#[test]
+fn processo_que_saiu_fecha_a_sessao_no_mesmo_ciclo() {
+    // Ctrl+C duas vezes no Claude: o processo sai e o registro some juntos; sem esperar o sumiço "persistir", senão a
+    // sessão que acabou parece viva por uns segundos (e a conversa oferece "Assumir daqui" e "Encerrar")
+    let mut c = Ctx::new(None);
+    let id = c.boot_with_session(100, "sess-a");
+    c.poll();
+    c.close_session(100);
+    c.poll();
+    assert_eq!(c.agent(&id).unwrap().status, AgentStatus::Offline);
 }
 
 #[test]
@@ -695,7 +707,7 @@ fn sessao_nova_depois_do_boot_gera_aviso_de_chegada_e_de_sala_nova() {
     let a = c.agent(".claude:300").unwrap();
     assert_eq!(a.role, "Agente frinus");
     let texts: Vec<String> = c.notices.iter().map(|n| n.text.clone()).collect();
-    assert!(texts.contains(&"🏗️ Nova sala: loja".to_string()));
+    assert!(texts.contains(&"🏗️ Novo projeto: loja".to_string()));
     // a sessão nova ainda não tem título na hora em que chega
     assert!(texts.iter().any(|t| *t == format!("👋 {} chegou em loja (Conta A)", a.name) || t == "👋 Sessão nova em loja (Conta A)"));
 }

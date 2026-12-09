@@ -1,5 +1,5 @@
 // Mensagens pelo escritório (Claude Code 2.1.287+; derivado do Habblaud, de Márcio Junior, MIT): leva para a sessão o que
-// você digita no Escritório (a caixa "Mandar mensagem" do painel do agente), como se você tivesse digitado no terminal.
+// você digita no Crew, antes Escritório (a caixa "Mandar mensagem" do painel do agente), como se você tivesse digitado no terminal.
 //
 // O que faz, e `claude plugin validate` lista exatamente o que o módulo chama (a saída está no plugins/README.md):
 //

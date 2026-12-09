@@ -9,15 +9,26 @@ use std::rc::Rc;
 
 pub type Acao = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Uma ação de botão com um dono só (os painéis guardam e chamam no clique).
+pub type AoClicar = Box<dyn Fn(&mut Window, &mut App)>;
+
 #[derive(Clone)]
 pub enum ItemMenu {
-    Item { rotulo: String, atalho: Option<String>, desativado: bool, dica: Option<String>, acao: Acao },
+    Item { rotulo: String, atalho: Option<String>, desativado: bool, dica: Option<String>, simbolo: Option<Simbolo>, acao: Acao },
     Sep,
+}
+
+/// O que aparece antes do texto de um item: um ícone (`icons/…` do gpui-kit, na cor dada) ou o espaço vazio de um
+/// (alinhado com os outros).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Simbolo {
+    Icone(&'static str, gpui::Hsla),
+    Vazio,
 }
 
 impl ItemMenu {
     pub fn novo(rotulo: impl Into<String>, acao: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        ItemMenu::Item { rotulo: rotulo.into(), atalho: None, desativado: false, dica: None, acao: Rc::new(acao) }
+        ItemMenu::Item { rotulo: rotulo.into(), atalho: None, desativado: false, dica: None, simbolo: None, acao: Rc::new(acao) }
     }
 
     pub fn desativado(mut self, sim: bool) -> Self {
@@ -27,9 +38,17 @@ impl ItemMenu {
         self
     }
 
+    /// A tecla mostrada à direita (vazia: nenhuma, como a ação cujo atalho foi removido).
     pub fn atalho(mut self, a: impl Into<String>) -> Self {
         if let ItemMenu::Item { atalho, .. } = &mut self {
-            *atalho = Some(a.into());
+            *atalho = Some(a.into()).filter(|a: &String| !a.is_empty());
+        }
+        self
+    }
+
+    pub fn simbolo(mut self, s: Simbolo) -> Self {
+        if let ItemMenu::Item { simbolo, .. } = &mut self {
+            *simbolo = Some(s);
         }
         self
     }
@@ -88,14 +107,23 @@ impl Menu {
         for it in &self.itens {
             match it {
                 ItemMenu::Sep => h += 9.,
-                ItemMenu::Item { rotulo, atalho, .. } => {
+                ItemMenu::Item { rotulo, atalho, simbolo, .. } => {
                     h += 28.;
-                    let extra = atalho.as_ref().map(|a| 24. + a.chars().count() as f32 * 7.).unwrap_or(0.);
+                    let extra = atalho.as_ref().map(|a| 24. + a.chars().count() as f32 * 7.).unwrap_or(0.) + if simbolo.is_some() { 22. } else { 0. };
                     w = w.max(rotulo.chars().count() as f32 * 7.4 + 26. + extra);
                 }
             }
         }
         (w, h)
+    }
+}
+
+/// A bolinha de cor ou o ícone antes do texto (14 px).
+fn desenhar_simbolo(s: Simbolo, t: &Tema) -> AnyElement {
+    let caixa = div().flex_none().size(px(14.)).flex().items_center().justify_center();
+    match s {
+        Simbolo::Icone(caminho, c) => caixa.child(gpui::svg().path(caminho).size(px(14.)).text_color(c)).into_any_element(),
+        Simbolo::Vazio => caixa.child(div().size(px(10.)).rounded_full().border_1().border_color(t.linha_forte)).into_any_element(),
     }
 }
 
@@ -127,11 +155,14 @@ pub fn render(m: &Menu, t: &Tema, largura: f32, altura: f32, fechar: impl Fn(&mu
         .on_mouse_down_out(move |_, w, cx| f_fora(w, cx))
         .children(m.itens.iter().enumerate().map(|(i, it)| match it {
             ItemMenu::Sep => div().h(px(1.)).mx(px(2.)).my(px(4.)).bg(t.linha).into_any_element(),
-            ItemMenu::Item { rotulo, atalho, desativado, dica, acao } => {
+            ItemMenu::Item { rotulo, atalho, desativado, dica, simbolo, acao } => {
                 let (acao, f) = (acao.clone(), fechar.clone());
                 let des = *desativado;
+                let seletor = format!("menu:{rotulo}");
                 div()
                     .id(SharedString::from(format!("menu-item:{i}")))
+                    // os testes acham o item pelo texto
+                    .debug_selector(move || seletor)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -150,7 +181,7 @@ pub fn render(m: &Menu, t: &Tema, largura: f32, altura: f32, fechar: impl Fn(&mu
                             acao(w, cx);
                         })
                     })
-                    .child(rotulo.clone())
+                    .child(div().flex().items_center().gap(px(8.)).children(simbolo.map(|s| desenhar_simbolo(s, t))).child(rotulo.clone()))
                     .children(atalho.clone().map(|a| div().text_size(px(12.)).text_color(t.apagado).child(a)))
                     .into_any_element()
             }

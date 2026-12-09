@@ -13,12 +13,30 @@ use rustix::termios::{InputModes, OptionalActions, Winsize};
 
 use crate::comum::Spec;
 
-/// O processo aberto: por onde ler a saída, por onde escrever e (no pty) o mestre, para redimensionar.
+/// O processo que o guardião segura.
+pub(crate) type Filho = Child;
+/// O lado mestre do pty (para redimensionar).
+pub(crate) type Mestre = OwnedFd;
+
+/// O processo aberto: por onde ler a saída, por onde escrever, (no pty) o mestre, para redimensionar, e como encerrá-lo.
 pub(crate) struct Aberto {
-    pub filho: Child,
+    pub filho: Filho,
     pub leitura: File,
     pub escrita: File,
-    pub mestre: Option<OwnedFd>,
+    pub mestre: Option<Mestre>,
+    pub encerrador: Encerrador,
+}
+
+/// Encerra o processo do guardião: no pty, SIGHUP (como o node-pty); no tubo, SIGTERM.
+pub(crate) struct Encerrador {
+    pid: u32,
+    tubo: bool,
+}
+
+impl Encerrador {
+    pub fn encerrar(&self) {
+        sinal(self.pid, if self.tubo { rustix::process::Signal::TERM } else { rustix::process::Signal::HUP });
+    }
 }
 
 fn comando(spec: &Spec) -> Command {
@@ -59,7 +77,8 @@ pub(crate) fn abrir_pty(spec: &Spec) -> io::Result<Aberto> {
     drop(cmd);
     let leitura = File::from(mestre.try_clone()?);
     let escrita = File::from(mestre.try_clone()?);
-    Ok(Aberto { filho, leitura, escrita, mestre: Some(mestre) })
+    let encerrador = Encerrador { pid: filho.id(), tubo: false };
+    Ok(Aberto { filho, leitura, escrita, mestre: Some(mestre), encerrador })
 }
 
 /// O processo começa sem sinais bloqueados (o guardião bloqueia o SIGTERM para a thread dele).
@@ -84,9 +103,10 @@ pub(crate) fn abrir_tubo(spec: &Spec) -> io::Result<Aberto> {
         });
     }
     let mut filho = cmd.spawn()?;
-    let stdin = filho.stdin.take().ok_or_else(|| io::Error::other("o Claude Code não abriu"))?;
-    let stdout = filho.stdout.take().ok_or_else(|| io::Error::other("o Claude Code não abriu"))?;
-    Ok(Aberto { filho, leitura: File::from(OwnedFd::from(stdout)), escrita: File::from(OwnedFd::from(stdin)), mestre: None })
+    let stdin = filho.stdin.take().ok_or_else(|| io::Error::other(tr!("o Claude Code não abriu")))?;
+    let stdout = filho.stdout.take().ok_or_else(|| io::Error::other(tr!("o Claude Code não abriu")))?;
+    let encerrador = Encerrador { pid: filho.id(), tubo: true };
+    Ok(Aberto { filho, leitura: File::from(OwnedFd::from(stdout)), escrita: File::from(OwnedFd::from(stdin)), mestre: None, encerrador })
 }
 
 pub(crate) fn redimensionar(mestre: &impl AsFd, cols: u16, rows: u16) {
@@ -94,8 +114,37 @@ pub(crate) fn redimensionar(mestre: &impl AsFd, cols: u16, rows: u16) {
 }
 
 /// Manda um sinal para um processo que este processo criou (o filho do guardião), pelo PID.
-pub(crate) fn sinal(pid: u32, sinal: rustix::process::Signal) {
+fn sinal(pid: u32, sinal: rustix::process::Signal) {
     if let Some(p) = rustix::process::Pid::from_raw(pid as i32) {
         let _ = rustix::process::kill_process(p, sinal);
     }
 }
+
+/// Encerra à força (SIGKILL) um processo, pelo PID.
+pub(crate) fn matar_pid(pid: u32) {
+    sinal(pid, rustix::process::Signal::KILL);
+}
+
+/// Pede para um processo sair (SIGTERM), pelo PID.
+pub(crate) fn encerrar_pid(pid: u32) -> io::Result<()> {
+    let p = rustix::process::Pid::from_raw(pid as i32).ok_or_else(|| io::Error::other("pid inválido"))?;
+    rustix::process::kill_process(p, rustix::process::Signal::TERM).map_err(io::Error::from)
+}
+
+/// Espera o processo sair sem colher (o PID não é reaproveitado antes de o guardião marcar o fim).
+pub(crate) fn esperar_sem_colher(filho: &Filho) {
+    let pid = filho.id();
+    loop {
+        // SAFETY: siginfo é só saída; WNOWAIT deixa o processo para o `wait` de depois.
+        let r = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT)
+        };
+        if r == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return;
+        }
+    }
+}
+
+/// Depois que o processo saiu: no Linux o pty se fecha sozinho (a leitura vê o fim).
+pub(crate) fn depois_de_sair(_mestre: Option<&Mestre>) {}

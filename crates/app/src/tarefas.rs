@@ -45,7 +45,8 @@ fn iso(d: NaiveDate) -> String {
     d.format("%Y-%m-%d").to_string()
 }
 
-const DIAS: [(&str, Weekday); 14] = [
+// em português e em inglês (a sintaxe de prazo vale nos dois idiomas)
+const DIAS: [(&str, Weekday); 28] = [
     ("seg", Weekday::Mon),
     ("segunda", Weekday::Mon),
     ("ter", Weekday::Tue),
@@ -60,6 +61,20 @@ const DIAS: [(&str, Weekday); 14] = [
     ("sabado", Weekday::Sat),
     ("dom", Weekday::Sun),
     ("domingo", Weekday::Sun),
+    ("mon", Weekday::Mon),
+    ("monday", Weekday::Mon),
+    ("tue", Weekday::Tue),
+    ("tuesday", Weekday::Tue),
+    ("wed", Weekday::Wed),
+    ("wednesday", Weekday::Wed),
+    ("thu", Weekday::Thu),
+    ("thursday", Weekday::Thu),
+    ("fri", Weekday::Fri),
+    ("friday", Weekday::Fri),
+    ("sat", Weekday::Sat),
+    ("saturday", Weekday::Sat),
+    ("sun", Weekday::Sun),
+    ("sunday", Weekday::Sun),
 ];
 
 fn sem_acento(s: &str) -> String {
@@ -78,15 +93,15 @@ fn sem_acento(s: &str) -> String {
 }
 
 /// Uma data digitada: hoje, amanhã, o dia da semana (o próximo, hoje incluído), +3 (dias), 05/12, 05/12/2026 ou
-/// 2026-12-05.
+/// 2026-12-05 (também today, tomorrow e os dias da semana em inglês).
 pub fn ler_data(s: &str, hoje: NaiveDate) -> Option<NaiveDate> {
     let s = sem_acento(s.trim()).replace("-feira", "");
     if s.is_empty() {
         return None;
     }
     match s.as_str() {
-        "hoje" => return Some(hoje),
-        "amanha" => return Some(hoje + Duration::days(1)),
+        "hoje" | "today" => return Some(hoje),
+        "amanha" | "tomorrow" => return Some(hoje + Duration::days(1)),
         _ => {}
     }
     if let Some(n) = s.strip_prefix('+').and_then(|n| n.parse::<i64>().ok()) {
@@ -124,40 +139,50 @@ pub enum Urgencia {
     Depois,
 }
 
-const NOMES_DOS_DIAS: [&str; 7] = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"];
+const NOMES_DOS_DIAS: [&str; 7] = [tm!("segunda"), tm!("terça"), tm!("quarta"), tm!("quinta"), tm!("sexta"), tm!("sábado"), tm!("domingo")];
+
+fn nome_do_dia(d: NaiveDate) -> &'static str {
+    traducao::traduzir(NOMES_DOS_DIAS[d.weekday().num_days_from_monday() as usize])
+}
+
+/// A data curta no idioma da interface ("28/11" ou "Nov 28"), com o ano se não for o de `hoje`.
+fn data_curta(d: NaiveDate, hoje: NaiveDate) -> String {
+    let dm = traducao::dia_mes(d.day(), d.month());
+    match (d.year() == hoje.year(), traducao::ingles()) {
+        (true, _) => dm,
+        (false, true) => format!("{dm}, {}", d.year()),
+        (false, false) => format!("{dm}/{}", d.year()),
+    }
+}
 
 /// O prazo em palavras ("hoje", "amanhã", "sexta", "05/12", "atrasada · 28/11") e a urgência.
 pub fn rotulo_prazo(prazo: NaiveDate, hoje: NaiveDate) -> (String, Urgencia) {
     let dias = (prazo - hoje).num_days();
-    let curta = |d: NaiveDate| if d.year() == hoje.year() { d.format("%d/%m").to_string() } else { d.format("%d/%m/%Y").to_string() };
     match dias {
-        d if d < 0 => (format!("atrasada · {}", curta(prazo)), Urgencia::Atrasada),
-        0 => ("hoje".into(), Urgencia::Hoje),
-        1 => ("amanhã".into(), Urgencia::Semana),
-        2..=6 => (NOMES_DOS_DIAS[prazo.weekday().num_days_from_monday() as usize].into(), Urgencia::Semana),
-        _ => (curta(prazo), Urgencia::Depois),
+        d if d < 0 => (trf!("atrasada · {data}", data = data_curta(prazo, hoje)), Urgencia::Atrasada),
+        0 => (tr!("hoje").into(), Urgencia::Hoje),
+        1 => (tr!("amanhã").into(), Urgencia::Semana),
+        2..=6 => (nome_do_dia(prazo).into(), Urgencia::Semana),
+        _ => (data_curta(prazo, hoje), Urgencia::Depois),
     }
 }
 
 /// "hoje", "ontem", "há 3 dias", "28/11".
 pub fn rotulo_dia_passado(d: NaiveDate, hoje: NaiveDate) -> String {
     match (hoje - d).num_days() {
-        ..=0 => "hoje".into(),
-        1 => "ontem".into(),
-        n @ 2..=6 => format!("há {n} dias"),
-        _ => d.format("%d/%m").to_string(),
+        ..=0 => tr!("hoje").into(),
+        1 => tr!("ontem").into(),
+        n @ 2..=6 => trf!("há {n} dias", n),
+        _ => traducao::dia_mes(d.day(), d.month()),
     }
 }
 
 /// O título de um dia na lista das feitas: "Hoje", "Ontem", "sexta, 28/11" (com o ano, se for outro).
 pub fn rotulo_dia(d: NaiveDate, hoje: NaiveDate) -> String {
     match (hoje - d).num_days() {
-        0 => "Hoje".into(),
-        1 => "Ontem".into(),
-        _ => {
-            let semana = NOMES_DOS_DIAS[d.weekday().num_days_from_monday() as usize];
-            if d.year() == hoje.year() { format!("{semana}, {}", d.format("%d/%m")) } else { format!("{semana}, {}", d.format("%d/%m/%Y")) }
-        }
+        0 => tr!("Hoje").into(),
+        1 => tr!("Ontem").into(),
+        _ => trf!("{dia_da_semana}, {data}", dia_da_semana = nome_do_dia(d), data = data_curta(d, hoje)),
     }
 }
 
@@ -321,12 +346,18 @@ pub enum Repeticao {
 impl Repeticao {
     pub const TODAS: [Repeticao; 3] = [Repeticao::Dia, Repeticao::Semana, Repeticao::Mes];
 
+    /// Como fica gravado no arquivo (sempre em português: é o que `ler` reconhece).
     pub fn texto(self) -> &'static str {
         match self {
-            Repeticao::Dia => "todo dia",
-            Repeticao::Semana => "toda semana",
-            Repeticao::Mes => "todo mês",
+            Repeticao::Dia => tm!("todo dia"),
+            Repeticao::Semana => tm!("toda semana"),
+            Repeticao::Mes => tm!("todo mês"),
         }
+    }
+
+    /// Para mostrar, no idioma da interface.
+    pub fn rotulo(self) -> &'static str {
+        traducao::traduzir(self.texto())
     }
 
     fn ler(s: &str) -> Option<Repeticao> {
@@ -753,7 +784,7 @@ fn fnv(s: &str) -> u32 {
 /// O arquivo de tarefas de uma sala: `<nome da pasta>-<hash do caminho>.md`.
 pub fn arquivo_em(pasta: &Path, sala: &Path) -> PathBuf {
     let caminho = sala.to_string_lossy();
-    let caminho = caminho.trim_end_matches('/');
+    let caminho = caminho.trim_end_matches(nucleo::caminhos::SEPARADORES);
     let nome: String = sala.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "raiz".into()).chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' }).collect();
     pasta.join(format!("{nome}-{:08x}.md", fnv(caminho)))
 }
@@ -837,7 +868,7 @@ pub fn arquivo_da_sessao(pasta_tarefas: &Path, cwd: &Path) -> PathBuf {
 /// O que vai no prompt de sistema das sessões: onde fica a lista, o formato, como marcar e as abertas agora.
 pub fn contexto(arquivo: &Path, lista: &Lista, cwd: &Path) -> String {
     let mut s = format!(
-        "Tarefas deste projeto: a pessoa mantém a lista de tarefas de {} no arquivo {} (fora do repositório; ela vê e marca pelo Escritório). \
+        "Tarefas deste projeto: a pessoa mantém a lista de tarefas de {} no arquivo {} (fora do repositório; ela vê e marca pelo Crew). \
 Formato: \"- [ ] tarefa\" aberta, \"- [x] tarefa\" feita, \"## Seção\" agrupa por área, itens recuados embaixo de uma tarefa são checkpoints dela; \
 {PRAZO} AAAA-MM-DD é o prazo, {CRIADA} a data em que entrou, {FEITA} a data em que foi feita, {REPETE} a repetição (todo dia, toda semana, todo mês). \
 Leia o arquivo quando precisar saber o que falta neste projeto. Quando concluir algo que está na lista (ou um checkpoint), marque [x] e acrescente \
@@ -1109,7 +1140,8 @@ mod testes {
     #[test]
     fn arquivo_e_contexto() {
         let a = arquivo_em(Path::new("/t"), Path::new("/home/x/Work/gitbook"));
-        assert!(a.to_string_lossy().starts_with("/t/gitbook-") && a.to_string_lossy().ends_with(".md"));
+        let nome = a.file_name().unwrap().to_string_lossy();
+        assert!(a.parent() == Some(Path::new("/t")) && nome.starts_with("gitbook-") && nome.ends_with(".md"), "{}", a.display());
         assert_eq!(a, arquivo_em(Path::new("/t"), Path::new("/home/x/Work/gitbook/")));
         let cab = cabecalho(Path::new("/p/sales system"), "sales system").join("\n");
         assert_eq!(projeto_do_arquivo(&cab), Some(PathBuf::from("/p/sales system")));

@@ -195,10 +195,10 @@ fn diff_input(old_raw: &str, new_raw: &str) -> Entrada {
 
 fn task_status(s: &str) -> &str {
     match s {
-        "completed" => "concluída",
-        "in_progress" => "em andamento",
-        "pending" => "pendente",
-        "deleted" => "removida",
+        "completed" => tr!("concluída"),
+        "in_progress" => tr!("em andamento"),
+        "pending" => tr!("pendente"),
+        "deleted" => tr!("removida"),
         outro => outro,
     }
 }
@@ -213,7 +213,7 @@ fn todo_list(raw: Option<&Value>) -> (String, usize, usize) {
                 Some("in_progress") => "◐",
                 _ => "☐",
             };
-            let titulo = texto(t.get("content")).or_else(|| texto(t.get("subject"))).or_else(|| texto(t.get("title"))).unwrap_or("(sem título)");
+            let titulo = texto(t.get("content")).or_else(|| texto(t.get("subject"))).or_else(|| texto(t.get("title"))).unwrap_or(tr!("(sem título)"));
             format!("{mark} {titulo}")
         })
         .collect();
@@ -283,7 +283,7 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> V
         }
         "TodoWrite" => {
             let (list, done, total) = todo_list(input.get("todos"));
-            let title = if total > 0 { format!("TodoWrite({done}/{total} concluídas)") } else { "TodoWrite".into() };
+            let title = if total > 0 { trf!("TodoWrite({done}/{total} concluídas)", done, total) } else { "TodoWrite".into() };
             return com(title, text_input(Some(&list), InputKind::Text));
         }
         "TaskCreate" => return com(titled("TaskCreate", s("subject")), text_input(s("description"), InputKind::Text)),
@@ -309,6 +309,15 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> V
             return com(name.into(), entrada);
         }
         _ => {}
+    }
+    // as outras IAs do app: "Gemini(pedido)" em vez do nome cru da ferramenta
+    if let Some(ia) = nucleo::conversa::outra_ia(name) {
+        return com(titled(ia, s("prompt")), text_input(Some(&nucleo::conversa::pedido_a_outra_ia(input)), InputKind::Text));
+    }
+    // as ferramentas de imagem do app: "Gerar imagem(pedido)", "Pixelizar(entrada)", "Comparar imagens(a)"
+    if let Some((nome, chave)) = nucleo::conversa::ferramenta_de_imagem(name) {
+        let omit: &[&str] = if s(chave).is_some_and(fits_title) { &[chave] } else { &[] };
+        return com(titled(nome, s(chave)), json_input(input, omit, cwd));
     }
     if name.starts_with("mcp__") {
         let partes: Vec<&str> = name.split("__").collect();
@@ -352,6 +361,16 @@ mod testes {
         assert_eq!(g.input.as_deref(), Some("{\n  \"path\": \"src\"\n}"));
         let m = tool_view("mcp__claude_ai_Google_Drive__search_files", &v(json!({"q": "x"})), None);
         assert_eq!(m.title, "Google Drive - search_files (MCP)");
+        let ia = tool_view("mcp__crew__pedir_ao_gemini", &v(json!({"prompt": "Resuma o log", "paths": ["logs/a.log"]})), None);
+        assert_eq!(ia.title, "Gemini(Resuma o log)");
+        assert_eq!(ia.input.as_deref(), Some("Resuma o log\n\nlogs/a.log"));
+        assert_eq!(tool_view("mcp__crew__pedir_ao_chatgpt", &v(json!({"prompt": "Revise"})), None).title, "ChatGPT(Revise)");
+        assert_eq!(tool_view("mcp__crew__pedir_ao_nemotron", &v(json!({"prompt": "Resuma o build"})), None).title, "Nemotron(Resuma o build)");
+        let gi = tool_view("mcp__crew__gerar_imagem", &v(json!({"prompt": "Um gato", "output": "/p/gato.png"})), Some("/p"));
+        assert_eq!(gi.title, "Gerar imagem(Um gato)");
+        assert!(gi.input.as_deref().is_some_and(|i| i.contains("gato.png") && !i.contains("Um gato")), "{:?}", gi.input);
+        assert_eq!(tool_view("mcp__crew__pixelizar_imagem", &v(json!({"input": "a.png", "output": "b.png"})), None).title, "Pixelizar(a.png)");
+        assert_eq!(tool_view("mcp__crew__comparar_imagens", &v(json!({"a": "a.png", "b": "b.png"})), None).title, "Comparar imagens(a.png)");
         let p = tool_view("Qualquer", &v(json!({"alvo": "x", "n": 3})), None);
         assert_eq!(p.title, "Qualquer(x)");
         assert_eq!(p.input.as_deref(), Some("{\n  \"n\": 3\n}"));

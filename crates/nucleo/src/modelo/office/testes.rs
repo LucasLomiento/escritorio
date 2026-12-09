@@ -82,7 +82,7 @@ fn avisos_com_dedupe_de_10_s_e_feed_em_lote() {
     let r = o.commit();
     assert!(r.changed);
     // sem título ainda: o aviso diz só onde a sessão começou
-    assert_eq!(textos(&r), ["🏗️ Nova sala: loja", "👋 Sessão nova em loja (Conta C)"]);
+    assert_eq!(textos(&r), ["🏗️ Novo projeto: loja", "👋 Sessão nova em loja (Conta C)"]);
     assert_eq!(r.feed.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["a1"]);
     assert_eq!(o.snapshot().accounts[0].sessions, 1);
     o.set_status("acc:1", AgentStatus::Waiting, Some("aprovar uma permissão"));
@@ -392,6 +392,46 @@ fn remover_sala_fixa_sai_do_escritorio() {
     assert_eq!(o.snapshot().rooms.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["/p/b"]);
 }
 
+#[test]
+fn fixar_e_desafixar_na_hora() {
+    let mut o = com_fixas(vec![pin("/p/a", None, None)]);
+    o.commit();
+    // a pasta nova entra vazia, fixa, na próxima vaga, com o nome da pasta
+    assert_eq!(o.fixar(pin("/p/nova/", None, Some("acc"))), "/p/nova");
+    o.commit();
+    let r = o.snapshot().rooms.iter().find(|r| r.id == "/p/nova").cloned().expect("a sala nova");
+    assert_eq!((r.name.as_str(), r.pinned, r.slot, r.account.as_deref()), ("nova", true, 1, Some("acc")));
+    assert!(r.projects.is_empty() && o.snapshot().agents.is_empty());
+    // fixar de novo não repete
+    o.fixar(pin("/p/nova", None, Some("acc")));
+    o.commit();
+    assert_eq!(o.snapshot().rooms.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["/p/a", "/p/nova"]);
+    // a sala com sessão só passa a ser fixa: fica depois que a sessão sai
+    o.add_main(main_in("acc:1", "acc", "s1", "/p/loja", AgentStatus::Working, T));
+    o.commit();
+    assert!(!o.snapshot().rooms.iter().find(|r| r.id == "/p/loja").unwrap().pinned);
+    o.fixar(pin("/p/loja", None, None));
+    o.commit();
+    assert!(o.snapshot().rooms.iter().find(|r| r.id == "/p/loja").unwrap().pinned);
+    o.close_main("acc:1");
+    advance(&mut o, OFFLINE_GRACE_MS.max(DONE_GRACE_MS) + 1);
+    o.tick();
+    o.commit();
+    assert!(o.snapshot().agents.is_empty());
+    assert_eq!(o.snapshot().rooms.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["/p/a", "/p/nova", "/p/loja"]);
+    // desafixar a vazia: sai; a outra continua
+    assert!(o.desafixar("/p/nova"));
+    assert!(!o.desafixar("/p/nova"));
+    o.commit();
+    assert_eq!(o.snapshot().rooms.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["/p/a", "/p/loja"]);
+    // desafixar a que tem alguém: fica enquanto houver sessão, sem a marca de fixa
+    o.add_main(main_in("acc:2", "acc", "s2", "/p/a", AgentStatus::Working, T));
+    assert!(o.desafixar("/p/a"));
+    o.commit();
+    let a = o.snapshot().rooms.iter().find(|r| r.id == "/p/a").cloned().expect("com a sessão, fica");
+    assert!(!a.pinned);
+}
+
 // ---------------------------------------------------------------- guardados.test.ts
 
 const SID: &str = "6f1c2d3e-0000-4000-8000-00000000abcd";
@@ -403,6 +443,51 @@ fn com_guardados(arquivo: &std::path::Path) -> Office {
 
 fn vivo(o: &mut Office, id: &str, session: &str, cwd: &str) {
     o.add_main(main_in(id, "acc", session, cwd, AgentStatus::Working, T));
+    // o transcript dela existe (quem lê o ~/.claude avisa)
+    o.conversa_gravada(id);
+}
+
+#[test]
+fn sessao_que_acaba_antes_da_primeira_mensagem_nao_fica_parada_nem_guardada() {
+    let tmp = PastaTemp::nova();
+    let arquivo = tmp.dir.join("g.json");
+    let mut o = com_guardados(&arquivo);
+    o.add_main(main_in("acc:100", "acc", SID, "/p/loja", AgentStatus::Idle, T));
+    o.tick();
+    assert!(o.deps.guardados.as_ref().unwrap().get("acc", SID).is_none());
+    o.close_main("acc:100");
+    advance(&mut o, OFFLINE_GRACE_MS + 1);
+    o.tick();
+    assert!(!o.has("acc:100"));
+    assert!(!o.has(&id_guardado("acc", SID)));
+    o.commit();
+    assert!(o.snapshot().agents.is_empty());
+    assert!(!o.snapshot().rooms.iter().any(|r| r.id == "/p/loja"));
+    // com a primeira mensagem (o transcript apareceu), passa a ser guardada; depois do /clear, a sessão nova não
+    o.add_main(main_in("acc:200", "acc", SID2, "/p/loja", AgentStatus::Working, T));
+    o.tick();
+    assert!(o.deps.guardados.as_ref().unwrap().get("acc", SID2).is_none());
+    o.conversa_gravada("acc:200");
+    o.tick();
+    assert!(o.deps.guardados.as_ref().unwrap().get("acc", SID2).is_some());
+    o.switch_session("acc:200", SID);
+    o.tick();
+    assert!(o.deps.guardados.as_ref().unwrap().get("acc", SID).is_none());
+}
+
+#[test]
+fn a_conversa_ja_guardada_retomada_continua_sendo_atualizada() {
+    let tmp = PastaTemp::nova();
+    let mut o = com_guardados(&tmp.dir.join("g.json"));
+    vivo(&mut o, "acc:100", SID, "/p/loja");
+    o.tick();
+    o.close_main("acc:100");
+    advance(&mut o, OFFLINE_GRACE_MS + 1);
+    o.tick();
+    // retomada noutro processo, antes de o transcript ser achado de novo: o guardado segue o vivo
+    o.add_main(main_in("acc:300", "acc", SID, "/p/loja", AgentStatus::Working, T + 5_000));
+    o.tick();
+    assert_eq!(o.deps.guardados.as_ref().unwrap().get("acc", SID).map(|g| g.started_at), Some(T + 5_000));
 }
 
 fn flush_guardados(o: &mut Office) {
@@ -883,16 +968,16 @@ fn sala_fixada_fica_quando_o_ultimo_agente_sai_e_solta_ela_vai_embora() {
     vivo(&mut o, "acc:100", SID, SALA);
     vivo(&mut o, "acc:50", SID2, LOJA);
     o.commit();
-    assert_eq!(o.fixar_sala(SALA, true), Ok(()));
+    o.fixar(PinnedRoom { path: SALA.into(), name: None, account: None });
     o.commit();
     assert!(o.snapshot().rooms.iter().any(|r| r.id == SALA && r.pinned));
     assert_eq!(o.mover_para_sala("acc:100", LOJA), Ok(()));
     o.commit();
     assert!(salas_de(&o).contains(&SALA.to_string()));
-    assert_eq!(o.fixar_sala(SALA, false), Ok(()));
+    assert!(o.desafixar(SALA));
     o.commit();
     assert!(!salas_de(&o).contains(&SALA.to_string()));
-    assert!(o.fixar_sala("/p/nenhuma", true).is_err());
+    assert!(!o.desafixar("/p/nenhuma"));
 }
 
 const SID3: &str = "8b1c2d3e-0000-4000-8000-00000000abcd";

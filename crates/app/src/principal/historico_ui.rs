@@ -17,8 +17,9 @@ fn rotulo_do_dia(at: i64, agora: i64) -> String {
     use chrono::{Datelike, TimeZone};
     let (Some(d), Some(h)) = (chrono::Local.timestamp_millis_opt(at).single(), chrono::Local.timestamp_millis_opt(agora).single()) else { return String::new() };
     match (h.date_naive() - d.date_naive()).num_days() {
-        0 => "Hoje".into(),
-        1 => "Ontem".into(),
+        0 => tr!("Hoje").into(),
+        1 => tr!("Ontem").into(),
+        _ if traducao::ingles() => format!("{}, {}", traducao::dia_da_semana(d.weekday().num_days_from_sunday(), true), traducao::dia_mes(d.day(), d.month())),
         _ => {
             let semana = ["Seg.", "Ter.", "Qua.", "Qui.", "Sex.", "Sáb.", "Dom."];
             format!("{}, {}", semana[d.weekday().num_days_from_monday() as usize], d.format("%d/%m"))
@@ -26,12 +27,7 @@ fn rotulo_do_dia(at: i64, agora: i64) -> String {
     }
 }
 
-fn nome_do_projeto(s: &SessaoRecente) -> String {
-    match s.project.as_deref().map(|p| p.trim_end_matches(['/', '\\'])).filter(|p| !p.is_empty()) {
-        Some(p) => p.rsplit(['/', '\\']).next().unwrap_or(p).to_string(),
-        None => s.project_dir.clone(),
-    }
-}
+use crate::historico_pasta::nome_do_projeto;
 
 impl Principal {
     pub(super) fn alternar_historico(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -41,7 +37,7 @@ impl Principal {
             return;
         }
         let campo = cx.new(|cx| {
-            let c = InputState::new(window, cx).placeholder("Buscar por título, projeto ou conta");
+            let c = InputState::new(window, cx).placeholder(tr!("Buscar por título, projeto ou conta"));
             c.focus(window, cx);
             c
         });
@@ -58,13 +54,43 @@ impl Principal {
                 if let Some(h) = p.historico.as_mut() {
                     match r {
                         Some(v) => h.sessoes = Some(v),
-                        None => h.erro = Some("O histórico só existe com o app lendo o ~/.claude.".into()),
+                        None => h.erro = Some(tr!("O histórico só existe com o app lendo o ~/.claude.").into()),
                     }
                 }
                 cx.notify();
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Abre (ou fecha) o histórico de conversas da pasta da sala `sala_id` em `pos` (px da janela): o relógio do painel
+    /// do projeto (`crate::historico_pasta`).
+    pub(super) fn alternar_historico_pasta(&mut self, sala_id: &str, pos: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+        if self.historico_pasta.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let Some(pasta) = self.escritorio.read(cx).snapshot.rooms.iter().find(|r| r.id == sala_id).map(|r| r.path.clone()) else { return };
+        let h = crate::historico_pasta::HistoricoPasta::abrir(pasta, None, self.escritorio.clone(), pos, true, window, cx);
+        let sub = cx.subscribe_in(&h, window, |this: &mut Principal, _, p: &crate::historico_pasta::PedidoHistorico, window, cx| this.pedido_do_historico_pasta(p.clone(), window, cx));
+        self.historico_pasta = Some((h, sub));
+        cx.notify();
+    }
+
+    fn pedido_do_historico_pasta(&mut self, p: crate::historico_pasta::PedidoHistorico, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::historico_pasta::PedidoHistorico as P;
+        self.historico_pasta = None;
+        match p {
+            // a retomada (ou a que já estava aberta): onde ela já está ou no lugar das Configurações
+            P::AbrirAgente(id) => {
+                self.gaveta_sala = None;
+                self.abrir_agente(id, None, cx);
+            }
+            P::Ver(s) => self.abrir_do_historico(s, cx),
+            P::Renomear { agente, x, y } => self.abrir_renomear_conversa(&agente, x, y, window, cx),
+            P::Fechar => {}
+        }
         cx.notify();
     }
 
@@ -78,7 +104,7 @@ impl Principal {
         true
     }
 
-    fn abrir_do_historico(&mut self, s: SessaoRecente, cx: &mut Context<Self>) {
+    pub(super) fn abrir_do_historico(&mut self, s: SessaoRecente, cx: &mut Context<Self>) {
         self.historico = None;
         // ainda aberta e no escritório: a conversa ao vivo do agente
         if let Some(id) = s.agent_id.clone().filter(|id| self.escritorio.read(cx).snapshot.agents.iter().any(|a| &a.id == id)) {
@@ -88,16 +114,16 @@ impl Principal {
             cx.notify();
             return;
         }
-        let sh = crate::conversa::SessaoHistorico {
-            titulo: s.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Sessão sem título".into()),
-            projeto: nome_do_projeto(&s),
-            inicio: s.first_at.unwrap_or(s.last_at),
-            fim: s.last_at,
-            caminho: s.caminho.clone(),
-            cwd: s.project.clone(),
-        };
-        self.conversa_aberta = true;
-        self.conversa.update(cx, |c, cx| c.mostrar_sessao(sh, cx));
+        let sh = crate::historico_pasta::sessao_historico(&s);
+        // só leitura: no painel de baixo, se é lá que as sessões abrem; senão na janela solta (a aba do editor é de um
+        // agente)
+        if crate::preferencias::Preferencias::global(cx).lugar() == Lugar::Embaixo {
+            self.painel_aberto = true;
+            self.painel.update(cx, |c, cx| c.mostrar_sessao(sh, cx));
+        } else {
+            self.solta_aberta = true;
+            self.solta.update(cx, |c, cx| c.mostrar_sessao(sh, cx));
+        }
         cx.notify();
     }
 
@@ -121,17 +147,17 @@ impl Principal {
         let estado = if let Some(e) = &h.erro {
             Some(e.clone())
         } else if h.sessoes.is_none() {
-            Some("Carregando as sessões…".to_string())
+            Some(tr!("Carregando as sessões…").to_string())
         } else if todas.is_empty() {
-            Some("Nenhuma sessão nos últimos 7 dias.".to_string())
+            Some(tr!("Nenhuma sessão nos últimos 7 dias.").to_string())
         } else if mostradas.is_empty() {
-            Some(format!("Nenhuma sessão encontrada para “{}”.", q.trim()))
+            Some(trf!("Nenhuma sessão encontrada para “{busca}”.", busca = q.trim()))
         } else {
             None
         };
         let rodape = (!todas.is_empty()).then(|| {
-            let total = format!("{} {}", todas.len(), if todas.len() == 1 { "sessão" } else { "sessões" });
-            if q.trim().is_empty() { total } else { format!("{} de {total}", mostradas.len()) }
+            let total = trn!(todas.len(), "{n} sessão", "{n} sessões");
+            if q.trim().is_empty() { total } else { trf!("{n} de {total}", n = mostradas.len(), total) }
         });
         // agrupadas pelo dia da última atividade
         let mut grupos: Vec<(String, Vec<SessaoRecente>)> = Vec::new();
@@ -175,7 +201,7 @@ impl Principal {
                                 .px(px(16.))
                                 .pt(px(14.))
                                 .pb(px(6.))
-                                .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::BOLD).child("Histórico de sessões"))
+                                .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::BOLD).child(tr!("Histórico de sessões")))
                                 .child(
                                     div()
                                         .id("hist-fechar")
@@ -192,7 +218,7 @@ impl Principal {
                                         .child(icone("x").size(px(14.)).text_color(t.fraco)),
                                 ),
                         )
-                        .child(div().px(px(16.)).pb(px(8.)).text_size(px(11.5)).text_color(t.apagado).child("Últimos 7 dias, de todas as contas. Clique para ler a conversa no terminal."))
+                        .child(div().px(px(16.)).pb(px(8.)).text_size(px(11.5)).text_color(t.apagado).child(tr!("Últimos 7 dias, de todas as contas. Clique para ler a conversa no terminal.")))
                         .child(
                             div()
                                 .mx(px(12.))
@@ -225,7 +251,7 @@ impl Principal {
                                             let conta = snap.accounts.iter().find(|a| a.id == s.account);
                                             let cor = conta.and_then(|a| crate::tema::cor(&a.color)).unwrap_or(t.apagado);
                                             let curta = conta.map(|a| a.short.clone()).unwrap_or_else(|| "?".into());
-                                            let titulo = s.title.clone().filter(|x| !x.trim().is_empty()).unwrap_or_else(|| "Sessão sem título".into());
+                                            let titulo = s.title.clone().filter(|x| !x.trim().is_empty()).unwrap_or_else(|| tr!("Sessão sem título").into());
                                             let vivo = s.agent_id.as_ref().is_some_and(|id| snap.agents.iter().any(|a| &a.id == id));
                                             let projeto = nome_do_projeto(&s);
                                             let hora = chrono::DateTime::from_timestamp_millis(s.last_at).map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string()).unwrap_or_default();
@@ -256,7 +282,7 @@ impl Principal {
                                                                 .text_color(t.apagado)
                                                                 .child(div().min_w_0().truncate().child(projeto))
                                                                 .child(div().flex_none().child(hora))
-                                                                .when(vivo, |d| d.child(div().flex_none().text_color(t.st_trabalhando).child("aberta"))),
+                                                                .when(vivo, |d| d.child(div().flex_none().text_color(t.st_trabalhando).child(tr!("aberta")))),
                                                         ),
                                                 )
                                         }))

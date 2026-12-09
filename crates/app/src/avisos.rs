@@ -1,7 +1,7 @@
 //! Avisos (port de `client/src/ui/toasts.ts`, `notify.ts` e dos sons de `client/src/audio`): os avisos rápidos no canto
 //! de baixo, à direita (iguais em 20 s viram um só, com contador; "precisa de você" fica até ele deixar de esperar), o
 //! sino de "precisa de você" e o estalo de tarefa concluída (sintetizados aqui, tocados pelo `pw-play`), e a notificação
-//! do sistema quando a janela está em segundo plano.
+//! do sistema do Linux (`notify-send`; o que sai notificado e o toast do Windows ficam em `notificacoes`).
 
 use nucleo::tipos::{AgentInfo, AgentStatus, Notice, NoticeLevel};
 use std::time::{Duration, Instant};
@@ -62,11 +62,10 @@ impl Toasts {
             if t.pausado.is_none() && t.ate.is_some_and(|a| agora >= a) {
                 return false;
             }
-            if t.aviso.level == NoticeLevel::Alert {
-                if let Some(id) = &t.aviso.agent_id {
+            if t.aviso.level == NoticeLevel::Alert
+                && let Some(id) = &t.aviso.agent_id {
                     return agentes.iter().any(|a| &a.id == id && a.status == AgentStatus::Waiting);
                 }
-            }
             true
         });
         self.lista.len() != antes
@@ -200,8 +199,28 @@ pub fn wav(som: Som, ganho: f32) -> Vec<u8> {
     w
 }
 
-/// Toca o som (numa thread: grava o WAV na pasta do app em `$XDG_RUNTIME_DIR` e chama o `pw-play`, ou o `paplay`).
+/// Toca o som (numa thread, direto da memória, pelo `PlaySoundW` do Windows).
+#[cfg(windows)]
 pub fn tocar(som: Som, ganho: f32) {
+    // os testes nunca tocam som (a janela de teste recebe avisos como a de verdade)
+    if cfg!(test) {
+        return;
+    }
+    std::thread::spawn(move || {
+        use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
+        let dados = wav(som, ganho);
+        // SAFETY: `dados` é um WAV inteiro na memória e vive até o fim da chamada (síncrona).
+        unsafe { PlaySoundW(dados.as_ptr() as *const u16, std::ptr::null_mut(), SND_MEMORY | SND_SYNC | SND_NODEFAULT) };
+    });
+}
+
+/// Toca o som (numa thread: grava o WAV na pasta do app em `$XDG_RUNTIME_DIR` e chama o `pw-play`, ou o `paplay`).
+#[cfg(not(windows))]
+pub fn tocar(som: Som, ganho: f32) {
+    // os testes nunca tocam som (a janela de teste recebe avisos como a de verdade)
+    if cfg!(test) {
+        return;
+    }
     std::thread::spawn(move || {
         let pasta = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("escritorio-rs");
         let _ = std::fs::create_dir_all(&pasta);
@@ -219,15 +238,16 @@ pub fn tocar(som: Som, ganho: f32) {
     });
 }
 
-/// Notificação do sistema ("Escritório — precisa de você"); `true` se a pessoa clicou nela (bloqueia até ela sumir:
-/// chamar fora da thread da interface).
-pub fn notificar(texto: &str, icone: Option<&str>) -> bool {
+/// Notificação do sistema pelo `notify-send` (o título é o nome do agente); `true` se a pessoa clicou nela (bloqueia
+/// até ela sumir: chamar fora da thread da interface). No Windows, o toast vai pela GPUI (`notificacoes::mostrar`).
+#[cfg(not(windows))]
+pub fn notificar(titulo: &str, corpo: &str, icone: Option<&str>) -> bool {
     let mut c = std::process::Command::new("notify-send");
-    c.args(["-a", "Escritório", "-A", "default=Abrir"]);
+    c.args(["-a", "Crew", "-A", &format!("default={}", tr!("Abrir"))]);
     if let Some(i) = icone {
         c.args(["-i", i]);
     }
-    c.arg("Escritório — precisa de você").arg(texto);
+    c.arg(titulo).arg(corpo);
     c.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "default")
 }
 

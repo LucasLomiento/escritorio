@@ -1,5 +1,5 @@
-//! O ícone do Escritório na bandeja do sistema (StatusNotifierItem, pelo D-Bus da sessão). O clique traz a janela; o
-//! menu fecha o Escritório deixando as sessões rodando (elas ficam nos guardiões e voltam quando ele abre de novo) ou
+//! O ícone do Crew na bandeja do sistema (StatusNotifierItem, pelo D-Bus da sessão; só no Linux). O clique traz a
+//! janela; o menu fecha o Crew deixando as sessões rodando (elas ficam nos guardiões e voltam quando ele abre de novo) ou
 //! fecha tudo, encerrando antes as sessões e os terminais abertos por ele. Sem uma barra que mostre a bandeja, o app
 //! segue sem o ícone; se a barra reinicia, o ícone volta sozinho.
 
@@ -23,7 +23,8 @@ enum Pedido {
     FecharTudo,
 }
 
-/// Quantos terminais abertos por este app ainda rodam: sessões do Claude e terminais comuns.
+/// Quantos terminais abertos por este app ainda rodam: sessões do Claude e os terminais comuns que uma versão anterior
+/// (que os tinha) deixou rodando. Estes só aparecem aqui, e "Fechar e encerrar" os encerra.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Abertas {
     sessoes: usize,
@@ -48,32 +49,25 @@ impl Abertas {
     }
 }
 
-fn quantos(n: usize, um: &str, varios: &str) -> String {
-    if n == 1 { format!("1 {um}") } else { format!("{n} {varios}") }
-}
-
 /// "2 sessões e 1 terminal abertos" (a linha de cima do menu e a dica do ícone).
 fn resumo(a: Abertas) -> String {
-    let s = quantos(a.sessoes, "sessão", "sessões");
-    let t = quantos(a.terminais, "terminal", "terminais");
     match (a.sessoes, a.terminais) {
-        (0, 0) => "Nenhuma sessão aberta".into(),
-        (1, 0) => format!("{s} aberta"),
-        (_, 0) => format!("{s} abertas"),
-        (0, 1) => format!("{t} aberto"),
-        (0, _) => format!("{t} abertos"),
-        _ => format!("{s} e {t} abertos"),
+        (0, 0) => tr!("Nenhuma sessão aberta").into(),
+        (s, 0) => trn!(s, "{n} sessão aberta", "{n} sessões abertas"),
+        (0, t) => trn!(t, "{n} terminal aberto", "{n} terminais abertos"),
+        (s, t) => trf!("{sessoes} e {terminais} abertos", sessoes = trn!(s, "{n} sessão", "{n} sessões"), terminais = trn!(t, "{n} terminal", "{n} terminais")),
     }
 }
 
-/// Do que os dois jeitos de fechar falam: "a sessão", "os terminais", "tudo".
-fn o_que(a: Abertas) -> &'static str {
+/// Os dois jeitos de fechar, com o que fica rodando ou é encerrado: a sessão, as sessões, o terminal, os terminais ou
+/// tudo.
+fn fechar(a: Abertas) -> (&'static str, &'static str) {
     match (a.sessoes, a.terminais) {
-        (1, 0) => "a sessão",
-        (_, 0) => "as sessões",
-        (0, 1) => "o terminal",
-        (0, _) => "os terminais",
-        _ => "tudo",
+        (1, 0) => (tr!("Fechar e deixar a sessão rodando"), tr!("Fechar e encerrar a sessão")),
+        (_, 0) => (tr!("Fechar e deixar as sessões rodando"), tr!("Fechar e encerrar as sessões")),
+        (0, 1) => (tr!("Fechar e deixar o terminal rodando"), tr!("Fechar e encerrar o terminal")),
+        (0, _) => (tr!("Fechar e deixar os terminais rodando"), tr!("Fechar e encerrar os terminais")),
+        _ => (tr!("Fechar e deixar tudo rodando"), tr!("Fechar e encerrar tudo")),
     }
 }
 
@@ -85,19 +79,18 @@ enum Linha {
 }
 
 fn linhas(a: Abertas) -> Vec<Linha> {
-    let mut v = vec![Linha::Item("Abrir o Escritório".into(), Some(Pedido::Abrir)), Linha::Separador, Linha::Item(resumo(a), None)];
+    let mut v = vec![Linha::Item(tr!("Abrir o Crew").into(), Some(Pedido::Abrir)), Linha::Separador, Linha::Item(resumo(a), None)];
     if a.nenhuma() {
-        v.push(Linha::Item("Fechar o Escritório".into(), Some(Pedido::Fechar)));
+        v.push(Linha::Item(tr!("Fechar o Crew").into(), Some(Pedido::Fechar)));
     } else {
-        let o = o_que(a);
-        let rodando = if o == "tudo" { "tudo rodando".to_string() } else { format!("{o} rodando") };
-        v.push(Linha::Item(format!("Fechar e deixar {rodando}"), Some(Pedido::Fechar)));
-        v.push(Linha::Item(format!("Fechar e encerrar {o}"), Some(Pedido::FecharTudo)));
+        let (deixar, encerrar) = fechar(a);
+        v.push(Linha::Item(deixar.into(), Some(Pedido::Fechar)));
+        v.push(Linha::Item(encerrar.into(), Some(Pedido::FecharTudo)));
     }
     v
 }
 
-/// O desenho do ícone: o boneco do logo, em ARGB32 (o formato do StatusNotifierItem), em 32 e 128 px.
+/// O desenho do ícone: o logo (o monitor com o `>_`), em ARGB32 (o formato do StatusNotifierItem), em 32 e 128 px.
 fn imagens() -> Vec<ksni::Icon> {
     [&include_bytes!("../assets/brand/logo-mark.png")[..], &include_bytes!("../assets/brand/logo-mark@4x.png")[..]]
         .into_iter()
@@ -129,7 +122,7 @@ impl ksni::Tray for Icone {
     }
 
     fn title(&self) -> String {
-        "Escritório".into()
+        "Crew".into()
     }
 
     fn category(&self) -> ksni::Category {
@@ -141,7 +134,7 @@ impl ksni::Tray for Icone {
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
-        ksni::ToolTip { title: "Escritório".into(), description: resumo(self.abertas), ..Default::default() }
+        ksni::ToolTip { title: "Crew".into(), description: resumo(self.abertas), ..Default::default() }
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -280,7 +273,7 @@ mod testes {
 
     #[test]
     fn sem_nada_aberto_so_fecha() {
-        assert_eq!(textos(Abertas::default()), ["Abrir o Escritório", "—", "(Nenhuma sessão aberta)", "Fechar o Escritório"]);
+        assert_eq!(textos(Abertas::default()), ["Abrir o Crew", "—", "(Nenhuma sessão aberta)", "Fechar o Crew"]);
     }
 
     #[test]

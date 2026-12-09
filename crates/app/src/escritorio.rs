@@ -105,6 +105,10 @@ pub struct Escritorio {
     pub feed: Vec<nucleo::tipos::FeedItem>,
     /// A portinha dos plugins do Claude Code (mensagens da gaveta, quem precisa de você).
     pub portinha: Option<crate::plugins::Portinha>,
+    /// A lista dos terminais (`snapshot.ptys`) já tem os guardiões que ficaram rodando, achados ao abrir o app: um
+    /// terminal guardado que não está nela não existe mais (e volta novo, se a preferência deixar). Até lá, a lista pode
+    /// ser a da última tela guardada.
+    pub terminais_prontos: bool,
 }
 
 /// Avisos novos do núcleo (toasts, sons, notificação do sistema).
@@ -116,6 +120,8 @@ impl Escritorio {
     pub fn novo(cx: &mut App) -> Entity<Escritorio> {
         let mut portinha = None;
         let mut ultima: Option<OfficeSnapshot> = None;
+        // os guardiões achados ao abrir já entraram na lista (sem o núcleo ao vivo, não há o que esperar)
+        let adotados = Arc::new(std::sync::atomic::AtomicBool::new(std::env::var_os("ESCRITORIO_RS_SNAPSHOT").is_some()));
         let fonte = if let Some(a) = std::env::var_os("ESCRITORIO_RS_SNAPSHOT") {
             Fonte::Arquivo(PathBuf::from(a))
         } else {
@@ -126,7 +132,7 @@ impl Escritorio {
             ultima = ler_ultima_tela(&dados);
             let snap = Arc::new(Mutex::new(ultima.clone().unwrap_or_default()));
             portinha = crate::plugins::abrir(snap.clone());
-            let sessoes = criar_sessoes(&casa, snap.clone(), portinha.as_ref().map(|p| p.porta));
+            let sessoes = criar_sessoes(&casa, &dados, snap.clone(), portinha.as_ref().map(|p| p.porta));
             let nucleo = NucleoAoVivo::novo();
             let n2 = nucleo.clone();
             std::thread::Builder::new()
@@ -138,8 +144,10 @@ impl Escritorio {
                 .expect("thread do núcleo");
             // os terminais que ficaram abertos (o app fechou com eles vivos) voltam
             let s2 = sessoes.clone();
+            let a2 = adotados.clone();
             std::thread::spawn(move || {
                 s2.adotar();
+                a2.store(true, std::sync::atomic::Ordering::SeqCst);
             });
             Fonte::Nucleo(nucleo, sessoes, snap)
         };
@@ -152,6 +160,7 @@ impl Escritorio {
             nativos: HashMap::new(),
             feed: Vec::new(),
             portinha: portinha.clone(),
+            terminais_prontos: adotados.load(std::sync::atomic::Ordering::SeqCst),
         });
         // o estado das conversas nativas muda a todo instante (a resposta chegando): os avisos das sessões chegam aqui
         if let Fonte::Nucleo(_, sessoes, _) = &fonte {
@@ -185,12 +194,15 @@ impl Escritorio {
         cx.spawn(async move |cx| {
             loop {
                 let detalhe_de = fraca.update(cx, |e: &mut Escritorio, _| e.detalhe_de.clone()).ok().flatten();
+                // visto antes de ler: a lista lida depois disto já tem os guardiões adotados
+                let prontos = adotados.load(std::sync::atomic::Ordering::SeqCst);
                 let f = fonte.clone();
                 let pt = portinha.clone();
                 // a leitura (disco ou rede) roda numa thread de fundo: a interface nunca espera por ela
                 let lido = cx.background_executor().spawn(async move { ler(&f, detalhe_de.as_deref(), pt.as_ref()) }).await;
                 let Ok(()) = fraca.update(cx, |e: &mut Escritorio, cx: &mut Context<Escritorio>| {
                     if let Some((snap, agora, historia, nativos, feed, avisos)) = lido {
+                        e.terminais_prontos |= prontos;
                         if !avisos.is_empty() {
                             cx.emit(AvisosNovos(avisos));
                         }
@@ -215,6 +227,22 @@ impl Escritorio {
         })
         .detach();
         ent
+    }
+
+    /// Um escritório fixo para os testes da interface (sem núcleo, sem sessões e sem ler nada do disco).
+    #[cfg(test)]
+    pub fn de_teste(snapshot: OfficeSnapshot, cx: &mut App) -> Entity<Escritorio> {
+        cx.new(|_| Escritorio {
+            snapshot,
+            agora: agora_ms(),
+            fonte: Fonte::Arquivo(PathBuf::new()),
+            detalhe_de: None,
+            historia: Vec::new(),
+            nativos: HashMap::new(),
+            feed: Vec::new(),
+            portinha: None,
+            terminais_prontos: true,
+        })
     }
 
     /// Uma ação no núcleo (importar, renomear...), numa thread de fundo: a tela muda no próximo ciclo.
@@ -250,6 +278,7 @@ impl Escritorio {
 }
 
 /// O executável do Claude Code: ESCRITORIO_CLAUDE_BIN (caminho ou nome no PATH) ou o `claude` do PATH.
+#[cfg(not(windows))]
 pub fn claude_bin() -> PathBuf {
     let nome = std::env::var("ESCRITORIO_CLAUDE_BIN").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "claude".into());
     if nome.contains('/') {
@@ -260,8 +289,42 @@ pub fn claude_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(nome))
 }
 
+/// O executável do Claude Code no Windows: ESCRITORIO_CLAUDE_BIN (caminho ou nome no PATH), o `claude.exe` do PATH ou
+/// o do instalador (`~\.local\bin`). O `claude.cmd` do npm é só um atalho para o `claude.exe` de dentro do pacote: o app
+/// abre esse `.exe` direto (pelo `cmd.exe`, o pedido do usuário teria de ser escapado para ele).
+#[cfg(windows)]
+pub fn claude_bin() -> PathBuf {
+    let nome = std::env::var("ESCRITORIO_CLAUDE_BIN").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "claude".into());
+    let caminho = Path::new(&nome);
+    let do_npm = |cmd: &Path| -> Option<PathBuf> {
+        let exe = cmd.parent()?.join(r"node_modules\@anthropic-ai\claude-code\bin\claude.exe");
+        exe.is_file().then_some(exe)
+    };
+    let resolver = |f: PathBuf| -> Option<PathBuf> {
+        match f.extension().map(|e| e.to_ascii_lowercase()) {
+            Some(e) if e == "exe" || e == "com" => f.is_file().then_some(f),
+            Some(e) if e == "cmd" || e == "bat" => f.is_file().then(|| do_npm(&f)).flatten(),
+            _ => None,
+        }
+    };
+    let candidatos = |base: PathBuf| -> Vec<PathBuf> {
+        if base.extension().is_some() { vec![base] } else { ["exe", "cmd"].iter().map(|e| base.with_extension(e)).collect() }
+    };
+    if caminho.is_absolute() || nome.contains(['/', '\\']) {
+        return candidatos(caminho.to_path_buf()).into_iter().find_map(resolver).unwrap_or_else(|| caminho.to_path_buf());
+    }
+    let casa = nucleo::contas::casa_do_ambiente(&nucleo::contas::ambiente_do_processo());
+    let pastas: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    pastas
+        .into_iter()
+        .chain([Path::new(&casa).join(r".local\bin")])
+        .flat_map(|d| candidatos(d.join(&nome)))
+        .find_map(resolver)
+        .unwrap_or_else(|| PathBuf::from(nome))
+}
+
 /// As sessões vivas (guardiões em `$XDG_RUNTIME_DIR/escritorio-rs`), ligadas ao snapshot do núcleo para achar agentes.
-fn criar_sessoes(casa: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: Option<u16>) -> sessoes::Sessoes {
+fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: Option<u16>) -> sessoes::Sessoes {
     let padrao = casa.join(".claude");
     let contas_de = {
         let snap = snap.clone();
@@ -272,15 +335,38 @@ fn criar_sessoes(casa: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: O
     };
     let mut cfg = sessoes::Config::novo(claude_bin(), contas_de());
     cfg.contas = Arc::new(contas_de);
-    // decisão de 30/11/2026: as sessões abrem só no terminal (o Claude Code de verdade, a tela dele inteira); a conversa
-    // nativa não abre mais (as que já estavam rodando seguem até acabar, com "Abrir no terminal")
+    // um Escritório de teste (outra pasta de dados) tem guardiões só dele: não adota as sessões do de verdade
+    cfg.pasta = sessoes::pasta_dos_guardioes_do_app(dados, &casa.join(".local").join("share").join("escritorio-rs"));
+    // decisão de 30/11/2026: as sessões abriam só no terminal (o Claude Code de verdade, a tela dele inteira). Desde
+    // 06/12/2026 a conversa nativa (como a extensão do VS Code) é uma opção das Configurações ("Abrir sessões em"), com
+    // o padrão no terminal; lida a cada sessão aberta. "Abrir no terminal" / "Abrir na conversa" trocam uma aberta.
     cfg.nativo = false;
+    cfg.nativo_padrao = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().sessoes_na_conversa()));
     // os plugins do Claude Code nas sessões daqui falam com a portinha desta janela (a porta que ela conseguiu abrir)
     if let Some(p) = porta_plugins {
         cfg.env_extra.insert("ESCRITORIO_PORT".into(), p.to_string());
     }
     // as tarefas do projeto: o Claude recebe onde fica a lista, o formato e as abertas (ver tarefas.rs)
     cfg.args_claude = Some(Arc::new(crate::tarefas::args_do_claude));
+    // as outras IAs (o ChatGPT e o Gemini do usuário, pelo servidor MCP do app): ligadas nas Configurações, lidas a cada
+    // sessão aberta; desligadas, nenhum argumento
+    cfg.outras_ias = Some(Arc::new(crate::outras_ias::args_do_claude));
+    // as Configurações valem na hora: lidas a cada sessão aberta (o arquivo é pequeno)
+    cfg.controle_remoto = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().controle_remoto));
+    cfg.modo_inicial = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().modo_inicial().to_string()));
+    cfg.sugestoes = Some(Arc::new(|| crate::preferencias::Preferencias::carregar().sugestoes_de_pedido));
+    // o modo, o Remote Control, o modelo e o esforço de cada conversa (voltam ao reabrir), na pasta de dados do app
+    cfg.memoria = Some(dados.join("ajustes-das-conversas.json"));
+    let s0 = snap.clone();
+    cfg.nome_remoto = Some(Arc::new(move |_cwd: &str, agente: Option<&str>| -> Option<String> {
+        let s = s0.lock().ok()?;
+        nome_remoto(&s, agente)
+    }));
+    let s3 = snap.clone();
+    cfg.prefixo_remoto = Some(Arc::new(move |cwd: &str| -> Option<String> {
+        let s = s3.lock().ok()?;
+        nome_do_projeto(&s, cwd)
+    }));
     let s1 = snap.clone();
     cfg.agente = Some(Arc::new(move |id: &str| {
         let s = s1.lock().ok()?;
@@ -301,6 +387,28 @@ fn criar_sessoes(casa: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: O
         s2.lock().map(|s| s.agents.iter().filter(|a| a.status != AgentStatus::Offline).map(|a| a.session_id.clone()).collect()).unwrap_or_else(|_| HashSet::new())
     }));
     sessoes::Sessoes::novo(cfg)
+}
+
+/// O nome da sessão no Remote Control (o que aparece no app Claude do celular): só o que o usuário deu ao agente
+/// (Renomear… no app). Sem ele, quem dá o título é o próprio Claude Code: o nome da conversa (`/rename`, `-n`), o
+/// título automático dela ou a última mensagem, e ele atualiza o título nas primeiras mensagens. Mandar o nome que o
+/// app mostra (o título, ou "Nova conversa" numa conversa que ainda não tem) prendia a sessão nesse nome: com um nome
+/// dado, o Claude Code não troca mais o título sozinho (por isso o celular mostrava "Nova conversa" em tudo).
+fn nome_remoto(s: &OfficeSnapshot, agente: Option<&str>) -> Option<String> {
+    let a = s.agents.iter().find(|a| Some(a.id.as_str()) == agente)?;
+    (a.nome_proprio && !a.name.trim().is_empty()).then(|| a.name.clone())
+}
+
+/// O nome do projeto da pasta (o começo do nome provisório que o Claude Code dá à sessão no Remote Control antes da
+/// primeira mensagem); projeto que ainda não existe, o nome da pasta.
+fn nome_do_projeto(s: &OfficeSnapshot, cwd: &str) -> Option<String> {
+    let id = nucleo::modelo::salas::normalize_cwd(cwd);
+    s.rooms
+        .iter()
+        .find(|r| r.id == id)
+        .map(|r| r.name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .or_else(|| Path::new(cwd).file_name().map(|n| n.to_string_lossy().into_owned()))
 }
 
 /// A sessão (`<conta>:<pid>`) roda sob o Escritório antigo (o guardião ou o servidor dele, em `escritorio/dist/server`)?
@@ -354,6 +462,8 @@ fn ler(f: &Fonte, detalhe_de: Option<&str>, portinha: Option<&crate::plugins::Po
                     a.can_message = m.pode(&a.id, agora);
                 }
             }
+            // o que o transcript mostra das sessões no terminal daqui (o modo e o modelo) fica lembrado na conversa
+            sessoes.anotar_terminais(&snap.agents);
             let nativos = ptys.iter().filter(|p| p.nativo).filter_map(|p| sessoes.estado(&p.id).ok().map(|e| (p.id.clone(), e))).collect();
             snap.ptys = ptys;
             if let Ok(mut c) = compartilhado.lock() {
@@ -421,5 +531,34 @@ mod testes {
         importar_do_app_atual(&dados, &casa);
         assert_eq!(std::fs::read_to_string(dados.join("names.json")).unwrap(), "{\"b\":2}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn agente(id: &str, nome: &str, proprio: bool) -> nucleo::tipos::AgentInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "kind": "main", "roomId": "/x/loja", "name": nome, "nomeProprio": proprio, "look": "f", "role": "Agente principal",
+            "sessionId": "s", "account": "acc", "status": "idle", "statusSince": 0, "startedAt": 0, "lastEventAt": 0,
+            "recent": [], "tasks": [], "stats": { "toolCalls": 0, "tokensIn": 0, "tokensOut": 0, "subagents": 0 }, "seed": 1
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn remote_control_so_leva_o_nome_dado_no_app_e_o_projeto_vai_no_nome_provisorio() {
+        let mut s = OfficeSnapshot {
+            agents: vec![agente("acc:1", "Nova conversa", false), agente("acc:2", "Arrumar o carrinho", false), agente("acc:3", "Carrinho", true), agente("acc:4", "  ", true)],
+            ..Default::default()
+        };
+        // "Nova conversa" (sem título ainda) e o título do Claude Code não vão: o Claude Code dá o título e o atualiza
+        assert_eq!(nome_remoto(&s, Some("acc:1")), None);
+        assert_eq!(nome_remoto(&s, Some("acc:2")), None);
+        // o nome escolhido no app vai
+        assert_eq!(nome_remoto(&s, Some("acc:3")).as_deref(), Some("Carrinho"));
+        assert_eq!(nome_remoto(&s, Some("acc:4")), None);
+        assert_eq!(nome_remoto(&s, Some("acc:9")), None);
+        assert_eq!(nome_remoto(&s, None), None);
+        // o projeto da pasta (o nome dado a ele), senão o nome da pasta
+        s.rooms = vec![serde_json::from_value(serde_json::json!({"id": nucleo::modelo::salas::normalize_cwd("/x/loja"), "name": "Loja da Ana", "path": "/x/loja"})).unwrap()];
+        assert_eq!(nome_do_projeto(&s, "/x/loja").as_deref(), Some("Loja da Ana"));
+        assert_eq!(nome_do_projeto(&s, "/x/outra").as_deref(), Some("outra"));
     }
 }

@@ -14,38 +14,39 @@ const DIA: Ms = 86_400_000;
 
 pub fn status_label(s: AgentStatus) -> &'static str {
     match s {
-        AgentStatus::Working => "Trabalhando",
-        AgentStatus::Waiting => "Precisa de você",
-        AgentStatus::Shell => "Esperando o shell",
-        AgentStatus::Idle => "Ocioso",
-        AgentStatus::Done => "Concluído",
-        AgentStatus::Offline => "Saindo",
+        AgentStatus::Working => tr!("Trabalhando"),
+        AgentStatus::Waiting => tr!("Precisa de você"),
+        AgentStatus::Shell => tr!("Esperando o shell"),
+        AgentStatus::Idle => tr!("Ocioso"),
+        AgentStatus::Done => tr!("Concluído"),
+        AgentStatus::Offline => tr!("Saindo"),
     }
 }
 
 /// Texto da linha de atividade quando o agente ainda não tem nenhuma.
 pub fn activity_fallback(a: &AgentInfo) -> String {
     match a.status {
-        AgentStatus::Working => "Trabalhando…".into(),
+        AgentStatus::Working => tr!("Trabalhando…").into(),
         AgentStatus::Waiting => match &a.waiting_for {
-            Some(w) => format!("Precisa de você: {w}"),
-            None => "Precisa de você".into(),
+            Some(w) => trf!("Precisa de você: {w}", w),
+            None => tr!("Precisa de você").into(),
         },
-        AgentStatus::Shell => "Esperando o shell terminar".into(),
-        AgentStatus::Done => "Concluiu a tarefa".into(),
-        AgentStatus::Offline => "Saindo do escritório".into(),
-        AgentStatus::Idle => "Aguardando instruções".into(),
+        AgentStatus::Shell => tr!("Esperando o shell terminar").into(),
+        AgentStatus::Done => tr!("Concluiu a tarefa").into(),
+        AgentStatus::Offline => tr!("Saindo do escritório").into(),
+        AgentStatus::Idle => tr!("Aguardando instruções").into(),
     }
 }
 
 /// Selo de papel: "Agente principal" ou o tipo do subagente.
 pub fn role_label(a: &AgentInfo) -> String {
     if !a.role.is_empty() {
-        return a.role.clone();
+        // o núcleo guarda "Agente principal" e "Subagente" em português (vão para os guardados): traduz ao mostrar
+        return traducao::traduzir(&a.role).to_string();
     }
     match a.kind {
-        AgentKind::Main => "Agente principal".into(),
-        AgentKind::Sub => "Subagente".into(),
+        AgentKind::Main => tr!("Agente principal").into(),
+        AgentKind::Sub => tr!("Subagente").into(),
     }
 }
 
@@ -156,7 +157,7 @@ pub fn shell_line(w: &ShellWait, now: Ms) -> ShellLine {
         .as_ref()
         .map(|m| m.label.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| if w.foreground { "Esperando o comando terminar".into() } else { "Esperando o shell terminar".into() });
+        .unwrap_or_else(|| if w.foreground { tr!("Esperando o comando terminar").into() } else { tr!("Esperando o shell terminar").into() });
     ShellLine { label, time: format_elapsed(now - w.since) }
 }
 
@@ -220,7 +221,7 @@ pub struct SecaoProjeto<'a> {
     pub nos: Vec<&'a No>,
 }
 
-/// Divide os agentes da sala pelos projetos dela; sem projetos, uma seção só ("Sem projeto", sem cabeçalho).
+/// Divide os agentes da sala pelos projetos dela; sem projetos, uma seção só ("Sem grupo", sem cabeçalho).
 pub fn secoes_da_sala<'a>(projetos: &'a [ProjectInfo], nos: &'a [No], filtrando: bool) -> Vec<SecaoProjeto<'a>> {
     if projetos.is_empty() {
         return vec![SecaoProjeto { projeto: None, nos: nos.iter().collect() }];
@@ -326,12 +327,113 @@ pub fn agrupar_salas(snap: &OfficeSnapshot, filtro: &Filtro) -> Vec<GrupoSala> {
             }
             nos.push(No { agente: a, sub_total: subs.len(), subs: subs_visiveis });
         }
-        if filtrando && nos.is_empty() {
+        // buscando, a sala fica com alguma conversa que bate ou com o nome (ou a pasta) batendo: um subprojeto vazio
+        // também se acha pelo nome
+        if filtrando && nos.is_empty() && !(!consulta.is_empty() && sala_bate_com_busca(sala, consulta)) {
             continue;
         }
         grupos.push(GrupoSala { sala: sala.clone(), nos, agentes });
     }
     grupos
+}
+
+/// O nome ou a pasta da sala batem com a busca (sem acentos, sem diferenciar maiúsculas, todos os termos)?
+fn sala_bate_com_busca(sala: &RoomInfo, consulta: &str) -> bool {
+    let q = normalize_search(consulta);
+    let palheiro = normalize_search(&format!("{} \u{1} {}", sala.name, sala.path));
+    !q.is_empty() && q.split_whitespace().all(|t| palheiro.contains(t))
+}
+
+/// Uma sala na barra lateral com os subprojetos dela: as salas cuja pasta fica dentro da dela.
+#[derive(Clone, Debug)]
+pub struct SalaArvore {
+    pub grupo: GrupoSala,
+    pub filhos: Vec<SalaArvore>,
+    /// Os nomes das salas-mães, de cima para baixo (buscando, a lista fica plana e cada sala mostra o caminho delas).
+    pub acima: Vec<String>,
+}
+
+impl SalaArvore {
+    /// Os agentes presentes (não desligados) nela e nos subprojetos.
+    pub fn presentes_com_filhos(&self) -> usize {
+        self.grupo.agentes.iter().filter(|a| a.status != AgentStatus::Offline).count() + self.filhos.iter().map(Self::presentes_com_filhos).sum::<usize>()
+    }
+
+    /// Alguém precisando de você nela ou num subprojeto.
+    pub fn alguem_esperando(&self) -> bool {
+        self.grupo.agentes.iter().any(|a| a.status == AgentStatus::Waiting) || self.filhos.iter().any(Self::alguem_esperando)
+    }
+}
+
+/// A pasta abriga subprojetos? Além da raiz do disco (o núcleo já tira), a pasta pessoal não: uma sessão aberta nela
+/// juntaria quase todos os projetos.
+pub fn abriga_subprojetos(pasta: &str, casa: Option<&str>) -> bool {
+    !casa.is_some_and(|c| !c.is_empty() && nucleo::modelo::salas::mesma_pasta(pasta, c))
+}
+
+pub(crate) fn maes(snap: &OfficeSnapshot, casa: Option<&str>, soltas: &HashSet<String>) -> HashMap<String, String> {
+    let todas: Vec<(&str, &str)> = snap.rooms.iter().map(|r| (r.id.as_str(), r.path.as_str())).collect();
+    nucleo::modelo::salas::maes_por_pasta(&todas, soltas, |p| abriga_subprojetos(p, casa))
+}
+
+/// As salas da barra lateral em árvore pela pasta (`Modelos` com `Modelos/3D` e `Modelos/2D` dentro), na ordem das
+/// vagas entre irmãs. `soltas`: as que ficam separadas mesmo dentro de outra ("Mostrar como projeto separado").
+/// Buscando, a lista fica plana (cada sala que bate, com o caminho das mães em `acima`).
+pub fn arvore_de_salas(snap: &OfficeSnapshot, filtro: &Filtro, casa: Option<&str>, soltas: &HashSet<String>) -> Vec<SalaArvore> {
+    let grupos = agrupar_salas(snap, filtro);
+    let maes = maes(snap, casa, soltas);
+    let filtrando = !filtro.consulta.trim().is_empty() || !filtro.contas_ocultas.is_empty();
+    if filtrando {
+        let nomes: HashMap<&str, &str> = snap.rooms.iter().map(|r| (r.id.as_str(), r.name.as_str())).collect();
+        return grupos
+            .into_iter()
+            .map(|g| {
+                let mut acima = Vec::new();
+                let mut id = g.sala.id.as_str();
+                while let Some(m) = maes.get(id) {
+                    acima.insert(0, nomes.get(m.as_str()).copied().unwrap_or(m.as_str()).to_string());
+                    id = m;
+                }
+                SalaArvore { grupo: g, filhos: Vec::new(), acima }
+            })
+            .collect();
+    }
+    let presentes: HashSet<String> = grupos.iter().map(|g| g.sala.id.clone()).collect();
+    let mut filhos_de: HashMap<String, Vec<GrupoSala>> = HashMap::new();
+    let mut raizes = Vec::new();
+    for g in grupos {
+        // a mãe que não aparece não esconde a filha
+        match maes.get(&g.sala.id).filter(|m| presentes.contains(*m)) {
+            Some(m) => filhos_de.entry(m.clone()).or_default().push(g),
+            None => raizes.push(g),
+        }
+    }
+    fn montar(g: GrupoSala, filhos_de: &mut HashMap<String, Vec<GrupoSala>>) -> SalaArvore {
+        let filhos = filhos_de.remove(&g.sala.id).unwrap_or_default().into_iter().map(|f| montar(f, filhos_de)).collect();
+        SalaArvore { grupo: g, filhos, acima: Vec::new() }
+    }
+    raizes.into_iter().map(|g| montar(g, &mut filhos_de)).collect()
+}
+
+/// As salas-mães da sala, da mais perto para a mais longe (para abrir as recolhidas ao revelar um agente).
+pub fn maes_da_sala(snap: &OfficeSnapshot, sala: &str, casa: Option<&str>, soltas: &HashSet<String>) -> Vec<String> {
+    let maes = maes(snap, casa, soltas);
+    let mut v: Vec<String> = Vec::new();
+    let mut id = sala;
+    while let Some(m) = maes.get(id) {
+        if v.contains(m) {
+            break;
+        }
+        v.push(m.clone());
+        id = m;
+    }
+    v
+}
+
+/// A sala dentro da qual esta fica pela pasta, ignorando "Mostrar como projeto separado" (o menu oferece separar ou
+/// juntar de novo).
+pub fn mae_pela_pasta(snap: &OfficeSnapshot, sala: &str, casa: Option<&str>) -> Option<String> {
+    maes(snap, casa, &HashSet::new()).remove(sala)
 }
 
 // ------------------------------------------------------------------ nome da conversa e estado na lista
@@ -379,16 +481,16 @@ pub fn estado_da_linha(a: &AgentInfo, status: AgentStatus, now: Ms) -> EstadoLin
     let tempo = if desde >= MINUTO { minutos(desde) } else { String::new() };
     let e = |tipo, texto: String, dica: &str| EstadoLinha { tipo, texto, dica: dica.to_string() };
     match status {
-        AgentStatus::Working => e(TipoEstado::Trabalhando, if tempo.is_empty() { "trabalhando".into() } else { format!("trabalhando · {tempo}") }, "Trabalhando agora"),
+        AgentStatus::Working => e(TipoEstado::Trabalhando, if tempo.is_empty() { tr!("trabalhando").into() } else { trf!("trabalhando · {tempo}", tempo) }, tr!("Trabalhando agora")),
         AgentStatus::Waiting => EstadoLinha {
             tipo: TipoEstado::Precisa,
-            texto: "precisa de você".into(),
-            dica: a.waiting_for.as_ref().map(|w| format!("Precisa de você: {w}")).unwrap_or_else(|| "Precisa de você".into()),
+            texto: tr!("precisa de você").into(),
+            dica: a.waiting_for.as_ref().map(|w| trf!("Precisa de você: {w}", w)).unwrap_or_else(|| tr!("Precisa de você").into()),
         },
-        AgentStatus::Shell => e(TipoEstado::Shell, "esperando o shell".into(), "Esperando um comando em segundo plano terminar"),
-        AgentStatus::Idle => e(TipoEstado::Pronto, if tempo.is_empty() { "pronto".into() } else { format!("pronto · {tempo}") }, "Terminou de responder; esperando a próxima mensagem"),
-        AgentStatus::Done => e(TipoEstado::Entregue, "entregue".into(), "Entregou a tarefa ao agente principal"),
-        AgentStatus::Offline => e(TipoEstado::Parado, "parado".into(), if a.guardado { "A sessão acabou; dá para continuar a conversa" } else { "A sessão acabou" }),
+        AgentStatus::Shell => e(TipoEstado::Shell, tr!("esperando o shell").into(), tr!("Esperando um comando em segundo plano terminar")),
+        AgentStatus::Idle => e(TipoEstado::Pronto, if tempo.is_empty() { tr!("pronto").into() } else { trf!("pronto · {tempo}", tempo) }, tr!("Terminou de responder; esperando a próxima mensagem")),
+        AgentStatus::Done => e(TipoEstado::Entregue, tr!("entregue").into(), tr!("Entregou a tarefa ao agente principal")),
+        AgentStatus::Offline => e(TipoEstado::Parado, tr!("parado").into(), if a.guardado { tr!("A sessão acabou; dá para continuar a conversa") } else { tr!("A sessão acabou") }),
     }
 }
 
@@ -396,20 +498,22 @@ pub fn estado_da_linha(a: &AgentInfo, status: AgentStatus, now: Ms) -> EstadoLin
 pub fn motivo_da_espera(permissao: Option<&PermissionRequestInfo>, waiting_for: Option<&str>, atividade: Option<&str>) -> String {
     if let Some(p) = permissao {
         if let Some(q) = p.questions.first() {
-            return format!("responder: {}", q.question);
+            return trf!("responder: {pergunta}", pergunta = q.question);
         }
-        return if p.tool == "ExitPlanMode" { "aprovar o plano".into() } else { format!("aprovar: {}", p.text) };
+        return if p.tool == "ExitPlanMode" { tr!("aprovar o plano").into() } else { trf!("aprovar: {acao}", acao = p.text) };
     }
     let texto = waiting_for.or(atividade).unwrap_or("");
-    let re = regex::Regex::new(r"(?i)^(✋\s*)?Precisa de você:?\s*").expect("regex fixa");
+    // o "precisa de você" do começo, nos dois idiomas (a atividade pode ter sido montada antes de trocar o idioma)
+    let prefixos = [regex::escape("Precisa de você"), regex::escape(traducao::em_ingles("Precisa de você"))].join("|");
+    let re = regex::Regex::new(&format!(r"(?i)^(✋\s*)?({prefixos}):?\s*")).expect("regex fixa");
     let limpo = re.replace(texto, "").into_owned();
-    if limpo.is_empty() { "responder no terminal".into() } else { limpo }
+    if limpo.is_empty() { tr!("responder no terminal").into() } else { limpo }
 }
 
 /// Encurta caminhos da pasta pessoal com "~".
 pub fn caminho_curto(caminho: &str, casa: Option<&str>) -> String {
     match casa {
-        Some(c) if !c.is_empty() && (caminho == c || caminho.starts_with(&format!("{c}/"))) => format!("~{}", &caminho[c.len()..]),
+        Some(c) if !c.is_empty() && (caminho == c || caminho.strip_prefix(c).is_some_and(|r| r.starts_with(nucleo::caminhos::SEPARADORES))) => format!("~{}", &caminho[c.len()..]),
         _ => caminho.to_string(),
     }
 }
@@ -475,6 +579,68 @@ mod testes {
         a.name = "Migração de páginas".into();
         assert!(bate_com_busca(&a, None, None, "migracao pag"));
         assert!(!bate_com_busca(&a, None, None, "crm"));
+    }
+
+    fn snap_com(salas: &[(&str, &str)], agentes: &[(&str, &str, AgentStatus)]) -> OfficeSnapshot {
+        let mut s: OfficeSnapshot = serde_json::from_value(serde_json::json!({ "meta": {} })).unwrap();
+        for (i, (id, path)) in salas.iter().enumerate() {
+            let nome = path.rsplit(['/', '\\']).next().unwrap_or(path);
+            s.rooms.push(serde_json::from_value(serde_json::json!({ "id": id, "name": nome, "path": path, "slot": i, "account": null })).unwrap());
+        }
+        for (id, sala, st) in agentes {
+            let mut a = agente(id);
+            a.room_id = sala.to_string();
+            a.name = format!("Conversa {id}");
+            a.status = *st;
+            s.agents.push(a);
+        }
+        s
+    }
+
+    fn nomes(v: &[SalaArvore]) -> Vec<String> {
+        v.iter()
+            .map(|s| {
+                let f = nomes(&s.filhos);
+                if f.is_empty() { s.grupo.sala.id.clone() } else { format!("{}[{}]", s.grupo.sala.id, f.join(",")) }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn arvore_de_salas_por_pasta_na_ordem_das_vagas() {
+        let snap = snap_com(
+            &[("m2", "/p/Modelos2"), ("3d", "/p/Modelos/3D"), ("m", "/p/Modelos"), ("2d", "/p/Modelos/2D"), ("pecas", "/p/Modelos/3D/pecas"), ("casa", "/home/eu"), ("x", "/home/eu/x")],
+            &[("a", "m", AgentStatus::Idle), ("b", "pecas", AgentStatus::Waiting), ("c", "2d", AgentStatus::Working), ("d", "2d", AgentStatus::Offline)],
+        );
+        let soltas = HashSet::new();
+        let arv = arvore_de_salas(&snap, &Filtro::default(), Some("/home/eu"), &soltas);
+        // Modelos2 é irmã (não aninha); a pasta pessoal não abriga
+        assert_eq!(nomes(&arv), ["m2", "m[3d[pecas],2d]", "casa", "x"]);
+        let m = &arv[1];
+        assert_eq!(m.presentes_com_filhos(), 3, "a, b e c (o d está desligado)");
+        assert!(m.alguem_esperando(), "o b, lá no 3D/peças, espera você");
+        assert!(!arv[0].alguem_esperando());
+        assert_eq!(maes_da_sala(&snap, "pecas", Some("/home/eu"), &soltas), ["3d", "m"]);
+        assert_eq!(mae_pela_pasta(&snap, "3d", None).as_deref(), Some("m"));
+        // a solta vai para o primeiro nível, com a filha dela dentro
+        let soltas: HashSet<String> = ["3d".to_string()].into();
+        assert_eq!(nomes(&arvore_de_salas(&snap, &Filtro::default(), Some("/home/eu"), &soltas)), ["m2", "3d[pecas]", "m[2d]", "casa", "x"]);
+    }
+
+    #[test]
+    fn busca_acha_subprojetos_com_o_caminho_da_mae() {
+        let snap = snap_com(&[("m", "/p/Modelos"), ("3d", "/p/Modelos/3D"), ("2d", "/p/Modelos/2D"), ("o", "/p/Outro")], &[("a", "m", AgentStatus::Idle), ("b", "2d", AgentStatus::Idle)]);
+        let busca = |q: &str| arvore_de_salas(&snap, &Filtro { consulta: q.into(), ..Default::default() }, None, &HashSet::new());
+        // o 3D, sem sessão, se acha pelo nome; a lista fica plana, com o caminho
+        let r = busca("3d");
+        assert_eq!(nomes(&r), ["3d"]);
+        assert_eq!(r[0].acima, ["Modelos"]);
+        // a conversa do 2D
+        let r = busca("conversa b");
+        assert_eq!((nomes(&r), r[0].acima.clone()), (vec!["2d".to_string()], vec!["Modelos".to_string()]));
+        // "modelos" bate com a pasta de todos de dentro
+        assert_eq!(nomes(&busca("modelos")), ["m", "3d", "2d"]);
+        assert!(busca("nada-disso").is_empty());
     }
 
     #[test]

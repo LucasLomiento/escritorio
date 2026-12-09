@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::process::Command;
 
 /// Título da janela até ela estar no lugar (a regra do Hyprland casa por ele).
-pub const TITULO: &str = "Terminal · Escritório";
+pub const TITULO: &str = "Terminal · Crew";
 /// A classe (app_id) das janelas deste app.
 pub const CLASSE: &str = "escritorio-rs";
 
@@ -69,10 +69,14 @@ fn gravar_geometria(g: &Geometria) {
 }
 
 pub fn no_hyprland() -> bool {
-    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+    // os testes nunca mexem nas janelas de verdade
+    !cfg!(test) && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
 }
 
 fn hyprctl(args: &[&str]) -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
     let o = Command::new("hyprctl").args(args).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
@@ -175,11 +179,10 @@ fn lugar(endereco: &str) -> Option<Geometria> {
 
 /// Grava o lugar se mudou desde a última vez.
 pub fn guardar_lugar(endereco: &str) {
-    if let Some(g) = lugar(endereco) {
-        if g != ler_geometria() {
+    if let Some(g) = lugar(endereco)
+        && g != ler_geometria() {
             gravar_geometria(&g);
         }
-    }
 }
 
 /// A janela está numa área de trabalho aberta em algum monitor (inclusive a especial, se estiver à mostra)?
@@ -197,13 +200,13 @@ pub fn a_vista(endereco: &str) -> bool {
     c["workspace"]["id"].as_i64().is_some_and(|id| abertas.contains(&id))
 }
 
-/// O título da janela principal: "Escritório", ou "(3) Escritório" com avisos.
+/// O título da janela principal: "Crew", ou "(3) Crew" com avisos.
 fn titulo_da_principal(t: &str) -> bool {
     let resto = match t.strip_prefix('(').and_then(|r| r.split_once(") ")) {
         Some((n, resto)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => resto,
         _ => t,
     };
-    resto == "Escritório"
+    resto == "Crew"
 }
 
 /// Foca a janela principal deste processo (o Hyprland troca para a área de trabalho dela); `false` se não achou.
@@ -233,10 +236,10 @@ mod testes {
 
     #[test]
     fn titulo_da_janela_principal() {
-        assert!(titulo_da_principal("Escritório"));
-        assert!(titulo_da_principal("(3) Escritório"));
-        assert!(!titulo_da_principal("Terminal · Escritório"));
-        assert!(!titulo_da_principal("() Escritório"));
-        assert!(!titulo_da_principal("(a) Escritório"));
+        assert!(titulo_da_principal("Crew"));
+        assert!(titulo_da_principal("(3) Crew"));
+        assert!(!titulo_da_principal("Terminal · Crew"));
+        assert!(!titulo_da_principal("() Crew"));
+        assert!(!titulo_da_principal("(a) Crew"));
     }
 }

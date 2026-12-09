@@ -1,5 +1,5 @@
 #!/bin/sh
-# Abre o Escritório. As contas do Claude Code são achadas sozinhas (~/.claude e ~/.claude-*); para escolher quais
+# Abre o Crew. As contas do Claude Code são achadas sozinhas (~/.claude e ~/.claude-*); para escolher quais
 # aparecem (e o nome, a letra e a cor de cada uma), ponha as variáveis em ~/.config/escritorio-rs/ambiente, por exemplo:
 #   export ESCRITORIO_CLAUDE_DIRS="$HOME/.claude-trabalho"
 #   export ESCRITORIO_ACCOUNTS='[{"id":".claude-trabalho","name":"Trabalho","short":"T","color":"#f08a3c"}]'
@@ -11,5 +11,5 @@ RAIZ="$(dirname "$(readlink -f "$0")")/.."
 for BIN in "$RAIZ/libexec/escritorio-rs" "$RAIZ/target/release/escritorio-rs" "$RAIZ/target/debug/escritorio-rs"; do
   [ -x "$BIN" ] && exec "$BIN" "$@"
 done
-echo "Escritório: não achei o programa (compile com: cargo build --release)" >&2
+echo "Crew: não achei o programa (compile com: cargo build --release)" >&2
 exit 1

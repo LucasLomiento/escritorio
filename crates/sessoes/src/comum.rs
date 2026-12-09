@@ -9,8 +9,16 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+/// O socket entre o app e o guardião: Unix no Linux; no Windows (10 em diante), o AF_UNIX do próprio Windows, um
+/// arquivo na pasta temporária do usuário (só dele).
+#[cfg(unix)]
+pub(crate) use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(windows)]
+pub(crate) use uds_windows::{UnixListener, UnixStream};
 
 use nucleo::tipos::PtyInfo;
 use serde::{Deserialize, Serialize};
@@ -106,11 +114,15 @@ pub fn registro_de(dir: &Path, pid: u32) -> PathBuf {
     dir.join(format!("{pid}.json"))
 }
 
-/// A pasta de execução do usuário (`$XDG_RUNTIME_DIR`, só dele e própria para sockets), ou uma pasta dele no /tmp.
+/// A pasta de execução do usuário (`$XDG_RUNTIME_DIR`, só dele e própria para sockets), ou uma pasta dele no /tmp. No
+/// Windows, a pasta temporária já é do usuário (`%TEMP%`, em `AppData\Local`).
 fn base_de_execucao() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.to_string_lossy().trim().is_empty()) {
         Some(v) => PathBuf::from(v),
+        #[cfg(unix)]
         None => std::env::temp_dir().join(format!("escritorio-rs-{}", rustix::process::getuid().as_raw())),
+        #[cfg(windows)]
+        None => std::env::temp_dir(),
     }
 }
 
@@ -127,10 +139,31 @@ pub fn pasta_dos_guardioes(dados: &Path) -> PathBuf {
     pasta_de_execucao().join(&hash[..10])
 }
 
-/// Cria a pasta (e as que faltarem) só para o usuário (700).
+/// A pasta dos guardiões do app que usa a pasta de dados `dados`: com a pasta de dados padrão (`padrao`), a de sempre,
+/// `$XDG_RUNTIME_DIR/escritorio-rs` (depois de atualizar, o app continua achando as sessões que já estavam abertas);
+/// com outra (um Escritório de teste, `XDG_DATA_HOME=...`), uma só dela ([`pasta_dos_guardioes`]): ele não enxerga nem
+/// adota as sessões do de verdade.
+pub fn pasta_dos_guardioes_do_app(dados: &Path, padrao: &Path) -> PathBuf {
+    if dados == padrao { pasta_de_execucao() } else { pasta_dos_guardioes(dados) }
+}
+
+/// Cria a pasta (e as que faltarem) só para o usuário (700). No Windows, a pasta herda as permissões da pasta do
+/// usuário onde fica.
 pub(crate) fn criar_pasta(dir: &Path) -> io::Result<()> {
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+    #[cfg(unix)]
+    {
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(dir)
+}
+
+/// Abre um arquivo para escrever, só para o usuário (600) no Linux.
+pub(crate) fn abrir_privado(opcoes: &mut fs::OpenOptions, caminho: &Path) -> io::Result<fs::File> {
+    #[cfg(unix)]
+    opcoes.mode(0o600);
+    opcoes.open(caminho)
 }
 
 /// Grava o registro de uma vez (arquivo temporário + rename), só para o usuário.
@@ -138,7 +171,7 @@ pub(crate) fn gravar_registro(dir: &Path, r: &Registro) -> io::Result<()> {
     let final_ = registro_de(dir, r.pid);
     let tmp = final_.with_extension("json.tmp");
     {
-        let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        let mut f = abrir_privado(fs::OpenOptions::new().write(true).create(true).truncate(true), &tmp)?;
         f.write_all(serde_json::to_string(r).unwrap_or_default().as_bytes())?;
     }
     fs::rename(&tmp, &final_)
@@ -204,14 +237,25 @@ mod testes {
     }
 
     #[test]
+    fn app_de_teste_tem_guardioes_proprios_e_o_padrao_os_de_sempre() {
+        let padrao = Path::new("/home/eu/.local/share/escritorio-rs");
+        assert_eq!(pasta_dos_guardioes_do_app(padrao, padrao), pasta_de_execucao());
+        let teste = Path::new("/home/eu/projeto/target/teste/escritorio-rs");
+        assert_eq!(pasta_dos_guardioes_do_app(teste, padrao), pasta_dos_guardioes(teste));
+        assert_ne!(pasta_dos_guardioes_do_app(teste, padrao), pasta_de_execucao());
+    }
+
+    #[test]
     fn pasta_curta_e_diferente_por_pasta_de_dados() {
         let a = pasta_dos_guardioes(Path::new("/home/eu/.local/share/escritorio-rs"));
         let b = pasta_dos_guardioes(Path::new("/tmp/um/caminho/muito/comprido/de/teste/data"));
         assert_ne!(a, b);
         assert!(a.parent().unwrap().ends_with("escritorio-rs"));
         assert!(!a.to_string_lossy().contains("/escritorio/"));
-        // um socket <pid>.sock ali cabe com folga no limite de ~100 caracteres
-        assert!(b.join("4194304.sock").to_string_lossy().len() < 70);
+        // um socket <pid>.sock ali cabe com folga no limite de ~100 caracteres (no Windows, 108, a partir da pasta
+        // temporária do usuário, `C:\Users\<nome>\AppData\Local\Temp`)
+        let limite = if cfg!(windows) { 100 } else { 70 };
+        assert!(b.join("4194304.sock").to_string_lossy().len() < limite);
     }
 
     #[test]

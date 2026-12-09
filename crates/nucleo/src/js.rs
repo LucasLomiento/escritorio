@@ -216,9 +216,56 @@ pub(crate) fn compara_como_locale(a: &str, b: &str) -> std::cmp::Ordering {
     primaria.then_with(|| a.chars().map(|c| c.is_uppercase()).cmp(b.chars().map(|c| c.is_uppercase()))).then_with(|| a.cmp(b))
 }
 
-/// `path.resolve(p)` do Node (POSIX): absoluto a partir da pasta atual, `.` e `..` resolvidos sem seguir links, sem
-/// barra final.
-pub(crate) fn resolve(p: &str) -> String {
+/// O separador de caminho do sistema (o `path.sep` do Node): `\` no Windows.
+pub const SEP: char = if cfg!(windows) { '\\' } else { '/' };
+
+/// É separador de caminho? No Windows, `/` e `\` (como o `path.win32` do Node).
+pub fn e_separador(c: char) -> bool {
+    c == '/' || (cfg!(windows) && c == '\\')
+}
+
+/// Os separadores de caminho do sistema (para `split`, `trim_end_matches`...).
+pub const SEPARADORES: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+
+/// A raiz de um caminho do Windows: `C:\` (3), `\\servidor\pasta\` (até depois da pasta) ou `\` (1); `C:` sem barra é
+/// relativo ao disco (2, não absoluto). Devolve (tamanho, absoluto).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn raiz_windows(p: &str) -> (usize, bool) {
+    let sep = |c: u8| c == b'/' || c == b'\\';
+    let b = p.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        return if b.len() >= 3 && sep(b[2]) { (3, true) } else { (2, false) };
+    }
+    if b.len() >= 2 && sep(b[0]) && sep(b[1]) {
+        // \\servidor\pasta\...
+        let resto = &p[2..];
+        let mut partes = resto.splitn(3, ['/', '\\']);
+        let servidor = partes.next().unwrap_or("");
+        let pasta = partes.next();
+        if !servidor.is_empty()
+            && let Some(pasta) = pasta.filter(|x| !x.is_empty())
+        {
+            let fim = 2 + servidor.len() + 1 + pasta.len();
+            return ((fim + 1).min(p.len()), true);
+        }
+    }
+    if !b.is_empty() && sep(b[0]) {
+        return (1, true);
+    }
+    (0, false)
+}
+
+/// `path.isAbsolute(p)` do Node: começa na raiz (no Windows, `C:\`, `\\servidor\pasta` ou `\`).
+pub fn e_absoluto(p: &str) -> bool {
+    if cfg!(windows) { raiz_windows(p).1 } else { p.starts_with('/') }
+}
+
+/// `path.resolve(p)` do Node: absoluto a partir da pasta atual, `.` e `..` resolvidos sem seguir links, sem barra
+/// final. No Windows, como o `path.win32`: barras invertidas, a letra do disco em maiúscula.
+pub fn resolve(p: &str) -> String {
+    if cfg!(windows) {
+        return resolve_windows(p);
+    }
     let base = if p.starts_with('/') { String::new() } else { std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default() };
     let mut partes: Vec<&str> = Vec::new();
     for seg in base.split('/').chain(p.split('/')) {
@@ -233,10 +280,53 @@ pub(crate) fn resolve(p: &str) -> String {
     format!("/{}", partes.join("/"))
 }
 
-/// `path.basename(p)` do Node (POSIX).
-pub(crate) fn basename(p: &str) -> &str {
-    let sem = p.trim_end_matches('/');
-    match sem.rfind('/') {
+#[cfg_attr(not(windows), allow(dead_code))]
+fn resolve_windows(p: &str) -> String {
+    let atual = || std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    let (n, absoluto) = raiz_windows(p);
+    // relativo (ou só `\`, a raiz do disco atual): parte da pasta atual
+    let completo = if absoluto && n > 1 {
+        p.to_string()
+    } else if absoluto {
+        let a = atual();
+        let (na, _) = raiz_windows(&a);
+        format!("{}{}", &a[..na], &p[1..])
+    } else {
+        format!("{}\\{}", atual(), &p[n..])
+    };
+    let (n, _) = raiz_windows(&completo);
+    let mut raiz: String = completo[..n].replace('/', "\\");
+    if raiz.as_bytes().get(1) == Some(&b':') {
+        raiz = raiz[..1].to_ascii_uppercase() + &raiz[1..];
+    }
+    if !raiz.ends_with('\\') {
+        raiz.push('\\');
+    }
+    let mut partes: Vec<&str> = Vec::new();
+    for seg in completo[n..].split(['/', '\\']) {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                partes.pop();
+            }
+            s => partes.push(s),
+        }
+    }
+    let mut out = raiz;
+    out.push_str(&partes.join("\\"));
+    // `C:\` fica com a barra; `\\servidor\pasta\` sem a do fim
+    if !partes.is_empty() || out.len() > 3 {
+        while out.ends_with('\\') && out.len() > 3 {
+            out.pop();
+        }
+    }
+    out
+}
+
+/// `path.basename(p)` do Node (no Windows, as duas barras separam).
+pub fn basename(p: &str) -> &str {
+    let sem = p.trim_end_matches(SEPARADORES);
+    match sem.rfind(SEPARADORES) {
         Some(i) => &sem[i + 1..],
         None => sem,
     }
@@ -407,6 +497,20 @@ pub(crate) fn proximo() -> u64 {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn caminhos_do_windows() {
+        assert!(e_absoluto(r"C:\x") && e_absoluto("c:/x") && e_absoluto(r"\\srv\pasta\x") && e_absoluto(r"\x"));
+        assert!(!e_absoluto("C:x") && !e_absoluto(r"x\y") && !e_absoluto(""));
+        assert_eq!(resolve(r"c:\a\.\b\..\c\"), r"C:\a\c");
+        assert_eq!(resolve("C:/Users/eu/.claude"), r"C:\Users\eu\.claude");
+        assert_eq!(resolve(r"C:\"), r"C:\");
+        assert_eq!(resolve(r"C:\a\..\.."), r"C:\");
+        assert_eq!(resolve(r"\\srv\pasta\x\..\y"), r"\\srv\pasta\y");
+        assert_eq!(basename(r"C:\a\b\"), "b");
+        assert_eq!(basename("C:/a/b.txt"), "b.txt");
+    }
 
     #[test]
     fn datas_iso() {

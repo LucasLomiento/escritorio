@@ -45,7 +45,7 @@ fn valido(p: &Value) -> Option<Projeto> {
         return None;
     }
     let sala = p.get("sala")?.as_str()?;
-    if !sala.starts_with('/') {
+    if !crate::js::e_absoluto(sala) {
         return None;
     }
     let nome = p.get("nome")?.as_str()?;
@@ -56,7 +56,8 @@ fn valido(p: &Value) -> Option<Projeto> {
         None => None,
         Some(v) => {
             let s = v.as_str()?;
-            if s.starts_with('/') || s.split('/').any(|x| x == "..") {
+            // relativa à sala, sem subir (no Windows, sem disco: `C:x`)
+            if crate::js::e_absoluto(s) || s.split(crate::js::SEPARADORES).any(|x| x == "..") || (cfg!(windows) && s.contains(':')) {
                 return None;
             }
             Some(s.to_string())
@@ -149,7 +150,7 @@ impl Projetos {
     pub fn criar(&mut self, sala: &str, nome: &str, pasta: Option<&str>) -> Result<Projeto, String> {
         let n = limpar_nome(nome);
         if n.is_empty() {
-            return Err("o projeto precisa de um nome".into());
+            return Err(tr!("o grupo precisa de um nome").into());
         }
         let mut id = id_aleatorio();
         while self.projetos.contains_key(&id) {
@@ -169,7 +170,7 @@ impl Projetos {
         if let Some(nome) = nome {
             let n = limpar_nome(nome);
             if n.is_empty() {
-                return Err("o projeto precisa de um nome".into());
+                return Err(tr!("o grupo precisa de um nome").into());
             }
             p.nome = n;
         }
@@ -181,7 +182,7 @@ impl Projetos {
         Ok(Some(p))
     }
 
-    /// Apaga o projeto; as conversas dele voltam para "Sem projeto".
+    /// Apaga o projeto; as conversas dele voltam para "Sem grupo".
     pub fn apagar(&mut self, id: &str) -> bool {
         if self.projetos.shift_remove(id).is_none() {
             return false;
@@ -197,7 +198,7 @@ impl Projetos {
         if let Some(p) = projeto
             && !self.projetos.contains_key(p)
         {
-            return Err("projeto não encontrado".into());
+            return Err(tr!("grupo não encontrado").into());
         }
         match projeto {
             Some(p) => {

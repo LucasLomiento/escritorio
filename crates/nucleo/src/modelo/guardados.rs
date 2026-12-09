@@ -81,7 +81,7 @@ fn valido(x: &Value) -> Option<Guardado> {
     let n = |k: &str| o.get(k).is_some_and(Value::is_number);
     let ok = s("account").is_some()
         && s("sessionId").is_some_and(super::projetos::sessao_valida)
-        && s("cwd").is_some_and(|c| c.starts_with('/'))
+        && s("cwd").is_some_and(crate::js::e_absoluto)
         && s("name").is_some()
         && matches!(s("look"), Some("f" | "m"))
         && n("seed")
@@ -145,6 +145,19 @@ impl AgentesGuardados {
         self.assinaturas.shift_remove(&k);
         self.sujo = true;
         true
+    }
+
+    /// Fica só com os que passam em `manter` (ao carregar: some quem não tem conversa gravada). Quantos saíram.
+    pub fn reter(&mut self, mut manter: impl FnMut(&Guardado) -> bool) -> usize {
+        let fora: Vec<String> = self.itens.iter().filter(|(_, g)| !manter(g)).map(|(k, _)| k.clone()).collect();
+        for k in &fora {
+            self.itens.shift_remove(k);
+            self.assinaturas.shift_remove(k);
+        }
+        if !fora.is_empty() {
+            self.sujo = true;
+        }
+        fora.len()
     }
 
     pub fn pendente(&self) -> bool {

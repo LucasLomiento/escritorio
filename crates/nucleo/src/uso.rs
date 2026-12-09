@@ -122,12 +122,11 @@ impl LeitorDoTap {
             }
             let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as Ms).unwrap_or(0);
             vistos.insert(p.clone());
-            if let Some((t, mt, a)) = self.cache.get(&p) {
-                if *t == m.len() && *mt == mtime {
+            if let Some((t, mt, a)) = self.cache.get(&p)
+                && *t == m.len() && *mt == mtime {
                     out.extend(a.clone());
                     continue;
                 }
-            }
             let a = if m.len() > MAX_FILE_BYTES { None } else { std::fs::read_to_string(&p).ok().and_then(|t| ler_arquivo_do_tap(&t, now, Some(mtime))) };
             out.extend(a.clone());
             self.cache.insert(p, (m.len(), mtime, a));
@@ -140,12 +139,13 @@ impl LeitorDoTap {
 /// O arquivo do tap é desta conta? Pela pasta (o config dir); senão pelo id.
 pub fn arquivo_casa(f: &ArquivoDoTap, conta_id: &str, conta_dir: &str, todas_dirs: &[String]) -> bool {
     if let Some(d) = &f.config_dir {
-        let d = d.trim_end_matches('/');
-        if d == conta_dir.trim_end_matches('/') {
+        let sep = crate::js::SEPARADORES;
+        let d = d.trim_end_matches(sep);
+        if d == conta_dir.trim_end_matches(sep) {
             return true;
         }
         // mesmo nome de pasta mas caminho diferente: só vale se nenhuma outra conta tiver esse caminho
-        if todas_dirs.iter().any(|o| o.trim_end_matches('/') == d) {
+        if todas_dirs.iter().any(|o| o.trim_end_matches(sep) == d) {
             return false;
         }
         return Path::new(d).file_name().and_then(|n| n.to_str()) == Some(conta_id);

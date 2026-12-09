@@ -1,7 +1,9 @@
 //! Editor do personagem no painel do agente (port de `client/src/ui/character-editor.ts` e `appearance-fields.ts`):
 //! nome, "Sortear" e as peças (pele, cabelo, roupa...) com a prévia de corpo inteiro. "Salvar" grava o personagem do
-//! projeto (a sala): a próxima sessão nesta sala chega com ele.
+//! projeto (a sala): a próxima sessão nesta sala chega com ele. Com os agentes como jogadores, a prévia é o jogador
+//! na jogada do estado do agente (animada) e as peças são as que o uniforme usa (as mesmas chaves das pessoas).
 
+use crate::menu::AoClicar;
 use crate::tema::Tema;
 use arte::editor;
 use arte::{Aparencia, Look};
@@ -17,6 +19,12 @@ use std::sync::Arc;
 const ESCALA_PREVIA: u32 = 4;
 const NOME_MAX: usize = 24;
 
+/// O jogador da prévia: a seed (o número da camisa), a jogada e o quadro.
+type QuadroJogador = (u32, arte::Jogada, i32);
+
+/// A última prévia desenhada: a aparência, o jogador (`None` = pessoa) e a imagem.
+type Previa = (Aparencia, Option<QuadroJogador>, Arc<RenderImage>);
+
 pub struct EditorPersonagem {
     pub agente: String,
     seed: u32,
@@ -28,7 +36,7 @@ pub struct EditorPersonagem {
     pub erro: Option<String>,
     pub ocupado: bool,
     pub confirmar_reset: bool,
-    previa: std::cell::RefCell<Option<(Aparencia, Arc<RenderImage>)>>,
+    previa: std::cell::RefCell<Option<Previa>>,
 }
 
 fn semente_aleatoria() -> u32 {
@@ -77,45 +85,43 @@ impl EditorPersonagem {
         (nome, self.seed, editor::pecas_mudadas(&self.base, &self.rascunho))
     }
 
-    fn imagem_previa(&self) -> Arc<RenderImage> {
-        if let Some((a, i)) = &*self.previa.borrow() {
-            if *a == self.rascunho {
-                return i.clone();
-            }
+    /// A prévia de corpo inteiro: a pessoa parada ou, com `jogo` (a jogada e o relógio em ms), o jogador no quadro.
+    fn imagem_previa(&self, jogo: Option<(arte::Jogada, u64)>) -> Arc<RenderImage> {
+        let chave = jogo.map(|(j, ms)| (self.seed, j, j.quadro_em(ms)));
+        if let Some((a, c, i)) = &*self.previa.borrow()
+            && *a == self.rascunho
+            && *c == chave
+        {
+            return i.clone();
         }
-        let im = arte::personagem_parado(&self.rascunho);
-        let (w, h) = (im.largura * ESCALA_PREVIA, im.altura * ESCALA_PREVIA);
-        let mut rgba = vec![0u8; (w * h * 4) as usize];
-        for y in 0..h {
-            for x in 0..w {
-                let s = (((y / ESCALA_PREVIA) * im.largura + x / ESCALA_PREVIA) * 4) as usize;
-                let d = ((y * w + x) * 4) as usize;
-                // o GPUI guarda as imagens em BGRA
-                rgba[d] = im.rgba[s + 2];
-                rgba[d + 1] = im.rgba[s + 1];
-                rgba[d + 2] = im.rgba[s];
-                rgba[d + 3] = im.rgba[s + 3];
-            }
-        }
-        let buf = image::RgbaImage::from_raw(w, h, rgba).expect("tamanho da prévia");
-        let i = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)]));
-        *self.previa.borrow_mut() = Some((self.rascunho.clone(), i.clone()));
+        let im = match chave {
+            Some((seed, j, q)) => arte::jogador_quadro(&self.rascunho, arte::numero_da_semente(seed), Some(j), q),
+            None => arte::personagem_parado(&self.rascunho),
+        };
+        let i = crate::avatar::render_image(arte::ampliar(&im, ESCALA_PREVIA));
+        *self.previa.borrow_mut() = Some((self.rascunho.clone(), chave, i.clone()));
         i
     }
 }
 
+/// Escolher uma peça do personagem: a parte e o valor.
+pub type AoEscolherPeca = Rc<dyn Fn(&'static str, String, &mut Window, &mut App)>;
+
 /// As ações do editor (na vista que o mostra).
 pub struct AcoesPersonagem {
-    pub escolher: Rc<dyn Fn(&'static str, String, &mut Window, &mut App)>,
-    pub sortear: Box<dyn Fn(&mut Window, &mut App)>,
-    pub salvar: Box<dyn Fn(&mut Window, &mut App)>,
-    pub cancelar: Box<dyn Fn(&mut Window, &mut App)>,
-    pub reset: Box<dyn Fn(&mut Window, &mut App)>,
+    pub escolher: AoEscolherPeca,
+    pub sortear: AoClicar,
+    pub salvar: AoClicar,
+    pub cancelar: AoClicar,
+    pub reset: AoClicar,
 }
 
 /// O editor, embaixo do topo do painel. `custom`: o agente já tem personagem salvo ("Voltar ao sorteio" aparece).
-pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonagem) -> AnyElement {
-    let previa = e.imagem_previa();
+/// `jogo`: os agentes são jogadores (a jogada do estado do agente e o relógio da animação, em ms).
+pub fn render(e: &EditorPersonagem, custom: bool, jogo: Option<(arte::Jogada, u64)>, t: &Tema, acoes: AcoesPersonagem) -> AnyElement {
+    let previa = e.imagem_previa(jogo);
+    let (grupos_do_estilo, opcoes_de): (_, fn(&Aparencia, &str) -> Vec<String>) =
+        if jogo.is_some() { (editor::GRUPOS_JOGADOR, editor::opcoes_jogador) } else { (editor::GRUPOS, editor::opcoes) };
     let a = e.rascunho.clone();
     let AcoesPersonagem { escolher, sortear, salvar, cancelar, reset } = acoes;
     let botao = |id: &'static str, rotulo: &'static str, primario: bool| {
@@ -133,25 +139,26 @@ pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonag
             .text_color(if primario { gpui::white() } else { t.texto })
             .child(rotulo)
     };
-    let grupos = editor::GRUPOS.iter().map(|(titulo, linhas)| {
+    let grupos = grupos_do_estilo.iter().map(|(titulo, linhas)| {
         div()
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(div().mb(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(*titulo))
+            .child(div().mb(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(traducao::traduzir(titulo)))
             .children(linhas.iter().filter(|l| editor::linha_visivel(l.chave, &a)).map(|l| {
                 let atual = editor::valor(&a, l.chave);
-                let opcoes = editor::opcoes(&a, l.chave);
+                let opcoes = opcoes_de(&a, l.chave);
                 div()
                     .flex()
                     .items_start()
                     .gap(px(8.))
-                    .child(div().w(px(56.)).flex_none().pt(px(4.)).text_size(px(11.)).text_color(t.fraco).child(l.rotulo))
+                    .child(div().w(px(56.)).flex_none().pt(px(4.)).text_size(px(11.)).text_color(t.fraco).child(traducao::traduzir(l.rotulo)))
                     .child(div().flex().flex_wrap().gap(px(4.)).flex_1().min_w_0().children(opcoes.into_iter().map(|v| {
                         let marcado = v == atual;
                         let conflito = editor::conflito(&a, l.chave, &v).is_some();
                         let (chave, esc, v2) = (l.chave, escolher.clone(), v.clone());
-                        let d = div().id(SharedString::from(format!("char:{}:{v}", l.chave)));
+                        let seletor = format!("char:{}:{v}", l.chave);
+                        let d = div().id(SharedString::from(seletor.clone())).debug_selector(move || seletor);
                         let d = if l.cor {
                             let c = crate::tema::cor(&v).unwrap_or(t.texto);
                             d.size(px(22.)).rounded(px(5.)).bg(c).border_2().border_color(if marcado { t.texto } else { gpui::transparent_black() })
@@ -188,7 +195,7 @@ pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonag
                 .flex()
                 .items_end()
                 .gap(px(12.))
-                .child(div().flex_none().rounded(px(4.)).bg(t.tinta(0.04)).child(img(previa).w(px(96.)).h(px(136.))))
+                .child(div().id("char-previa").debug_selector(|| "char-previa".into()).flex_none().rounded(px(4.)).bg(t.tinta(0.04)).child(img(previa).w(px(96.)).h(px(136.))))
                 .child(
                     div()
                         .flex()
@@ -196,11 +203,11 @@ pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonag
                         .gap(px(8.))
                         .flex_1()
                         .min_w_0()
-                        .child(div().flex().flex_col().gap(px(4.)).text_size(px(12.)).text_color(t.apagado).child("Nome").child(Input::new(&e.nome).with_size(Size::Size(px(14. / 0.875)))))
-                        .child(botao("char-sortear", "Sortear", false).self_start().on_click(move |_, w, cx| sortear(w, cx))),
+                        .child(div().flex().flex_col().gap(px(4.)).text_size(px(12.)).text_color(t.apagado).child(tr!("Nome")).child(Input::new(&e.nome).with_size(Size::Size(px(14. / 0.875)))))
+                        .child(botao("char-sortear", tr!("Sortear"), false).self_start().on_click(move |_, w, cx| sortear(w, cx))),
                 ),
         )
-        .child(div().mt(px(8.)).text_size(px(11.5)).text_color(t.apagado).child("Vale para o projeto: a próxima sessão nesta sala chega com este personagem."))
+        .child(div().mt(px(8.)).text_size(px(11.5)).text_color(t.apagado).child(tr!("Vale para o projeto: a próxima sessão nele chega com este personagem.")))
         .child(div().mt(px(10.)).flex().flex_col().gap(px(10.)).children(grupos))
         .children(e.erro.clone().map(|m| div().mt(px(8.)).text_size(px(12.)).text_color(t.erro).child(m)))
         .child(
@@ -209,8 +216,8 @@ pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonag
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(botao("char-salvar", "Salvar", true).when(e.ocupado, |d| d.opacity(0.6)).on_click(move |_, w, cx| salvar(w, cx)))
-                .child(botao("char-cancelar", "Cancelar", false).on_click(move |_, w, cx| cancelar(w, cx)))
+                .child(botao("char-salvar", tr!("Salvar"), true).when(e.ocupado, |d| d.opacity(0.6)).on_click(move |_, w, cx| salvar(w, cx)))
+                .child(botao("char-cancelar", tr!("Cancelar"), false).on_click(move |_, w, cx| cancelar(w, cx)))
                 .when(custom, |d| {
                     d.child(
                         div()
@@ -220,7 +227,7 @@ pub fn render(e: &EditorPersonagem, custom: bool, t: &Tema, acoes: AcoesPersonag
                             .text_color(t.apagado)
                             .hover(|d| d.text_color(t.texto))
                             .on_click(move |_, w, cx| reset(w, cx))
-                            .child(if e.confirmar_reset { "Confirmar: voltar ao sorteio" } else { "Voltar ao sorteio" }),
+                            .child(if e.confirmar_reset { tr!("Confirmar: voltar ao sorteio") } else { tr!("Voltar ao sorteio") }),
                     )
                 }),
         )

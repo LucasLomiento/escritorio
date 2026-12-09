@@ -341,16 +341,26 @@ impl ClaudeWatcher {
             }
         }
         let keys: Vec<String> = self.sessions.keys().cloned().collect();
+        let vivo = self.opts.is_alive.clone();
+        let in_docker = self.opts.in_docker;
         for key in keys {
             let t = self.sessions.get_mut(&key).expect("existe");
             if seen.contains(&key) {
                 t.n.missing_since = None;
                 continue;
             }
-            // Some do registro por um instante (arquivo sendo regravado)? Só fecha se continuar sumida.
+            // Some do registro por um instante (arquivo sendo regravado)? Só fecha se continuar sumida. Com o processo já
+            // encerrado não há o que esperar: fecha agora (senão, por uns segundos, a sessão que saiu parece viva).
             let desde = *t.n.missing_since.get_or_insert(now);
-            if !boot && now - desde < CLOSE_AFTER_MISSING_MS {
+            let pid = t.n.entry.pid;
+            let saiu = !in_docker && !vivo.as_ref().map_or_else(|| crate::registro::pid_alive(pid), |f| f(pid));
+            if !boot && !saiu && now - desde < CLOSE_AFTER_MISSING_MS {
                 continue;
+            }
+            // a primeira mensagem pode ter chegado ao transcript depois da última procura (que espera 3 s entre uma e
+            // outra): procura de novo, para o agente ficar parado na sala com a conversa
+            if t.n.transcript_path.is_none() && achar_transcript(&t.n).is_some() {
+                office.conversa_gravada(&key);
             }
             self.sessions.shift_remove(&key);
             office.close_main(&key);
@@ -370,7 +380,8 @@ impl ClaudeWatcher {
                 account: account_id.to_string(),
                 session_id: entry.session_id.clone(),
                 cwd: entry.cwd.clone(),
-                role: entry.agent.as_ref().map_or("Agente principal".to_string(), |a| format!("Agente {a}")),
+                // o papel fica guardado: o do principal vai em português e é traduzido na hora de mostrar
+                role: entry.agent.as_ref().map_or(tm!("Agente principal").to_string(), |a| trf!("Agente {tipo}", tipo = a)),
                 started_at: entry.started_at.unwrap_or(now),
                 status: st.status.unwrap_or(AgentStatus::Idle),
                 waiting_for: st.waiting_for,
@@ -492,7 +503,7 @@ fn report_shell_done(n: &Nucleo, office: &mut Office, fin: &ShellFinish, live: b
         owner = n.key.clone();
     }
     let exit = fin.summary.as_deref().and_then(|s| EXIT_CODE.captures(s)).map(|c| c[1].to_string());
-    let partes: Vec<String> = [exit.map(|e| format!("Código de saída {e}")), job.command.clone()].into_iter().flatten().filter(|s| !s.is_empty()).collect();
+    let partes: Vec<String> = [exit.map(|e| trf!("Código de saída {codigo}", codigo = e)), job.command.clone()].into_iter().flatten().filter(|s| !s.is_empty()).collect();
     let detail = if partes.is_empty() { fin.summary.clone().filter(|s| !s.is_empty()) } else { Some(partes.join(" — ")) };
     let input = ShellDoneInput { id: job.task_id.clone().unwrap_or_else(|| job.tool_use_id.clone()), label: job.label.clone(), started_at: job.started_at, command: job.command.clone() };
     office.shell_done(&owner, &input, fin.outcome, fin.at, live, detail.as_deref());
@@ -505,6 +516,11 @@ fn resolve_transcript(c: &Ciclo, n: &mut Nucleo) -> Option<PathBuf> {
         return None;
     }
     n.next_resolve_at = c.now + 3_000;
+    achar_transcript(n)
+}
+
+/// `<conta>/projects/<pasta>/<sessão>.jsonl` (ou noutra pasta de `projects/`), se o Claude Code já gravou a conversa.
+fn achar_transcript(n: &Nucleo) -> Option<PathBuf> {
     let name = format!("{}.jsonl", n.session_id);
     let projects = n.dir.join("projects");
     let expected = projects.join(encode_cwd(&n.entry.cwd)).join(&name);
@@ -525,6 +541,7 @@ fn pump_main(c: &mut Ciclo, t: &mut SessionTracker, office: &mut Office) {
     if t.n.tail.is_none() {
         let Some(path) = resolve_transcript(c, &mut t.n) else { return };
         t.n.transcript_path = Some(path.clone());
+        office.conversa_gravada(&t.n.key);
         load_main(c, t, office, &path);
         return;
     }
