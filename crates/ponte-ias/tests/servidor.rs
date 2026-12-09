@@ -26,6 +26,13 @@ enum Falso {
     AgySemLogin,
     /// O `agy` antigo, que saía sem escrever nada.
     AgyMudo,
+    /// O `codex` do Nemotron: como o [`Falso::Responde`], e anota se a variável da chave chegou (só "presente", nunca o
+    /// valor).
+    NvidiaResponde,
+    /// O `codex` com a API da NVIDIA recusando: 401, 404 e 429 (o texto no stderr, como o Codex escreve).
+    Nvidia401,
+    Nvidia404,
+    Nvidia429,
 }
 
 #[cfg(windows)]
@@ -44,6 +51,12 @@ fn script(f: Falso) -> &'static str {
         }
         Falso::AgySemLogin => "@echo off\r\nfindstr \"^\" > nul\r\necho Error: authentication required 1>&2\r\nexit /b 1\r\n",
         Falso::AgyMudo => "@echo off\r\nfindstr \"^\" > nul\r\nexit /b 0\r\n",
+        Falso::NvidiaResponde => {
+            "@echo off\r\necho %*> \"%~dp0args.txt\"\r\nif defined NVIDIA_API_KEY echo presente> \"%~dp0chave.txt\"\r\nfindstr \"^\" > \"%~dp0entrada.txt\"\r\n:laco\r\nif \"%~1\"==\"\" goto fim\r\nif \"%~1\"==\"--output-last-message\" echo resposta do nemotron> \"%~2\"\r\nshift\r\ngoto laco\r\n:fim\r\nexit /b 0\r\n"
+        }
+        Falso::Nvidia401 => "@echo off\r\nfindstr \"^\" > nul\r\necho ERROR: unexpected status 401 Unauthorized: Authentication failed 1>&2\r\nexit /b 1\r\n",
+        Falso::Nvidia404 => "@echo off\r\nfindstr \"^\" > nul\r\necho ERROR: unexpected status 404 Not Found 1>&2\r\nexit /b 1\r\n",
+        Falso::Nvidia429 => "@echo off\r\nfindstr \"^\" > nul\r\necho ERROR: unexpected status 429 Too Many Requests 1>&2\r\nexit /b 1\r\n",
     }
 }
 
@@ -61,6 +74,12 @@ fn script(f: Falso) -> &'static str {
         }
         Falso::AgySemLogin => "#!/bin/sh\ncat > /dev/null\necho 'Error: authentication required' >&2\nexit 1\n",
         Falso::AgyMudo => "#!/bin/sh\ncat > /dev/null\n",
+        Falso::NvidiaResponde => {
+            "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$d/args.txt\"\nif [ -n \"$NVIDIA_API_KEY\" ]; then echo presente > \"$d/chave.txt\"; fi\ncat > \"$d/entrada.txt\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--output-last-message\" ]; then echo \"resposta do nemotron\" > \"$2\"; fi\n  shift\ndone\n"
+        }
+        Falso::Nvidia401 => "#!/bin/sh\ncat > /dev/null\necho 'ERROR: unexpected status 401 Unauthorized: Authentication failed' >&2\nexit 1\n",
+        Falso::Nvidia404 => "#!/bin/sh\ncat > /dev/null\necho 'ERROR: unexpected status 404 Not Found' >&2\nexit 1\n",
+        Falso::Nvidia429 => "#!/bin/sh\ncat > /dev/null\necho 'ERROR: unexpected status 429 Too Many Requests' >&2\nexit 1\n",
     }
 }
 
@@ -146,9 +165,23 @@ struct Servidor {
     avisos: Vec<Value>,
 }
 
+/// O valor falso da chave da NVIDIA nos testes (só no ambiente do servidor aberto aqui; nunca escrito na saída).
+const CHAVE_FALSA: &str = "nvapi-chave-falsa-de-teste";
+
 impl Servidor {
+    /// Abre sem a variável da chave da NVIDIA (mesmo que a pessoa que roda os testes a tenha).
     fn abrir(cena: &Cena, ajustes: &Ajustes, path_extra: Option<&Path>) -> Servidor {
-        let mut filho = Command::new(env!("CARGO_BIN_EXE_escritorio-ias"))
+        Servidor::abrir_com(cena, ajustes, path_extra, false)
+    }
+
+    /// Abre com ou sem a variável da chave da NVIDIA (com: o [`CHAVE_FALSA`]).
+    fn abrir_com(cena: &Cena, ajustes: &Ajustes, path_extra: Option<&Path>, chave: bool) -> Servidor {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_escritorio-ias"));
+        cmd.env_remove(ponte_ias::ajustes::VAR_CHAVE_NVIDIA);
+        if chave {
+            cmd.env(ponte_ias::ajustes::VAR_CHAVE_NVIDIA, CHAVE_FALSA);
+        }
+        let mut filho = cmd
             .current_dir(cena.proj())
             .env(ponte_ias::VAR_AJUSTES, serde_json::to_string(ajustes).unwrap())
             .env("PATH", cena.path(path_extra))
@@ -487,4 +520,114 @@ fn o_agy_sem_login_e_o_agy_antigo_que_nao_escreve_nada() {
     // continua na lista: pode ter sido uma vez
     assert_eq!(s.ferramentas(2), ["pedir_ao_gemini"]);
     s.fechar();
+}
+
+#[test]
+fn o_nemotron_pelo_codex_so_com_a_chave_da_nvidia() {
+    let cena = Cena::nova();
+    let codex = cena.falso("codex", Falso::NvidiaResponde);
+    std::fs::create_dir_all(cena.proj().join("logs")).unwrap();
+    std::fs::write(cena.proj().join("tela.png"), "x").unwrap();
+    let mut a = cena.ajustes();
+    a.nemotron = ligada(Modo::Auto, 0, Some(codex.clone()));
+    a.chatgpt = ligada(Modo::Pedir, 0, Some(codex.clone()));
+    // sem a variável da chave: o ChatGPT (o mesmo Codex) sim, o Nemotron não
+    let mut s = Servidor::abrir(&cena, &a, None);
+    assert_eq!(s.ferramentas(1), ["pedir_ao_chatgpt"]);
+    s.fechar();
+
+    // com a chave: as duas, e a descrição do Nemotron diz para que serve e que os dados vão à NVIDIA
+    a.modelo_nemotron = "nvidia/nemotron-3.5-lightning-30b-a3b".into();
+    let mut s = Servidor::abrir_com(&cena, &a, None, true);
+    let r = s.pedir(1, "tools/list", json!({}));
+    let tools = r["result"]["tools"].as_array().unwrap();
+    let nomes: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(nomes, ["pedir_ao_chatgpt", "pedir_ao_nemotron"]);
+    let desc = tools[1]["description"].as_str().unwrap();
+    assert!(desc.contains("summarizing long logs") && desc.contains("NVIDIA's servers") && desc.contains("Not for hard architecture decisions"), "{desc}");
+    assert_eq!(tools[1]["title"], "Ask Nemotron");
+
+    let (texto, erro) = s.chamar(2, "pedir_ao_nemotron", json!({"prompt": "Resuma os logs", "paths": ["logs", "tela.png"]}));
+    assert_eq!((texto.as_str(), erro), ("resposta do nemotron", false));
+    s.fechar();
+    let pasta_do_falso = codex.parent().unwrap();
+    let args = std::fs::read_to_string(pasta_do_falso.join("args.txt")).unwrap();
+    // o argv: o Codex só leitura, a imagem, o provedor da NVIDIA (cada -c um argumento) e o modelo escolhido
+    for x in [
+        "exec",
+        "--image",
+        "--sandbox",
+        "read-only",
+        "--skip-git-repo-check",
+        "--ephemeral",
+        "-c",
+        "model_provider=nvidia",
+        "model_providers.nvidia.name=",
+        "model_providers.nvidia.base_url=",
+        "https://integrate.api.nvidia.com/v1",
+        "model_providers.nvidia.env_key=",
+        "NVIDIA_API_KEY",
+        "model_providers.nvidia.wire_api=",
+        "responses",
+        "web_search=",
+        "-m",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "--output-last-message",
+    ] {
+        assert!(args.contains(x), "{x}: {args}");
+    }
+    assert!(args.find("--skip-git-repo-check").unwrap() < args.find("-m").unwrap() && args.find("-m").unwrap() < args.find("--cd").unwrap(), "{args}");
+    assert!(!args.contains("dangerously") && !args.contains("workspace-write"), "{args}");
+    // a chave chega ao Codex pelo ambiente herdado, nunca pelos argumentos nem pela entrada
+    assert_eq!(std::fs::read_to_string(pasta_do_falso.join("chave.txt")).unwrap().trim(), "presente");
+    assert!(!args.contains(CHAVE_FALSA));
+    let entrada = std::fs::read_to_string(pasta_do_falso.join("entrada.txt")).unwrap();
+    assert!(entrada.contains("Resuma os logs") && !entrada.contains(CHAVE_FALSA));
+    // contada à parte e anotada no registro, sem a chave
+    let hoje = ponte_ias::contagem::hoje();
+    assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), Ia::Nemotron, &hoje), 1);
+    assert_eq!(ponte_ias::contagem::usadas(&cena.dados(), Ia::Chatgpt, &hoje), 0);
+    let reg = ponte_ias::registro::ler(&cena.dados());
+    assert_eq!((reg.len(), reg[0].ia, reg[0].resposta), (1, Ia::Nemotron, "resposta do nemotron".len()));
+    let bruto = std::fs::read_to_string(ponte_ias::registro::arquivo(&cena.dados())).unwrap();
+    assert!(bruto.contains("\"ia\":\"nemotron\"") && !bruto.contains(CHAVE_FALSA) && !bruto.contains("NVIDIA_API_KEY"));
+}
+
+#[test]
+fn os_erros_da_api_da_nvidia() {
+    let cena = Cena::nova();
+    let mut a = cena.ajustes();
+    a.modelo_nemotron = "nvidia/modelo-que-nao-existe".into();
+    let chamar = |f: Falso| {
+        let codex = cena.falso_em(&cena.bin().join(format!("codex-{}", nome_do_erro(f))), "codex", f);
+        let mut a = a.clone();
+        a.nemotron = ligada(Modo::Auto, 0, Some(codex));
+        let mut s = Servidor::abrir_com(&cena, &a, None, true);
+        let r = s.chamar(1, "pedir_ao_nemotron", json!({"prompt": "oi"}));
+        let lista = s.ferramentas(2);
+        s.fechar();
+        (r, lista)
+    };
+    // 401: a chave falta ou não vale; a ferramenta sai da lista (reabrir o Bullpen depois do setx)
+    let ((texto, erro), lista) = chamar(Falso::Nvidia401);
+    assert!(erro && texto.starts_with("a API da NVIDIA recusou a chave") && texto.contains("setx NVIDIA_API_KEY") && texto.contains("reabra o Bullpen"), "{texto}");
+    assert!(lista.is_empty());
+    // 404: o modelo, com o nome dele e onde mudar
+    let ((texto, erro), lista) = chamar(Falso::Nvidia404);
+    assert!(erro && texto.contains("nvidia/modelo-que-nao-existe") && texto.contains("Configurações > Outras IAs > Nemotron"), "{texto}");
+    assert_eq!(lista, ["pedir_ao_nemotron"]);
+    // 429: o limite da conta
+    let ((texto, erro), _) = chamar(Falso::Nvidia429);
+    assert!(erro && texto.contains("excesso de pedidos"), "{texto}");
+    assert!(!std::fs::read_to_string(ponte_ias::registro::arquivo(&cena.dados())).unwrap().contains(CHAVE_FALSA));
+}
+
+/// Um nome de pasta para cada programa falso dos erros.
+fn nome_do_erro(f: Falso) -> &'static str {
+    match f {
+        Falso::Nvidia401 => "401",
+        Falso::Nvidia404 => "404",
+        Falso::Nvidia429 => "429",
+        _ => "outro",
+    }
 }

@@ -1,4 +1,5 @@
-//! Roda o programa de uma IA na pasta da sessão: o `codex exec` (o sandbox read-only do Codex), o `agy -p` do
+//! Roda o programa de uma IA na pasta da sessão: o `codex exec` (o sandbox read-only do Codex; no Nemotron, o mesmo
+//! `codex exec` com o provedor da NVIDIA nas opções `-c` desta chamada), o `agy -p` do
 //! Antigravity CLI (o modo `plan`, só de busca e leitura) ou o `gemini -p` do Gemini CLI (o modo de aprovação padrão,
 //! que fora do modo interativo não deixa editar nem rodar comandos). Os argumentos vão numa lista, sem shell. O pedido
 //! vai pela entrada padrão (o `.cmd` do npm passa pelo cmd.exe, que não aceita quebra de linha num argumento); no `agy`,
@@ -23,7 +24,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::Ia;
-use crate::ajustes::Cli;
+use crate::ajustes::{self, Cli};
 
 /// O tamanho máximo da resposta devolvida ao Claude, em caracteres (passando, vai cortada e com aviso).
 pub const MAX_RESPOSTA: usize = 40_000;
@@ -46,6 +47,8 @@ pub struct Pedido {
 /// O programa a rodar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comando {
+    /// A IA da chamada (o Nemotron lê os erros da API da NVIDIA).
+    pub ia: Ia,
     pub programa: PathBuf,
     /// O programa que é (dá os nomes das mensagens e o jeito de ler a saída).
     pub cli: Cli,
@@ -60,6 +63,8 @@ pub struct Comando {
     pub formato: Formato,
     /// O arquivo das regras do `agy` desta chamada (o `--settings`), apagado no fim.
     pub regras: Option<PathBuf>,
+    /// O modelo pedido (o `-m` do Codex, no Nemotron): entra na mensagem de modelo não achado.
+    pub modelo: Option<String>,
 }
 
 /// Como a resposta vem na saída padrão.
@@ -120,13 +125,84 @@ pub fn permissoes_do_agy() -> Value {
 /// O texto do `-p` do Gemini: ele junta o que veio pela entrada padrão antes deste texto.
 pub const PROMPT_GEMINI: &str = "Answer the request given above.";
 
-/// Monta o comando de uma chamada (`tempo_maximo`: o da chamada, que o `agy` também recebe, um pouco menor). Os
-/// caminhos que não existem são recusados (o Claude pode corrigir).
-pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path, tempo_maximo: Duration) -> Result<Comando, String> {
+/// Um `-c chave=valor` do Codex. O Codex lê o valor como TOML e, se não for TOML válido, usa o texto como está
+/// (`codex exec --help`): um valor simples (letras, números, `_ . / : -`, que não seja `true`, `false`, `inf`, `nan` nem
+/// comece com número) vai sem aspas, porque as aspas não passam inteiras pelo cmd.exe do `codex.cmd` do npm (conferido
+/// rodando de verdade: a chamada saía sem escrever nada); o resto vai como texto TOML entre aspas, com `\` e `"`
+/// escapados.
+pub fn config_do_codex(chave: &str, valor: &str) -> String {
+    let simples = valor.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && valor.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | ':' | '-'))
+        && !["true", "false", "inf", "nan"].contains(&valor);
+    if simples {
+        return format!("{chave}={valor}");
+    }
+    let mut v = String::with_capacity(valor.len() + 2);
+    for c in valor.chars() {
+        match c {
+            '\\' => v.push_str("\\\\"),
+            '"' => v.push_str("\\\""),
+            c if c.is_control() => v.push_str(&format!("\\u{:04X}", c as u32)),
+            c => v.push(c),
+        }
+    }
+    format!("{chave}=\"{v}\"")
+}
+
+/// As opções do Codex que o apontam para a API da NVIDIA ([`ajustes::PROVEDOR_NVIDIA`], cada uma num `-c`) e o modelo
+/// (`-m`). Cada opção e cada valor é um argumento separado (sem shell).
+pub fn args_da_nvidia(modelo: &str) -> Vec<String> {
+    let mut a = Vec::new();
+    for (k, v) in ajustes::PROVEDOR_NVIDIA {
+        a.push("-c".to_string());
+        a.push(config_do_codex(k, v));
+    }
+    a.extend(["-m".to_string(), modelo.to_string()]);
+    a
+}
+
+/// O `codex.exe` de verdade por trás do `codex.cmd` (ou `.ps1`, `.bat`) que o npm deixa na pasta global: o mesmo que o
+/// `codex.js` do pacote acha (`node_modules/@openai/codex/node_modules/@openai/codex-win32-<arq>/vendor/<alvo>/bin`, ou o
+/// `vendor` do próprio pacote). Rodado direto, os argumentos não passam pelo cmd.exe nem pelo node. Devolve o programa e
+/// a raiz do pacote (o `CODEX_MANAGED_PACKAGE_ROOT` que o `codex.js` passa); sem achar, `None` (fica o `.cmd`).
+pub fn codex_nativo(programa: &Path) -> Option<(PathBuf, PathBuf)> {
+    let script = programa.extension().is_some_and(|e| ["cmd", "bat", "ps1"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+    if !script {
+        return None;
+    }
+    let raiz = programa.parent()?.join("node_modules").join("@openai").join("codex");
+    let alvos: [(&str, &str); 2] = [("codex-win32-x64", "x86_64-pc-windows-msvc"), ("codex-win32-arm64", "aarch64-pc-windows-msvc")];
+    // a arquitetura deste programa primeiro (no Windows ARM, um app x64 roda emulado, e o codex de ARM também serve)
+    let ordem: Vec<(&str, &str)> = if cfg!(target_arch = "aarch64") { alvos.iter().rev().copied().collect() } else { alvos.to_vec() };
+    ordem
+        .iter()
+        .flat_map(|(pacote, alvo)| {
+            let no_pacote = raiz.join("node_modules").join("@openai").join(pacote).join("vendor").join(alvo).join("bin").join("codex.exe");
+            [no_pacote, raiz.join("vendor").join(alvo).join("bin").join("codex.exe")]
+        })
+        .find(|f| f.is_file())
+        .map(|f| (f, raiz))
+}
+
+/// Monta o comando de uma chamada (`tempo_maximo`: o da chamada, que o `agy` também recebe, um pouco menor; `modelo`:
+/// o do Nemotron, vazio = o padrão; as outras IAs não usam). Os caminhos que não existem são recusados (o Claude pode
+/// corrigir).
+pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path, tempo_maximo: Duration, modelo: &str) -> Result<Comando, String> {
     let prompt = pedido.prompt.trim();
     if prompt.is_empty() {
         return Err(tr!("o pedido (prompt) está vazio").into());
     }
+    let modelo = match ia {
+        Ia::Nemotron => {
+            let m = modelo.trim();
+            let m = if m.is_empty() { ajustes::MODELO_NEMOTRON_PADRAO } else { m };
+            if !ajustes::modelo_valido(m) {
+                return Err(trf!("o modelo do Nemotron não é válido: {modelo}. Para mudar: Configurações > Outras IAs > Nemotron, no Bullpen.", modelo = m));
+            }
+            Some(m.to_string())
+        }
+        Ia::Chatgpt | Ia::Gemini => None,
+    };
     let mut caminhos: Vec<PathBuf> = Vec::new();
     for c in pedido.caminhos.iter().map(|c| c.trim()).filter(|c| !c.is_empty()) {
         let p = Path::new(c);
@@ -163,7 +239,7 @@ pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path
         v
     };
     let cli = Cli::do_caminho(ia, programa);
-    let mut c = Comando { programa: programa.to_path_buf(), cli, args: Vec::new(), entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Texto, regras: None };
+    let mut c = Comando { ia, programa: programa.to_path_buf(), cli, args: Vec::new(), entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Texto, regras: None, modelo };
     match cli {
         Cli::Codex => {
             static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -175,6 +251,18 @@ pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path
                 a.extend(["--image".to_string(), texto(img)]);
             }
             a.extend(["--sandbox", "read-only", "--skip-git-repo-check"].map(String::from));
+            // o Nemotron: o mesmo Codex, sem guardar a sessão em disco, com o provedor da NVIDIA e o modelo só desta
+            // chamada
+            if let Some(m) = &c.modelo {
+                a.push("--ephemeral".to_string());
+                a.extend(args_da_nvidia(m));
+            }
+            // o codex.cmd do npm: o codex.exe dele direto, com o que o codex.js passaria no ambiente
+            if let Some((exe, raiz)) = codex_nativo(programa) {
+                c.programa = exe;
+                c.env.push(("CODEX_MANAGED_PACKAGE_ROOT".to_string(), texto(&raiz)));
+                c.env.push(("CODEX_MANAGED_BY_NPM".to_string(), "1".to_string()));
+            }
             a.extend(["--cd".to_string(), texto(pasta), "--output-last-message".to_string(), texto(&saida), "-".to_string()]);
             (c.args, c.entrada, c.saida_em) = (a, Some(entrada), Some(saida));
         }
@@ -353,9 +441,24 @@ pub fn rodar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Fim {
     // a saída em JSON pode repetir o pedido (que pode falar de login): só o erro que o programa deu e o stderr
     let texto_da_saida = if c.formato == Formato::Texto { stdout.as_str() } else { "" };
     let tudo = format!("{}\n{texto_da_saida}\n{stderr}", erro_do_programa.as_deref().unwrap_or(""));
-    if parece_sem_login(c.cli, &tudo) {
+    if c.ia == Ia::Nemotron {
+        // a API da NVIDIA pelo Codex: a chave, o modelo ou o limite (o login do Codex não conta aqui)
+        let modelo = c.modelo.as_deref().unwrap_or(ajustes::MODELO_NEMOTRON_PADRAO);
+        match erro_da_nvidia(&tudo) {
+            Some(ErroNvidia::Chave) => return Fim::SemLogin,
+            Some(ErroNvidia::Modelo) => {
+                return Fim::Erro(trf!("a NVIDIA não achou o modelo {modelo} (ou não aceitou o pedido do Codex, que usa o Responses API). Confira o modelo em Configurações > Outras IAs > Nemotron, no Bullpen.", modelo));
+            }
+            Some(ErroNvidia::Limite) => return Fim::Erro(tr!("a API da NVIDIA recusou por excesso de pedidos (429: o limite da sua conta). Espere um pouco e tente de novo.").to_string()),
+            None => {}
+        }
+    } else if parece_sem_login(c.cli, &tudo) {
         return Fim::SemLogin;
     }
+    // o detalhe vai ao Claude e ao registro: nada que pareça uma chave da NVIDIA
+    let stderr = esconder_chaves(&stderr);
+    let stdout = esconder_chaves(&stdout);
+    let erro_do_programa = erro_do_programa.map(|e| esconder_chaves(&e));
     let detalhe = cauda(match &erro_do_programa {
         Some(e) if !e.trim().is_empty() => e,
         _ if !stderr.trim().is_empty() => &stderr,
@@ -367,6 +470,10 @@ pub fn rodar(c: &Comando, limite: Duration, cancelado: &AtomicBool) -> Fim {
         if c.cli == Cli::Antigravity && stdout.trim().is_empty() && stderr.trim().is_empty() {
             // as versões antigas do agy, sem terminal, saíam sem escrever nada
             return Fim::Erro(tr!("o Antigravity CLI terminou sem escrever nada; atualize o agy (rode `agy update` ou o instalador de novo)").to_string());
+        }
+        if c.cli == Cli::Codex && stdout.trim().is_empty() && stderr.trim().is_empty() {
+            // saiu bem sem resposta e sem erro (como o codex.cmd com aspas que o cmd.exe estragou): nunca uma resposta vazia
+            return Fim::Erro(tr!("o Codex CLI terminou sem escrever nada (nem resposta nem erro)").to_string());
         }
         return Fim::Erro(if detalhe.is_empty() { tr!("o programa terminou sem resposta").to_string() } else { trf!("o programa terminou sem resposta: {detalhe}", detalhe) });
     }
@@ -525,6 +632,63 @@ pub fn parece_sem_login(cli: Cli, texto: &str) -> bool {
     comuns.iter().chain(proprios).any(|a| t.contains(a))
 }
 
+/// O que deu errado na API da NVIDIA (lido no texto que o Codex escreveu quando falhou).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErroNvidia {
+    /// 401/403, chave que falta ou não vale.
+    Chave,
+    /// 404: o modelo não existe (ou a URL não tem o que o Codex pede).
+    Modelo,
+    /// 429: excesso de pedidos.
+    Limite,
+}
+
+/// O número aparece sozinho no texto (sem outro dígito colado)?
+fn tem_numero(t: &str, n: &str) -> bool {
+    t.match_indices(n).any(|(i, _)| {
+        let antes = t[..i].chars().next_back();
+        let depois = t[i + n.len()..].chars().next();
+        !antes.is_some_and(|c| c.is_ascii_digit()) && !depois.is_some_and(|c| c.is_ascii_digit())
+    })
+}
+
+/// O erro da API da NVIDIA no texto (sem diferença de maiúsculas): a chave (401, 403, "unauthorized", "invalid api
+/// key", a variável que falta), o modelo (404, "model not found") ou o limite (429, "rate limit", "too many requests").
+/// Só olhado quando a chamada falhou.
+pub fn erro_da_nvidia(texto: &str) -> Option<ErroNvidia> {
+    let t = texto.to_lowercase();
+    let algum = |v: &[&str]| v.iter().any(|a| t.contains(a));
+    if tem_numero(&t, "401")
+        || tem_numero(&t, "403")
+        || algum(&["unauthorized", "forbidden", "invalid api key", "invalid_api_key", "incorrect api key", "api key is invalid", "authentication failed", "not authenticated", "unauthenticated", "nvidia_api_key"])
+    {
+        return Some(ErroNvidia::Chave);
+    }
+    if tem_numero(&t, "404") || algum(&["model not found", "model_not_found", "unknown model"]) {
+        return Some(ErroNvidia::Modelo);
+    }
+    if tem_numero(&t, "429") || algum(&["rate limit", "rate_limit", "too many requests"]) {
+        return Some(ErroNvidia::Limite);
+    }
+    None
+}
+
+/// Troca o que parece uma chave da API da NVIDIA (`nvapi-…`) por `nvapi-***`: o texto de um erro vai ao Claude e ao
+/// registro, e a chave nunca. (O valor da variável não é lido: é o formato das chaves.)
+pub fn esconder_chaves(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut resto = s;
+    while let Some(i) = resto.to_ascii_lowercase().find("nvapi-") {
+        out.push_str(&resto[..i]);
+        out.push_str("nvapi-***");
+        let depois = &resto[i + "nvapi-".len()..];
+        let fim = depois.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(depois.len());
+        resto = &depois[fim..];
+    }
+    out.push_str(resto);
+    out
+}
+
 /// A resposta cortada no [`MAX_RESPOSTA`], com aviso quando cortada.
 pub fn cortar_resposta(s: &str) -> String {
     let total = s.chars().count();
@@ -646,7 +810,7 @@ mod testes {
         std::fs::create_dir_all(pasta.join("src")).unwrap();
         std::fs::write(pasta.join("tela.png"), "x").unwrap();
         let p = Pedido { prompt: "  Revise o diff  ".into(), caminhos: vec!["src".into(), "tela.png".into(), "src".into(), " ".into()] };
-        let c = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp"), Duration::from_secs(600)).unwrap();
+        let c = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp"), Duration::from_secs(600), "").unwrap();
         let img = pasta.join("tela.png").to_string_lossy().into_owned();
         let saida = c.saida_em.clone().unwrap().to_string_lossy().into_owned();
         let pasta_s = pasta.to_string_lossy().into_owned();
@@ -658,8 +822,182 @@ mod testes {
         assert!(c.env.is_empty());
         assert_eq!((c.cli, c.formato), (Cli::Codex, Formato::Texto));
         // dois comandos, dois arquivos de saída
-        let d = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp"), Duration::from_secs(600)).unwrap();
+        let d = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp"), Duration::from_secs(600), "").unwrap();
         assert_ne!(c.saida_em, d.saida_em);
+    }
+
+    #[test]
+    fn monta_o_nemotron_pelo_codex_com_o_provedor_da_nvidia() {
+        let dir = tempfile::tempdir().unwrap();
+        let pasta = dir.path().join("proj");
+        std::fs::create_dir_all(&pasta).unwrap();
+        std::fs::write(pasta.join("tela.png"), "x").unwrap();
+        let p = Pedido { prompt: "Resuma o log".into(), caminhos: vec!["tela.png".into()] };
+        let tmp = dir.path().join("tmp");
+        let c = montar(Ia::Nemotron, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), "").unwrap();
+        let img = pasta.join("tela.png").to_string_lossy().into_owned();
+        let saida = c.saida_em.clone().unwrap().to_string_lossy().into_owned();
+        let pasta_s = pasta.to_string_lossy().into_owned();
+        // o argv inteiro: o mesmo do ChatGPT (só leitura, a imagem, o pedido pela entrada) com o provedor e o modelo
+        assert_eq!(
+            c.args,
+            [
+                "exec",
+                "--image",
+                &img,
+                "--sandbox",
+                "read-only",
+                "--skip-git-repo-check",
+                "--ephemeral",
+                "-c",
+                "model_provider=nvidia",
+                "-c",
+                "model_providers.nvidia.name=NVIDIA",
+                "-c",
+                "model_providers.nvidia.base_url=https://integrate.api.nvidia.com/v1",
+                "-c",
+                "model_providers.nvidia.env_key=NVIDIA_API_KEY",
+                "-c",
+                "model_providers.nvidia.wire_api=responses",
+                "-c",
+                "web_search=disabled",
+                "-m",
+                "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                "--cd",
+                &pasta_s,
+                "--output-last-message",
+                &saida,
+                "-"
+            ]
+        );
+        assert_eq!((c.ia, c.cli, c.formato, c.modelo.as_deref()), (Ia::Nemotron, Cli::Codex, Formato::Texto, Some("nvidia/nemotron-3.5-super-vl-120b-a12b")));
+        assert!(c.entrada.unwrap().contains("\n\nResuma o log\n"));
+        // a chave nunca vai nos argumentos nem no ambiente do comando (o Codex a lê da variável herdada)
+        assert!(c.env.is_empty());
+        // outro modelo, escolhido nas Configurações
+        let c = montar(Ia::Nemotron, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), " moonshotai/kimi-k3.1-pro ").unwrap();
+        let i = c.args.iter().position(|a| a == "-m").unwrap();
+        assert_eq!(c.args[i + 1], "moonshotai/kimi-k3.1-pro");
+        // um modelo com o que o cmd.exe interpretaria: recusado antes de rodar
+        let e = montar(Ia::Nemotron, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), "a\" & calc").unwrap_err();
+        assert!(e.starts_with("o modelo do Nemotron não é válido"), "{e}");
+        // o ChatGPT continua sem nada disso
+        let c = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), "x").unwrap();
+        assert!(!c.args.iter().any(|a| a == "-c" || a == "-m" || a == "--ephemeral") && c.modelo.is_none());
+    }
+
+    #[test]
+    fn o_codex_cmd_do_npm_vira_o_codex_exe_dele() {
+        let dir = tempfile::tempdir().unwrap();
+        let npm = dir.path().join("npm");
+        std::fs::create_dir_all(&npm).unwrap();
+        let cmd = npm.join("codex.cmd");
+        std::fs::write(&cmd, "x").unwrap();
+        let raiz = npm.join("node_modules").join("@openai").join("codex");
+        let exe_de = |pacote: &str, alvo: &str| raiz.join("node_modules").join("@openai").join(pacote).join("vendor").join(alvo).join("bin").join("codex.exe");
+        // sem o pacote nativo: fica o .cmd
+        assert_eq!(codex_nativo(&cmd), None);
+        let p = Pedido { prompt: "oi".into(), caminhos: vec![] };
+        let c = montar(Ia::Chatgpt, &cmd, &p, dir.path(), &dir.path().join("tmp"), Duration::from_secs(600), "").unwrap();
+        assert_eq!((c.programa.as_path(), c.env.is_empty()), (cmd.as_path(), true));
+        // o arm64 sozinho também serve
+        let arm = exe_de("codex-win32-arm64", "aarch64-pc-windows-msvc");
+        std::fs::create_dir_all(arm.parent().unwrap()).unwrap();
+        std::fs::write(&arm, "x").unwrap();
+        assert_eq!(codex_nativo(&cmd), Some((arm.clone(), raiz.clone())));
+        // com o x64: o da arquitetura deste programa
+        let x64 = exe_de("codex-win32-x64", "x86_64-pc-windows-msvc");
+        std::fs::create_dir_all(x64.parent().unwrap()).unwrap();
+        std::fs::write(&x64, "x").unwrap();
+        let esperado = if cfg!(target_arch = "aarch64") { arm.clone() } else { x64.clone() };
+        assert_eq!(codex_nativo(&cmd), Some((esperado.clone(), raiz.clone())));
+        // o .ps1 e o .CMD também; um .exe ou o arquivo sem extensão, não
+        assert!(codex_nativo(&npm.join("codex.ps1")).is_some() && codex_nativo(&npm.join("CODEX.CMD")).is_some());
+        assert_eq!(codex_nativo(&npm.join("codex.exe")), None);
+        assert_eq!(codex_nativo(&npm.join("codex")), None);
+        // nas duas IAs do Codex: o exe direto, com o ambiente que o codex.js passaria
+        for ia in [Ia::Chatgpt, Ia::Nemotron] {
+            let c = montar(ia, &cmd, &p, dir.path(), &dir.path().join("tmp"), Duration::from_secs(600), "").unwrap();
+            assert_eq!(c.programa, esperado);
+            assert_eq!(c.env, [("CODEX_MANAGED_PACKAGE_ROOT".to_string(), raiz.to_string_lossy().into_owned()), ("CODEX_MANAGED_BY_NPM".to_string(), "1".to_string())]);
+        }
+    }
+
+    #[test]
+    fn o_codex_que_sai_bem_sem_escrever_nada_e_erro() {
+        let dir = tempfile::tempdir().unwrap();
+        let mudo = falso(dir.path(), "codex", &["findstr \"^\" > nul", "exit /b 0"], &["cat > /dev/null", "exit 0"]);
+        let p = Pedido { prompt: "oi".into(), caminhos: vec![] };
+        for ia in [Ia::Chatgpt, Ia::Nemotron] {
+            let c = montar(ia, &mudo, &p, dir.path(), &dir.path().join("tmp"), Duration::from_secs(600), "").unwrap();
+            assert_eq!(rodar(&c, Duration::from_secs(20), &AtomicBool::new(false)), Fim::Erro("o Codex CLI terminou sem escrever nada (nem resposta nem erro)".into()));
+        }
+    }
+
+    #[test]
+    fn o_valor_do_c_e_texto_toml() {
+        // simples: sem aspas (o Codex usa o texto quando não é TOML)
+        assert_eq!(config_do_codex("a.b", "x"), "a.b=x");
+        assert_eq!(config_do_codex("u", "https://h.com/v1"), "u=https://h.com/v1");
+        // o que o TOML leria como outra coisa, ou com espaço: TOML entre aspas
+        assert_eq!(config_do_codex("k", "true"), "k=\"true\"");
+        assert_eq!(config_do_codex("k", "1.5"), "k=\"1.5\"");
+        assert_eq!(config_do_codex("k", "a b"), "k=\"a b\"");
+        assert_eq!(config_do_codex("k", r#"a"b\c"#), r#"k="a\"b\\c""#);
+        assert_eq!(config_do_codex("k", "a\nb"), "k=\"a\\u000Ab\"");
+    }
+
+    #[test]
+    fn reconhece_os_erros_da_nvidia() {
+        use ErroNvidia::*;
+        assert_eq!(erro_da_nvidia("Error: unexpected status 401 Unauthorized: Authentication failed"), Some(Chave));
+        assert_eq!(erro_da_nvidia("http 403 FORBIDDEN"), Some(Chave));
+        assert_eq!(erro_da_nvidia("Invalid API key provided"), Some(Chave));
+        assert_eq!(erro_da_nvidia("Missing environment variable: `NVIDIA_API_KEY`."), Some(Chave));
+        assert_eq!(erro_da_nvidia("unexpected status 404 Not Found: Function not found for account"), Some(Modelo));
+        assert_eq!(erro_da_nvidia("error: Model not found"), Some(Modelo));
+        assert_eq!(erro_da_nvidia("unexpected status 429 Too Many Requests"), Some(Limite));
+        assert_eq!(erro_da_nvidia("Rate limit reached, retry later"), Some(Limite));
+        // números colados em outros não contam
+        assert_eq!(erro_da_nvidia("linha 14010: deu ruim; 4290 tokens"), None);
+        assert_eq!(erro_da_nvidia("stream disconnected"), None);
+    }
+
+    #[test]
+    fn esconde_o_que_parece_uma_chave() {
+        assert_eq!(esconder_chaves("Bearer nvapi-AbC_123-xyz recusado"), "Bearer nvapi-*** recusado");
+        assert_eq!(esconder_chaves("NVAPI-zz, nvapi-yy."), "nvapi-***, nvapi-***.");
+        assert_eq!(esconder_chaves("sem chave aqui"), "sem chave aqui");
+    }
+
+    #[test]
+    fn roda_o_nemotron_e_traduz_os_erros_da_nvidia() {
+        let dir = tempfile::tempdir().unwrap();
+        let nao = AtomicBool::new(false);
+        let t = Duration::from_secs(20);
+        let p = Pedido { prompt: "oi".into(), caminhos: vec![] };
+        let comando = |nome: &str, linha_cmd: &str, linha_sh: &str| {
+            let prog = falso(dir.path(), nome, &["findstr \"^\" > nul", linha_cmd, "exit /b 1"], &["cat > /dev/null", linha_sh, "exit 1"]);
+            montar(Ia::Nemotron, &prog, &p, dir.path(), &dir.path().join("tmp"), t, "nvidia/teste-1").unwrap()
+        };
+        // a chave: como a falta de login (o servidor diz o que fazer e tira a ferramenta da lista)
+        let c = comando("n401", "echo Error: unexpected status 401 Unauthorized 1>&2", "echo 'Error: unexpected status 401 Unauthorized' >&2");
+        assert_eq!(rodar(&c, t, &nao), Fim::SemLogin);
+        // o modelo: diz qual e onde muda
+        let c = comando("n404", "echo Error: unexpected status 404 Not Found 1>&2", "echo 'Error: unexpected status 404 Not Found' >&2");
+        let Fim::Erro(e) = rodar(&c, t, &nao) else { panic!("devia ser erro") };
+        assert!(e.contains("nvidia/teste-1") && e.contains("Configurações > Outras IAs > Nemotron"), "{e}");
+        // o limite
+        let c = comando("n429", "echo Error: 429 Too Many Requests 1>&2", "echo 'Error: 429 Too Many Requests' >&2");
+        let Fim::Erro(e) = rodar(&c, t, &nao) else { panic!("devia ser erro") };
+        assert!(e.contains("429"), "{e}");
+        // outro erro: o detalhe, sem a chave
+        let c = comando("nout", "echo falhou com nvapi-segredo123 1>&2", "echo 'falhou com nvapi-segredo123' >&2");
+        let Fim::Erro(e) = rodar(&c, t, &nao) else { panic!("devia ser erro") };
+        assert!(e.contains("nvapi-***") && !e.contains("segredo123"), "{e}");
+        // o "codex login" do ChatGPT não vale no Nemotron (não é o login do Codex)
+        let c = comando("nlogin", "echo Not logged in. Run codex login 1>&2", "echo 'Not logged in. Run codex login' >&2");
+        assert!(matches!(rodar(&c, t, &nao), Fim::Erro(_)));
     }
 
     #[test]
@@ -672,7 +1010,7 @@ mod testes {
         std::fs::write(fora.join("a.log"), "x").unwrap();
         std::fs::write(fora.join("b.log"), "x").unwrap();
         let p = Pedido { prompt: "Resuma".into(), caminhos: vec!["docs".into(), fora.join("a.log").to_string_lossy().into(), fora.join("b.log").to_string_lossy().into()] };
-        let c = montar(Ia::Gemini, Path::new("gemini"), &p, &pasta, dir.path(), Duration::from_secs(600)).unwrap();
+        let c = montar(Ia::Gemini, Path::new("gemini"), &p, &pasta, dir.path(), Duration::from_secs(600), "").unwrap();
         let fora_s = fora.to_string_lossy().into_owned();
         assert_eq!(c.cli, Cli::GeminiCli);
         assert_eq!(c.args, ["--include-directories", &fora_s, "--approval-mode", "default", "-p", PROMPT_GEMINI]);
@@ -698,7 +1036,7 @@ mod testes {
         let agy = dir.path().join(if cfg!(windows) { "agy.exe" } else { "agy" });
         let prompt = pedido_dificil(3);
         let p = Pedido { prompt: prompt.clone(), caminhos: vec!["docs".into(), fora.join("a.log").to_string_lossy().into()] };
-        let c = montar(Ia::Gemini, &agy, &p, &pasta, dir.path(), Duration::from_secs(600)).unwrap();
+        let c = montar(Ia::Gemini, &agy, &p, &pasta, dir.path(), Duration::from_secs(600), "").unwrap();
         let fora_s = fora.to_string_lossy().into_owned();
         assert_eq!((c.cli, c.formato), (Cli::Antigravity, Formato::Json));
         let regras = c.regras.clone().expect("as regras do agy");
@@ -726,7 +1064,7 @@ mod testes {
         let dir = tempfile::tempdir().unwrap();
         let agy = dir.path().join(if cfg!(windows) { "agy.exe" } else { "agy" });
         // um pouco abaixo do limite cabe; acima, vai pela entrada
-        let caber = |n: usize| montar(Ia::Gemini, &agy, &Pedido { prompt: pedido_dificil(n), caminhos: vec![] }, dir.path(), dir.path(), Duration::from_secs(600)).unwrap();
+        let caber = |n: usize| montar(Ia::Gemini, &agy, &Pedido { prompt: pedido_dificil(n), caminhos: vec![] }, dir.path(), dir.path(), Duration::from_secs(600), "").unwrap();
         let unidades = pedido_dificil(1).encode_utf16().count() + 3;
         assert_eq!(caber(MAX_LINHA_DE_COMANDO / unidades / 2).formato, Formato::Json);
         let c = caber(MAX_LINHA_DE_COMANDO / unidades + 1);
@@ -743,7 +1081,7 @@ mod testes {
         assert!(texto.starts_with(PREAMBULO) && texto.contains(pedido_dificil(2).trim()));
         // um programa que passa pelo cmd.exe ou pelo PowerShell: sempre pela entrada (o .cmd não aceita quebra de linha)
         for nome in ["agy.cmd", "agy.BAT", "agy.ps1"] {
-            let c = montar(Ia::Gemini, &dir.path().join(nome), &Pedido { prompt: "curto".into(), caminhos: vec![] }, dir.path(), dir.path(), Duration::from_secs(600)).unwrap();
+            let c = montar(Ia::Gemini, &dir.path().join(nome), &Pedido { prompt: "curto".into(), caminhos: vec![] }, dir.path(), dir.path(), Duration::from_secs(600), "").unwrap();
             assert_eq!((c.cli, c.formato), (Cli::Antigravity, Formato::StreamJson), "{nome}");
         }
     }
@@ -816,8 +1154,8 @@ mod testes {
     fn recusa_pedido_vazio_e_caminho_que_nao_existe() {
         let dir = tempfile::tempdir().unwrap();
         let t = Duration::from_secs(600);
-        assert_eq!(montar(Ia::Gemini, Path::new("agy"), &Pedido { prompt: " \n".into(), caminhos: vec![] }, dir.path(), dir.path(), t).unwrap_err(), "o pedido (prompt) está vazio");
-        let e = montar(Ia::Gemini, Path::new("g"), &Pedido { prompt: "x".into(), caminhos: vec!["nao-existe.pdf".into()] }, dir.path(), dir.path(), t).unwrap_err();
+        assert_eq!(montar(Ia::Gemini, Path::new("agy"), &Pedido { prompt: " \n".into(), caminhos: vec![] }, dir.path(), dir.path(), t, "").unwrap_err(), "o pedido (prompt) está vazio");
+        let e = montar(Ia::Gemini, Path::new("g"), &Pedido { prompt: "x".into(), caminhos: vec!["nao-existe.pdf".into()] }, dir.path(), dir.path(), t, "").unwrap_err();
         assert!(e.starts_with("não achei o caminho ") && e.ends_with("nao-existe.pdf"), "{e}");
     }
 
@@ -837,7 +1175,7 @@ mod testes {
     /// O comando do `agy -p` (o formato JSON e a entrada fechada) com um programa qualquer no lugar.
     fn agy_com_p(programa: PathBuf, pasta: &Path) -> Comando {
         let args = ["--mode", "plan", "--output-format", "json", "-p", "curto"].map(String::from).to_vec();
-        Comando { programa, cli: Cli::Antigravity, args, entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Json, regras: None }
+        Comando { ia: Ia::Gemini, programa, cli: Cli::Antigravity, args, entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Json, regras: None, modelo: None }
     }
 
     #[test]

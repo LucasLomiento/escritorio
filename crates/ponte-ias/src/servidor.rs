@@ -27,11 +27,14 @@ const DESCRICAO_GEMINI: &str = "Ask Google Gemini (the user's Antigravity CLI or
 
 const DESCRICAO_CHATGPT: &str = "Ask OpenAI ChatGPT (the user's Codex CLI, on the user's account, read-only sandbox) for its view and return its answer. Best for a second opinion on a code review or a hard decision, or another solution to compare with yours. It cannot edit files. Give a self-contained prompt with the context it needs and list the files or folders to read in `paths`. It can take minutes.";
 
+const DESCRICAO_NEMOTRON: &str = "Ask NVIDIA Nemotron (an open model on NVIDIA's API, run through the user's Codex CLI with the user's NVIDIA API key, read-only sandbox) to do a read-only task in this project folder and return its answer. Best for high-volume, mechanical or long-input work: summarizing long logs, test or build output, or many files; translation; extraction and classification; drafting boilerplate text or commit messages; a cheap extra opinion. Not for hard architecture decisions, subtle bugs or high-quality code. The prompt and the files it reads are sent to NVIDIA's servers. It cannot edit files. Give a self-contained prompt and list the files or folders to read in `paths`. It can take minutes.";
+
 /// A definição de uma ferramenta (em inglês: é para o Claude).
 pub fn definicao(ia: Ia, modo: Modo) -> Value {
     let mut descricao = match ia {
         Ia::Gemini => DESCRICAO_GEMINI,
         Ia::Chatgpt => DESCRICAO_CHATGPT,
+        Ia::Nemotron => DESCRICAO_NEMOTRON,
     }
     .to_string();
     if modo == Modo::Pedir {
@@ -57,7 +60,7 @@ pub struct Servidor {
     ajustes: Ajustes,
     /// A pasta da sessão (onde o Claude Code abriu o servidor).
     pasta: PathBuf,
-    /// As IAs ligadas com o programa achado.
+    /// As IAs ligadas e prontas (o programa achado e, no Nemotron, a variável da chave da NVIDIA no ambiente).
     programas: Vec<(Ia, PathBuf)>,
     sem_login: Mutex<HashSet<Ia>>,
     saida: Mutex<Box<dyn Write + Send>>,
@@ -82,9 +85,11 @@ fn duracao(d: Duration) -> String {
 
 impl Servidor {
     /// O servidor de uma sessão: `pasta` é a pasta dela; `path`, o PATH onde procurar os programas que o app não achou.
+    /// O Nemotron só entra com a variável da chave da NVIDIA no ambiente deste processo (o Codex a herda daqui).
     pub fn novo(ajustes: Ajustes, pasta: PathBuf, path: Option<&OsStr>, saida: Box<dyn Write + Send>) -> Arc<Servidor> {
         traducao::definir(traducao::da_preferencia(&ajustes.idioma));
-        let programas = Ia::TODAS.into_iter().filter_map(|ia| ajustes.programa(ia, path).map(|p| (ia, p))).collect();
+        let chave = crate::ajustes::tem_chave_nvidia();
+        let programas = Ia::TODAS.into_iter().filter_map(|ia| ajustes.pronta(ia, path, chave).map(|p| (ia, p))).collect();
         Arc::new(Servidor { ajustes, pasta, programas, sem_login: Mutex::default(), saida: Mutex::new(saida), em_curso: Mutex::default() })
     }
 
@@ -212,7 +217,7 @@ impl Servidor {
             anotar(0, Some(msg.clone()));
             Some(resultado(&msg, true))
         };
-        let comando = match executor::montar(ia, &programa, &pedido, &self.pasta, &dados.join("tmp"), self.ajustes.tempo_maximo()) {
+        let comando = match executor::montar(ia, &programa, &pedido, &self.pasta, &dados.join("tmp"), self.ajustes.tempo_maximo(), &self.ajustes.modelo_nemotron) {
             Ok(c) => c,
             Err(e) => return falhou(e),
         };
@@ -234,9 +239,13 @@ impl Servidor {
             Fim::SemLogin => {
                 trava(&self.sem_login).insert(ia);
                 self.enviar(&json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
-                falhou(match cli {
-                    Cli::Antigravity => tr!("o Antigravity CLI não está conectado: abra um terminal e rode `agy` para entrar com a sua conta do Google").to_string(),
-                    _ => trf!("o {cli} não está conectado; rode `{comando}` no terminal para entrar", cli = cli.nome(), comando = cli.comando_de_login()),
+                falhou(match (ia, cli) {
+                    (Ia::Nemotron, _) => trf!(
+                        "a API da NVIDIA recusou a chave: a variável de ambiente {var} falta ou não vale. Crie uma chave em build.nvidia.com, rode setx {var} \"nvapi-...\" num terminal e reabra o Bullpen.",
+                        var = crate::ajustes::VAR_CHAVE_NVIDIA
+                    ),
+                    (_, Cli::Antigravity) => tr!("o Antigravity CLI não está conectado: abra um terminal e rode `agy` para entrar com a sua conta do Google").to_string(),
+                    (_, _) => trf!("o {cli} não está conectado; rode `{comando}` no terminal para entrar", cli = cli.nome(), comando = cli.comando_de_login()),
                 })
             }
             Fim::Erro(e) => falhou(e),

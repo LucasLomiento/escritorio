@@ -1610,6 +1610,7 @@ mod testes {
         let ia = describe_tool("mcp__bullpen__pedir_ao_gemini", &json!({ "prompt": "Resuma o log" }));
         assert_eq!((ia.kind, ia.text.as_str(), ia.detail.as_deref()), (ActivityKind::Mcp, "Perguntando ao Gemini", Some("Resuma o log")));
         assert_eq!(describe_tool("mcp__bullpen__pedir_ao_chatgpt", &json!({})).text, "Perguntando ao ChatGPT");
+        assert_eq!(describe_tool("mcp__bullpen__pedir_ao_nemotron", &json!({})).text, "Perguntando ao Nemotron");
     }
 
     // shells

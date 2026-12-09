@@ -1,5 +1,5 @@
-//! Outras IAs no Claude Code (o ChatGPT pelo Codex CLI e o Gemini pelo Antigravity CLI do usuário ou, sem ele, pelo
-//! Gemini CLI): o que o app passa ao `claude` ao abrir cada sessão (o servidor MCP `escritorio-ias` pelo `--mcp-config`
+//! Outras IAs no Claude Code (o ChatGPT pelo Codex CLI, o Gemini pelo Antigravity CLI do usuário ou, sem ele, pelo
+//! Gemini CLI, e o Nemotron da NVIDIA pelo Codex CLI com a chave da pessoa numa variável de ambiente): o que o app passa ao `claude` ao abrir cada sessão (o servidor MCP `escritorio-ias` pelo `--mcp-config`
 //! e o guia pelo `--append-system-prompt`; ver o crate `ponte-ias`), os programas achados para as Configurações e os
 //! campos delas.
 //! Tudo desligado (o padrão) ou sem os programas: nenhum argumento, e o Claude Code abre como sempre.
@@ -48,9 +48,15 @@ pub fn args_do_claude(_cwd: &str) -> Vec<String> {
     ponte_ias::config::args_do_claude(ajustes, &p.outras_ias.guia, servidor().as_deref(), path_de_busca().as_deref())
 }
 
+/// A variável da chave da NVIDIA existe no ambiente do app (o Nemotron)? Só a presença: o valor não é lido nem
+/// guardado. Uma variável criada com `setx` só chega aos programas abertos depois: o app tem de ser reaberto.
+pub fn tem_chave(ia: Ia) -> bool {
+    ia.variavel_da_chave().is_none() || ponte_ias::ajustes::tem_chave_nvidia()
+}
+
 /// Os programas achados (as Configurações perguntam a cada desenho: procurados de novo a cada poucos segundos).
 pub fn achado(ia: Ia) -> Option<PathBuf> {
-    static ACHADOS: Mutex<Option<(Instant, [Option<PathBuf>; 2])>> = Mutex::new(None);
+    static ACHADOS: Mutex<Option<(Instant, [Option<PathBuf>; Ia::TODAS.len()])>> = Mutex::new(None);
     let mut g = ACHADOS.lock().unwrap_or_else(|e| e.into_inner());
     if g.as_ref().is_none_or(|(quando, _)| quando.elapsed() > Duration::from_secs(5)) {
         let path = path_de_busca();
@@ -71,10 +77,12 @@ pub fn limite_digitado(texto: &str) -> Option<u32> {
     if t.is_empty() { Some(0) } else { t.parse().ok() }
 }
 
-/// Os campos das Configurações > Outras IAs: o limite de cada IA e o guia.
+/// Os campos das Configurações > Outras IAs: o limite de cada IA, o modelo "Outro" do Nemotron e o guia.
 pub struct Campos {
     pub limite_chatgpt: Entity<InputState>,
     pub limite_gemini: Entity<InputState>,
+    pub limite_nemotron: Entity<InputState>,
+    pub modelo_nemotron: Entity<InputState>,
     pub guia: Entity<TextareaState>,
 }
 
@@ -83,6 +91,7 @@ impl Campos {
         match ia {
             Ia::Chatgpt => &self.limite_chatgpt,
             Ia::Gemini => &self.limite_gemini,
+            Ia::Nemotron => &self.limite_nemotron,
         }
     }
 
@@ -104,6 +113,15 @@ impl Campos {
         };
         let limite_chatgpt = limite(Ia::Chatgpt, window, cx);
         let limite_gemini = limite(Ia::Gemini, window, cx);
+        let limite_nemotron = limite(Ia::Nemotron, window, cx);
+        let outro = p.modelo_nemotron_outro.clone();
+        let modelo_nemotron = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("org/modelo")).default_value(outro));
+        subs.push(cx.subscribe(&modelo_nemotron, |_, campo, ev: &InputEvent, cx| {
+            if let InputEvent::Change = ev {
+                let v = campo.read(cx).value().trim().to_string();
+                Preferencias::mudar(cx, move |p| p.outras_ias.modelo_nemotron_outro = v);
+            }
+        }));
         let texto = p.texto_do_guia().to_string();
         let guia = cx.new(|cx| {
             let mut s = TextareaState::new(window, cx).auto_grow(6, 18);
@@ -116,7 +134,7 @@ impl Campos {
                 Preferencias::mudar(cx, |p| p.outras_ias.mudar_guia(&v));
             }
         }));
-        (Campos { limite_chatgpt, limite_gemini, guia }, subs)
+        (Campos { limite_chatgpt, limite_gemini, limite_nemotron, modelo_nemotron, guia }, subs)
     }
 }
 

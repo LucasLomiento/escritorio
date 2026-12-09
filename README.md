@@ -89,6 +89,16 @@ digitar do Claude.
   um limite de chamadas por dia; elas só leem os arquivos do projeto, cada chamada passa pela permissão do Claude Code
   e fica anotada num registro. O Bullpen entrega ao Claude Code um servidor MCP próprio (`--mcp-config`) e um guia de
   quando delegar, sem mexer no `~/.claude`.
+- **Nemotron da NVIDIA (opcional, nas mesmas Configurações):** um terceiro ajudante para trabalho em volume ou
+  mecânico (resumir logs longos e a saída de testes e builds, traduzir, extrair, rascunhar mensagens de commit), pelo
+  seu Codex CLI apontado para a API da NVIDIA (`codex exec --ephemeral` com `-c model_provider=nvidia` e o provedor só
+  daquela chamada; nada vai para o `~/.codex/config.toml`). Crie uma chave em https://build.nvidia.com/ e guarde-a como
+  variável de ambiente do seu usuário (no Windows, `setx NVIDIA_API_KEY "nvapi-..."` num terminal, e reabra o
+  Bullpen): o Bullpen só confere se a variável existe, nunca lê nem guarda o valor; quem a usa é o Codex. O modelo se
+  escolhe nas Configurações (o padrão é o `nvidia/nemotron-3.5-super-vl-120b-a12b`, ou outro que a API sirva). O
+  Codex 0.174 com o Responses API (`wire_api = "responses"`) e esse modelo foi conferido respondendo de verdade; os
+  outros modelos, não. Com o Codex do npm, o Bullpen roda o `codex.exe` do pacote direto (os argumentos não passam
+  pelo cmd.exe).
 - **Conversa, como a extensão do VS Code (opcional):** em Configurações > Sessões, "Abrir sessões em: Conversa" abre
   as sessões novas numa conversa do próprio app, ligada ao mesmo Claude Code pelo modo SDK: o prompt numa caixa, cada
   ferramenta numa linha que abre com a entrada e a saída, as edições com o diff colorido, e embaixo da caixa anexar,
@@ -271,7 +281,8 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 - O acesso pelo celular (Remote Control) vem desligado. Ligado, quem fala com a Anthropic é o próprio Claude Code.
 - As outras IAs vêm desligadas. Ligadas, quem fala com a OpenAI e o Google são o Codex CLI e o Antigravity CLI (ou o
   Gemini CLI) instalados por você, com as suas contas, e só quando o Claude Code chama a ferramenta (com a permissão
-  dele).
+  dele). O Nemotron também vai pelo seu Codex CLI, para a API da NVIDIA, com a chave da sua variável de ambiente
+  (que o Bullpen não lê nem guarda): o pedido e os arquivos lidos vão para os servidores da NVIDIA.
 
 ## Compilar
 

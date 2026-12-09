@@ -80,11 +80,12 @@ fn copiar(servidor: &Path, dados: &Path) -> io::Result<PathBuf> {
     Ok(destino)
 }
 
-/// As IAs ligadas com o programa instalado (o programa achado fica nos ajustes, para o servidor não procurar de novo).
-pub fn ligadas(ajustes: &mut Ajustes, path: Option<&OsStr>) -> Vec<(Ia, Modo)> {
+/// As IAs ligadas com o programa instalado (o programa achado fica nos ajustes, para o servidor não procurar de novo) e,
+/// no Nemotron, com a chave da NVIDIA no ambiente (`tem_chave`, ver [`crate::ajustes::tem_chave_nvidia`]).
+pub fn ligadas(ajustes: &mut Ajustes, path: Option<&OsStr>, tem_chave: bool) -> Vec<(Ia, Modo)> {
     let mut v = Vec::new();
     for ia in Ia::TODAS {
-        let programa = ajustes.programa(ia, path);
+        let programa = ajustes.pronta(ia, path, tem_chave);
         let a = ajustes.da_mut(ia);
         a.programa = programa;
         if a.programa.is_some() && a.modo.ligado() {
@@ -96,9 +97,15 @@ pub fn ligadas(ajustes: &mut Ajustes, path: Option<&OsStr>) -> Vec<(Ia, Modo)> {
 
 /// Os argumentos do `claude` para uma sessão: vazio sem nenhuma IA ligada e instalada ou sem o servidor; senão grava o
 /// arquivo do `--mcp-config` e devolve `--mcp-config=<arquivo>` e `--append-system-prompt <guia>`. O `=` deixa o
-/// `--mcp-config` (que aceita vários arquivos) com um só, qualquer que seja o argumento seguinte.
-pub fn args_do_claude(mut ajustes: Ajustes, texto_do_guia: &str, servidor: Option<&Path>, path: Option<&OsStr>) -> Vec<String> {
-    let ligadas = ligadas(&mut ajustes, path);
+/// `--mcp-config` (que aceita vários arquivos) com um só, qualquer que seja o argumento seguinte. O Nemotron conta só
+/// com a variável da chave da NVIDIA no ambiente do app (que o Claude Code e o servidor herdam).
+pub fn args_do_claude(ajustes: Ajustes, texto_do_guia: &str, servidor: Option<&Path>, path: Option<&OsStr>) -> Vec<String> {
+    args_do_claude_com(ajustes, texto_do_guia, servidor, path, crate::ajustes::tem_chave_nvidia())
+}
+
+/// O [`args_do_claude`] com a presença da chave da NVIDIA dada (os testes não mexem no ambiente).
+pub fn args_do_claude_com(mut ajustes: Ajustes, texto_do_guia: &str, servidor: Option<&Path>, path: Option<&OsStr>, tem_chave: bool) -> Vec<String> {
+    let ligadas = ligadas(&mut ajustes, path, tem_chave);
     let Some(servidor) = servidor.filter(|s| s.is_file()) else { return Vec::new() };
     if ligadas.is_empty() {
         return Vec::new();
@@ -189,6 +196,33 @@ mod testes {
         assert_eq!(lidos.gemini.limite_diario, 7);
         assert_eq!(lidos.chatgpt.programa, None);
         assert_eq!(lidos.dados, dados);
+    }
+
+    #[test]
+    fn o_nemotron_so_entra_com_a_chave_da_nvidia() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let codex = programa_falso(&bin, "codex");
+        let servidor = programa_falso(dir.path(), "escritorio-ias");
+        let path = std::env::join_paths([&bin]).unwrap();
+        let dados = dir.path().join("dados");
+        let mut a = Ajustes { dados: dados.clone(), ..Default::default() };
+        a.nemotron = AjustesIa { modo: Modo::Auto, limite_diario: 20, programa: None };
+        a.modelo_nemotron = "nvidia/nemotron-3-ultra-550b-a55b".into();
+        // o Codex instalado, mas sem a chave: nada
+        assert!(args_do_claude_com(a.clone(), "", Some(&servidor), Some(&path), false).is_empty());
+        assert!(!arquivo(&dados).exists());
+        // com a chave: o servidor, o guia do Nemotron e o modelo nos ajustes (a chave, não: o Codex a lê do ambiente)
+        let args = args_do_claude_com(a, "", Some(&servidor), Some(&path), true);
+        assert_eq!(args.len(), 3);
+        assert!(args[2].contains(guia::GUIA_NEMOTRON) && args[2].contains("pedir_ao_nemotron (Nemotron): you may call it"));
+        let bruto = fs::read_to_string(arquivo(&dados)).unwrap();
+        assert!(!bruto.contains("NVIDIA_API_KEY") && !bruto.contains("nvapi-"));
+        let mcp: serde_json::Value = serde_json::from_str(&bruto).unwrap();
+        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["bullpen"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
+        assert_eq!(lidos.nemotron.programa.as_deref(), Some(codex.as_path()));
+        assert_eq!(lidos.modelo_nemotron(), "nvidia/nemotron-3-ultra-550b-a55b");
     }
 
     #[cfg(windows)]

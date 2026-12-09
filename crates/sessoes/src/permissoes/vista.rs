@@ -360,6 +360,7 @@ mod testes {
         assert_eq!(ia.title, "Gemini(Resuma o log)");
         assert_eq!(ia.input.as_deref(), Some("Resuma o log\n\nlogs/a.log"));
         assert_eq!(tool_view("mcp__bullpen__pedir_ao_chatgpt", &v(json!({"prompt": "Revise"})), None).title, "ChatGPT(Revise)");
+        assert_eq!(tool_view("mcp__bullpen__pedir_ao_nemotron", &v(json!({"prompt": "Resuma o build"})), None).title, "Nemotron(Resuma o build)");
         let p = tool_view("Qualquer", &v(json!({"alvo": "x", "n": 3})), None);
         assert_eq!(p.title, "Qualquer(x)");
         assert_eq!(p.input.as_deref(), Some("{\n  \"n\": 3\n}"));
