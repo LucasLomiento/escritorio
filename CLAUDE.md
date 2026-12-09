@@ -15,8 +15,8 @@ Regras:
   segundo plano. O app não guarda token nem faz login: quem autentica é o git e o `gh` do usuário. Outras IAs (o
   Codex CLI e o Antigravity CLI (ou o Gemini CLI) do usuário, e o Nemotron da NVIDIA pelo Codex CLI do usuário, com a
   chave dele numa variável de ambiente que o app não lê nem guarda, se instalados e ligados nas Configurações) só
-  pelas ferramentas que o app oferece ao Claude Code: cada chamada passa pela permissão do Claude Code, com os
-  programas e as contas do usuário.
+  pelas ferramentas que o app oferece ao Claude Code (cada chamada passa pela permissão do Claude Code) ou numa
+  sessão que o usuário abre com o programa dela; sempre com os programas e as contas do usuário.
 - Dados do app em `~/.local/share/escritorio-rs` e `$XDG_RUNTIME_DIR/escritorio-rs`; nos testes, uma pasta de dados
   separada (`XDG_DATA_HOME=target/teste/...`).
 - Processo se encerra só pelo PID, nunca por nome ou padrão de texto.

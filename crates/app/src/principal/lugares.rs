@@ -272,7 +272,7 @@ impl Principal {
     }
 
     /// O botão Terminal fora do painel (a aba do editor, a janela solta): o terminal comum abre no painel.
-    fn terminal_no_painel(&mut self, cwd: String, conta: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn terminal_no_painel(&mut self, cwd: String, conta: Option<String>, cx: &mut Context<Self>) {
         self.painel_aberto = true;
         self.painel.update(cx, |c, cx| c.novo_shell(cwd, conta, cx));
         cx.notify();
@@ -430,7 +430,8 @@ impl Principal {
             }
         }
         let snap = self.escritorio.read(cx).snapshot.clone();
-        let vivo = snap.ptys.iter().filter(|p| !p.shell && p.exited_at.is_none()).find(|p| snap.agents.iter().any(|a| a.id == p.agent_id && a.room_id == sala_id));
+        // a menção (`@arquivo`) é do Claude Code: as sessões de outras IAs ficam de fora
+        let vivo = snap.ptys.iter().filter(|p| !p.shell && p.outra_ia.is_none() && p.exited_at.is_none()).find(|p| snap.agents.iter().any(|a| a.id == p.agent_id && a.room_id == sala_id));
         let Some(p) = vivo else { return false };
         let id = p.agent_id.clone();
         let eu = self.eu.clone();

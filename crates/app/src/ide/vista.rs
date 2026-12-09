@@ -731,6 +731,16 @@ impl Ide {
         self.trocar_painel(Painel::Tarefas, cx);
     }
 
+    /// Mostra a árvore de arquivos do projeto ("Abrir na IDE" do menu do projeto na barra lateral).
+    pub fn mostrar_arquivos(&mut self, cx: &mut Context<Self>) {
+        self.trocar_painel(Painel::Arquivos, cx);
+    }
+
+    /// Abre (ou mostra) a aba Git do projeto (o "Git" do menu do projeto na barra lateral).
+    pub fn abrir_git(&mut self, cx: &mut Context<Self>) {
+        self.abrir_aba_git(cx);
+    }
+
     fn trocar_painel(&mut self, p: Painel, cx: &mut Context<Self>) {
         self.painel = p;
         if p == Painel::Historico && self.historico.is_none() {

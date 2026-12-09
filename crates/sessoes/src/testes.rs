@@ -186,6 +186,9 @@ fn tipo(m: &Value) -> String {
     if m["type"] == "user" { "user".into() } else { m["request"]["subtype"].as_str().unwrap_or("?").to_string() }
 }
 
+// as sessões de outras IAs (o programa da IA no lugar do Claude Code)
+mod outras_ias;
+
 // ---------------------------------------------------------------- abrir
 
 #[test]
@@ -493,6 +496,7 @@ fn app_reaberto_o_diario_remonta_o_estado_e_o_pedido_em_aberto_volta() {
         started_at: 1,
         exited_at: Some(5),
         exit_code: Some(1),
+        outra_ia: None,
     };
     assert_eq!(b.sessoes.adotar_processos(vec![(info.clone(), proc.clone() as Arc<dyn Processo>, 100, 30)]), 1);
     let e = b.sessoes.estado(&info.id).unwrap();

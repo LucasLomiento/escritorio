@@ -553,6 +553,8 @@ pub fn render_sala(
     ao_continuar: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     ao_nova: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     ao_historico: impl Fn((f32, f32), &mut gpui::Window, &mut gpui::App) + 'static,
+    outras_ias: Vec<ponte_ias::Ia>,
+    ao_outra_ia: impl Fn(ponte_ias::Ia, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
     let agentes: Vec<&AgentInfo> = snap.agents.iter().filter(|a| a.room_id == sala.id).collect();
@@ -659,6 +661,40 @@ pub fn render_sala(
                                 .child(svg().path("icons/rotate-ccw-clock.svg").size(px(15.)).text_color(t.texto)),
                         ),
                 )
+                // as sessões de outras IAs prontas neste computador: o programa da IA no terminal, no lugar do Claude Code
+                .when(!outras_ias.is_empty(), |d| {
+                    let ao_outra_ia = std::rc::Rc::new(ao_outra_ia);
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .mt(px(8.))
+                            .child(div().text_size(px(12.)).text_color(t.apagado).child(tr!("Nova sessão com")))
+                            .children(outras_ias.iter().map(|ia| {
+                                let (ia, f) = (*ia, ao_outra_ia.clone());
+                                let cor = crate::tema::cor(ponte_ias::sessao::cor(ia)).unwrap_or(t.foco);
+                                div()
+                                    .id(SharedString::from(format!("sala-nova-ia:{}", ia.chave())))
+                                    .debug_selector(move || format!("sala-nova-ia:{}", ia.chave()))
+                                    .h(px(28.))
+                                    .px(px(10.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .rounded(px(6.))
+                                    .bg(t.el_fundo)
+                                    .hover(|d| d.bg(t.el_hover))
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .tooltip(crate::dica::dica(trf!("O programa do {ia} no terminal, na pasta do projeto (no lugar do Claude Code)", ia = ia.nome())))
+                                    .on_click(move |_, w, cx| f(ia, w, cx))
+                                    .child(div().flex_none().size(px(8.)).rounded_full().bg(cor))
+                                    .child(ia.nome())
+                            })),
+                    )
+                })
                 .children(erro.map(|e| div().mt(px(8.)).text_size(px(12.)).text_color(t.erro).child(e)))
                 .child(secao(t, tr!("Agentes"), Some(agentes.len().to_string())).children(agentes.iter().map(|a| {
                     let est = modelo::estado_da_linha(a, a.status, agora);

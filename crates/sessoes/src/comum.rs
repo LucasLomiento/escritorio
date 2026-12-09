@@ -88,7 +88,7 @@ pub enum DoGuardiao {
 #[serde(tag = "t")]
 pub enum ParaGuardiao {
     #[serde(rename = "info")]
-    Info { info: PtyInfo },
+    Info { info: Box<PtyInfo> },
     #[serde(rename = "w")]
     Escrever { d: String },
     #[serde(rename = "r")]

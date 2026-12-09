@@ -51,6 +51,10 @@ mod meu_dia_ui;
 mod tarefas_ui;
 mod personagem_ui;
 mod vazios;
+// as sessões de outras IAs (Nova sessão com o ChatGPT, o Gemini, o Nemotron) e o "+" e o "⋯" do cabeçalho do projeto
+mod outras_ias_ui;
+#[cfg(test)]
+mod testes_outras_ias;
 
 use crate::escritorio::Escritorio;
 use crate::janela_movel::Caixa;
@@ -268,8 +272,13 @@ pub struct Principal {
     notificadas: std::collections::HashMap<String, crate::notificacoes::Tipo>,
     titulo: String,
     /// As pastas que iriam para as salas fixas (os testes não têm núcleo).
+    /// O cabeçalho de projeto com o mouse em cima (o "+" e o "⋯" dele aparecem).
+    sala_com_mouse: Option<String>,
     #[cfg(test)]
     fixadas_no_teste: Vec<String>,
+    /// As sessões pedidas nos testes (sem sessões de verdade): a sala e a IA.
+    #[cfg(test)]
+    sessoes_pedidas_no_teste: Vec<outras_ias_ui::PedidoDeSessao>,
     _subs: Vec<Subscription>,
 }
 
@@ -472,8 +481,11 @@ impl Principal {
             limite_notificacoes: Default::default(),
             notificadas: Default::default(),
             titulo: String::new(),
+            sala_com_mouse: None,
             #[cfg(test)]
             fixadas_no_teste: Vec::new(),
+            #[cfg(test)]
+            sessoes_pedidas_no_teste: Vec::new(),
             _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs.push(sub_config_busca); subs.push(sub_teclas); subs.extend(subs_outras_ias); subs },
         };
         p.vigiar_tarefas(cx);
@@ -1148,6 +1160,8 @@ impl Principal {
         }
         let (alternar, alternar2) = (id.clone(), id.clone());
         let (menu_sala, novo_proj) = (id.clone(), id.clone());
+        let (nova_conversa, menu_mais, sob_mouse) = (id.clone(), id.clone(), id.clone());
+        let com_mouse = self.sala_com_mouse.as_deref() == Some(id.as_str());
         let (arrasto, nome_arrasto) = (vazios::ArrastoSala { id: id.clone() }, g.sala.name.clone());
         let grupo = SharedString::from(format!("sala-g:{id}"));
         div()
@@ -1179,13 +1193,63 @@ impl Principal {
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                         this.menu_da_sala(&menu_sala, f32::from(e.position.x), f32::from(e.position.y), cx);
                     }))
-                    // "Novo grupo neste projeto": à direita do nome, aparece com o mouse em cima do cabeçalho
+                    .on_hover(cx.listener(move |this, sim: &bool, _, cx| {
+                        let agora = sim.then(|| sob_mouse.clone());
+                        if *sim || this.sala_com_mouse.as_deref() == Some(sob_mouse.as_str()) {
+                            this.sala_com_mouse = agora;
+                            cx.notify();
+                        }
+                    }))
+                    // à direita do nome, aparecem com o mouse em cima do cabeçalho: "Novo grupo neste projeto", o "+" (Nova
+                    // conversa: o Claude Code na pasta) e o "⋯" (o mesmo menu do botão direito)
+                    .when(com_mouse, |d| d.child(
+                        div()
+                            .id(SharedString::from(format!("sala-mais:{id}")))
+                            .debug_selector(|| format!("sala-mais:{id}"))
+                            .absolute()
+                            .top(px(4.))
+                            .right(px(4.))
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(5.))
+                            .hover(|d| d.bg(t.el_hover))
+                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                let p = e.position();
+                                this.menu_da_sala(&menu_mais, f32::from(p.x), f32::from(p.y) + 10., cx);
+                            }))
+                            .tooltip(crate::dica::dica(tr!("Mais ações do projeto")))
+                            .child(icone("ellipsis").size(px(14.)).text_color(t.apagado)),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("sala-nova-conversa:{id}")))
+                            .debug_selector(|| format!("sala-nova-conversa:{id}"))
+                            .absolute()
+                            .top(px(4.))
+                            .right(px(30.))
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(5.))
+                            .hover(|d| d.bg(t.el_hover))
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.nova_conversa_na_sala(nova_conversa.clone(), cx);
+                                cx.notify();
+                            }))
+                            .tooltip(crate::dica::dica(tr!("Nova conversa neste projeto")))
+                            .child(icone("plus").size(px(14.)).text_color(t.apagado)),
+                    ))
                     .child(
                         div()
                             .id(SharedString::from(format!("sala-novo-proj:{id}")))
                             .absolute()
                             .top(px(4.))
-                            .right(px(4.))
+                            .right(px(56.))
                             .size(px(24.))
                             .flex()
                             .items_center()
@@ -1987,8 +2051,8 @@ impl Principal {
             let sala = snap.rooms.iter().find(|r| &r.id == sid)?;
             let t = Tema::global(cx).clone();
             let fraca = cx.entity().downgrade();
-            let (f1, f2, f3, f4) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca);
-            let (s2, s3, s4) = (sid.clone(), sid.clone(), sid.clone());
+            let (f1, f2, f3, f4, f5) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca.clone(), fraca);
+            let (s2, s3, s4, s5) = (sid.clone(), sid.clone(), sid.clone(), sid.clone());
             return Some(crate::gaveta::render_sala(
                 sala,
                 snap,
@@ -2014,6 +2078,11 @@ impl Principal {
                 move |pos, w, cx| {
                     let s4 = s4.clone();
                     let _ = f4.update(cx, |this: &mut Principal, cx| this.alternar_historico_pasta(&s4, pos, w, cx));
+                },
+                crate::outras_ias::sessoes_prontas(),
+                move |ia, _, cx| {
+                    let s5 = s5.clone();
+                    let _ = f5.update(cx, |this: &mut Principal, cx| this.sessao_de_outra_ia_na_sala(s5, ia, cx));
                 },
             ));
         }

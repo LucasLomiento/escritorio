@@ -98,8 +98,9 @@ impl Principal {
         cx.notify();
     }
 
-    /// Botão direito na sala: Recolher, Renomear sala, Novo projeto…, Fixar ou Desafixar, Remover sala… (só sem agente
-    /// vivo nela).
+    /// Botão direito na sala (e o "⋯" do cabeçalho dela): Nova conversa, Nova sessão com cada IA pronta, Abrir na IDE,
+    /// Abrir pasta, Abrir terminal na pasta, Git, Copiar caminho (`outras_ias_ui.rs`), Recolher, Renomear sala, Novo
+    /// projeto…, Fixar ou Desafixar, Remover sala… (só sem agente vivo nela).
     pub(super) fn menu_da_sala(&mut self, sala_id: &str, x: f32, y: f32, cx: &mut Context<Self>) {
         let snap = self.escritorio.read(cx).snapshot.clone();
         let Some(sala) = snap.rooms.iter().find(|r| r.id == sala_id).cloned() else { return };
@@ -130,7 +131,12 @@ impl Principal {
                 ItemMenu::novo(tr!("Mostrar como projeto separado"), self.agir(move |p, _, cx| p.separar_subprojeto(&id, true, cx)))
             }
         });
-        let mut itens = vec![
+        // abrir sessão (o Claude Code ou uma IA pronta) e o que se faz com a pasta, antes dos itens do projeto
+        let mut itens = self.itens_de_sessao(&sala.id);
+        itens.push(ItemMenu::Sep);
+        itens.extend(self.itens_da_pasta(&sala));
+        itens.push(ItemMenu::Sep);
+        itens.extend(vec![
             ItemMenu::novo(if recolhida { tr!("Mostrar os agentes") } else { tr!("Recolher o projeto") }, self.agir(move |p, _, cx| {
                 p.alternar_sala(&id1);
                 cx.notify();
@@ -140,7 +146,7 @@ impl Principal {
             ItemMenu::novo(tr!("Novo grupo…"), self.agir(move |p, w, cx| p.abrir_projeto(ModoProjeto::Criar { sala: s1, agente: None }, ax, ay, w, cx))),
             ItemMenu::novo(tr!("Adicionar subpasta…"), self.agir(move |p, w, cx| p.adicionar_subpasta(&id3, w, cx))),
             fixar,
-        ];
+        ]);
         itens.extend(separar);
         // os projetos vazios: Mover para …, Tirar do projeto vazio
         itens.extend(self.itens_vazio_da_sala(&sala.id));
@@ -161,7 +167,7 @@ impl Principal {
         if a.kind != AgentKind::Main {
             return;
         }
-        let claude = a.provider != Some(nucleo::tipos::Provider::Codex) && !a.id.starts_with("demo:");
+        let claude = a.do_claude() && !a.id.starts_with("demo:");
         let mut itens = Vec::new();
         let (ax, ay) = (x, y);
         let id = a.id.clone();

@@ -399,7 +399,7 @@ fn comando(g: &Arc<Guardiao>, m: ParaGuardiao) {
         }
         ParaGuardiao::Info { info } => {
             let mut e = g.estado();
-            e.registro.info = Some(info);
+            e.registro.info = Some(*info);
             let _ = comum::gravar_registro(&g.dir, &e.registro);
         }
         ParaGuardiao::Ok => {

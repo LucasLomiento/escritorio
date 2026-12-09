@@ -99,6 +99,21 @@ digitar do Claude.
   Codex 0.174 com o Responses API (`wire_api = "responses"`) e esse modelo foi conferido respondendo de verdade; os
   outros modelos, não. Com o Codex do npm, o Bullpen roda o `codex.exe` do pacote direto (os argumentos não passam
   pelo cmd.exe).
+- **Uma sessão com outra IA (opcional):** no painel do projeto ("Nova sessão com" ChatGPT, Gemini ou Nemotron) e no
+  menu do projeto na barra lateral, uma sessão que roda o programa da outra IA no terminal, na pasta do projeto, no
+  lugar do Claude Code: o `codex` (ChatGPT), o `agy` (Gemini) ou o `codex` com o provedor da NVIDIA e o modelo das
+  Configurações (Nemotron). Só aparecem as prontas: o Codex achado, o `agy` achado, o Codex e a variável
+  `NVIDIA_API_KEY` (o Bullpen só confere se ela existe). É o programa de verdade, com a sua conta e as aprovações dele
+  (o Bullpen nunca passa opção que pule as aprovações). No escritório, o agente veste a camisa do outro time (verde do
+  ChatGPT, azul do Gemini, verde-amarelado da NVIDIA) e trabalha enquanto o terminal escreve. Fechado o app, a sessão
+  continua; depois de reiniciar o computador, volta nova, na mesma pasta (com "Restaurar terminais ao abrir o app"),
+  sem retomar a conversa de antes. Não há nela o que é do Claude Code: filtros e transcript, histórico da pasta,
+  retomar e bifurcar, trocar de modo, a conversa nativa, a fila, os pedidos de permissão do app, o Remote Control e o
+  aviso de "concluiu".
+- **O cabeçalho do projeto na barra lateral:** com o mouse em cima, o "+" (Nova conversa neste projeto: o Claude Code
+  numa sessão nova na pasta) e o "⋯", que abre o mesmo menu do botão direito: Nova conversa, Nova sessão com (as IAs
+  prontas), Abrir na IDE, Abrir pasta no Explorador de Arquivos, Abrir terminal na pasta, Git (num repositório),
+  Copiar caminho e os de antes (recolher, renomear, grupos, fixar).
 - **Ferramentas de imagem locais:** do mesmo servidor, o Claude Code ganha `pixelizar_imagem` (deixa uma imagem, um
   rascunho gerado por IA ou um pixel art ampliado, em pixel art limpo: acha a grade sozinho ou usa o tamanho dado, fica
   com a cor dominante de cada célula, passa para uma paleta `.gpl`/`.hex`/de imagem ou reduz a N cores e tira o fundo)

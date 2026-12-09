@@ -14,6 +14,7 @@
 //!   da pessoa ou escolhida por ela; o guia e a `gerar_imagem` seguem a tabela;
 //! - [`gerar`]: a ferramenta `gerar_imagem` (o ChatGPT pelo Codex CLI ou o Gemini pelo Antigravity CLI, na ordem da
 //!   tabela; a imagem copiada em PNG para a pasta da sessão);
+//! - [`sessao`]: as sessões de outras IAs no terminal do app (o programa interativo da IA no lugar do Claude Code);
 //! - [`imagens`]: as ferramentas de imagem locais (`pixelizar_imagem` e `comparar_imagens`), sem IA nenhuma; ligadas, o
 //!   servidor vai às sessões mesmo sem nenhuma IA ligada.
 //!
@@ -33,6 +34,7 @@ pub mod imagens;
 pub mod registro;
 pub mod roteamento;
 pub mod servidor;
+pub mod sessao;
 
 pub use ajustes::{Ajustes, AjustesIa, Ia, Modo};
 
