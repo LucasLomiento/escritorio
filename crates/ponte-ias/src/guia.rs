@@ -1,6 +1,7 @@
 //! O "guia de quando delegar", que vai ao Claude Code pelo `--append-system-prompt`: o texto editável das Configurações
 //! (vazio = [`GUIA_PADRAO`]) e, depois dele, as regras de cada IA ligada, que a pessoa não edita (no modo "Só quando eu
-//! pedir", chamar só quando ela pedir explicitamente). Em inglês: é para o Claude, não aparece para a pessoa.
+//! pedir", chamar só quando ela pedir explicitamente); com as ferramentas de imagem locais ligadas, um parágrafo sobre
+//! elas no fim ([`completo`]). Em inglês: é para o Claude, não aparece para a pessoa.
 
 use crate::{Ia, Modo};
 
@@ -38,9 +39,35 @@ pub fn montar(texto: &str, ligadas: &[(Ia, Modo)]) -> String {
     g
 }
 
+/// O parágrafo das ferramentas de imagem locais (vai quando elas estão ligadas; a pessoa não edita).
+pub const GUIA_IMAGENS: &str = "Local image tools: the bullpen tools pixelizar_imagem and comparar_imagens run on this computer, with no AI and no daily limit. After generating or receiving an image meant to be pixel art (a sprite or a tile), use pixelizar_imagem to snap it to a clean grid and palette (and a transparent background) and check the preview it returns. For a visual check between two screenshots (before/after), use comparar_imagens first and then interpret the changed regions it lists yourself.";
+
+/// O guia inteiro: o das IAs ([`montar`]) se houver alguma ligada, e o das ferramentas de imagem se ligadas.
+pub fn completo(texto: &str, ligadas: &[(Ia, Modo)], imagens: bool) -> String {
+    let mut g = if ligadas.is_empty() { String::new() } else { montar(texto, ligadas) };
+    if imagens {
+        if !g.is_empty() {
+            g.push_str("
+
+");
+        }
+        g.push_str(GUIA_IMAGENS);
+    }
+    g
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn o_paragrafo_das_imagens_so_quando_ligadas() {
+        assert_eq!(completo("x", &[], true), GUIA_IMAGENS);
+        assert_eq!(completo("x", &[(Ia::Gemini, Modo::Auto)], false), montar("x", &[(Ia::Gemini, Modo::Auto)]));
+        let g = completo("", &[(Ia::Gemini, Modo::Auto)], true);
+        assert!(g.starts_with(GUIA_PADRAO) && g.ends_with(GUIA_IMAGENS));
+        assert!(GUIA_IMAGENS.contains("pixelizar_imagem") && GUIA_IMAGENS.contains("comparar_imagens"));
+    }
 
     #[test]
     fn padrao_quando_vazio_e_regras_de_cada_modo() {

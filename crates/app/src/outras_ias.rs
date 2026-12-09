@@ -2,7 +2,9 @@
 //! Gemini CLI): o que o app passa ao `claude` ao abrir cada sessão (o servidor MCP `escritorio-ias` pelo `--mcp-config`
 //! e o guia pelo `--append-system-prompt`; ver o crate `ponte-ias`), os programas achados para as Configurações e os
 //! campos delas.
-//! Tudo desligado (o padrão) ou sem os programas: nenhum argumento, e o Claude Code abre como sempre.
+//! As ferramentas de imagem locais (`pixelizar_imagem` e `comparar_imagens`, sem IA) vêm do mesmo servidor e estão
+//! ligadas por padrão: com elas, o servidor vai às sessões mesmo sem nenhuma IA ligada. Tudo desligado (ou sem os
+//! programas e sem as ferramentas de imagem): nenhum argumento, e o Claude Code abre como sempre.
 
 use std::path::PathBuf;
 use std::sync::Mutex;

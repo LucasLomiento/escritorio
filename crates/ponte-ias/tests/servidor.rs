@@ -488,3 +488,97 @@ fn o_agy_sem_login_e_o_agy_antigo_que_nao_escreve_nada() {
     assert_eq!(s.ferramentas(2), ["pedir_ao_gemini"]);
     s.fechar();
 }
+
+/// Um resultado de ferramenta inteiro (o texto, a imagem que veio junto em PNG, se é erro).
+fn resultado_com_imagem(s: &mut Servidor, id: u64, nome: &str, args: Value) -> (String, Option<image::RgbaImage>, bool) {
+    use base64::Engine;
+    let r = s.pedir(id, "tools/call", json!({"name": nome, "arguments": args}));
+    let c = r["result"]["content"].as_array().unwrap().clone();
+    let texto = c[0]["text"].as_str().unwrap().to_string();
+    let imagem = c.iter().find(|x| x["type"] == "image").map(|x| {
+        assert_eq!(x["mimeType"], "image/png");
+        let bytes = base64::engine::general_purpose::STANDARD.decode(x["data"].as_str().unwrap()).unwrap();
+        image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap().to_rgba8()
+    });
+    (texto, imagem, r["result"]["isError"].as_bool().unwrap())
+}
+
+#[test]
+fn ferramentas_de_imagem_locais() {
+    use image::{Rgba, RgbaImage};
+    let cena = Cena::nova();
+    let proj = cena.proj();
+    // um sprite 4×4 ampliado 6 vezes, num fundo branco
+    let mapa = ["....", ".XO.", ".OX.", "...."];
+    let sprite = RgbaImage::from_fn(24, 24, |x, y| match mapa[(y / 6) as usize].as_bytes()[(x / 6) as usize] {
+        b'X' => Rgba([30, 30, 160, 255]),
+        b'O' => Rgba([240, 140, 20, 255]),
+        _ => Rgba([255, 255, 255, 255]),
+    });
+    sprite.save(proj.join("sprite.png")).unwrap();
+    let antes = RgbaImage::from_fn(120, 80, |x, y| Rgba([(x * 2) as u8, (y * 3) as u8, 100, 255]));
+    let mut depois = antes.clone();
+    for y in 30..40 {
+        for x in 50..70 {
+            depois.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+        }
+    }
+    antes.save(proj.join("antes.png")).unwrap();
+    depois.save(proj.join("depois.png")).unwrap();
+
+    // desligadas (o padrão sem o campo): fora da lista, e chamá-las é uma ferramenta desconhecida
+    let mut s = Servidor::abrir(&cena, &cena.ajustes(), None);
+    assert!(s.ferramentas(1).is_empty());
+    let (texto, erro) = s.chamar(2, "comparar_imagens", json!({"a": "antes.png", "b": "depois.png"}));
+    assert!(erro && texto.contains("ferramenta desconhecida"), "{texto}");
+    s.fechar();
+
+    // ligadas, sem nenhuma IA: só as duas, sem contar no limite do dia
+    let mut a = cena.ajustes();
+    a.ferramentas_de_imagem = true;
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let r = s.pedir(1, "tools/list", json!({}));
+    let tools = r["result"]["tools"].as_array().unwrap();
+    let nomes: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(nomes, ["pixelizar_imagem", "comparar_imagens"]);
+    assert_eq!(tools[0]["inputSchema"]["required"], json!(["input", "output"]));
+    assert_eq!(tools[1]["inputSchema"]["required"], json!(["a", "b"]));
+    assert!(tools[0]["description"].as_str().unwrap().contains("no AI"));
+
+    let (texto, imagem, erro) = resultado_com_imagem(&mut s, 2, "comparar_imagens", json!({"a": "antes.png", "b": "depois.png", "output": "diff.png"}));
+    assert!(!erro, "{texto}");
+    assert!(texto.contains("200 de 9600 pixels diferentes"), "{texto}");
+    assert!(texto.contains("- x=50 y=30 w=20 h=10 (200 px)"), "{texto}");
+    let diff = imagem.expect("a imagem da diferença vem junto");
+    assert_eq!(diff.dimensions(), (120, 80));
+    assert_eq!(diff.get_pixel(60, 35).0, [255, 0, 255, 255]);
+    assert!(proj.join("diff.png").is_file());
+
+    let (texto, imagem, erro) = resultado_com_imagem(&mut s, 3, "pixelizar_imagem", json!({"input": "sprite.png", "output": "arte/sprite-limpo.png", "background": "auto", "preview_scale": 8}));
+    assert!(!erro, "{texto}");
+    assert!(texto.contains("células de 6 pixels"), "{texto}");
+    let limpo = image::open(proj.join("arte").join("sprite-limpo.png")).unwrap().to_rgba8();
+    assert_eq!(limpo.dimensions(), (4, 4));
+    assert_eq!(limpo.get_pixel(0, 0)[3], 0);
+    assert_eq!(limpo.get_pixel(1, 1).0, [30, 30, 160, 255]);
+    assert_eq!(limpo.get_pixel(2, 1).0, [240, 140, 20, 255]);
+    assert_eq!(imagem.expect("a prévia vem junto").dimensions(), (32, 32));
+    assert!(proj.join("arte").join("sprite-limpo-preview.png").is_file());
+
+    // fora da pasta da sessão: recusado, nada gravado
+    let fora = cena.raiz.join("fora.png");
+    let (texto, imagem, erro) = resultado_com_imagem(&mut s, 4, "pixelizar_imagem", json!({"input": "sprite.png", "output": fora.display().to_string(), "cell": 6}));
+    assert!(erro && imagem.is_none() && texto.starts_with("só gravo dentro da pasta da sessão"), "{texto}");
+    assert!(!fora.exists());
+    s.fechar();
+
+    // o registro tem as três chamadas (com o erro), e a contagem do dia não mudou
+    let locais = ponte_ias::registro::ler_locais(&cena.dados());
+    let nomes: Vec<&str> = locais.iter().map(|e| e.ferramenta.as_str()).collect();
+    assert_eq!(nomes, ["comparar_imagens", "pixelizar_imagem", "pixelizar_imagem"]);
+    assert_eq!(locais[0].caminhos, ["antes.png", "depois.png", "diff.png"]);
+    assert!(locais[0].erro.is_none() && locais[2].erro.as_deref().unwrap().starts_with("só gravo"));
+    assert!(ponte_ias::registro::ler(&cena.dados()).is_empty());
+    let hoje = ponte_ias::contagem::hoje();
+    assert!(Ia::TODAS.iter().all(|ia| ponte_ias::contagem::usadas(&cena.dados(), *ia, &hoje) == 0));
+}

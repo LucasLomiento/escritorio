@@ -8,7 +8,7 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("escritorio-ias: MCP server (stdio) of Bullpen with the tools pedir_ao_chatgpt (Codex CLI) and pedir_ao_gemini (Antigravity CLI, or Gemini CLI without it). Started by Claude Code; the settings come in the ESCRITORIO_IAS variable.");
+        println!("escritorio-ias: MCP server (stdio) of Bullpen with the tools pedir_ao_chatgpt (Codex CLI) and pedir_ao_gemini (Antigravity CLI, or Gemini CLI without it), and the local image tools pixelizar_imagem and comparar_imagens (no AI). Started by Claude Code; the settings come in the ESCRITORIO_IAS variable.");
         return;
     }
     let ajustes = ponte_ias::Ajustes::do_ambiente().unwrap_or_default();

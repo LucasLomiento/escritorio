@@ -9,6 +9,9 @@
 //! - [`config`]: o que o app passa ao Claude Code (`--mcp-config` com o arquivo do servidor e `--append-system-prompt`
 //!   com o [`guia`]). Sem nenhuma IA ligada e instalada, nada: o Claude Code abre como sempre.
 //!
+//! - [`imagens`]: as ferramentas de imagem locais (`pixelizar_imagem` e `comparar_imagens`), sem IA nenhuma; ligadas, o
+//!   servidor vai às sessões mesmo sem nenhuma IA ligada.
+//!
 //! Nada aqui fala com a rede: quem fala é o programa do usuário, com a conta dele, quando o Claude Code chama.
 
 // os textos da interface: tr!, trf!, trn! e tm! (crates/traducao)
@@ -20,6 +23,7 @@ pub mod config;
 pub mod contagem;
 pub mod executor;
 pub mod guia;
+pub mod imagens;
 pub mod registro;
 pub mod servidor;
 

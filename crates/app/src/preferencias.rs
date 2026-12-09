@@ -105,6 +105,10 @@ pub struct OutrasIas {
     /// O guia que vai ao Claude Code (`--append-system-prompt`); vazio = o padrão (`ponte_ias::guia::GUIA_PADRAO`, que
     /// acompanha as versões do app).
     pub guia: String,
+    /// As ferramentas de imagem locais (`pixelizar_imagem` e `comparar_imagens`, sem IA). Sem a chave: ligadas (ver
+    /// [`OutrasIas::imagens_locais`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imagens_locais: Option<bool>,
 }
 
 impl OutrasIas {
@@ -127,6 +131,11 @@ impl OutrasIas {
         ponte_ias::Modo::da_chave(&self.da(ia).modo)
     }
 
+    /// As ferramentas de imagem locais estão ligadas? (Ligadas por padrão.)
+    pub fn imagens_locais(&self) -> bool {
+        self.imagens_locais.unwrap_or(true)
+    }
+
     /// O guia como aparece para editar: o gravado, ou o padrão.
     pub fn texto_do_guia(&self) -> &str {
         if self.guia.trim().is_empty() { ponte_ias::guia::GUIA_PADRAO } else { &self.guia }
@@ -140,7 +149,7 @@ impl OutrasIas {
     /// Os ajustes do servidor (a pasta de dados das outras IAs e o idioma das mensagens dele).
     pub fn ajustes(&self, dados: std::path::PathBuf, idioma: &str) -> ponte_ias::Ajustes {
         let ia = |i: ponte_ias::Ia| ponte_ias::AjustesIa { modo: self.modo(i), limite_diario: self.da(i).limite_diario, programa: None };
-        ponte_ias::Ajustes { dados, idioma: idioma.to_string(), chatgpt: ia(ponte_ias::Ia::Chatgpt), gemini: ia(ponte_ias::Ia::Gemini), tempo_maximo_s: 0 }
+        ponte_ias::Ajustes { dados, idioma: idioma.to_string(), chatgpt: ia(ponte_ias::Ia::Chatgpt), gemini: ia(ponte_ias::Ia::Gemini), tempo_maximo_s: 0, ferramentas_de_imagem: self.imagens_locais() }
     }
 }
 
@@ -339,10 +348,16 @@ mod testes {
         // de ida e volta
         let j = serde_json::to_value(&parte).unwrap();
         assert_eq!(j["outrasIas"]["gemini"]["modo"], "pedir");
-        assert_eq!(serde_json::from_value::<Preferencias>(j).unwrap().outras_ias, parte.outras_ias);
+        assert_eq!(serde_json::from_value::<Preferencias>(j.clone()).unwrap().outras_ias, parte.outras_ias);
         // os ajustes do servidor
         let a = parte.outras_ias.ajustes(std::path::PathBuf::from("/d/outras-ias"), "en");
         assert_eq!((a.gemini.modo, a.chatgpt.modo, a.chatgpt.limite_diario, a.idioma.as_str()), (Modo::Pedir, Modo::Desligado, 3, "en"));
+        // as ferramentas de imagem locais: ligadas sem a chave; desligadas, vão desligadas ao servidor
+        assert!(p.outras_ias.imagens_locais() && a.ferramentas_de_imagem);
+        assert!(!j["outrasIas"].as_object().unwrap().contains_key("imagensLocais"));
+        let sem: Preferencias = serde_json::from_str(r#"{"outrasIas": {"imagensLocais": false}}"#).unwrap();
+        assert!(!sem.outras_ias.imagens_locais());
+        assert!(!sem.outras_ias.ajustes(std::path::PathBuf::from("/d"), "pt").ferramentas_de_imagem);
     }
 
     #[test]

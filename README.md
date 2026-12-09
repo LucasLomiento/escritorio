@@ -89,6 +89,12 @@ digitar do Claude.
   um limite de chamadas por dia; elas só leem os arquivos do projeto, cada chamada passa pela permissão do Claude Code
   e fica anotada num registro. O Bullpen entrega ao Claude Code um servidor MCP próprio (`--mcp-config`) e um guia de
   quando delegar, sem mexer no `~/.claude`.
+- **Ferramentas de imagem locais:** do mesmo servidor, o Claude Code ganha `pixelizar_imagem` (deixa uma imagem, um
+  rascunho gerado por IA ou um pixel art ampliado, em pixel art limpo: acha a grade sozinho ou usa o tamanho dado, fica
+  com a cor dominante de cada célula, passa para uma paleta `.gpl`/`.hex`/de imagem ou reduz a N cores e tira o fundo)
+  e `comparar_imagens` (o que mudou entre duas capturas de tela: a porcentagem, as regiões e uma imagem da diferença).
+  Rodam só no seu computador, sem IA nenhuma e sem limite do dia, gravam só na pasta da sessão e nunca por cima da
+  imagem de entrada. Vêm ligadas; para desligar, Configurações > Outras IAs > Ferramentas de imagem locais.
 - **Conversa, como a extensão do VS Code (opcional):** em Configurações > Sessões, "Abrir sessões em: Conversa" abre
   as sessões novas numa conversa do próprio app, ligada ao mesmo Claude Code pelo modo SDK: o prompt numa caixa, cada
   ferramenta numa linha que abre com a entrada e a saída, as edições com o diff colorido, e embaixo da caixa anexar,
@@ -272,6 +278,8 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 - As outras IAs vêm desligadas. Ligadas, quem fala com a OpenAI e o Google são o Codex CLI e o Antigravity CLI (ou o
   Gemini CLI) instalados por você, com as suas contas, e só quando o Claude Code chama a ferramenta (com a permissão
   dele).
+- As ferramentas de imagem locais (pixelizar e comparar imagens) não falam com nada: leem e gravam arquivos neste
+  computador.
 
 ## Compilar
 

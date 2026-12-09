@@ -542,6 +542,13 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
                 .when(modo.ligado(), |d| d.child(limite)),
         ));
     }
+    v.push(Item::sim_nao(
+        Categoria::OutrasIas,
+        tr!("Ferramentas de imagem locais (pixelizar e comparar imagens)"),
+        tr!("O Claude Code ganha as ferramentas pixelizar_imagem (deixa uma imagem em pixel art limpo: a grade, a paleta e o fundo transparente) e comparar_imagens (acha o que mudou entre duas capturas de tela). Rodam só neste computador, sem nenhuma IA e sem contar nos limites do dia, e gravam só na pasta da sessão. Ligadas, o servidor do Bullpen vai às sessões mesmo com as IAs desligadas. Vale para as sessões abertas depois."),
+        p.outras_ias.imagens_locais(),
+        |_, cx| Preferencias::mudar(cx, |p| p.outras_ias.imagens_locais = Some(!p.outras_ias.imagens_locais())),
+    ));
     let guia = campos.guia.clone();
     let ao_padrao = Rc::new(move |w: &mut Window, cx: &mut App| {
         guia.update(cx, |c, cx| c.set_value(ponte_ias::guia::GUIA_PADRAO, w, cx));
