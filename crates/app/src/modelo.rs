@@ -371,6 +371,47 @@ pub fn abriga_subprojetos(pasta: &str, casa: Option<&str>) -> bool {
     !casa.is_some_and(|c| !c.is_empty() && nucleo::modelo::salas::mesma_pasta(pasta, c))
 }
 
+/// A raiz do repositório git da pasta: ela mesma ou a primeira de cima com um `.git` (pasta, ou arquivo nos worktrees e
+/// submódulos). A pasta pessoal e a raiz do disco não contam: um repositório nelas (o dos dotfiles, por exemplo) faria
+/// de quase tudo um projeto só.
+pub fn raiz_do_repositorio(pasta: &str, casa: Option<&str>) -> Option<String> {
+    for a in std::path::Path::new(pasta).ancestors() {
+        let texto = a.to_string_lossy();
+        if a.parent().is_none() || casa.is_some_and(|c| !c.is_empty() && nucleo::modelo::salas::mesma_pasta(&texto, c)) {
+            return None;
+        }
+        if a.join(".git").exists() {
+            return Some(texto.into_owned());
+        }
+    }
+    None
+}
+
+/// As salas que ficam no primeiro nível mesmo com a pasta dentro da de outra: as `soltas` ("Mostrar como projeto
+/// separado") e as que não são do mesmo repositório git da mãe (outro repositório, ou pasta fora de um: `~/Work` com
+/// os projetos dentro não vira um projeto só). Dentro de um repositório, a subpasta fica dentro da sala da raiz sem
+/// ninguém pedir; fora, só as de `dentro` ("Mostrar dentro de …", "Adicionar subpasta…"). `raiz`: a raiz do
+/// repositório de uma pasta ([`raiz_do_repositorio`], guardada pelo app).
+pub fn soltas_pela_pasta(snap: &OfficeSnapshot, casa: Option<&str>, soltas: &HashSet<String>, dentro: &HashSet<String>, raiz: impl Fn(&str) -> Option<String>) -> HashSet<String> {
+    let pasta: HashMap<&str, &str> = snap.rooms.iter().map(|r| (r.id.as_str(), r.path.as_str())).collect();
+    let mut r = soltas.clone();
+    for (filha, mae) in maes(snap, casa, &HashSet::new()) {
+        if r.contains(&filha) || dentro.contains(&filha) {
+            continue;
+        }
+        let (Some(pf), Some(pm)) = (pasta.get(filha.as_str()), pasta.get(mae.as_str())) else { continue };
+        let mesmo = match (raiz(pf), raiz(pm)) {
+            // a filha que é a raiz de um repositório é outro projeto, mesmo dentro da pasta de um
+            (Some(a), Some(b)) => nucleo::modelo::salas::mesma_pasta(&a, &b) && !nucleo::modelo::salas::mesma_pasta(&a, pf),
+            _ => false,
+        };
+        if !mesmo {
+            r.insert(filha);
+        }
+    }
+    r
+}
+
 pub(crate) fn maes(snap: &OfficeSnapshot, casa: Option<&str>, soltas: &HashSet<String>) -> HashMap<String, String> {
     let todas: Vec<(&str, &str)> = snap.rooms.iter().map(|r| (r.id.as_str(), r.path.as_str())).collect();
     nucleo::modelo::salas::maes_por_pasta(&todas, soltas, |p| abriga_subprojetos(p, casa))
@@ -625,6 +666,57 @@ mod testes {
         // a solta vai para o primeiro nível, com a filha dela dentro
         let soltas: HashSet<String> = ["3d".to_string()].into();
         assert_eq!(nomes(&arvore_de_salas(&snap, &Filtro::default(), Some("/home/eu"), &soltas)), ["m2", "3d[pecas]", "m[2d]", "casa", "x"]);
+    }
+
+    #[test]
+    fn so_a_subpasta_do_mesmo_repositorio_fica_dentro_sem_ninguem_pedir() {
+        // ~/Work (sem git) com dois repositórios e uma pasta solta dentro; o repositório "loja" com a subpasta "api" e um
+        // repositório próprio dentro dele ("vendor/lib")
+        let snap = snap_com(
+            &[
+                ("work", "/home/eu/Work"),
+                ("loja", "/home/eu/Work/loja"),
+                ("api", "/home/eu/Work/loja/api"),
+                ("lib", "/home/eu/Work/loja/vendor/lib"),
+                ("site", "/home/eu/Work/site"),
+                ("docs", "/home/eu/Work/docs"),
+            ],
+            &[],
+        );
+        let raiz = |p: &str| -> Option<String> {
+            ["/home/eu/Work/loja/vendor/lib", "/home/eu/Work/loja", "/home/eu/Work/site"].iter().find(|r| p == **r || p.starts_with(&format!("{r}/"))).map(|r| r.to_string())
+        };
+        let casa = Some("/home/eu");
+        let nenhuma = HashSet::new();
+        let ef = soltas_pela_pasta(&snap, casa, &nenhuma, &nenhuma, raiz);
+        let mut v: Vec<&str> = ef.iter().map(String::as_str).collect();
+        v.sort();
+        // a api (subpasta do repositório da loja) fica; os repositórios e a pasta fora de um saem do ~/Work; a lib,
+        // repositório próprio, sai da loja
+        assert_eq!(v, ["docs", "lib", "loja", "site"]);
+        assert_eq!(nomes(&arvore_de_salas(&snap, &Filtro::default(), casa, &ef)), ["work", "loja[api]", "lib", "site", "docs"]);
+        // "Mostrar dentro de …" põe de volta; "Mostrar como projeto separado" tira até a do mesmo repositório
+        let dentro: HashSet<String> = ["site".to_string()].into();
+        let soltas: HashSet<String> = ["api".to_string()].into();
+        let ef = soltas_pela_pasta(&snap, casa, &soltas, &dentro, raiz);
+        assert_eq!(nomes(&arvore_de_salas(&snap, &Filtro::default(), casa, &ef)), ["work[site]", "loja", "api", "lib", "docs"]);
+    }
+
+    #[test]
+    fn raiz_do_repositorio_para_na_pasta_pessoal() {
+        let base = tempfile::tempdir().unwrap();
+        let casa = base.path().join("eu");
+        let repo = casa.join("Work").join("loja");
+        std::fs::create_dir_all(repo.join("api")).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        // um repositório na pasta pessoal (os dotfiles) não conta
+        std::fs::create_dir_all(casa.join(".git")).unwrap();
+        let c = casa.to_string_lossy().to_string();
+        let texto = |p: &std::path::Path| p.to_string_lossy().to_string();
+        assert_eq!(raiz_do_repositorio(&texto(&repo.join("api")), Some(&c)), Some(texto(&repo)));
+        assert_eq!(raiz_do_repositorio(&texto(&repo), Some(&c)), Some(texto(&repo)));
+        assert_eq!(raiz_do_repositorio(&texto(&casa.join("Work")), Some(&c)), None);
+        assert_eq!(raiz_do_repositorio(&c, Some(&c)), None);
     }
 
     #[test]

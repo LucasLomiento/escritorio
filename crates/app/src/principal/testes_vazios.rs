@@ -57,7 +57,8 @@ fn projeto_vazio_criar_por_dentro_recolher_renomear_e_remover(cx: &mut TestAppCo
     // "sala" (com uma conversa), Loja (com Loja/api dentro, pela pasta), Site (com alguém esperando você) e Novo, que
     // entra pelo seletor; pastas longe uma da outra
     let base = tempfile::tempdir().unwrap();
-    for d in ["Principal", "a/Loja/api", "b/Site", "c/Novo"] {
+    // a Loja é um repositório git: a api fica dentro dela sem ninguém pedir
+    for d in ["Principal", "a/Loja/api", "a/Loja/.git", "b/Site", "c/Novo"] {
         std::fs::create_dir_all(base.path().join(d)).unwrap();
     }
     let mut s = snapshot(&base.path().join("Principal"), &["ag1"]);
@@ -76,6 +77,7 @@ fn projeto_vazio_criar_por_dentro_recolher_renomear_e_remover(cx: &mut TestAppCo
         p.vazios.clear();
         p.recolhidas.clear();
         p.soltas.clear();
+        p.dentro.clear();
         cx.notify();
     });
     redesenhar(vcx);

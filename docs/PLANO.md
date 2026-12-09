@@ -54,7 +54,7 @@ permissões (que, nas sessões abertas pelo app, devolve `skip`: o pedido fica n
 - `cargo test`, `cargo clippy`.
 - Telas fixas para fotos: `ESCRITORIO_RS_SNAPSHOT=<snapshot.json>` e `ESCRITORIO_RS_CONVERSA=<conversa.json>`;
   `ESCRITORIO_RS_ABRIR=<agente>`, `ESCRITORIO_RS_ARQUIVO=<arquivo>` e `ESCRITORIO_RS_GAVETA=1` abrem telas ao iniciar.
-- Ferramentas de teste em `ferramentas/`: `xtest.c` (clique, arrasto, digitação e tamanho da janela num Xvfb),
+- Ferramentas de teste em `ferramentas/`: `xtest.c` (clique, arrasto, digitação, tamanho e fechar a janela num Xvfb),
   `claude-tui-falso.mjs` (a tela do Claude Code, falsa, com o plugin de mensagens), `claude-sem-rede.sh` (o Claude Code
   de verdade sem rede), `api-falsa.mjs` (uma API da Anthropic local que responde uma conversa pronta, para ver a tela
   real do Claude: respostas, plano, perguntas) e `ditado-falso/`. Dados de teste em `target/teste/`.

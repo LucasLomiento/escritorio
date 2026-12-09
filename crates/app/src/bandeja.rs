@@ -1,12 +1,14 @@
-//! O ícone do Crew na bandeja do sistema (StatusNotifierItem, pelo D-Bus da sessão; só no Linux). O clique traz a
-//! janela; o menu fecha o Crew deixando as sessões rodando (elas ficam nos guardiões e voltam quando ele abre de novo) ou
-//! fecha tudo, encerrando antes as sessões e os terminais abertos por ele. Sem uma barra que mostre a bandeja, o app
-//! segue sem o ícone; se a barra reinicia, o ícone volta sozinho.
+//! O ícone do Crew na bandeja do sistema (StatusNotifierItem, pelo D-Bus da sessão; só no Linux). Fechar a janela
+//! deixa o Crew aqui, rodando (os avisos e as notificações continuam); o clique traz a janela (ou a abre de novo); o
+//! menu fecha o Crew deixando as sessões rodando (elas ficam nos guardiões e voltam quando ele abre de novo) ou fecha
+//! tudo, encerrando antes as sessões e os terminais abertos por ele. Sem uma barra que mostre a bandeja, o app segue
+//! sem o ícone, e fechar a janela fecha o app; se a barra reinicia, o ícone volta sozinho.
 
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyWindowHandle, App, Entity};
+use gpui::{App, Entity};
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
 
@@ -108,6 +110,8 @@ struct Icone {
     sessoes: Option<sessoes::Sessoes>,
     abertas: Abertas,
     imagens: Vec<ksni::Icon>,
+    /// Se há uma barra mostrando o ícone (sem ela, fechar a janela fecha o app: ele não teria como voltar).
+    na_tela: Arc<AtomicBool>,
 }
 
 impl Icone {
@@ -167,20 +171,36 @@ impl ksni::Tray for Icone {
             .collect()
     }
 
+    fn watcher_online(&self) {
+        self.na_tela.store(true, Ordering::Relaxed);
+    }
+
     // a barra saiu (reiniciou, por exemplo): continua esperando por ela, e o ícone volta quando ela volta
     fn watcher_offline(&self, _motivo: ksni::OfflineReason) -> bool {
+        self.na_tela.store(false, Ordering::Relaxed);
         true
     }
 }
 
-/// Põe o ícone na bandeja e atende o que ele pede. `principal` é a janela principal (reaberta se tiver sido fechada).
-pub fn ligar(escritorio: Entity<Escritorio>, principal: AnyWindowHandle, cx: &mut App) {
+/// Põe o ícone na bandeja e atende o que ele pede (e o pedido de abrir de um segundo Crew, pelo `dono`).
+pub fn ligar(escritorio: Entity<Escritorio>, dono: Option<crate::unica::Dono>, cx: &mut App) {
     let (pedir, pedidos) = async_channel::unbounded();
+    if let Some(dono) = dono {
+        let p = pedir.clone();
+        crate::unica::ouvir(dono, move || {
+            let _ = p.try_send(Pedido::Abrir);
+        });
+    }
+    let na_tela = Arc::new(AtomicBool::new(true));
+    ficar_na_bandeja(na_tela.clone(), cx);
     let sessoes = escritorio.read(cx).sessoes();
-    let icone = Icone { pedir, sessoes: sessoes.clone(), abertas: sessoes.as_ref().map(Abertas::de).unwrap_or_default(), imagens: imagens() };
+    let icone = Icone { pedir, sessoes: sessoes.clone(), abertas: sessoes.as_ref().map(Abertas::de).unwrap_or_default(), imagens: imagens(), na_tela: na_tela.clone() };
     // o D-Bus fica numa thread própria (a da ksni); esta só o liga e depois mantém a contagem do menu em dia
     let _ = std::thread::Builder::new().name("bandeja".into()).spawn(move || {
-        let Ok(icone) = icone.assume_sni_available(true).spawn() else { return };
+        let Ok(icone) = icone.assume_sni_available(true).spawn() else {
+            na_tela.store(false, Ordering::Relaxed);
+            return;
+        };
         let Some(s) = sessoes else { return };
         let mut antes = Abertas::de(&s);
         while !icone.is_closed() {
@@ -193,10 +213,11 @@ pub fn ligar(escritorio: Entity<Escritorio>, principal: AnyWindowHandle, cx: &mu
         }
     });
     cx.spawn(async move |cx| {
-        let mut principal = principal;
         while let Ok(p) = pedidos.recv().await {
             cx.update(|cx| match p {
-                Pedido::Abrir => abrir(&mut principal, &escritorio, cx),
+                Pedido::Abrir => {
+                    crate::janela_principal::trazer(&escritorio, cx);
+                }
                 Pedido::Fechar => cx.quit(),
                 Pedido::FecharTudo => fechar_tudo(&escritorio, cx),
             });
@@ -205,26 +226,20 @@ pub fn ligar(escritorio: Entity<Escritorio>, principal: AnyWindowHandle, cx: &mu
     .detach();
 }
 
-/// Traz a janela principal (no Hyprland, pelo foco dele: o pedido de ativação do Wayland só a marcaria como urgente);
-/// se ela foi fechada com outra janela do app aberta, abre de novo.
-fn abrir(principal: &mut AnyWindowHandle, escritorio: &Entity<Escritorio>, cx: &mut App) {
-    let viva = principal.update(cx, |_, _, _| ()).is_ok();
-    if !viva {
-        if let Some(nova) = crate::abrir_principal(escritorio.clone(), cx) {
-            *principal = nova;
-        }
-        return;
-    }
-    let janela = *principal;
-    cx.spawn(async move |cx| {
-        let focou = crate::hypr::no_hyprland() && cx.background_executor().spawn(async { crate::hypr::focar_principal() }).await;
-        if !focou {
-            cx.update(|cx| {
-                let _ = janela.update(cx, |_, w, _| w.activate_window());
-            });
+/// Fechar a última janela (a principal pelo X ou pelo atalho do sistema, como o Super+W) deixa o app rodando na
+/// bandeja; sem uma barra mostrando o ícone, fecha o app, como antes.
+fn ficar_na_bandeja(na_tela: Arc<AtomicBool>, cx: &mut App) {
+    cx.set_quit_mode(gpui::QuitMode::Explicit);
+    cx.on_window_closed(move |cx, _| {
+        if sair_ao_fechar(cx.windows().len(), na_tela.load(Ordering::Relaxed)) {
+            cx.quit();
         }
     })
     .detach();
+}
+
+fn sair_ao_fechar(janelas_abertas: usize, icone_na_tela: bool) -> bool {
+    janelas_abertas == 0 && !icone_na_tela
 }
 
 /// Encerra as sessões e os terminais abertos por este app, espera eles saírem (até 5 s) e fecha o app.
@@ -296,6 +311,13 @@ mod testes {
             })
             .collect();
         assert_eq!(pedidos, [Some(Pedido::Abrir), None, Some(Pedido::Fechar), Some(Pedido::FecharTudo)]);
+    }
+
+    #[test]
+    fn fechar_a_ultima_janela_so_fecha_o_app_sem_o_icone_na_tela() {
+        assert!(!sair_ao_fechar(0, true), "com o ícone na bandeja, o app continua");
+        assert!(sair_ao_fechar(0, false), "sem barra, ele não teria como voltar");
+        assert!(!sair_ao_fechar(1, false), "com outra janela aberta, continua");
     }
 
     #[test]

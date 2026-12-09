@@ -32,6 +32,7 @@ mod hypr;
 mod ide;
 mod janela_conversa;
 mod janela_movel;
+mod janela_principal;
 mod links_ui;
 mod markdown;
 mod menu;
@@ -59,6 +60,9 @@ mod tema_semantico;
 mod tema_vscode;
 mod terminal_externo;
 mod terminal_ui;
+// um Crew só por pasta de dados: abrir de novo entrega o pedido ao aberto (só no Linux; no Windows, `ativacao`)
+#[cfg(target_os = "linux")]
+mod unica;
 mod vazios;
 
 use gpui::{px, size, AnyWindowHandle, App, AppContext, Bounds, Entity, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions};
@@ -114,6 +118,13 @@ fn main() {
     #[cfg(windows)]
     let ativado = ativacao::da_linha_de_comando(&args);
     ligar_registro();
+    // com um Crew já aberto (na bandeja, com a janela fechada, por exemplo), ele mostra a janela e este sai
+    #[cfg(target_os = "linux")]
+    let dono = match unica::comecar(&unica::base(&nucleo::Config::padrao().dados)) {
+        unica::Inicio::Entregue => return,
+        unica::Inicio::Dono(d) => Some(d),
+        unica::Inicio::Sem => None,
+    };
     #[cfg(windows)]
     {
         if let Some(url) = &ativado {
@@ -147,15 +158,17 @@ fn main() {
         // só no Windows: procura um instalador novo na pasta escolhida nas Configurações (ao abrir e a cada 30 min)
         principal::atualizacao_ui::iniciar(cx);
         let escritorio = escritorio::Escritorio::novo(cx);
-        let janela = abrir_principal(escritorio.clone(), cx).expect("abrir a janela");
+        abrir_principal(escritorio.clone(), cx).expect("abrir a janela");
+        // o clique nas notificações e os avisos com a janela fechada
+        janela_principal::ligar(&escritorio, cx);
         #[cfg(target_os = "linux")]
-        bandeja::ligar(escritorio, janela, cx);
+        bandeja::ligar(escritorio, dono, cx);
         #[cfg(not(target_os = "linux"))]
-        let _ = (escritorio, janela);
+        let _ = escritorio;
     });
 }
 
-/// A janela principal (na abertura do app e, pela bandeja, de novo se ela foi fechada com outra janela aberta).
+/// A janela principal (na abertura do app e de novo, pela bandeja ou pelo clique numa notificação, se ela foi fechada).
 pub(crate) fn abrir_principal(escritorio: Entity<escritorio::Escritorio>, cx: &mut App) -> Option<AnyWindowHandle> {
     let tamanho = size(px(1600.), px(1000.));
     let opcoes = WindowOptions {

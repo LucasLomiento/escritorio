@@ -24,7 +24,11 @@ mod testes_historico_pasta;
 mod testes_vazios;
 #[cfg(test)]
 mod testes_clonar;
+#[cfg(test)]
+mod testes_janela_fechada;
 mod avisos_ui;
+// a janela fechada e aberta de novo volta como estava
+mod como_estava;
 // os atalhos de qualquer lugar para a conversa: o foco na caixa e a sessão nova
 mod atalhos_conversa;
 // "Clonar repositório…" no "+" da barra lateral e no menu do projeto vazio
@@ -153,6 +157,8 @@ struct Interface {
     recolhidas: HashSet<String>,
     /// As salas mostradas como projeto separado mesmo com a pasta dentro da de outra.
     soltas: HashSet<String>,
+    /// As salas mostradas dentro da de cima mesmo sem ser do mesmo repositório git ("Mostrar dentro de …").
+    dentro: HashSet<String>,
     secoes_fechadas: HashSet<String>,
     feed_aberto: bool,
     terminal_separado: bool,
@@ -175,6 +181,11 @@ pub struct Principal {
     /// Os subprojetos mostrados como projeto separado (no primeiro nível, mesmo com a pasta dentro da de outro projeto;
     /// `salasSoltas` no interface.json).
     soltas: HashSet<String>,
+    /// Os projetos mostrados dentro do de cima sem ser do mesmo repositório git ("Mostrar dentro de …", "Adicionar
+    /// subpasta…"; `salasDentro` no interface.json). Ver [`modelo::soltas_pela_pasta`].
+    dentro: HashSet<String>,
+    /// A raiz do repositório git de cada pasta de sala, olhada no disco uma vez por pasta.
+    raizes_git: std::cell::RefCell<std::collections::HashMap<String, Option<String>>>,
     /// Os projetos vazios (só nome, sem pasta) com os projetos postos neles (`projetos-vazios.json`, `vazios.rs`).
     vazios: Vec<crate::vazios::Vazio>,
     /// Projetos fechados dentro das salas ("<sala>\n<projeto>").
@@ -354,7 +365,7 @@ impl Principal {
             let _ = fraca.update(cx, |p: &mut Principal, cx| p.alternar_painel(window, cx));
             cx.stop_propagation();
         });
-        let Interface { recolhidas, soltas, secoes_fechadas, feed_aberto, terminal_separado, ordem_salas, ordem_projetos, .. } = interface.clone();
+        let Interface { recolhidas, soltas, dentro, secoes_fechadas, feed_aberto, terminal_separado, ordem_salas, ordem_projetos, .. } = interface.clone();
         let vol_inicial = crate::preferencias::Preferencias::global(cx).volume as f32;
         let volume = cx.new(|_| gpui_kit::component::slider::SliderState::new().min(0.).max(100.).step(5.).default_value(vol_inicial));
         let sub_volume = cx.subscribe(&volume, |_, _, ev: &gpui_kit::component::slider::SliderEvent, cx| {
@@ -408,6 +419,8 @@ impl Principal {
             consulta: String::new(),
             recolhidas,
             soltas,
+            dentro,
+            raizes_git: Default::default(),
             vazios: crate::vazios::ler(&Self::arquivo_interface_padrao().with_file_name(crate::vazios::ARQUIVO)),
             secoes_fechadas,
             ordem_salas,
@@ -486,6 +499,11 @@ impl Principal {
         };
         p.vigiar_tarefas(cx);
         p.ligar_notificacoes(window, cx);
+        // a bandeja, o clique numa notificação e um segundo Crew aberto pelo menu trazem esta janela; fechada (o app
+        // continua na bandeja), a próxima volta como esta estava
+        crate::janela_principal::registrar(window.window_handle(), cx.entity().downgrade(), cx);
+        Self::lembrar_ao_fechar(cx);
+        p.voltar_como_estava(cx);
         // desenvolvimento: uma sessão nova ao iniciar, só na primeira janela (a reaberta pela bandeja não abre outra)
         static NOVA_FEITA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let nova = std::env::var("ESCRITORIO_RS_NOVA").ok().filter(|_| !NOVA_FEITA.swap(true, std::sync::atomic::Ordering::Relaxed));
@@ -1073,6 +1091,22 @@ impl Principal {
         snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()))
     }
 
+    /// As salas que ficam no primeiro nível da barra lateral mesmo com a pasta dentro da de outra: as separadas à mão
+    /// e as que não são do mesmo repositório git da de cima, menos as postas dentro à mão
+    /// ([`modelo::soltas_pela_pasta`]).
+    pub(crate) fn soltas_pela_pasta(&self, snap: &OfficeSnapshot) -> HashSet<String> {
+        let casa = Self::casa(snap);
+        let raiz = |p: &str| -> Option<String> {
+            if let Some(r) = self.raizes_git.borrow().get(p) {
+                return r.clone();
+            }
+            let r = modelo::raiz_do_repositorio(p, casa.as_deref());
+            self.raizes_git.borrow_mut().insert(p.to_string(), r.clone());
+            r
+        };
+        modelo::soltas_pela_pasta(snap, casa.as_deref(), &self.soltas, &self.dentro, raiz)
+    }
+
     /// Uma sala na barra lateral e, embaixo das conversas dela, os subprojetos (um degrau para dentro).
     fn sala(&self, s: &modelo::SalaArvore, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> AnyElement {
         let g: &GrupoSala = &s.grupo;
@@ -1525,9 +1559,12 @@ impl Principal {
         secoes.sort();
         let mut soltas: Vec<&String> = self.soltas.iter().collect();
         soltas.sort();
+        let mut dentro: Vec<&String> = self.dentro.iter().collect();
+        dentro.sort();
         let v = serde_json::json!({
             "salasRecolhidas": salas,
             "salasSoltas": soltas,
+            "salasDentro": dentro,
             "secoesFechadas": secoes,
             "feedAberto": self.feed_aberto,
             "terminalSeparado": self.terminal_separado,
@@ -1569,6 +1606,7 @@ impl Principal {
         Interface {
             recolhidas: lista("salasRecolhidas"),
             soltas: lista("salasSoltas"),
+            dentro: lista("salasDentro"),
             secoes_fechadas: lista("secoesFechadas"),
             feed_aberto: v.get("feedAberto").and_then(|x| x.as_bool()).unwrap_or(false),
             terminal_separado: v.get("terminalSeparado").and_then(|x| x.as_bool()).unwrap_or(false),

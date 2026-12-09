@@ -49,7 +49,8 @@ fn subprojetos_dentro_da_mae_recolher_ponto_de_espera_e_adicionar_subpasta(cx: &
     // Modelos/3D/peças (dentro do 3D) e Modelos2, irmã com o nome parecido
     let base = tempfile::tempdir().unwrap();
     let modelos = base.path().join("Modelos");
-    for d in ["3D/peças", "2D", "Novo"] {
+    // o Modelos é um repositório git: as subpastas dele ficam dentro sem ninguém pedir
+    for d in ["3D/peças", "2D", "Novo", ".git"] {
         std::fs::create_dir_all(modelos.join(d)).unwrap();
     }
     std::fs::create_dir_all(base.path().join("Modelos2")).unwrap();
@@ -68,6 +69,7 @@ fn subprojetos_dentro_da_mae_recolher_ponto_de_espera_e_adicionar_subpasta(cx: &
     p.update(vcx, |p, cx| {
         p.recolhidas.clear();
         p.soltas.clear();
+        p.dentro.clear();
         cx.notify();
     });
     redesenhar(vcx);
@@ -149,4 +151,41 @@ fn subprojetos_dentro_da_mae_recolher_ponto_de_espera_e_adicionar_subpasta(cx: &
     redesenhar(vcx);
     assert!(tem(vcx, "sala:pecas") && tem(vcx, "sala-caminho:pecas") && !tem(vcx, "sala:sala"));
     assert!(!tem(vcx, "subprojetos:sala"), "buscando, a lista fica plana");
+}
+
+#[gpui::test]
+fn pasta_de_trabalho_sem_git_nao_engole_os_projetos_de_dentro(cx: &mut TestAppContext) {
+    // Work (sem git, como o ~/Work) com a Loja (um repositório) e o Docs (pasta solta) dentro
+    let base = tempfile::tempdir().unwrap();
+    let work = base.path().join("Work");
+    for d in ["Loja/.git", "Docs"] {
+        std::fs::create_dir_all(work.join(d)).unwrap();
+    }
+    let mut s = snapshot(&work, &["ag1"]);
+    s.rooms[0].name = "Work".into();
+    s.rooms.push(sala("loja", &work.join("Loja"), 1));
+    s.rooms.push(sala("docs", &work.join("Docs"), 2));
+    let (p, vcx) = janela(cx, s, Lugar::Embaixo);
+    p.update(vcx, |p, cx| {
+        p.recolhidas.clear();
+        p.soltas.clear();
+        p.dentro.clear();
+        cx.notify();
+    });
+    redesenhar(vcx);
+    // nenhum dos dois fica dentro do Work: o repositório é outro projeto, e o Work não é um
+    assert!(!tem(vcx, "subprojetos:sala"));
+    assert!(caixa(vcx, "sala:loja".into()).left() == caixa(vcx, "sala:sala".into()).left());
+
+    // "Mostrar dentro de Work" põe o Docs dentro, guardado; "Mostrar como projeto separado" tira de novo
+    clique_direito(vcx, "sala:docs");
+    assert!(!tem(vcx, "menu:Mostrar como projeto separado"));
+    clicar(vcx, "menu:Mostrar dentro de Work");
+    assert!(dentro(vcx, "sala:docs", "subprojetos:sala") && !dentro(vcx, "sala:loja", "subprojetos:sala"));
+    let guardado: serde_json::Value = p.read_with(vcx, |p, _| serde_json::from_str(&std::fs::read_to_string(&p.arquivo_interface).unwrap()).unwrap());
+    assert!(guardado["salasDentro"].as_array().unwrap().iter().any(|x| x == "docs"));
+    clique_direito(vcx, "sala:docs");
+    clicar(vcx, "menu:Mostrar como projeto separado");
+    assert!(!tem(vcx, "subprojetos:sala"));
+    assert!(p.read_with(vcx, |p, _| p.soltas.contains("docs") && !p.dentro.contains("docs")));
 }

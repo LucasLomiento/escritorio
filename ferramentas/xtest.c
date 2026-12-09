@@ -2,6 +2,7 @@
 //   xtest clique X Y [botao]   |   xtest texto "abc"   |   xtest tecla Return|Escape|shift+Tab ...
 //   xtest arrastar X1 Y1 X2 Y2 (botão esquerdo, em passos)   |   xtest duplo X Y (clique duplo)
 //   xtest tamanho L A (redimensiona as janelas do app, como um gerenciador de janelas faria)
+//   xtest fechar (pede às janelas do app que fechem, como o atalho de fechar do gerenciador de janelas, o Super+W)
 #include <X11/Xlib.h>
 #include <X11/extensions/XTest.h>
 #include <X11/keysym.h>
@@ -82,6 +83,22 @@ int main(int argc, char **argv) {
         XWindowAttributes at;
         if (XGetWindowAttributes(d, filhos[i], &at) && at.map_state == IsViewable && at.width > 50)
           XMoveResizeWindow(d, filhos[i], 0, 0, atoi(argv[2]), atoi(argv[3]));
+      }
+      if (filhos) XFree(filhos);
+    }
+    XFlush(d);
+  } else if (!strcmp(argv[1], "fechar")) {
+    // o que um gerenciador de janelas faria no atalho de fechar: o WM_DELETE_WINDOW para as janelas de cima
+    Atom protocolos = XInternAtom(d, "WM_PROTOCOLS", False), apagar = XInternAtom(d, "WM_DELETE_WINDOW", False);
+    Window raiz, pai, *filhos; unsigned int n;
+    if (XQueryTree(d, DefaultRootWindow(d), &raiz, &pai, &filhos, &n)) {
+      for (unsigned int i = 0; i < n; i++) {
+        XWindowAttributes at;
+        if (!XGetWindowAttributes(d, filhos[i], &at) || at.map_state != IsViewable || at.width <= 50) continue;
+        XEvent ev; memset(&ev, 0, sizeof ev);
+        ev.xclient.type = ClientMessage; ev.xclient.window = filhos[i]; ev.xclient.message_type = protocolos;
+        ev.xclient.format = 32; ev.xclient.data.l[0] = apagar; ev.xclient.data.l[1] = CurrentTime;
+        XSendEvent(d, filhos[i], False, NoEventMask, &ev);
       }
       if (filhos) XFree(filhos);
     }

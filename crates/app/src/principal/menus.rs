@@ -122,7 +122,7 @@ impl Principal {
         let mae = modelo::mae_pela_pasta(&snap, &sala.id, casa.as_deref()).and_then(|m| snap.rooms.iter().find(|r| r.id == m).cloned()).filter(|_| !self.separada_pelo_vazio(&snap, &sala.id));
         let separar = mae.map(|m| {
             let id = sala.id.clone();
-            if self.soltas.contains(&sala.id) {
+            if self.soltas_pela_pasta(&snap).contains(&sala.id) {
                 ItemMenu::novo(trf!("Mostrar dentro de {projeto}", projeto = m.name), self.agir(move |p, _, cx| p.separar_subprojeto(&id, false, cx)))
             } else {
                 ItemMenu::novo(tr!("Mostrar como projeto separado"), self.agir(move |p, _, cx| p.separar_subprojeto(&id, true, cx)))
@@ -272,6 +272,8 @@ impl Principal {
                 let snap = p.escritorio.read(cx).snapshot.clone();
                 p.abrir_caminho_da_sala(&snap, &sala.id);
                 p.soltas.remove(&id);
+                // escolhida como subpasta: fica dentro mesmo fora de um repositório git
+                p.dentro.insert(id);
                 p.gravar_interface();
                 p.fixar_pasta(pasta, true, cx);
             });
@@ -280,12 +282,15 @@ impl Principal {
     }
 
     /// "Mostrar como projeto separado" (`separar`) num subprojeto: ele vai para o primeiro nível da barra lateral; "Mostrar
-    /// dentro de …" volta (e as salas-mães abrem). Fica no `interface.json` (`salasSoltas`).
+    /// dentro de …" o põe dentro da sala de cima (e as salas-mães abrem), mesmo fora de um repositório git. Fica no
+    /// `interface.json` (`salasSoltas` e `salasDentro`).
     pub(super) fn separar_subprojeto(&mut self, sala_id: &str, separar: bool, cx: &mut Context<Self>) {
         if separar {
             self.soltas.insert(sala_id.to_string());
+            self.dentro.remove(sala_id);
         } else {
             self.soltas.remove(sala_id);
+            self.dentro.insert(sala_id.to_string());
             let snap = self.escritorio.read(cx).snapshot.clone();
             self.abrir_caminho_da_sala(&snap, sala_id);
         }

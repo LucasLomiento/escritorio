@@ -48,10 +48,12 @@ três projetos e duas contas sem trocar de janela, e sabe na hora quem está par
   lateral mesmo sem nenhuma sessão, para cuidar de vários projetos em paralelo. O botão direito no projeto tem **Fixar
   projeto** e **Desafixar projeto**; o fixo vazio mostra "Nenhuma sessão" e, com um clique, abre a IDE na pasta e o
   painel com **Nova sessão**.
-- **Subprojetos**: o projeto cuja pasta fica dentro da de outro aparece dentro dele na barra lateral (Modelos ▸ 3D,
-  2D), com seta para recolher; recolhido, o de cima mostra quem precisa de você nos de dentro. O agente aberto em
-  Modelos enxerga as duas pastas; o aberto em Modelos/3D fica no 3D. **Adicionar subpasta…** (botão direito no
-  projeto) escolhe uma pasta dentro dele, e **Mostrar como projeto separado** tira um subprojeto de dentro.
+- **Subprojetos**: a subpasta de um repositório git que tem projeto próprio aparece dentro do projeto do repositório
+  na barra lateral (Modelos ▸ 3D, 2D), com seta para recolher; recolhido, o de cima mostra quem precisa de você nos
+  de dentro. O agente aberto em Modelos enxerga as duas pastas; o aberto em Modelos/3D fica no 3D. Um repositório
+  dentro da pasta de outro projeto, ou uma pasta fora de um repositório (os projetos dentro de `~/Work`, por
+  exemplo), continua no primeiro nível. **Adicionar subpasta…** (botão direito no projeto) escolhe uma pasta dentro
+  dele, **Mostrar dentro de …** põe um projeto dentro do de cima e **Mostrar como projeto separado** o tira.
 - **Arrastar para organizar**: um agente vai para outro projeto ou grupo (a pasta dele não muda: continua trabalhando
   e é retomado onde começou), e os projetos e os grupos mudam de ordem.
 
@@ -193,8 +195,10 @@ os pedidos, as ferramentas e os tokens. Tecla `D`.
 Um binário nativo (GPUI, o motor do Zed, desenhando direto na GPU), sem navegador embutido nem servidor. Abre em
 fração de segundo mostrando a última tela enquanto lê as sessões, e fica em poucos por cento de CPU parado.
 
-Fica um ícone na bandeja do sistema: o clique traz a janela, e o menu fecha o Escritório deixando as sessões rodando
-(elas voltam quando ele abre de novo) ou encerrando tudo.
+Fica um ícone na bandeja do sistema. Fechar a janela (no X ou no atalho do sistema, como o Super+W) deixa o Crew
+rodando ali, com o som e as notificações dos agentes; o clique no ícone, o clique numa notificação ou abrir o Crew de
+novo pelo menu de aplicativos traz a janela como estava. O menu do ícone fecha o Crew deixando as sessões rodando (elas
+voltam quando ele abre de novo) ou encerrando tudo. Sem uma barra que mostre a bandeja, fechar a janela fecha o Crew.
 
 ## Instalar
 

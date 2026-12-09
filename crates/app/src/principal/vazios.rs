@@ -29,16 +29,17 @@ impl Principal {
     /// O primeiro nível da barra lateral: os projetos vazios e as salas de fora (buscando, a lista plana).
     pub(super) fn itens_da_lateral(&self, snap: &OfficeSnapshot, filtro: &modelo::Filtro) -> Vec<ItemLateral> {
         // na ordem escolhida arrastando (`snap_na_ordem`)
-        vz::itens_da_lateral(&self.snap_na_ordem(snap), filtro, Self::casa(snap).as_deref(), &self.soltas, &self.vazios)
+        vz::itens_da_lateral(&self.snap_na_ordem(snap), filtro, Self::casa(snap).as_deref(), &self.soltas_pela_pasta(snap), &self.vazios)
     }
 
     /// Abre o que está acima da sala na barra lateral (as salas-mães e o projeto vazio), para ela aparecer.
     pub(super) fn abrir_caminho_da_sala(&mut self, snap: &OfficeSnapshot, sala_id: &str) {
         let casa = Self::casa(snap);
-        for m in vz::maes_na_lateral(snap, sala_id, casa.as_deref(), &self.soltas, &self.vazios) {
+        let soltas = self.soltas_pela_pasta(snap);
+        for m in vz::maes_na_lateral(snap, sala_id, casa.as_deref(), &soltas, &self.vazios) {
             self.recolhidas.remove(&m);
         }
-        if let Some(v) = vz::vazio_onde_aparece(snap, sala_id, casa.as_deref(), &self.soltas, &self.vazios) {
+        if let Some(v) = vz::vazio_onde_aparece(snap, sala_id, casa.as_deref(), &soltas, &self.vazios) {
             self.recolhidas.remove(&v);
         }
     }
@@ -46,7 +47,8 @@ impl Principal {
     /// A sala posta num projeto vazio sem a mãe dela (pela pasta): fica separada da mãe por isso, e o menu não oferece
     /// "Mostrar como projeto separado" nem "Mostrar dentro de …".
     pub(super) fn separada_pelo_vazio(&self, snap: &OfficeSnapshot, sala_id: &str) -> bool {
-        !self.soltas.contains(sala_id) && vz::soltas_efetivas(snap, Self::casa(snap).as_deref(), &self.soltas, &self.vazios).contains(sala_id)
+        let soltas = self.soltas_pela_pasta(snap);
+        !soltas.contains(sala_id) && vz::soltas_efetivas(snap, Self::casa(snap).as_deref(), &soltas, &self.vazios).contains(sala_id)
     }
 
     pub(super) fn item_da_lateral(&self, item: &ItemLateral, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> AnyElement {
