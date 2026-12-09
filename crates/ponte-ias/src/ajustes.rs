@@ -236,17 +236,22 @@ pub const MODELOS_CHATGPT: [Modelo; 5] = [
     Modelo { id: "gpt-6-luna", nome: "GPT-6 Luna", so_planos_altos: false },
 ];
 
-/// Os modelos do Gemini pelo Antigravity CLI (o `--model` do `agy`; o esforço faz parte do id). Os do Hydrogen são os
-/// que o `agy models` lista numa conta do plano gratuito (dezembro de 2026); o do Neon é o do exemplo da página de
-/// modelos do Antigravity (antigravity.google/docs/models, `--model gemini-4-neon-xhigh`), que só vem no AI Pro e no AI
-/// Ultra. Os outros (o Carbon, os outros esforços do Neon) não têm o id documentado: vão no "Outro", como o
-/// `agy models` mostrar. Sem escolha, nenhum `--model`: o padrão do Antigravity.
-pub const MODELOS_GEMINI: [Modelo; 5] = [
+/// Os modelos do Gemini pelo Antigravity CLI (o `--model` do `agy`; o esforço faz parte do id), como o `agy models`
+/// lista (dezembro de 2026): o Hydrogen no plano gratuito; o Neon e o Carbon (os dois no topo em código) só no AI Pro e
+/// no AI Ultra (conferido numa conta do AI Pro). Os orquestradores e os modelos de outras empresas que o `agy` também
+/// lista ficam de fora (vão no "Outro"). Sem escolha, nenhum `--model`: o padrão do Antigravity.
+pub const MODELOS_GEMINI: [Modelo; 11] = [
     Modelo { id: "gemini-4-hydrogen-low", nome: "Gemini 4 Hydrogen (Low)", so_planos_altos: false },
     Modelo { id: "gemini-4-hydrogen-medium", nome: "Gemini 4 Hydrogen (Medium)", so_planos_altos: false },
     Modelo { id: "gemini-4-hydrogen-high", nome: "Gemini 4 Hydrogen (High)", so_planos_altos: false },
     Modelo { id: "gemini-4-hydrogen-xhigh", nome: "Gemini 4 Hydrogen (Extra High)", so_planos_altos: false },
+    Modelo { id: "gemini-4-neon-low", nome: "Gemini 4 Neon (Low)", so_planos_altos: true },
+    Modelo { id: "gemini-4-neon-medium", nome: "Gemini 4 Neon (Medium)", so_planos_altos: true },
+    Modelo { id: "gemini-4-neon-high", nome: "Gemini 4 Neon (High)", so_planos_altos: true },
     Modelo { id: "gemini-4-neon-xhigh", nome: "Gemini 4 Neon (Extra High)", so_planos_altos: true },
+    Modelo { id: "gemini-4-carbon-low", nome: "Gemini 4 Carbon (Low)", so_planos_altos: true },
+    Modelo { id: "gemini-4-carbon-medium", nome: "Gemini 4 Carbon (Medium)", so_planos_altos: true },
+    Modelo { id: "gemini-4-carbon-high", nome: "Gemini 4 Carbon (High)", so_planos_altos: true },
 ];
 
 /// O nome de um modelo conhecido do ChatGPT ou do Gemini (o id, se não for um deles).

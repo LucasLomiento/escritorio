@@ -9,7 +9,7 @@
 //! Gratuito (no Go, não está claro); no Plus e no Pro tem o GPT-6.2 Sol e Astra (topo em código) e gera imagem com fundo
 //! transparente. O Gemini no plano gratuito e no AI Plus é o Gemini 4 Hydrogen (melhor em código que o Luna, 1 milhão de
 //! tokens de contexto, lê PDF, vídeo e áudio, gera imagem pelo Nano Banana do Antigravity CLI); no AI Pro e no AI Ultra
-//! há mais cota e, segundo fontes de terceiros, modelos mais fortes. O Nemotron é grátis, rápido e fraco: trabalho em
+//! há mais cota e o Gemini 4 Neon e Carbon (no topo em código; o `agy models` de uma conta do AI Pro os lista). O Nemotron é grátis, rápido e fraco: trabalho em
 //! volume; pelo Codex só passam imagens (anexadas), nunca vídeo nem áudio.
 
 use std::collections::BTreeMap;
@@ -387,6 +387,9 @@ fn motivo(tarefa: Tarefa, principal: Option<Ia>, s: &Situacao) -> &'static str {
             tm!("O ChatGPT Plus ou Pro tem o GPT-6.2 (Sol, Astra), de outra família e no topo em código: erra em coisas diferentes do Claude.")
         }
         (Tarefa::SegundaOpiniao, Some(Chatgpt)) => tm!("O ChatGPT do seu plano é o GPT-6 Luna: rápido, mas fraco; serve para conferir, não como a opinião principal."),
+        (Tarefa::SegundaOpiniao, Some(Gemini)) if s.planos.google.forte() => {
+            tm!("O Google AI Pro ou Ultra tem o Gemini 4 Neon e o Carbon, de outra família e no topo em código (escolha o modelo no Gemini, em Outras IAs): erra em coisas diferentes do Claude.")
+        }
         (Tarefa::SegundaOpiniao, Some(Gemini)) => tm!("O Gemini vai melhor em código que o GPT-6 Luna, o modelo dos planos Gratuito e Go do ChatGPT."),
         (Tarefa::SegundaOpiniao, Some(Nemotron)) => tm!("Só o Nemotron está pronto: uma opinião extra barata (o Ultra é o melhor dele em texto)."),
         (Tarefa::LerMuito, Some(Gemini)) => tm!("O Gemini lê até 1 milhão de tokens de uma vez, rápido, e com a cota do Google (poupa a do Claude)."),
@@ -537,6 +540,9 @@ pub fn sobre_a_ia(ia: Ia, s: &Situacao) -> String {
                     p.ingles(),
                     modelo_com_nome(m)
                 );
+                if m.starts_with("gemini-4-neon") || m.starts_with("gemini-4-carbon") {
+                    t.push_str(" Gemini 4 Neon and Carbon rank at the top of coding benchmarks: a strong independent second opinion on code review and architecture, from a different model family than yours.");
+                }
                 if modelo_gemini_no_plano(m, p) == Some(false) {
                     t.push(' ');
                     t.push_str(FORA_DO_PLANO);
@@ -638,6 +644,11 @@ mod testes {
             [(Some(Chatgpt), Some(Gemini)), (Some(Gemini), Some(Nemotron)), (Some(Chatgpt), Some(Gemini)), (Some(Gemini), None), (Some(Nemotron), Some(Gemini))]
         );
         assert!(recomendada(Tarefa::SegundaOpiniao, &s).motivo.contains("GPT-6.2"));
+        // o Go com o AI Pro: a segunda opinião é o Gemini (Neon e Carbon)
+        let s2 = situacao(PlanoChatgpt::Go, PlanoGoogle::AiPro, &Ia::TODAS, ULTRA);
+        let r = recomendada(Tarefa::SegundaOpiniao, &s2);
+        assert_eq!(r.principal, Some(Gemini));
+        assert!(r.motivo.contains("Neon"), "{}", r.motivo);
         assert!(s.aviso(Chatgpt, Tarefa::GerarImagem).is_none());
     }
 
@@ -783,7 +794,10 @@ mod testes {
         s.modelo_gemini = Some("gemini-4-neon-xhigh".into());
         assert!(sobre_a_ia(Ia::Chatgpt, &s).contains("GPT-6.2 Astra (gpt-6.2-astra)") && sobre_a_ia(Ia::Chatgpt, &s).contains("not included in this plan"));
         assert!(sobre_a_ia(Ia::Gemini, &s).contains("not included in this plan"));
+        assert!(sobre_a_ia(Ia::Gemini, &s).contains("top of coding benchmarks"));
         s.planos = Planos { chatgpt: PlanoChatgpt::Pro, google: PlanoGoogle::AiUltra };
+        s.modelo_gemini = Some("gemini-4-carbon-high".into());
+        assert!(sobre_a_ia(Ia::Gemini, &s).contains("Gemini 4 Carbon (High)") && sobre_a_ia(Ia::Gemini, &s).contains("top of coding benchmarks"));
         assert!(!sobre_a_ia(Ia::Chatgpt, &s).contains("not included") && !sobre_a_ia(Ia::Gemini, &s).contains("not included"));
         // um id que o Bullpen não conhece: só o id, sem aviso
         s.modelo_chatgpt = Some("gpt-7-novo".into());

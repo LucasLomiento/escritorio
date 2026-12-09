@@ -111,6 +111,7 @@
 "Nenhuma IA pronta para isto: o Claude faz sozinho." = "No AI is ready for this: Claude does it alone."
 "O ChatGPT Plus ou Pro tem o GPT-6.2 (Sol, Astra), de outra família e no topo em código: erra em coisas diferentes do Claude." = "ChatGPT Plus or Pro has GPT-6.2 (Sol, Astra), from another family and top-tier at code: it gets different things wrong than Claude."
 "O ChatGPT do seu plano é o GPT-6 Luna: rápido, mas fraco; serve para conferir, não como a opinião principal." = "The ChatGPT on your plan is GPT-6 Luna: fast but weak; good for checking, not as the main opinion."
+"O Google AI Pro ou Ultra tem o Gemini 4 Neon e o Carbon, de outra família e no topo em código (escolha o modelo no Gemini, em Outras IAs): erra em coisas diferentes do Claude." = "Google AI Pro or Ultra has Gemini 4 Neon and Carbon, from another model family and top-ranked at coding (pick the model under Gemini, in Other AIs): they make different mistakes from Claude."
 "O Gemini vai melhor em código que o GPT-6 Luna, o modelo dos planos Gratuito e Go do ChatGPT." = "Gemini does better at code than GPT-6 Luna, the model of ChatGPT's Free and Go plans."
 "Só o Nemotron está pronto: uma opinião extra barata (o Ultra é o melhor dele em texto)." = "Only Nemotron is ready: a cheap extra opinion (Ultra is its best at text)."
 "O Gemini lê até 1 milhão de tokens de uma vez, rápido, e com a cota do Google (poupa a do Claude)." = "Gemini reads up to 1 million tokens at once, fast, and on Google's quota (saving Claude's)."
