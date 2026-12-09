@@ -410,6 +410,10 @@ Uma sessão que roda o programa interativo de outra IA no terminal, na pasta do 
 ## Modelo e esforço iniciais (09/12/2026)
 - [x] Configurações > Sessões > "Modelo inicial" (Padrão do Claude Code, Fable, Opus, Opus 1M, Sonnet, Sonnet 1M, Haiku: os apelidos do `--model`) e "Esforço inicial" (Padrão, Baixo … Máximo: o `--effort`), ao lado do "Modo de permissão inicial". Só nas conversas novas (`Config::modelo_inicial`/`esforco_inicial`, lidos a cada abertura em `ajustes_da_abertura`); as retomadas e as derivadas voltam com o que tinham; valor fora da lista não vai. Testes: `preferencias` e `sessoes` (`modelo_e_esforco_iniciais_das_configuracoes_so_nas_conversas_novas`).
 
+## Barra lateral e Gemini do AI Pro (09/12/2026)
+- [x] Os agentes da barra lateral aparecem de corpo inteiro na ação do estado (`Avatares::pose`), em vez do rosto e dos ombros. Jogador: rebatendo, correndo, pedindo tempo ou no banco (o primeiro quadro, sem animar). Pessoa: digitando, esperando, de mão levantada ou sentada; de frente, digitar e sentar ficam parecidos. A escala é a maior inteira que cabe na moldura (`escala_do_corpo`), então fica nítido em qualquer escala da tela; nos subagentes (moldura de 30 px) os pés ficam de fora.
+- [x] O Gemini do AI Pro e do AI Ultra: o Neon (low a xhigh) e o Carbon (low a high), como o `agy models` lista numa conta do AI Pro; com um deles, o guia diz ao Claude que é uma segunda opinião forte em código, e a recomendação da segunda opinião com o Go e o AI Pro cita o Neon e o Carbon.
+
 ## Outros
 - [x] Entregas: não se aplica (no app original só aparece na página do celular, com o acesso remoto)
 - [ ] Codex

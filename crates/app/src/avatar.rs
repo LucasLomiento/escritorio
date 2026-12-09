@@ -1,5 +1,6 @@
-//! O avatar em pixel art da barra lateral (crate `arte`): o recorte de cabeça e ombros, ampliado por vizinho mais
-//! próximo já na escala da tela (o GPUI não amplia a imagem e o pixel fica nítido). A moldura recorta como o app
+//! Os avatares em pixel art (crate `arte`): na barra lateral, o boneco de corpo inteiro na ação do estado
+//! ([`Avatares::pose`]); nos outros lugares, o recorte de cabeça e ombros. Ampliados por vizinho mais próximo já na
+//! escala da tela (o GPUI não amplia a imagem e o pixel fica nítido). A moldura recorta como o app
 //! original: imagem centrada na horizontal e encostada embaixo.
 //!
 //! Dois estilos (Configurações > Aparência > Estilo dos agentes): jogadores de beisebol (o boné na cor do estado e,
@@ -20,6 +21,25 @@ pub fn jogada(status: AgentStatus) -> arte::Jogada {
         AgentStatus::Waiting => arte::Jogada::PedindoTempo,
         AgentStatus::Idle | AgentStatus::Done | AgentStatus::Offline => arte::Jogada::NoBanco,
     }
+}
+
+/// A pose da pessoa do escritório em cada estado (e se sentada): trabalhando digita, esperando o shell espera, precisando
+/// de você levanta a mão e o resto fica sentado.
+pub fn pose_da_pessoa(status: AgentStatus) -> (arte::Pose, Option<bool>) {
+    match status {
+        AgentStatus::Working => (arte::Pose::Type, Some(true)),
+        AgentStatus::Shell => (arte::Pose::Wait, None),
+        AgentStatus::Waiting => (arte::Pose::RaiseHand, Some(true)),
+        AgentStatus::Idle | AgentStatus::Done | AgentStatus::Offline => (arte::Pose::Sit, Some(true)),
+    }
+}
+
+/// Quantos pixels da tela por pixel do boneco cabem numa moldura de `altura` px (a maior escala inteira em que os 34
+/// pixels de altura cabem; no mínimo 1) e o tamanho da imagem em px da interface, para o pixel ficar nítido em qualquer
+/// escala da tela.
+pub fn escala_do_corpo(altura: f32, escala_tela: f32) -> (u32, f32, f32) {
+    let e = ((altura * escala_tela) / 34.0).floor().max(1.0) as u32;
+    (e, 24.0 * e as f32 / escala_tela, 34.0 * e as f32 / escala_tela)
 }
 
 /// Milissegundos de um relógio que só anda para a frente (o quadro das animações: todas andam juntas).
@@ -93,6 +113,27 @@ impl Avatares {
         self.guardar(format!("jogador:{j:?}:{base}"), || arte::avatar_jogador(a.seed, arte::Look::do_char(a.look), sub, parts.as_ref(), Some(j), escala))
     }
 
+    /// O boneco de corpo inteiro (24x34 pixels, ampliado por `escala`) parado na ação do `status` (o primeiro quadro, sem
+    /// animar): a barra lateral. Jogador: a jogada ([`jogada`]). Pessoa: digitando sentada quando trabalha, esperando
+    /// quando roda o shell, de mão levantada quando precisa de você e sentada no resto.
+    pub fn pose(&self, a: &AgentInfo, status: AgentStatus, escala: u32) -> Arc<RenderImage> {
+        let parts = a.parts.as_ref().and_then(arte::AppearanceParts::do_json);
+        let sub = a.kind == AgentKind::Sub;
+        let escala = escala.max(1);
+        let base = format!("{}:{}:{}:{}:{}", a.seed, a.look, sub, arte::parts_key(parts.as_ref()), escala);
+        let ap = || arte::aparencia_da_semente(a.seed, arte::Look::do_char(a.look), sub, parts.as_ref());
+        if self.jogadores() {
+            let j = jogada(status);
+            return self.guardar(format!("pose-jogador:{j:?}:{base}"), || arte::ampliar(&arte::jogador_quadro(&ap(), arte::numero_da_semente(a.seed), Some(j), 0), escala));
+        }
+        let (pose, sentado) = pose_da_pessoa(status);
+        self.guardar(format!("pose-pessoa:{pose:?}:{base}"), || {
+            let ap = ap();
+            let s = arte::desenhar_personagem(&arte::PedidoQuadro { pose, seated: sentado, ..arte::PedidoQuadro::parado(&ap) });
+            arte::ampliar(&arte::Imagem { largura: s.buf.w as u32, altura: s.buf.h as u32, rgba: s.buf.data }, escala)
+        })
+    }
+
     /// O jogador de corpo inteiro (24x34 pixels do boneco, ampliado por `escala`) na jogada do `status`, no quadro de
     /// `relogio` (ms): a gaveta do agente.
     pub fn corpo(&self, a: &AgentInfo, status: AgentStatus, escala: u32, relogio: u64) -> Arc<RenderImage> {
@@ -120,6 +161,24 @@ mod testes {
             "seed": 4242, "look": "m"
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_pose_de_corpo_inteiro_cabe_na_moldura_nitida() {
+        assert_eq!(escala_do_corpo(36., 1.0), (1, 24., 34.));
+        assert_eq!(escala_do_corpo(36., 2.0), (2, 24., 34.));
+        let (e, w, h) = escala_do_corpo(36., 1.5);
+        assert_eq!(e, 1);
+        assert!(h <= 36. && (w - 16.).abs() < 0.01);
+        let av = Avatares::default();
+        for jogadores in [true, false] {
+            av.definir_estilo(jogadores);
+            let trabalhando = av.pose(&agente(AgentStatus::Working), AgentStatus::Working, 1);
+            let parado = av.pose(&agente(AgentStatus::Idle), AgentStatus::Idle, 1);
+            let (w, h) = (trabalhando.size(0).width.0, trabalhando.size(0).height.0);
+            assert_eq!((w, h), (24, 34));
+            assert!(!Arc::ptr_eq(&trabalhando, &parado), "a ação muda com o estado");
+        }
     }
 
     #[test]

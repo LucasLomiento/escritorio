@@ -1618,19 +1618,21 @@ impl Principal {
             }))
             .when(esperando, |d| d.child(div().absolute().left_0().top(px(7.)).bottom(px(7.)).w(px(2.)).rounded(px(1.)).bg(t.st_esperando)))
             .child({
-                // 2 px de tela por pixel do boneco: imagem de 40x40 recortada pela moldura
-                let escala = (2.0 * self.escala_tela).round() as u32;
+                // o boneco de corpo inteiro na ação do estado (sentado, digitando, rebatendo…), no maior tamanho nítido que
+                // cabe na moldura; nos subagentes (moldura menor) os pés ficam de fora
+                let (escala, w, h) = crate::avatar::escala_do_corpo(36.0, self.escala_tela);
                 div()
                     .flex_none()
                     .size(px(tamanho_avatar))
                     .rounded(px(6.))
                     .overflow_hidden()
                     .flex()
-                    .items_end()
+                    .when(sub, |d| d.items_start())
+                    .when(!sub, |d| d.items_end())
                     .justify_center()
                     .bg(t.el_fundo)
                     .when(apagado, |d| d.opacity(0.6))
-                    .child(img(self.avatares.no_estado(a, status, escala)).flex_none().size(px(40.)))
+                    .child(img(self.avatares.pose(a, status, escala)).flex_none().w(px(w)).h(px(h)))
             })
             .child(
                 div()
