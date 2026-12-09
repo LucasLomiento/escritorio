@@ -110,7 +110,7 @@ digitar do Claude.
   com `setx NOME "valor"` num terminal e reabra o Bullpen; o Bullpen só confere se a variável existe. O pedido e os
   arquivos lidos vão para esse serviço. Serviços que só oferecem o Chat Completions não funcionam (o Codex não o usa
   mais). Nenhum serviço de terceiros foi conferido de verdade por esse caminho.
-- **Uma sessão com outra IA (opcional):** no painel do projeto ("Nova sessão com" ChatGPT, Gemini ou Nemotron) e no
+- **Uma sessão com outra IA (opcional):** no painel do projeto (a setinha do "Nova sessão" troca a IA do botão: Claude Code, ChatGPT, Gemini, Nemotron ou uma cadastrada) e no
   menu do projeto na barra lateral, uma sessão que roda o programa da outra IA no terminal, na pasta do projeto, no
   lugar do Claude Code: o `codex` (ChatGPT), o `agy` (Gemini), o `codex` com o provedor da NVIDIA (Nemotron) ou o
   de uma IA que você cadastrou, cada uma com o modelo das Configurações. Só aparecem as prontas: o Codex achado, o

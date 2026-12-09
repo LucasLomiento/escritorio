@@ -58,6 +58,11 @@ pub fn programa_da_sessao(id: &str) -> Option<sessoes::ProgramaDeOutraIa> {
     Some(sessoes::ProgramaDeOutraIa { ia: oi, programa: s.programa, args: s.args, env: s.env })
 }
 
+/// A cor do Claude Code ao lado das outras IAs (a bolinha do botão "Nova sessão" e do menu dele).
+pub fn cor_do_claude() -> gpui::Hsla {
+    crate::tema::cor("#d97757").unwrap_or_else(gpui::black)
+}
+
 /// A IA como vai com a sessão e com o agente do escritório (o tipo, o nome e a cor da camisa).
 pub fn outra_ia(ia: Ia) -> nucleo::tipos::OutraIa {
     nucleo::tipos::OutraIa { id: ia.chave().to_string(), nome: ia.nome().to_string(), cor: ponte_ias::sessao::cor(ia).to_string() }

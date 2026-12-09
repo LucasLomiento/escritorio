@@ -8,7 +8,8 @@
 //! a janela da conversa vai até ela, como uma sessão nova do Claude.
 
 use super::*;
-use crate::menu::ItemMenu;
+use crate::menu::{ItemMenu, Simbolo};
+use crate::outras_ias::cor_do_claude;
 use ponte_ias::Ia;
 
 /// A pasta (ou uma de cima dela) é um repositório git? (O `.git` pode ser uma pasta ou, num worktree, um arquivo.)
@@ -68,6 +69,47 @@ impl Principal {
             });
         })
         .detach();
+    }
+
+    /// A IA escolhida para o botão "Nova sessão" do painel do projeto, se ainda está pronta (senão, o Claude Code).
+    pub(super) fn ia_escolhida(&self) -> Option<Ia> {
+        self.ia_da_nova_sessao.filter(|ia| crate::outras_ias::sessoes_prontas().contains(ia))
+    }
+
+    /// O botão "Nova sessão" do painel do projeto: uma sessão nova na pasta com a IA escolhida (o Claude Code, por
+    /// padrão).
+    pub(super) fn nova_sessao_escolhida(&mut self, sala_id: String, cx: &mut Context<Self>) {
+        match self.ia_escolhida() {
+            Some(ia) => self.sessao_de_outra_ia_na_sala(sala_id, ia, cx),
+            None => self.nova_conversa_na_sala(sala_id, cx),
+        }
+    }
+
+    /// A setinha do "Nova sessão": o menu que só troca a IA do botão (o Claude Code e as prontas; a escolhida com ✓).
+    pub(super) fn escolher_ia_da_nova_sessao(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let atual = self.ia_escolhida();
+        let marca = |sim: bool| if sim { "✓" } else { "" };
+        let mut itens = vec![
+            ItemMenu::novo("Claude Code", self.agir(|p, _, cx| p.trocar_ia_da_nova_sessao(None, cx)))
+                .simbolo(Simbolo::Cor(cor_do_claude()))
+                .atalho(marca(atual.is_none()))
+                .dica(Some(tr!("O Claude Code numa sessão nova na pasta do projeto").into())),
+        ];
+        for ia in crate::outras_ias::sessoes_prontas() {
+            let cor = crate::tema::cor(ponte_ias::sessao::cor(ia)).unwrap_or_else(cor_do_claude);
+            itens.push(
+                ItemMenu::novo(ia.nome(), self.agir(move |p, _, cx| p.trocar_ia_da_nova_sessao(Some(ia), cx)))
+                    .simbolo(Simbolo::Cor(cor))
+                    .atalho(marca(atual == Some(ia)))
+                    .dica(Some(trf!("O programa do {ia} no terminal, na pasta do projeto (no lugar do Claude Code)", ia = ia.nome()))),
+            );
+        }
+        self.abrir_menu(x, y, itens, cx);
+    }
+
+    fn trocar_ia_da_nova_sessao(&mut self, ia: Option<Ia>, cx: &mut Context<Self>) {
+        self.ia_da_nova_sessao = ia;
+        cx.notify();
     }
 
     /// Os itens de abrir sessão de um projeto: Nova conversa (o Claude Code) e Nova sessão com cada IA pronta.

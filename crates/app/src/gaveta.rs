@@ -538,8 +538,73 @@ pub fn formatar_tokens(n: u64) -> String {
     trf!("{n} mi", n = traducao::decimal(format!("{:.1}", n as f64 / 1_000_000.0)))
 }
 
+/// O "Nova sessão" do painel do projeto: a bolinha e o nome da IA escolhida (o Claude Code, por padrão) e, com outras
+/// IAs prontas, a setinha que abre o menu para trocar a escolhida (sem abrir sessão).
+fn botao_nova_sessao(
+    t: &Tema,
+    escolhida: Option<ponte_ias::Ia>,
+    ha_outras_ias: bool,
+    ao_nova: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    ao_escolher_ia: impl Fn((f32, f32), &mut gpui::Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let (nome, cor) = match escolhida {
+        Some(ia) => (ia.nome().to_string(), crate::tema::cor(ponte_ias::sessao::cor(ia)).unwrap_or(t.foco)),
+        None => ("Claude".to_string(), crate::outras_ias::cor_do_claude()),
+    };
+    let dica = match escolhida {
+        Some(ia) => trf!("O programa do {ia} no terminal, na pasta do projeto (no lugar do Claude Code)", ia = ia.nome()),
+        None => tr!("O Claude Code numa sessão nova na pasta do projeto").to_string(),
+    };
+    div()
+        .flex()
+        .h(px(28.))
+        .rounded(px(6.))
+        .bg(t.el_fundo)
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .child(
+            div()
+                .id("sala-nova")
+                .debug_selector(|| "sala-nova".to_string())
+                .h_full()
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(6.))
+                .when(ha_outras_ias, |d| d.rounded_r(px(0.)))
+                .hover(|d| d.bg(t.el_hover))
+                .tooltip(crate::dica::dica(dica))
+                .on_click(move |_, w, cx| ao_nova(w, cx))
+                .when(ha_outras_ias, |d| d.child(div().flex_none().size(px(8.)).rounded_full().bg(cor)))
+                .child(tr!("Nova sessão"))
+                .when(ha_outras_ias, |d| d.child(div().max_w(px(80.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t.apagado).child(nome))),
+        )
+        .when(ha_outras_ias, |d| {
+            d.child(div().w(px(1.)).my(px(6.)).bg(t.linha)).child(
+                div()
+                    .id("sala-nova-escolher")
+                    .debug_selector(|| "sala-nova-escolher".to_string())
+                    .h_full()
+                    .w(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_r(px(6.))
+                    .hover(|d| d.bg(t.el_hover))
+                    .tooltip(crate::dica::dica(tr!("Trocar a IA da nova sessão")))
+                    .on_click(move |e, w, cx| {
+                        let p = e.position();
+                        ao_escolher_ia((f32::from(p.x) - 120., f32::from(p.y) + 14.), w, cx)
+                    })
+                    .child(svg().path("icons/chevron-down.svg").size(px(12.)).text_color(t.fraco)),
+            )
+        })
+}
+
 /// O painel da sala (clique no nome da sala): cor, nome, pasta, conta, "Continuar conversa", "Nova sessão", os agentes
-/// e a atividade recente.
+/// e a atividade recente. O "Nova sessão" abre com a IA `escolhida` (`None`: o Claude Code); com outras IAs prontas
+/// (`ha_outras_ias`), a setinha ao lado dele só troca a escolhida (`ao_escolher_ia`, com a posição do menu).
 #[allow(clippy::too_many_arguments)]
 pub fn render_sala(
     sala: &nucleo::tipos::RoomInfo,
@@ -553,8 +618,9 @@ pub fn render_sala(
     ao_continuar: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     ao_nova: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     ao_historico: impl Fn((f32, f32), &mut gpui::Window, &mut gpui::App) + 'static,
-    outras_ias: Vec<ponte_ias::Ia>,
-    ao_outra_ia: impl Fn(ponte_ias::Ia, &mut gpui::Window, &mut gpui::App) + 'static,
+    escolhida: Option<ponte_ias::Ia>,
+    ha_outras_ias: bool,
+    ao_escolher_ia: impl Fn((f32, f32), &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     let casa = snap.meta.casa.clone().or_else(|| Some(nucleo::caminhos::casa()));
     let agentes: Vec<&AgentInfo> = snap.agents.iter().filter(|a| a.room_id == sala.id).collect();
@@ -639,8 +705,9 @@ pub fn render_sala(
                         .flex()
                         .gap(px(6.))
                         .mt(px(10.))
-                        .child(botao("sala-continuar", tr!("Continuar conversa")).on_click(move |_, w, cx| ao_continuar(w, cx)))
-                        .child(botao("sala-nova", tr!("Nova sessão")).on_click(move |_, w, cx| ao_nova(w, cx)))
+                        // "Continuar" curto: o painel é estreito e o "Nova sessão" mostra o nome da IA escolhida
+                        .child(botao("sala-continuar", tr!("Continuar")).tooltip(crate::dica::dica(tr!("Continuar a última conversa desta pasta"))).on_click(move |_, w, cx| ao_continuar(w, cx)))
+                        .child(botao_nova_sessao(t, escolhida, ha_outras_ias, ao_nova, ao_escolher_ia))
                         // o histórico de conversas da pasta (o relógio da extensão do VS Code): retomar uma fechada
                         .child(
                             div()
@@ -661,40 +728,6 @@ pub fn render_sala(
                                 .child(svg().path("icons/rotate-ccw-clock.svg").size(px(15.)).text_color(t.texto)),
                         ),
                 )
-                // as sessões de outras IAs prontas neste computador: o programa da IA no terminal, no lugar do Claude Code
-                .when(!outras_ias.is_empty(), |d| {
-                    let ao_outra_ia = std::rc::Rc::new(ao_outra_ia);
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(6.))
-                            .mt(px(8.))
-                            .child(div().text_size(px(12.)).text_color(t.apagado).child(tr!("Nova sessão com")))
-                            .children(outras_ias.iter().map(|ia| {
-                                let (ia, f) = (*ia, ao_outra_ia.clone());
-                                let cor = crate::tema::cor(ponte_ias::sessao::cor(ia)).unwrap_or(t.foco);
-                                div()
-                                    .id(SharedString::from(format!("sala-nova-ia:{}", ia.chave())))
-                                    .debug_selector(move || format!("sala-nova-ia:{}", ia.chave()))
-                                    .h(px(28.))
-                                    .px(px(10.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .rounded(px(6.))
-                                    .bg(t.el_fundo)
-                                    .hover(|d| d.bg(t.el_hover))
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .tooltip(crate::dica::dica(trf!("O programa do {ia} no terminal, na pasta do projeto (no lugar do Claude Code)", ia = ia.nome())))
-                                    .on_click(move |_, w, cx| f(ia, w, cx))
-                                    .child(div().flex_none().size(px(8.)).rounded_full().bg(cor))
-                                    .child(ia.nome())
-                            })),
-                    )
-                })
                 .children(erro.map(|e| div().mt(px(8.)).text_size(px(12.)).text_color(t.erro).child(e)))
                 .child(secao(t, tr!("Agentes"), Some(agentes.len().to_string())).children(agentes.iter().map(|a| {
                     let est = modelo::estado_da_linha(a, a.status, agora);

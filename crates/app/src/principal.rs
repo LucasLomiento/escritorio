@@ -221,6 +221,9 @@ pub struct Principal {
     /// O painel da sala (id da sala) e o último erro de "Nova sessão"/"Continuar conversa".
     gaveta_sala: Option<String>,
     erro_sala: Option<String>,
+    /// A IA do botão "Nova sessão" do painel do projeto (`None`: o Claude Code, o padrão a cada abertura do app),
+    /// trocada pela setinha dele.
+    ia_da_nova_sessao: Option<ponte_ias::Ia>,
     /// O popover das sessões de fora (ícone de importar) aberto.
     externos_aberto: bool,
     /// O foco da janela (os atalhos de uma tecla só valem fora dos campos de texto e do terminal).
@@ -451,6 +454,7 @@ impl Principal {
             estado_gaveta: Default::default(),
             gaveta_sala: None,
             erro_sala: None,
+            ia_da_nova_sessao: None,
             externos_aberto: false,
             foco: cx.focus_handle(),
             ajuda_aberta: false,
@@ -2052,7 +2056,7 @@ impl Principal {
             let t = Tema::global(cx).clone();
             let fraca = cx.entity().downgrade();
             let (f1, f2, f3, f4, f5) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca.clone(), fraca);
-            let (s2, s3, s4, s5) = (sid.clone(), sid.clone(), sid.clone(), sid.clone());
+            let (s2, s3, s4) = (sid.clone(), sid.clone(), sid.clone());
             return Some(crate::gaveta::render_sala(
                 sala,
                 snap,
@@ -2073,16 +2077,16 @@ impl Principal {
                 },
                 move |_, cx| {
                     let s3 = s3.clone();
-                    let _ = f3.update(cx, |this: &mut Principal, cx| this.sessao_na_sala(s3, false, cx));
+                    let _ = f3.update(cx, |this: &mut Principal, cx| this.nova_sessao_escolhida(s3, cx));
                 },
                 move |pos, w, cx| {
                     let s4 = s4.clone();
                     let _ = f4.update(cx, |this: &mut Principal, cx| this.alternar_historico_pasta(&s4, pos, w, cx));
                 },
-                crate::outras_ias::sessoes_prontas(),
-                move |ia, _, cx| {
-                    let s5 = s5.clone();
-                    let _ = f5.update(cx, |this: &mut Principal, cx| this.sessao_de_outra_ia_na_sala(s5, ia, cx));
+                self.ia_escolhida(),
+                !crate::outras_ias::sessoes_prontas().is_empty(),
+                move |(x, y), _, cx| {
+                    let _ = f5.update(cx, |this: &mut Principal, cx| this.escolher_ia_da_nova_sessao(x, y, cx));
                 },
             ));
         }

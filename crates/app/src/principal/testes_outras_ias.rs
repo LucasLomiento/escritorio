@@ -118,22 +118,31 @@ fn cabecalho_do_projeto_mais_e_menu_com_as_ias_prontas() {
 }
 
 #[test]
-fn painel_do_projeto_oferece_so_as_ias_prontas() {
+fn painel_do_projeto_nova_sessao_com_a_ia_escolhida_na_setinha() {
     prontas(Some(vec![Ia::Gemini]));
     let pasta = pasta_com(&["a.txt"]);
     let mut cx = TestAppContext::single();
     let (p, vcx) = janela(&mut cx, snapshot(pasta.path(), &["ag1"]), Lugar::Embaixo);
     p.update(vcx, |p, cx| p.abrir_sala("sala", cx));
     redesenhar(vcx);
-    assert!(vcx.debug_bounds("sala-nova").is_some());
-    assert!(vcx.debug_bounds("sala-nova-ia:gemini").is_some());
-    assert!(vcx.debug_bounds("sala-nova-ia:chatgpt").is_none() && vcx.debug_bounds("sala-nova-ia:nemotron").is_none());
-    clicar(vcx, "sala-nova-ia:gemini");
-    assert_eq!(pedidos(&p, vcx), [("sala".to_string(), Some("gemini".to_string()))]);
+    // por padrão, o Claude Code
+    clicar(vcx, "sala-nova");
+    assert_eq!(pedidos(&p, vcx), [("sala".to_string(), None)]);
+    // a setinha só troca a escolhida (o Claude Code e as prontas): nada abre
+    clicar(vcx, "sala-nova-escolher");
+    assert_eq!(rotulos(&p, vcx), ["Claude Code", "Gemini"]);
+    escolher(&p, vcx, "Gemini");
+    assert_eq!(pedidos(&p, vcx).len(), 1);
+    assert_eq!(p.read_with(vcx, |p, _| p.ia_escolhida()), Some(Ia::Gemini));
+    clicar(vcx, "sala-nova");
+    assert_eq!(pedidos(&p, vcx)[1], ("sala".to_string(), Some("gemini".to_string())));
     // sem sessões de verdade nos testes: o aviso no painel do projeto, nada aberto
     assert!(p.read_with(vcx, |p, _| p.erro_sala.is_some()));
+    // a escolhida deixou de estar pronta: volta o Claude Code, e sem outras IAs a setinha some
     prontas(Some(Vec::new()));
     redesenhar(vcx);
-    assert!(vcx.debug_bounds("sala-nova-ia:gemini").is_none());
+    assert!(vcx.debug_bounds("sala-nova-escolher").is_none());
+    clicar(vcx, "sala-nova");
+    assert_eq!(pedidos(&p, vcx)[2], ("sala".to_string(), None));
     prontas(None);
 }
