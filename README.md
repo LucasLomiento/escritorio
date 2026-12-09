@@ -99,6 +99,12 @@ digitar do Claude.
   Codex 0.174 com o Responses API (`wire_api = "responses"`) e esse modelo foi conferido respondendo de verdade; os
   outros modelos, não. Com o Codex do npm, o Bullpen roda o `codex.exe` do pacote direto (os argumentos não passam
   pelo cmd.exe).
+- **Ferramentas de imagem locais:** do mesmo servidor, o Claude Code ganha `pixelizar_imagem` (deixa uma imagem, um
+  rascunho gerado por IA ou um pixel art ampliado, em pixel art limpo: acha a grade sozinho ou usa o tamanho dado, fica
+  com a cor dominante de cada célula, passa para uma paleta `.gpl`/`.hex`/de imagem ou reduz a N cores e tira o fundo)
+  e `comparar_imagens` (o que mudou entre duas capturas de tela: a porcentagem, as regiões e uma imagem da diferença).
+  Rodam só no seu computador, sem IA nenhuma e sem limite do dia, gravam só na pasta da sessão e nunca por cima da
+  imagem de entrada. Vêm ligadas; para desligar, Configurações > Outras IAs > Ferramentas de imagem locais.
 - **Conversa, como a extensão do VS Code (opcional):** em Configurações > Sessões, "Abrir sessões em: Conversa" abre
   as sessões novas numa conversa do próprio app, ligada ao mesmo Claude Code pelo modo SDK: o prompt numa caixa, cada
   ferramenta numa linha que abre com a entrada e a saída, as edições com o diff colorido, e embaixo da caixa anexar,
@@ -283,6 +289,9 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
   Gemini CLI) instalados por você, com as suas contas, e só quando o Claude Code chama a ferramenta (com a permissão
   dele). O Nemotron também vai pelo seu Codex CLI, para a API da NVIDIA, com a chave da sua variável de ambiente
   (que o Bullpen não lê nem guarda): o pedido e os arquivos lidos vão para os servidores da NVIDIA.
+  dele).
+- As ferramentas de imagem locais (pixelizar e comparar imagens) não falam com nada: leem e gravam arquivos neste
+  computador.
 
 ## Compilar
 

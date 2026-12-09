@@ -1,5 +1,6 @@
 //! O registro das chamadas, em `<dados>/outras-ias/registro.jsonl` (uma linha por chamada: a data, a IA, a pasta, o
-//! começo do pedido, o tamanho da resposta, o tempo e o erro). Passando de [`MAX_BYTES`], fica só a metade mais nova.
+//! começo do pedido, o tamanho da resposta, o tempo e o erro; nas ferramentas locais, como as de imagem, o nome da
+//! ferramenta e os caminhos no lugar da IA e do pedido). Passando de [`MAX_BYTES`], fica só a metade mais nova.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -36,11 +37,35 @@ pub fn arquivo(dados: &Path) -> PathBuf {
     dados.join("registro.jsonl")
 }
 
+/// Uma chamada a uma ferramenta local (sem IA: `pixelizar_imagem`, `comparar_imagens`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntradaLocal {
+    pub em: String,
+    pub ferramenta: String,
+    pub pasta: String,
+    /// Os caminhos dos argumentos (entradas e saídas).
+    #[serde(default)]
+    pub caminhos: Vec<String>,
+    pub ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erro: Option<String>,
+}
+
 /// Anota uma chamada (e corta o arquivo se passou do tamanho).
 pub fn anotar(dados: &Path, e: &Entrada) -> io::Result<()> {
     let mut e = e.clone();
     e.pedido = crate::cortar(&e.pedido, MAX_PEDIDO);
-    let mut linha = serde_json::to_string(&e).map_err(io::Error::other)?;
+    anotar_linha(dados, serde_json::to_string(&e).map_err(io::Error::other)?)
+}
+
+/// Anota uma chamada a uma ferramenta local.
+pub fn anotar_local(dados: &Path, e: &EntradaLocal) -> io::Result<()> {
+    let mut e = e.clone();
+    e.caminhos = e.caminhos.iter().map(|c| crate::cortar(c, MAX_PEDIDO)).collect();
+    anotar_linha(dados, serde_json::to_string(&e).map_err(io::Error::other)?)
+}
+
+fn anotar_linha(dados: &Path, mut linha: String) -> io::Result<()> {
     linha.push('\n');
     crate::contagem::com_trava(dados, || {
         fs::create_dir_all(dados)?;
@@ -77,8 +102,14 @@ fn cortar_arquivo(arq: &Path) -> io::Result<()> {
     })
 }
 
-/// As chamadas anotadas, da mais velha para a mais nova (as linhas ilegíveis ficam de fora).
+/// As chamadas às IAs anotadas, da mais velha para a mais nova (as linhas ilegíveis e as das ferramentas locais ficam de
+/// fora).
 pub fn ler(dados: &Path) -> Vec<Entrada> {
+    fs::read_to_string(arquivo(dados)).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// As chamadas às ferramentas locais anotadas, da mais velha para a mais nova.
+pub fn ler_locais(dados: &Path) -> Vec<EntradaLocal> {
     fs::read_to_string(arquivo(dados)).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
@@ -103,6 +134,17 @@ mod testes {
         let bruto = fs::read_to_string(arquivo(&dados)).unwrap();
         assert!(bruto.lines().next().unwrap().contains("\"ia\":\"gemini\""));
         assert!(!bruto.lines().next().unwrap().contains("erro"));
+    }
+
+    #[test]
+    fn as_locais_ficam_no_mesmo_arquivo_sem_misturar() {
+        let dir = tempfile::tempdir().unwrap();
+        let dados = dir.path().to_path_buf();
+        anotar(&dados, &entrada(1, None)).unwrap();
+        let local = EntradaLocal { em: "2026-12-08T10:00:00-03:00".into(), ferramenta: "comparar_imagens".into(), pasta: "/p".into(), caminhos: vec!["a.png".into(), "b.png".into()], ms: 3, erro: None };
+        anotar_local(&dados, &local).unwrap();
+        assert_eq!(ler(&dados).len(), 1);
+        assert_eq!(ler_locais(&dados), [local]);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! (só as IAs ligadas e com o programa instalado) e ao `tools/call` (cada chamada numa thread: o Claude pode pedir às
 //! duas ao mesmo tempo). O `notifications/cancelled` encerra a chamada; a entrada fechada (o Claude Code saiu) encerra
 //! todas. Sem login, a primeira chamada devolve o erro e a ferramenta sai da lista (`notifications/tools/list_changed`)
-//! até a próxima sessão.
+//! até a próxima sessão. As ferramentas de imagem locais ([`crate::imagens`]), se ligadas, entram na mesma lista.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -181,7 +181,12 @@ impl Servidor {
     /// As ferramentas disponíveis agora.
     pub fn ferramentas(&self) -> Vec<Value> {
         let sem = trava(&self.sem_login).clone();
-        self.programas.iter().filter(|(ia, _)| !sem.contains(ia)).map(|(ia, _)| definicao(*ia, self.ajustes.da(*ia).modo)).collect()
+        let mut v: Vec<Value> = self.programas.iter().filter(|(ia, _)| !sem.contains(ia)).map(|(ia, _)| definicao(*ia, self.ajustes.da(*ia).modo)).collect();
+        // as ferramentas de imagem locais (sem IA), se ligadas nas Configurações
+        if self.ajustes.ferramentas_de_imagem {
+            v.extend(crate::imagens::definicoes());
+        }
+        v
     }
 
     fn programa(&self, ia: Ia) -> Option<&Path> {
@@ -194,6 +199,12 @@ impl Servidor {
     /// Uma chamada: o resultado da ferramenta, ou `None` se o cliente cancelou.
     fn chamar(&self, params: &Value, cancelado: &AtomicBool) -> Option<Value> {
         let nome = params.get("name").and_then(Value::as_str).unwrap_or("");
+        if self.ajustes.ferramentas_de_imagem && crate::imagens::FERRAMENTAS.contains(&nome) {
+            let a = params.get("arguments").cloned().unwrap_or(Value::Null);
+            let r = crate::imagens::atender(nome, &a, &self.pasta, &self.ajustes.dados);
+            // cancelada: o cliente não espera resposta
+            return (!cancelado.load(Ordering::SeqCst)).then_some(r);
+        }
         let Some((ia, programa)) = Ia::da_ferramenta(nome).and_then(|ia| self.programa(ia).map(|p| (ia, p.to_path_buf()))) else {
             return Some(resultado(&trf!("ferramenta desconhecida: {nome}", nome), true));
         };

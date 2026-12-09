@@ -1,6 +1,6 @@
 //! O que o app passa ao Claude Code ao abrir uma sessão: `--mcp-config=<dados>/outras-ias/mcp.json` (o servidor
-//! `bullpen`, com os ajustes no `env`) e `--append-system-prompt` com o guia. Sem nenhuma IA ligada e instalada (ou sem
-//! o programa do servidor), nenhum argumento: o Claude Code abre exatamente como sem esta função. Nada vai para o
+//! `bullpen`, com os ajustes no `env`) e `--append-system-prompt` com o guia. Sem nenhuma IA ligada e instalada e sem as
+//! ferramentas de imagem locais (ou sem o programa do servidor), nenhum argumento: o Claude Code abre exatamente como sem esta função. Nada vai para o
 //! `~/.claude` nem para o projeto; o `--strict-mcp-config` fica de fora (os servidores MCP da pessoa continuam).
 
 use std::ffi::OsStr;
@@ -95,7 +95,8 @@ pub fn ligadas(ajustes: &mut Ajustes, path: Option<&OsStr>, tem_chave: bool) -> 
     v
 }
 
-/// Os argumentos do `claude` para uma sessão: vazio sem nenhuma IA ligada e instalada ou sem o servidor; senão grava o
+/// Os argumentos do `claude` para uma sessão: vazio sem nenhuma IA ligada e instalada (e sem as ferramentas de imagem
+/// locais) ou sem o servidor; senão grava o
 /// arquivo do `--mcp-config` e devolve `--mcp-config=<arquivo>` e `--append-system-prompt <guia>`. O `=` deixa o
 /// `--mcp-config` (que aceita vários arquivos) com um só, qualquer que seja o argumento seguinte. O Nemotron conta só
 /// com a variável da chave da NVIDIA no ambiente do app (que o Claude Code e o servidor herdam).
@@ -107,12 +108,13 @@ pub fn args_do_claude(ajustes: Ajustes, texto_do_guia: &str, servidor: Option<&P
 pub fn args_do_claude_com(mut ajustes: Ajustes, texto_do_guia: &str, servidor: Option<&Path>, path: Option<&OsStr>, tem_chave: bool) -> Vec<String> {
     let ligadas = ligadas(&mut ajustes, path, tem_chave);
     let Some(servidor) = servidor.filter(|s| s.is_file()) else { return Vec::new() };
-    if ligadas.is_empty() {
+    // as ferramentas de imagem locais também precisam do servidor, mesmo sem nenhuma IA
+    if ligadas.is_empty() && !ajustes.ferramentas_de_imagem {
         return Vec::new();
     }
     let servidor = copia_do_servidor(servidor, &ajustes.dados);
     match escrever(&ajustes, &servidor) {
-        Ok(arq) => vec![format!("--mcp-config={}", arq.display()), "--append-system-prompt".to_string(), guia::montar(texto_do_guia, &ligadas)],
+        Ok(arq) => vec![format!("--mcp-config={}", arq.display()), "--append-system-prompt".to_string(), guia::completo(texto_do_guia, &ligadas, ajustes.ferramentas_de_imagem)],
         Err(e) => {
             eprintln!("escritorio-ias: não consegui gravar {}: {e}", arquivo(&ajustes.dados).display());
             Vec::new()
@@ -223,6 +225,27 @@ mod testes {
         let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["bullpen"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
         assert_eq!(lidos.nemotron.programa.as_deref(), Some(codex.as_path()));
         assert_eq!(lidos.modelo_nemotron(), "nvidia/nemotron-3-ultra-550b-a55b");
+    }
+
+    #[test]
+    fn so_as_ferramentas_de_imagem_tambem_passam_o_servidor() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let servidor = programa_falso(dir.path(), "escritorio-ias");
+        let path = std::env::join_paths([&bin]).unwrap();
+        let dados = dir.path().join("dados");
+        // nenhuma IA ligada, só as ferramentas de imagem: o servidor e só o parágrafo delas
+        let a = Ajustes { dados: dados.clone(), ferramentas_de_imagem: true, ..Default::default() };
+        let args = args_do_claude(a, "texto da pessoa", Some(&servidor), Some(&path));
+        assert_eq!(args.len(), 3);
+        assert_eq!(args[2], guia::GUIA_IMAGENS);
+        let mcp: serde_json::Value = serde_json::from_slice(&fs::read(arquivo(&dados)).unwrap()).unwrap();
+        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["bullpen"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
+        assert!(lidos.ferramentas_de_imagem);
+        // sem o servidor, nada
+        let a = Ajustes { dados, ferramentas_de_imagem: true, ..Default::default() };
+        assert!(args_do_claude(a, "", None, Some(&path)).is_empty());
     }
 
     #[cfg(windows)]

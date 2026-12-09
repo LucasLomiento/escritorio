@@ -269,6 +269,10 @@ pub struct Ajustes {
     /// O tempo máximo de uma chamada, em segundos (0 = o padrão, 10 minutos).
     #[serde(skip_serializing_if = "eh_zero")]
     pub tempo_maximo_s: u64,
+    /// As ferramentas de imagem locais (`pixelizar_imagem` e `comparar_imagens`, ver [`crate::imagens`]): sem IA
+    /// nenhuma, só neste computador. Sem o campo (um app de antes delas), desligadas; o app manda o que está nas
+    /// Configurações (ligadas por padrão).
+    pub ferramentas_de_imagem: bool,
 }
 
 fn eh_zero(n: &u64) -> bool {
