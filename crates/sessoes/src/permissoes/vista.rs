@@ -312,7 +312,7 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> V
     }
     // as outras IAs do app: "Gemini(pedido)" em vez do nome cru da ferramenta
     if let Some(ia) = nucleo::conversa::outra_ia(name) {
-        return com(titled(ia, s("prompt")), text_input(Some(&nucleo::conversa::pedido_a_outra_ia(input)), InputKind::Text));
+        return com(titled(&ia, s("prompt")), text_input(Some(&nucleo::conversa::pedido_a_outra_ia(input)), InputKind::Text));
     }
     // as ferramentas de imagem do app: "Gerar imagem(pedido)", "Pixelizar(entrada)", "Comparar imagens(a)"
     if let Some((nome, chave)) = nucleo::conversa::ferramenta_de_imagem(name) {
@@ -366,6 +366,8 @@ mod testes {
         assert_eq!(ia.input.as_deref(), Some("Resuma o log\n\nlogs/a.log"));
         assert_eq!(tool_view("mcp__bullpen__pedir_ao_chatgpt", &v(json!({"prompt": "Revise"})), None).title, "ChatGPT(Revise)");
         assert_eq!(tool_view("mcp__bullpen__pedir_ao_nemotron", &v(json!({"prompt": "Resuma o build"})), None).title, "Nemotron(Resuma o build)");
+        // uma IA cadastrada (sem o nome que o app passa: o id com maiúsculas)
+        assert_eq!(tool_view("mcp__bullpen__pedir_ao_outro_servico", &v(json!({"prompt": "Traduza"})), None).title, "Outro Servico(Traduza)");
         let gi = tool_view("mcp__bullpen__gerar_imagem", &v(json!({"prompt": "Um gato", "output": "/p/gato.png"})), Some("/p"));
         assert_eq!(gi.title, "Gerar imagem(Um gato)");
         assert!(gi.input.as_deref().is_some_and(|i| i.contains("gato.png") && !i.contains("Um gato")), "{:?}", gi.input);

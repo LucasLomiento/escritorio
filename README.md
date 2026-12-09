@@ -99,6 +99,17 @@ digitar do Claude.
   Codex 0.174 com o Responses API (`wire_api = "responses"`) e esse modelo foi conferido respondendo de verdade; os
   outros modelos, não. Com o Codex do npm, o Bullpen roda o `codex.exe` do pacote direto (os argumentos não passam
   pelo cmd.exe).
+- **O modelo de cada IA:** nas mesmas Configurações, o ChatGPT e o Gemini (pelo `agy`) têm um seletor de modelo:
+  "Padrão do Codex"/"Padrão do Antigravity" (o programa escolhe), os modelos da documentação de cada um (os que o seu
+  plano não inclui aparecem marcados) ou "Outro", um id livre. O escolhido vai como `-m` ao Codex e `--model` ao `agy`
+  (não ao gerar imagem) e é dito ao Claude no guia.
+- **Suas IAs (opcional):** em Configurações > Outras IAs > Suas IAs, "Adicionar IA" cadastra outro serviço que fale a
+  Responses API da OpenAI (`/v1/responses`): o nome, o endereço `https://…/v1`, a variável de ambiente com a chave, o
+  modelo, se aceita imagens e para que serve. Cada uma vira a ferramenta `pedir_ao_<id>`, que roda o seu Codex CLI
+  com o provedor só daquela chamada, como o Nemotron, e entra em Quem faz o quê só se você escolher. Guarde a chave
+  com `setx NOME "valor"` num terminal e reabra o Bullpen; o Bullpen só confere se a variável existe. O pedido e os
+  arquivos lidos vão para esse serviço. Serviços que só oferecem o Chat Completions não funcionam (o Codex não o usa
+  mais). Nenhum serviço de terceiros foi conferido de verdade por esse caminho.
 - **Ferramentas de imagem locais:** do mesmo servidor, o Claude Code ganha `pixelizar_imagem` (deixa uma imagem, um
   rascunho gerado por IA ou um pixel art ampliado, em pixel art limpo: acha a grade sozinho ou usa o tamanho dado, fica
   com a cor dominante de cada célula, passa para uma paleta `.gpl`/`.hex`/de imagem ou reduz a N cores e tira o fundo)
@@ -288,8 +299,8 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 - As outras IAs vêm desligadas. Ligadas, quem fala com a OpenAI e o Google são o Codex CLI e o Antigravity CLI (ou o
   Gemini CLI) instalados por você, com as suas contas, e só quando o Claude Code chama a ferramenta (com a permissão
   dele). O Nemotron também vai pelo seu Codex CLI, para a API da NVIDIA, com a chave da sua variável de ambiente
-  (que o Bullpen não lê nem guarda): o pedido e os arquivos lidos vão para os servidores da NVIDIA.
-  dele).
+  (que o Bullpen não lê nem guarda): o pedido e os arquivos lidos vão para os servidores da NVIDIA. As IAs que você
+  cadastrar em Suas IAs vão do mesmo jeito para o endereço que você deu, com a chave da variável que você escolheu.
 - As ferramentas de imagem locais (pixelizar e comparar imagens) não falam com nada: leem e gravam arquivos neste
   computador.
 

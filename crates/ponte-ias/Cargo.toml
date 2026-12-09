@@ -5,8 +5,8 @@ edition.workspace = true
 publish.workspace = true
 
 # O servidor MCP do app (stdio, JSON-RPC 2.0) que dá ao Claude Code as ferramentas pedir_ao_chatgpt (o Codex CLI do
-# usuário), pedir_ao_gemini (o Antigravity CLI do usuário, ou o Gemini CLI) e pedir_ao_nemotron (o Codex CLI do
-# usuário com a API da NVIDIA), e gerar_imagem (o Codex ou o Antigravity CLI, conforme os planos). Um programa pequeno, sem a interface: o
+# usuário), pedir_ao_gemini (o Antigravity CLI do usuário, ou o Gemini CLI), pedir_ao_nemotron (o Codex CLI do
+# usuário com a API da NVIDIA) e uma pedir_ao_<id> para cada IA cadastrada (o Codex CLI com a API dela), e gerar_imagem (o Codex ou o Antigravity CLI, conforme os planos). Um programa pequeno, sem a interface: o
 # Claude Code o abre a cada sessão. A biblioteca também monta, para o app, o arquivo --mcp-config e o guia do
 # --append-system-prompt.
 [lib]
