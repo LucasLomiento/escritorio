@@ -1,5 +1,5 @@
-//! No Windows: embute no executável o ícone do programa (o logo do campo, recurso 1: o do arquivo e o que o GPUI põe na
-//! janela), o do logo alternativo (o home plate, recurso 2: o app o põe na janela se escolhido nas Configurações, ver
+//! No Windows: embute no executável o ícone do programa (o home plate, recurso 1: o do arquivo e o que o GPUI põe na
+//! janela), o do logo alternativo (o campo, recurso 2: o app o põe na janela se escolhido nas Configurações, ver
 //! `marca`) e o nome e a versão (o que o Explorador e o Gerenciador de Tarefas mostram). Nos outros sistemas não faz
 //! nada.
 
@@ -21,8 +21,8 @@ fn main() {
     let caminho_homeplate = homeplate.to_string_lossy().replace('\\', "\\\\");
     let rc = format!(
         r#"#pragma code_page(65001)
-1 ICON "{caminho}"
-2 ICON "{caminho_homeplate}"
+1 ICON "{caminho_homeplate}"
+2 ICON "{caminho}"
 
 1 VERSIONINFO
 FILEVERSION {a},{b},{c},0

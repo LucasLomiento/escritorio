@@ -288,7 +288,7 @@ fn item_logo(t: &Tema, p: &Preferencias) -> Item {
     Item::novo(
         Categoria::Aparencia,
         tr!("Logo do app"),
-        tr!("O desenho da barra de cima, da janela e das notificações. O ícone do programa e do instalador continua o campo."),
+        tr!("O desenho da barra de cima, da janela e das notificações. O ícone do programa, dos atalhos e do instalador é sempre o home plate."),
         div().flex().child(opcoes),
     )
 }

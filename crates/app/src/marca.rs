@@ -1,18 +1,18 @@
-//! O logo do app (a marca do Bullpen), escolhido em Configurações > Aparência: o campo de beisebol (o padrão) ou o home
-//! plate com o `>_`. Os desenhos saem de `ferramentas/logo.ps1` (pixel art numa grade de 16x16) para
+//! O logo do app (a marca do Bullpen), escolhido em Configurações > Aparência: o home plate com o `>_` (o padrão) ou o
+//! campo de beisebol. Os desenhos saem de `ferramentas/logo.ps1` (pixel art numa grade de 16x16) para
 //! `assets/brand/`. Trocar o logo com o app aberto troca a marca da barra de cima e, no Windows, o ícone das janelas
-//! (`WM_SETICON`, com os ícones embutidos no executável pelo `build.rs`: recurso 1 o campo, 2 o home plate) e o das
-//! notificações (o `IconUri` do AppUserModelID). O ícone do arquivo `.exe`, o do instalador e o dos atalhos continuam o
-//! campo; no Linux a notificação usa um ícone do sistema.
+//! (`WM_SETICON`, com os ícones embutidos no executável pelo `build.rs`: recurso 1 o home plate, 2 o campo) e o das
+//! notificações (o `IconUri` do AppUserModelID). O ícone do arquivo `.exe`, o do instalador e o dos atalhos são o home
+//! plate (o recurso 1 e o `homeplate.ico`); no Linux, o `homeplate-512.png`, e a notificação usa um ícone do sistema.
 
 use gpui::{App, Image, ImageFormat};
 use std::sync::{Arc, LazyLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Logo {
-    /// O campo de beisebol (o logo principal).
+    /// O campo de beisebol (o primeiro logo).
     Campo,
-    /// A base do rebatedor com o prompt `>_`.
+    /// A base do rebatedor com o prompt `>_` (o logo principal).
     HomePlate,
 }
 
@@ -20,7 +20,7 @@ static IMAGEM_CAMPO: LazyLock<Arc<Image>> = LazyLock::new(|| Arc::new(Image::fro
 static IMAGEM_HOME_PLATE: LazyLock<Arc<Image>> = LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Png, Logo::HomePlate.png().to_vec())));
 
 impl Logo {
-    pub const TODOS: [Logo; 2] = [Logo::Campo, Logo::HomePlate];
+    pub const TODOS: [Logo; 2] = [Logo::HomePlate, Logo::Campo];
 
     /// A chave guardada nas preferências.
     pub fn chave(self) -> &'static str {
@@ -30,9 +30,9 @@ impl Logo {
         }
     }
 
-    /// O logo de uma chave das preferências: vazia ou desconhecida (uma versão mais nova) é o campo.
+    /// O logo de uma chave das preferências: vazia ou desconhecida (uma versão mais nova) é o home plate.
     pub fn da_chave(chave: &str) -> Logo {
-        Logo::TODOS.into_iter().find(|l| l.chave() == chave).unwrap_or(Logo::Campo)
+        Logo::TODOS.into_iter().find(|l| l.chave() == chave).unwrap_or(Logo::HomePlate)
     }
 
     pub fn nome(self) -> &'static str {
@@ -79,8 +79,8 @@ impl Logo {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn recurso(self) -> u16 {
         match self {
-            Logo::Campo => 1,
-            Logo::HomePlate => 2,
+            Logo::HomePlate => 1,
+            Logo::Campo => 2,
         }
     }
 }
@@ -138,20 +138,20 @@ mod testes {
 
     #[test]
     fn a_preferencia_do_logo_le_e_grava() {
-        // sem a chave (as preferências de antes): o campo
-        assert_eq!(Preferencias::default().logo(), Logo::Campo);
+        // sem a chave (as preferências de antes): o home plate
+        assert_eq!(Preferencias::default().logo(), Logo::HomePlate);
         let antigas: Preferencias = serde_json::from_str(r#"{"volume": 30}"#).unwrap();
-        assert_eq!(antigas.logo(), Logo::Campo);
+        assert_eq!(antigas.logo(), Logo::HomePlate);
         // gravada e lida de volta
         let mut p = antigas;
-        p.logo = Logo::HomePlate.chave().into();
+        p.logo = Logo::Campo.chave().into();
         let j = serde_json::to_value(&p).unwrap();
-        assert_eq!(j["logo"], "homeplate");
+        assert_eq!(j["logo"], "campo");
         let lida: Preferencias = serde_json::from_value(j).unwrap();
-        assert_eq!((lida.logo(), lida.volume), (Logo::HomePlate, 30));
-        // uma chave que esta versão não conhece volta ao campo, sem estragar o resto
+        assert_eq!((lida.logo(), lida.volume), (Logo::Campo, 30));
+        // uma chave que esta versão não conhece volta ao home plate, sem estragar o resto
         let futura: Preferencias = serde_json::from_str(r#"{"logo": "bola", "volume": 10}"#).unwrap();
-        assert_eq!((futura.logo(), futura.volume), (Logo::Campo, 10));
+        assert_eq!((futura.logo(), futura.volume), (Logo::HomePlate, 10));
         for l in Logo::TODOS {
             assert_eq!(Logo::da_chave(l.chave()), l);
         }
@@ -169,7 +169,7 @@ mod testes {
         }
         assert_ne!(Logo::Campo.png(), Logo::HomePlate.png());
         assert_ne!(Logo::Campo.arquivo_da_notificacao(), Logo::HomePlate.arquivo_da_notificacao());
-        assert_eq!((Logo::Campo.recurso(), Logo::HomePlate.recurso()), (1, 2));
+        assert_eq!((Logo::HomePlate.recurso(), Logo::Campo.recurso()), (1, 2));
         // o .ico de cada um, para o build.rs
         assert!(pasta.join("escritorio.ico").is_file() && pasta.join("homeplate.ico").is_file());
         // a imagem da interface é a mesma a cada pedido (a GPUI não recarrega)

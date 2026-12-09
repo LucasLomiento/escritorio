@@ -33,7 +33,7 @@ strip "$P/libexec/escritorio-rs" 2>/dev/null || true
 cp "$(dirname "$BIN")/escritorio-ias" "$P/libexec/escritorio-ias"
 strip "$P/libexec/escritorio-ias" 2>/dev/null || true
 cp "$RAIZ/bin/escritorio-rs" "$RAIZ/bin/abrir-escritorio" "$P/bin/"
-cp "$RAIZ/crates/app/assets/brand/icon-512.png" "$P/share/escritorio-rs.png"
+cp "$RAIZ/crates/app/assets/brand/homeplate-512.png" "$P/share/escritorio-rs.png"
 cp -r "$RAIZ/plugins" "$P/plugins"
 rm -rf "$P/plugins/"*/.claude-plugin/types "$P/plugins/"*/tsconfig.json
 cp "$RAIZ/instalar.sh" "$RAIZ/LICENSE" "$RAIZ/NOTICE.md" "$RAIZ/README.md" "$P/"

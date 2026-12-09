@@ -50,7 +50,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputBaseFilename=Escritorio-{#Versao}-setup
-SetupIconFile={#Raiz}\crates\app\assets\brand\escritorio.ico
+SetupIconFile={#Raiz}\crates\app\assets\brand\homeplate.ico
 UninstallDisplayIcon={app}\bullpen.ico
 ; no fim avisa o Explorer para reler os ícones (o cache dos ícones guardados pelo caminho do exe)
 ChangesAssociations=yes
@@ -129,7 +129,7 @@ Source: "{#Exe}"; DestDir: "{app}"; DestName: "escritorio-rs.exe"; Flags: ignore
 Source: "{#ExeIas}"; DestDir: "{app}"; DestName: "escritorio-ias.exe"; Flags: ignoreversion
 ; o ícone dos atalhos num arquivo de nome novo: o Windows guarda o ícone pelo caminho, e o do exe (o mesmo caminho de
 ; antes do Bullpen) ficava com o logo antigo no cache da barra de tarefas e do menu Iniciar
-Source: "{#Raiz}\crates\app\assets\brand\escritorio.ico"; DestDir: "{app}"; DestName: "bullpen.ico"; Flags: ignoreversion
+Source: "{#Raiz}\crates\app\assets\brand\homeplate.ico"; DestDir: "{app}"; DestName: "bullpen.ico"; Flags: ignoreversion
 Source: "{#Raiz}\LICENSE"; DestDir: "{app}\licencas"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#Raiz}\NOTICE.md"; DestDir: "{app}\licencas"; Flags: ignoreversion
 Source: "{#Raiz}\crates\app\assets\fonts\LICENSE-*"; DestDir: "{app}\licencas"; Flags: ignoreversion

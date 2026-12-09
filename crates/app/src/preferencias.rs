@@ -67,7 +67,7 @@ pub struct Preferencias {
     /// Mover arrastando na árvore da IDE pergunta antes ("Mover x para pasta?"), como o `explorer.confirmDragAndDrop`
     /// do VS Code; "Não perguntar de novo" desliga.
     pub confirmar_arrastar: bool,
-    /// O logo do app (`marca::Logo`): vazio ou "campo" (o campo de beisebol, o padrão) ou "homeplate".
+    /// O logo do app (`marca::Logo`): vazio ou "homeplate" (o home plate com o `>_`, o padrão) ou "campo" (o campo de beisebol).
     pub logo: String,
     /// Como os agentes aparecem: "jogadores" (jogadores de beisebol, o boné na cor do estado e uma jogada para cada
     /// estado) ou "pessoas" (os bonecos do escritório). Outro valor (ou vazio) = jogadores.

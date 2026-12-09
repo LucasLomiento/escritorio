@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="crates/app/assets/brand/icon-512.png" width="96" alt="Bullpen">
+  <img src="crates/app/assets/brand/homeplate-512.png" width="96" alt="Bullpen">
 </p>
 
 <h1 align="center">Bullpen</h1>
