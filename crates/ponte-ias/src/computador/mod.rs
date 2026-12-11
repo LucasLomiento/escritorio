@@ -1,4 +1,4 @@
-//! O controle do computador pelo servidor do Crew: ver a tela, mover e clicar o mouse, arrastar, rolar, digitar e
+//! O controle do computador pelo servidor do Office: ver a tela, mover e clicar o mouse, arrastar, rolar, digitar e
 //! apertar teclas (`computer_*`). Roda só neste computador, sem IA nenhuma e sem rede; cada chamada passa pela
 //! permissão do Claude Code, como qualquer ferramenta, e fica no `registro.jsonl` (sem o texto digitado). As
 //! coordenadas são as da captura que o Claude vê (a tela inteira reduzida, ver [`escala`]); o servidor as leva para

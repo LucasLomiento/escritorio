@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera o logo do Crew (a tela do terminal com o prompt `>_`, sem pé, centralizada na altura; pixel art numa grade
+"""Gera o logo do Office (a tela do terminal com o prompt `>_`, sem pé, centralizada na altura; pixel art numa grade
 de 16x16) em crates/app/assets/brand/.
 
 Os arquivos, ampliados por vizinho mais próximo, com fundo transparente:

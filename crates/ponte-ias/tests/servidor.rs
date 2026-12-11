@@ -583,7 +583,7 @@ fn limite_do_dia() {
     assert!(!s.chamar(2, "pedir_ao_gemini", json!({"prompt": "dois"})).1);
     let (texto, erro) = s.chamar(3, "pedir_ao_gemini", json!({"prompt": "três"}));
     assert!(erro);
-    assert_eq!(texto, "limite do dia atingido: 2 chamadas ao Gemini por dia. Para mudar: Configurações > Outras IAs, no Crew.");
+    assert_eq!(texto, "limite do dia atingido: 2 chamadas ao Gemini por dia. Para mudar: Configurações > Outras IAs, no Office.");
     s.fechar();
     // outro servidor (outra sessão) divide a mesma conta
     let mut s = Servidor::abrir(&cena, &a, None);
@@ -781,9 +781,9 @@ fn os_erros_da_api_da_nvidia() {
         s.fechar();
         (r, lista)
     };
-    // 401: a chave falta ou não vale; a ferramenta sai da lista (reabrir o Crew depois do setx)
+    // 401: a chave falta ou não vale; a ferramenta sai da lista (reabrir o Office depois do setx)
     let ((texto, erro), lista) = chamar(Falso::Nvidia401);
-    assert!(erro && texto.starts_with("a API da NVIDIA recusou a chave") && texto.contains("setx NVIDIA_API_KEY") && texto.contains("reabra o Crew"), "{texto}");
+    assert!(erro && texto.starts_with("a API da NVIDIA recusou a chave") && texto.contains("setx NVIDIA_API_KEY") && texto.contains("reabra o Office"), "{texto}");
     assert!(lista.is_empty());
     // 404: o modelo, com o nome dele e onde mudar
     let ((texto, erro), lista) = chamar(Falso::Nvidia404);
@@ -931,7 +931,7 @@ fn gerar_imagem_pelo_chatgpt_no_plus_com_referencia_e_sem_sobrescrever() {
     let tools = r["result"]["tools"].as_array().unwrap();
     let g = tools.iter().find(|t| t["name"] == "gerar_imagem").expect("gerar_imagem na lista");
     let d = g["description"].as_str().unwrap();
-    assert!(d.contains("Order set in Crew: ChatGPT (the Codex image tool") && d.contains(", then Gemini (Nano Banana"), "{d}");
+    assert!(d.contains("Order set in Office: ChatGPT (the Codex image tool") && d.contains(", then Gemini (Nano Banana"), "{d}");
     assert!(!d.contains("Only call this tool"), "{d}");
     assert_eq!(g["inputSchema"]["required"], json!(["prompt", "output"]));
     // o ChatGPT no Plus: o GPT-6.2
@@ -993,7 +993,7 @@ fn gerar_imagem_cai_na_alternativa_quando_a_principal_esta_sem_cota() {
     let r = s.pedir(1, "tools/list", json!({}));
     let g = r["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "gerar_imagem").unwrap().clone();
     let d = g["description"].as_str().unwrap();
-    assert!(d.contains("Order set in Crew: Gemini (Nano Banana") && d.contains("ChatGPT Go plan, image generation may not be available"), "{d}");
+    assert!(d.contains("Order set in Office: Gemini (Nano Banana") && d.contains("ChatGPT Go plan, image generation may not be available"), "{d}");
     let (texto, erro) = s.chamar(2, "gerar_imagem", json!({"prompt": "um gato", "output": "gato.png"}));
     assert!(!erro, "{texto}");
     assert!(texto.starts_with("Imagem gerada pelo ChatGPT"), "{texto}");
@@ -1164,7 +1164,7 @@ fn os_erros_da_api_da_ia_cadastrada() {
         (r, lista)
     };
     let ((texto, erro), lista) = chamar(Falso::Nvidia401);
-    assert!(erro && texto.starts_with("o Exemplo IA recusou a chave") && texto.contains("setx EXEMPLO_API_KEY") && texto.contains("reabra o Crew"), "{texto}");
+    assert!(erro && texto.starts_with("o Exemplo IA recusou a chave") && texto.contains("setx EXEMPLO_API_KEY") && texto.contains("reabra o Office"), "{texto}");
     assert!(lista.is_empty());
     let ((texto, erro), lista) = chamar(Falso::Nvidia404);
     assert!(erro && texto.contains("exemplo-chat-v2") && texto.contains("Responses API") && texto.contains("Suas IAs"), "{texto}");
@@ -1189,7 +1189,7 @@ fn o_modelo_escolhido_do_chatgpt_e_do_gemini_vai_ao_programa() {
     // a descrição do ChatGPT diz o modelo
     let r = s.pedir(3, "tools/list", json!({}));
     let desc = r["result"]["tools"][0]["description"].as_str().unwrap().to_string();
-    assert!(desc.contains("it runs GPT-6.2 Sol (gpt-6.2-sol), the model the user chose in Crew") && desc.contains("not included in this plan"), "{desc}");
+    assert!(desc.contains("it runs GPT-6.2 Sol (gpt-6.2-sol), the model the user chose in Office") && desc.contains("not included in this plan"), "{desc}");
     s.fechar();
     let args = std::fs::read_to_string(codex.parent().unwrap().join("args.txt")).unwrap();
     assert!(args.contains("-m gpt-6.2-sol") || args.contains("-m\ngpt-6.2-sol"), "{args}");

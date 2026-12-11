@@ -1,4 +1,4 @@
-//! "Abrir um terminal nesta pasta": o terminal do sistema (fora do Crew, sem o Claude Code) na pasta da sessão, para
+//! "Abrir um terminal nesta pasta": o terminal do sistema (fora do Office, sem o Claude Code) na pasta da sessão, para
 //! rodar comandos. Qual: no Linux, o da variável `TERMINAL` (a escolha do usuário; no Omarchy, o `xdg-terminal-exec`),
 //! o `xdg-terminal-exec` (o padrão do freedesktop), o `x-terminal-emulator` (Debian e Ubuntu) ou o primeiro conhecido
 //! que estiver instalado; no Windows, o Windows Terminal ou o PowerShell numa janela nova; no macOS, o Terminal.

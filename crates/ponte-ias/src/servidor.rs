@@ -33,7 +33,7 @@ const DESCRICAO_NEMOTRON: &str = "Ask NVIDIA Nemotron (an open model on NVIDIA's
 /// O começo da descrição de uma IA cadastrada (o resto é o [`roteamento::sobre_a_ia`], com o "para que serve" dela).
 fn descricao_da_propria(nome: &str) -> String {
     format!(
-        "Ask {nome} (a model on a service the user added in Crew, run through the user's Codex CLI with the user's API key, read-only sandbox) to do a read-only task in this project folder and return its answer. It cannot edit files. Give a self-contained prompt and list the files or folders to read in `paths`. It can take minutes."
+        "Ask {nome} (a model on a service the user added in Office, run through the user's Codex CLI with the user's API key, read-only sandbox) to do a read-only task in this project folder and return its answer. It cannot edit files. Give a self-contained prompt and list the files or folders to read in `paths`. It can take minutes."
     )
 }
 
@@ -163,7 +163,7 @@ impl Servidor {
                     json!({
                         "protocolVersion": versao,
                         "capabilities": {"tools": {"listChanged": true}},
-                        "serverInfo": {"name": crate::SERVIDOR, "title": "Crew", "version": env!("CARGO_PKG_VERSION")}
+                        "serverInfo": {"name": crate::SERVIDOR, "title": "Office", "version": env!("CARGO_PKG_VERSION")}
                     }),
                 );
             }
@@ -279,8 +279,8 @@ impl Servidor {
         if contagem::reservar(dados, ia, limite, &contagem::hoje()).is_err() {
             return falhou(trn!(
                 limite,
-                "limite do dia atingido: {n} chamada ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Crew.",
-                "limite do dia atingido: {n} chamadas ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Crew.",
+                "limite do dia atingido: {n} chamada ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Office.",
+                "limite do dia atingido: {n} chamadas ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Office.",
                 ia = self.ajustes.nome(ia)
             ));
         }
@@ -308,14 +308,14 @@ impl Servidor {
         self.enviar(&json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
         if let Ia::Propria(_) = ia {
             return trf!(
-                "o {servico} recusou a chave: a variável de ambiente {var} falta ou não vale. Confira a chave no serviço, rode setx {var} \"...\" num terminal e reabra o Crew.",
+                "o {servico} recusou a chave: a variável de ambiente {var} falta ou não vale. Confira a chave no serviço, rode setx {var} \"...\" num terminal e reabra o Office.",
                 servico = self.ajustes.nome(ia),
                 var = self.ajustes.variavel(ia).unwrap_or("")
             );
         }
         match (ia, cli) {
             (Ia::Nemotron, _) => trf!(
-                "a API da NVIDIA recusou a chave: a variável de ambiente {var} falta ou não vale. Crie uma chave em build.nvidia.com, rode setx {var} \"nvapi-...\" num terminal e reabra o Crew.",
+                "a API da NVIDIA recusou a chave: a variável de ambiente {var} falta ou não vale. Crie uma chave em build.nvidia.com, rode setx {var} \"nvapi-...\" num terminal e reabra o Office.",
                 var = crate::ajustes::VAR_CHAVE_NVIDIA
             ),
             (_, Cli::Antigravity) => tr!("o Antigravity CLI não está conectado: abra um terminal e rode `agy` para entrar com a sua conta do Google").to_string(),
@@ -334,7 +334,7 @@ impl Servidor {
             r => {
                 let msg = match r {
                     Err(e) => e,
-                    Ok(_) => tr!("nenhuma IA pronta gera imagem agora; veja Configurações > Outras IAs > Quem faz o quê, no Crew").to_string(),
+                    Ok(_) => tr!("nenhuma IA pronta gera imagem agora; veja Configurações > Outras IAs > Quem faz o quê, no Office").to_string(),
                 };
                 // nenhuma IA chamada: anotada como uma ferramenta local
                 let mut caminhos: Vec<String> = ["output"].iter().filter_map(|k| imagens::texto(a, k).map(String::from)).collect();
@@ -379,7 +379,7 @@ impl Servidor {
             }
         }
         if falhas.is_empty() {
-            return Some(resultado(tr!("nenhuma IA pronta gera imagem agora; veja Configurações > Outras IAs > Quem faz o quê, no Crew"), true));
+            return Some(resultado(tr!("nenhuma IA pronta gera imagem agora; veja Configurações > Outras IAs > Quem faz o quê, no Office"), true));
         }
         Some(resultado(&trf!("nenhuma IA conseguiu gerar a imagem:\n{falhas}", falhas = falhas.join("\n")), true))
     }
@@ -396,8 +396,8 @@ impl Servidor {
             }
             return Err(Some(trn!(
                 limite,
-                "limite do dia atingido: {n} chamada ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Crew.",
-                "limite do dia atingido: {n} chamadas ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Crew.",
+                "limite do dia atingido: {n} chamada ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Office.",
+                "limite do dia atingido: {n} chamadas ao {ia} por dia. Para mudar: Configurações > Outras IAs, no Office.",
                 ia = ia.nome()
             )));
         }

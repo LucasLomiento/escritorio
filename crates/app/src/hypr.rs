@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::process::Command;
 
 /// Título da janela até ela estar no lugar (a regra do Hyprland casa por ele).
-pub const TITULO: &str = "Terminal · Crew";
+pub const TITULO: &str = "Terminal · Office";
 /// A classe (app_id) das janelas deste app.
 pub const CLASSE: &str = "escritorio-rs";
 
@@ -200,13 +200,13 @@ pub fn a_vista(endereco: &str) -> bool {
     c["workspace"]["id"].as_i64().is_some_and(|id| abertas.contains(&id))
 }
 
-/// O título da janela principal: "Crew", ou "(3) Crew" com avisos.
+/// O título da janela principal: "Office", ou "(3) Office" com avisos.
 fn titulo_da_principal(t: &str) -> bool {
     let resto = match t.strip_prefix('(').and_then(|r| r.split_once(") ")) {
         Some((n, resto)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => resto,
         _ => t,
     };
-    resto == "Crew"
+    resto == "Office"
 }
 
 /// Foca a janela principal deste processo (o Hyprland troca para a área de trabalho dela); `false` se não achou.
@@ -236,10 +236,10 @@ mod testes {
 
     #[test]
     fn titulo_da_janela_principal() {
-        assert!(titulo_da_principal("Crew"));
-        assert!(titulo_da_principal("(3) Crew"));
-        assert!(!titulo_da_principal("Terminal · Crew"));
-        assert!(!titulo_da_principal("() Crew"));
-        assert!(!titulo_da_principal("(a) Crew"));
+        assert!(titulo_da_principal("Office"));
+        assert!(titulo_da_principal("(3) Office"));
+        assert!(!titulo_da_principal("Terminal · Office"));
+        assert!(!titulo_da_principal("() Office"));
+        assert!(!titulo_da_principal("(a) Office"));
     }
 }

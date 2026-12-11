@@ -1,5 +1,5 @@
 //! O que o app passa ao Claude Code ao abrir uma sessão: `--mcp-config=<dados>/outras-ias/mcp.json` (o servidor
-//! `crew`, com os ajustes no `env`) e `--append-system-prompt` com o guia. Sem nenhuma IA ligada e instalada e sem as
+//! `office`, com os ajustes no `env`) e `--append-system-prompt` com o guia. Sem nenhuma IA ligada e instalada e sem as
 //! ferramentas de imagem locais (ou sem o programa do servidor), nenhum argumento: o Claude Code abre exatamente como sem esta função. Nada vai para o
 //! `~/.claude` nem para o projeto; o `--strict-mcp-config` fica de fora (os servidores MCP da pessoa continuam).
 
@@ -194,7 +194,7 @@ mod testes {
         // o ChatGPT está ligado, mas o Codex não está instalado: fica de fora
         assert!(!args[2].contains("pedir_ao_chatgpt (ChatGPT)"));
         let mcp: serde_json::Value = serde_json::from_slice(&fs::read(arquivo(&dados)).unwrap()).unwrap();
-        let srv = &mcp["mcpServers"]["crew"];
+        let srv = &mcp["mcpServers"]["office"];
         assert_eq!(srv["type"], "stdio");
         let comando = PathBuf::from(srv["command"].as_str().unwrap());
         if cfg!(windows) {
@@ -233,7 +233,7 @@ mod testes {
         let bruto = fs::read_to_string(arquivo(&dados)).unwrap();
         assert!(!bruto.contains("NVIDIA_API_KEY") && !bruto.contains("nvapi-"));
         let mcp: serde_json::Value = serde_json::from_str(&bruto).unwrap();
-        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["crew"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
+        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["office"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
         assert_eq!(lidos.nemotron.programa.as_deref(), Some(codex.as_path()));
         assert_eq!(lidos.modelo_nemotron(), "nvidia/nemotron-3-ultra-550b-a55b");
     }
@@ -258,7 +258,7 @@ mod testes {
         assert!(args[2].contains("- Exemplo IA (pedir_ao_exemplo_cf):") && args[2].contains("\"cheap summaries\""), "{}", args[2]);
         let bruto = fs::read_to_string(arquivo(&dados)).unwrap();
         let mcp: serde_json::Value = serde_json::from_str(&bruto).unwrap();
-        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["crew"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
+        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["office"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
         assert_eq!(lidos.da(ia).programa.as_deref(), Some(codex.as_path()));
         assert_eq!(lidos.propria(ia).unwrap().variavel, "EXEMPLO_API_KEY");
     }
@@ -294,7 +294,7 @@ mod testes {
         assert!(g.contains("call gerar_imagem (it uses ChatGPT, then Gemini if that fails)"), "{g}");
         // e chegam ao servidor
         let mcp: serde_json::Value = serde_json::from_slice(&fs::read(arquivo(&dir.path().join("dados"))).unwrap()).unwrap();
-        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["crew"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
+        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["office"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
         assert_eq!(lidos.planos.chatgpt, PlanoChatgpt::Plus);
         assert_eq!(lidos.escolhas["volume"].principal, Some(Ia::Chatgpt));
     }
@@ -313,7 +313,7 @@ mod testes {
         assert_eq!(args.len(), 3);
         assert_eq!(args[2], guia::GUIA_IMAGENS);
         let mcp: serde_json::Value = serde_json::from_slice(&fs::read(arquivo(&dados)).unwrap()).unwrap();
-        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["crew"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
+        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["office"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
         assert!(lidos.ferramentas_de_imagem);
         // sem o servidor, nada
         let a = Ajustes { dados, ferramentas_de_imagem: true, ..Default::default() };
@@ -334,7 +334,7 @@ mod testes {
             assert_eq!(args.len(), 3);
             assert_eq!(args[2], guia::GUIA_COMPUTADOR);
             let mcp: serde_json::Value = serde_json::from_slice(&fs::read(arquivo(&dados)).unwrap()).unwrap();
-            let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["crew"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
+            let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["office"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
             assert!(lidos.controle_do_computador);
         } else {
             assert!(args.is_empty());

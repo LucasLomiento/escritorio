@@ -127,7 +127,7 @@ Lido no Claude Code 2.1.332 (o `claude.exe` traz o JS embutido), sem abrir sess�
 - Reatar uma sessão remota que já existia (`reattach_session_id`, o ponteiro de recuperação do terminal) não manda o
   título de novo: fica o que estava lá.
 
-O Crew mandava sempre um nome: o do agente ou o da sala. Numa conversa sem título ainda, o nome do agente é o
+O Office mandava sempre um nome: o do agente ou o da sala. Numa conversa sem título ainda, o nome do agente é o
 "Nova conversa" do próprio app, e com nome dado o Claude Code nunca mais trocava: no celular ficava tudo "Nova
 conversa". Agora (`escritorio.rs` `nome_remoto`): só vai nome quando o usuário deu um ao agente (Renomear… no app) ou
 à sessão nova (`-n` do Novo agente); senão, o título fica com o Claude Code, como no `claude --remote-control` do

@@ -1,8 +1,8 @@
 {
   "name": "escritorio-mensagens",
-  "displayName": "Crew: mensagens pelo Crew",
+  "displayName": "Office: mensagens pelo Office",
   "version": "0.1.0",
-  "description": "Leva para a sessão do Claude Code as mensagens que você digita no Crew (a caixa \"Mandar mensagem\" do painel do agente), como se você as tivesse digitado no terminal.",
+  "description": "Leva para a sessão do Claude Code as mensagens que você digita no Office (a caixa \"Mandar mensagem\" do painel do agente), como se você as tivesse digitado no terminal.",
   "author": {
     "name": "Lucas Lomiento",
     "url": "https://github.com/LucasLomiento"

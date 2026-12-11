@@ -361,18 +361,18 @@ mod testes {
         assert_eq!(g.input.as_deref(), Some("{\n  \"path\": \"src\"\n}"));
         let m = tool_view("mcp__claude_ai_Google_Drive__search_files", &v(json!({"q": "x"})), None);
         assert_eq!(m.title, "Google Drive - search_files (MCP)");
-        let ia = tool_view("mcp__crew__pedir_ao_gemini", &v(json!({"prompt": "Resuma o log", "paths": ["logs/a.log"]})), None);
+        let ia = tool_view("mcp__office__pedir_ao_gemini", &v(json!({"prompt": "Resuma o log", "paths": ["logs/a.log"]})), None);
         assert_eq!(ia.title, "Gemini(Resuma o log)");
         assert_eq!(ia.input.as_deref(), Some("Resuma o log\n\nlogs/a.log"));
-        assert_eq!(tool_view("mcp__crew__pedir_ao_chatgpt", &v(json!({"prompt": "Revise"})), None).title, "ChatGPT(Revise)");
-        assert_eq!(tool_view("mcp__crew__pedir_ao_nemotron", &v(json!({"prompt": "Resuma o build"})), None).title, "Nemotron(Resuma o build)");
+        assert_eq!(tool_view("mcp__office__pedir_ao_chatgpt", &v(json!({"prompt": "Revise"})), None).title, "ChatGPT(Revise)");
+        assert_eq!(tool_view("mcp__office__pedir_ao_nemotron", &v(json!({"prompt": "Resuma o build"})), None).title, "Nemotron(Resuma o build)");
         // uma IA cadastrada (sem o nome que o app passa: o id com maiúsculas)
-        assert_eq!(tool_view("mcp__crew__pedir_ao_outro_servico", &v(json!({"prompt": "Traduza"})), None).title, "Outro Servico(Traduza)");
-        let gi = tool_view("mcp__crew__gerar_imagem", &v(json!({"prompt": "Um gato", "output": "/p/gato.png"})), Some("/p"));
+        assert_eq!(tool_view("mcp__office__pedir_ao_outro_servico", &v(json!({"prompt": "Traduza"})), None).title, "Outro Servico(Traduza)");
+        let gi = tool_view("mcp__office__gerar_imagem", &v(json!({"prompt": "Um gato", "output": "/p/gato.png"})), Some("/p"));
         assert_eq!(gi.title, "Gerar imagem(Um gato)");
         assert!(gi.input.as_deref().is_some_and(|i| i.contains("gato.png") && !i.contains("Um gato")), "{:?}", gi.input);
-        assert_eq!(tool_view("mcp__crew__pixelizar_imagem", &v(json!({"input": "a.png", "output": "b.png"})), None).title, "Pixelizar(a.png)");
-        assert_eq!(tool_view("mcp__crew__comparar_imagens", &v(json!({"a": "a.png", "b": "b.png"})), None).title, "Comparar imagens(a.png)");
+        assert_eq!(tool_view("mcp__office__pixelizar_imagem", &v(json!({"input": "a.png", "output": "b.png"})), None).title, "Pixelizar(a.png)");
+        assert_eq!(tool_view("mcp__office__comparar_imagens", &v(json!({"a": "a.png", "b": "b.png"})), None).title, "Comparar imagens(a.png)");
         let p = tool_view("Qualquer", &v(json!({"alvo": "x", "n": 3})), None);
         assert_eq!(p.title, "Qualquer(x)");
         assert_eq!(p.input.as_deref(), Some("{\n  \"n\": 3\n}"));

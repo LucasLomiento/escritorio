@@ -353,13 +353,13 @@ pub fn definir_nomes_das_ias(nomes: Vec<(String, String)>) {
     *NOMES_DAS_IAS.write().unwrap_or_else(|e| e.into_inner()) = nomes;
 }
 
-/// O nome amigável das ferramentas das outras IAs do app (o servidor MCP `crew` do crate `ponte-ias`):
-/// `mcp__crew__pedir_ao_gemini` → "Gemini", `mcp__crew__pedir_ao_chatgpt` → "ChatGPT",
-/// `mcp__crew__pedir_ao_nemotron` → "Nemotron"; uma IA cadastrada (`mcp__crew__pedir_ao_<id>`) → o nome que a
+/// O nome amigável das ferramentas das outras IAs do app (o servidor MCP `office` do crate `ponte-ias`):
+/// `mcp__office__pedir_ao_gemini` → "Gemini", `mcp__office__pedir_ao_chatgpt` → "ChatGPT",
+/// `mcp__office__pedir_ao_nemotron` → "Nemotron"; uma IA cadastrada (`mcp__office__pedir_ao_<id>`) → o nome que a
 /// pessoa deu ([`definir_nomes_das_ias`]) ou, sem ele (cadastrada numa sessão e removida depois), o id com
 /// maiúsculas (`deep_seek` → "Deep Seek").
 pub fn outra_ia(name: &str) -> Option<String> {
-    let ferramenta = name.strip_prefix("mcp__crew__")?;
+    let ferramenta = name.strip_prefix("mcp__office__")?;
     match ferramenta {
         "pedir_ao_gemini" => return Some("Gemini".into()),
         "pedir_ao_chatgpt" => return Some("ChatGPT".into()),
@@ -386,11 +386,11 @@ pub fn outra_ia(name: &str) -> Option<String> {
     Some(titulo.join(" "))
 }
 
-/// As ferramentas de imagem do app (o servidor MCP `crew`): o nome amigável e o argumento que vai no título.
-/// `mcp__crew__gerar_imagem` → ("Gerar imagem", "prompt"), `mcp__crew__pixelizar_imagem` → ("Pixelizar",
-/// "input"), `mcp__crew__comparar_imagens` → ("Comparar imagens", "a").
+/// As ferramentas de imagem do app (o servidor MCP `office`): o nome amigável e o argumento que vai no título.
+/// `mcp__office__gerar_imagem` → ("Gerar imagem", "prompt"), `mcp__office__pixelizar_imagem` → ("Pixelizar",
+/// "input"), `mcp__office__comparar_imagens` → ("Comparar imagens", "a").
 pub fn ferramenta_de_imagem(name: &str) -> Option<(&'static str, &'static str)> {
-    match name.strip_prefix("mcp__crew__")? {
+    match name.strip_prefix("mcp__office__")? {
         "gerar_imagem" => Some((tr!("Gerar imagem"), "prompt")),
         "pixelizar_imagem" => Some((tr!("Pixelizar"), "input")),
         "comparar_imagens" => Some((tr!("Comparar imagens"), "a")),

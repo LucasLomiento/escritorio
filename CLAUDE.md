@@ -1,9 +1,9 @@
-# Crew (antes Escritório) em Rust — para agentes de IA
+# Office (antes Crew e Escritório) em Rust — para agentes de IA
 
-O Crew (antes Escritório): um escritório em pixel art com os agentes do Claude Code, uma IDE e o terminal de cada
+O Office (antes Crew e Escritório): um escritório em pixel art com os agentes do Claude Code, uma IDE e o terminal de cada
 sessão na mesma janela. Interface em GPUI + gpui-kit; terminal com `alacritty_terminal`. As sessões abrem só no terminal
 (o Claude Code de verdade). Como é feito em `docs/PLANO.md`; o que já existe e o que falta em `docs/INVENTARIO.md`. O
-nome que aparece é Crew; o interno (`escritorio-rs`, `ESCRITORIO_*`, as pastas de dados, os plugins) ficou.
+nome que aparece é Office; o interno (`escritorio-rs`, `ESCRITORIO_*`, as pastas de dados, os plugins) ficou.
 
 Regras:
 

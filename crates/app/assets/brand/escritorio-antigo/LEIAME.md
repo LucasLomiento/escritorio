@@ -1,6 +1,6 @@
 # Marca antiga (Escritório) — backup
 
-Os arquivos do logo de antes do Crew (o retrato em pixel art), guardados para voltar se for preciso. O app não usa
+Os arquivos do logo de antes do Office (o retrato em pixel art), guardados para voltar se for preciso. O app não usa
 nada desta pasta.
 
 - `escritorio.ico`, `icon-512.png`, `logo-mark.png`, `logo-mark@4x.png`: iguais aos de `crates/app/assets/brand/` na

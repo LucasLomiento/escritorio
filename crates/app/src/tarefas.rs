@@ -868,7 +868,7 @@ pub fn arquivo_da_sessao(pasta_tarefas: &Path, cwd: &Path) -> PathBuf {
 /// O que vai no prompt de sistema das sessões: onde fica a lista, o formato, como marcar e as abertas agora.
 pub fn contexto(arquivo: &Path, lista: &Lista, cwd: &Path) -> String {
     let mut s = format!(
-        "Tarefas deste projeto: a pessoa mantém a lista de tarefas de {} no arquivo {} (fora do repositório; ela vê e marca pelo Crew). \
+        "Tarefas deste projeto: a pessoa mantém a lista de tarefas de {} no arquivo {} (fora do repositório; ela vê e marca pelo Office). \
 Formato: \"- [ ] tarefa\" aberta, \"- [x] tarefa\" feita, \"## Seção\" agrupa por área, itens recuados embaixo de uma tarefa são checkpoints dela; \
 {PRAZO} AAAA-MM-DD é o prazo, {CRIADA} a data em que entrou, {FEITA} a data em que foi feita, {REPETE} a repetição (todo dia, toda semana, todo mês). \
 Leia o arquivo quando precisar saber o que falta neste projeto. Quando concluir algo que está na lista (ou um checkpoint), marque [x] e acrescente \

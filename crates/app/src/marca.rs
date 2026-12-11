@@ -1,4 +1,4 @@
-//! O logo do app (a marca do Crew): o monitor com o prompt `>_`, em pixel art numa grade de 16x16. Os desenhos saem
+//! O logo do app (a marca do Office): o monitor com o prompt `>_`, em pixel art numa grade de 16x16. Os desenhos saem
 //! de `ferramentas/logo.py` para `assets/brand/`: a marca da barra de cima e da bandeja, o ícone do programa no Linux
 //! e, no Windows, o do executável, o da janela (`WM_SETICON`, com o ícone embutido pelo `build.rs`) e o das
 //! notificações (o `IconUri` do AppUserModelID); no Linux a notificação usa um ícone do sistema.
@@ -11,7 +11,7 @@ pub const PNG: &[u8] = include_bytes!("../assets/brand/logo-mark@4x.png");
 
 /// O ícone das notificações na pasta de dados (no Windows, que guarda o ícone pelo caminho).
 #[cfg_attr(not(windows), allow(dead_code))]
-pub const ARQUIVO_DA_NOTIFICACAO: &str = "notificacao-crew.png";
+pub const ARQUIVO_DA_NOTIFICACAO: &str = "notificacao-office.png";
 
 static IMAGEM: LazyLock<Arc<Image>> = LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Png, PNG.to_vec())));
 

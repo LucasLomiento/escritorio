@@ -54,7 +54,7 @@ pub fn identidade() -> &'static Identidade {
     I.get_or_init(|| {
         let config = nucleo::Config::padrao();
         let teste = config.dados != config.casa.join(".local").join("share").join("escritorio-rs");
-        let (aumid, nome, esquema) = if teste { (AUMID_TESTE, "Crew (teste)", ESQUEMA_TESTE) } else { (AUMID, "Crew", ESQUEMA) };
+        let (aumid, nome, esquema) = if teste { (AUMID_TESTE, "Office (teste)", ESQUEMA_TESTE) } else { (AUMID, "Office", ESQUEMA) };
         Identidade { aumid, nome, esquema, dados: config.dados, teste }
     })
 }
@@ -242,9 +242,9 @@ mod testes {
 
     #[test]
     fn o_comando_e_o_cano() {
-        let real = Identidade { aumid: AUMID, nome: "Crew", esquema: ESQUEMA, dados: PathBuf::from(r"C:\Users\a\.local\share\escritorio-rs"), teste: false };
+        let real = Identidade { aumid: AUMID, nome: "Office", esquema: ESQUEMA, dados: PathBuf::from(r"C:\Users\a\.local\share\escritorio-rs"), teste: false };
         assert_eq!(comando(Path::new(r"C:\Programas\Escritorio\escritorio-rs.exe"), &real), r#""C:\Programas\Escritorio\escritorio-rs.exe" "%1""#);
-        let teste = Identidade { aumid: AUMID_TESTE, nome: "Crew (teste)", esquema: ESQUEMA_TESTE, dados: PathBuf::from(r"C:\t\dados\escritorio-rs"), teste: true };
+        let teste = Identidade { aumid: AUMID_TESTE, nome: "Office (teste)", esquema: ESQUEMA_TESTE, dados: PathBuf::from(r"C:\t\dados\escritorio-rs"), teste: true };
         assert_eq!(comando(Path::new(r"C:\w\escritorio-rs.exe"), &teste), r#""C:\w\escritorio-rs.exe" --xdg-data-home "C:\t\dados" "%1""#);
         // um cano por pasta de dados, sem diferença de maiúsculas
         assert_eq!(nome_do_cano(Path::new(r"C:\A\b")), nome_do_cano(Path::new(r"c:\a\B")));

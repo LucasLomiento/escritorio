@@ -32,7 +32,7 @@ impl Render for JanelaConversa {
         if self.no_lugar {
             let nome = self.conversa.read(cx).agente.as_ref().map(|a| a.name.clone());
             let titulo = match nome {
-                Some(n) => trf!("Terminal de {n} · Crew", n),
+                Some(n) => trf!("Terminal de {n} · Office", n),
                 None => crate::hypr::TITULO.to_string(),
             };
             if titulo != self.titulo {

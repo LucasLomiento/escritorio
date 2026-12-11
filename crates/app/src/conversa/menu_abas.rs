@@ -156,7 +156,7 @@ impl Conversa {
                     }
                     Opcao::AbrirNaConversa { esperar } => ItemMenu::novo(tr!("Abrir na conversa"), com(|c, id, _, cx| c.trocar_modo_do_agente(id, sessoes::ModoSessao::Nativo, cx)))
                         .desativado(esperar)
-                        .dica(Some(if esperar { tr!("Espere ele terminar o turno para trocar") } else { tr!("Continua esta conversa na conversa do Crew, como a extensão do VS Code") }.to_string())),
+                        .dica(Some(if esperar { tr!("Espere ele terminar o turno para trocar") } else { tr!("Continua esta conversa na conversa do Office, como a extensão do VS Code") }.to_string())),
                     Opcao::AbrirNoTerminal { esperar } => ItemMenu::novo(tr!("Abrir no terminal"), com(|c, id, _, cx| c.trocar_modo_do_agente(id, sessoes::ModoSessao::Terminal, cx)))
                         .desativado(esperar)
                         .dica(esperar.then(|| tr!("Espere ele terminar o turno para trocar").to_string())),
@@ -269,7 +269,7 @@ impl Conversa {
         self.abrir_menu_aba(x, y, itens, window, cx);
     }
 
-    /// O terminal do sistema (fora do Crew, sem o Claude Code) na pasta da sessão (`terminal_externo.rs`).
+    /// O terminal do sistema (fora do Office, sem o Claude Code) na pasta da sessão (`terminal_externo.rs`).
     pub(super) fn abrir_terminal_externo(&mut self, cx: &mut Context<Self>) {
         let Some(pasta) = self.cwd.clone() else { return };
         if let Err(e) = crate::terminal_externo::abrir(&pasta) {

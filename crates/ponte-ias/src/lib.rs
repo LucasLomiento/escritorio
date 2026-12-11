@@ -43,8 +43,8 @@ pub mod sessao;
 
 pub use ajustes::{Ajustes, AjustesIa, Ia, Modo};
 
-/// O nome do servidor no `--mcp-config`: as ferramentas chegam ao Claude como `mcp__crew__pedir_ao_gemini`.
-pub const SERVIDOR: &str = "crew";
+/// O nome do servidor no `--mcp-config`: as ferramentas chegam ao Claude como `mcp__office__pedir_ao_gemini`.
+pub const SERVIDOR: &str = "office";
 
 /// A variável com os ajustes do servidor (JSON de [`Ajustes`]), posta no `env` do arquivo do `--mcp-config`.
 pub const VAR_AJUSTES: &str = "ESCRITORIO_IAS";

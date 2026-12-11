@@ -1,7 +1,7 @@
-//! Um Crew só por pasta de dados (Linux). Com a janela fechada, o app fica na bandeja; abri-lo de novo pelo menu de
+//! Um Office só por pasta de dados (Linux). Com a janela fechada, o app fica na bandeja; abri-lo de novo pelo menu de
 //! aplicativos não abre um segundo: o novo entrega o pedido ao aberto e sai, e o aberto mostra a janela. O aberto segura
 //! uma trava (`app-<hash>.lock`, solta sozinha quando ele sai) e atende num socket (`app-<hash>.sock`), os dois em
-//! `$XDG_RUNTIME_DIR/escritorio-rs`. O hash é o da pasta de dados: um Crew de teste não conversa com o de verdade.
+//! `$XDG_RUNTIME_DIR/escritorio-rs`. O hash é o da pasta de dados: um Office de teste não conversa com o de verdade.
 //! Tudo local; o socket é só do usuário (a pasta é 700).
 
 use std::fs::File;
@@ -18,9 +18,9 @@ pub struct Dono {
 }
 
 pub enum Inicio {
-    /// Outro Crew com a mesma pasta de dados está aberto e recebeu o pedido: este sai.
+    /// Outro Office com a mesma pasta de dados está aberto e recebeu o pedido: este sai.
     Entregue,
-    /// Este é o Crew aberto.
+    /// Este é o Office aberto.
     Dono(Dono),
     /// Não deu para saber (sem pasta de execução, por exemplo): este abre como sempre, sem atender ninguém.
     Sem,
@@ -36,7 +36,7 @@ pub fn base(dados: &Path) -> PathBuf {
     sessoes::pasta_de_execucao().join(format!("app-{h:016x}"))
 }
 
-/// Na abertura, antes da janela: entrega o pedido ao Crew aberto, se houver, ou passa a ser ele.
+/// Na abertura, antes da janela: entrega o pedido ao Office aberto, se houver, ou passa a ser ele.
 pub fn comecar(base: &Path) -> Inicio {
     let (trava, socket) = (base.with_extension("lock"), base.with_extension("sock"));
     if let Some(pasta) = base.parent() {
@@ -53,7 +53,7 @@ pub fn comecar(base: &Path) -> Inicio {
         }
         return Inicio::Sem;
     }
-    // a trava é deste: um socket que sobrou é de um Crew que já saiu
+    // a trava é deste: um socket que sobrou é de um Office que já saiu
     let _ = std::fs::remove_file(&socket);
     match UnixListener::bind(&socket) {
         Ok(s) => Inicio::Dono(Dono { _trava: arquivo, socket: s }),
@@ -64,7 +64,7 @@ pub fn comecar(base: &Path) -> Inicio {
     }
 }
 
-/// Pede ao Crew aberto que mostre a janela. `false`: ninguém atendeu.
+/// Pede ao Office aberto que mostre a janela. `false`: ninguém atendeu.
 fn entregar(socket: &Path) -> bool {
     let Ok(mut s) = UnixStream::connect(socket) else { return false };
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));

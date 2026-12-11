@@ -61,7 +61,7 @@ mod tema_semantico;
 mod tema_vscode;
 mod terminal_externo;
 mod terminal_ui;
-// um Crew só por pasta de dados: abrir de novo entrega o pedido ao aberto (só no Linux; no Windows, `ativacao`)
+// um Office só por pasta de dados: abrir de novo entrega o pedido ao aberto (só no Linux; no Windows, `ativacao`)
 #[cfg(target_os = "linux")]
 mod unica;
 mod vazios;
@@ -119,7 +119,7 @@ fn main() {
     #[cfg(windows)]
     let ativado = ativacao::da_linha_de_comando(&args);
     ligar_registro();
-    // com um Crew já aberto (na bandeja, com a janela fechada, por exemplo), ele mostra a janela e este sai
+    // com um Office já aberto (na bandeja, com a janela fechada, por exemplo), ele mostra a janela e este sai
     #[cfg(target_os = "linux")]
     let dono = match unica::comecar(&unica::base(&nucleo::Config::padrao().dados)) {
         unica::Inicio::Entregue => return,
@@ -179,7 +179,7 @@ pub(crate) fn abrir_principal(escritorio: Entity<escritorio::Escritorio>, cx: &m
         // no Windows abre maximizada (a tela toda, com a barra de tarefas; restaurada, volta a 1600x1000 no meio); no
         // Linux, do tamanho de sempre (num gerenciador lado a lado, maximizar cobre os vizinhos)
         window_bounds: Some(if cfg!(windows) { WindowBounds::Maximized(Bounds::centered(None, tamanho, cx)) } else { WindowBounds::Windowed(Bounds::centered(None, tamanho, cx)) }),
-        titlebar: Some(TitlebarOptions { title: Some("Crew".into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions { title: Some("Office".into()), ..Default::default() }),
         window_background: WindowBackgroundAppearance::Transparent,
         app_id: Some("escritorio-rs".into()),
         ..Default::default()

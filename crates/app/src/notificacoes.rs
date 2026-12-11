@@ -155,7 +155,7 @@ pub fn pedido(n: &Notice, agente: Option<&AgentInfo>) -> Option<Pedido> {
     // antes da marca, o emoji e o nome ("✋ Ana precisa de você em loja: …")
     let nome_do_texto = n.text[..i].split_once(' ').map_or(&n.text[..i], |(_, r)| r).trim();
     let titulo = agente.map(|a| a.name.trim()).filter(|s| !s.is_empty()).unwrap_or(nome_do_texto);
-    let titulo = if titulo.is_empty() { "Crew" } else { titulo };
+    let titulo = if titulo.is_empty() { "Office" } else { titulo };
     let mut corpo = maiuscula(n.text[i + 1..].trim_end_matches([' ', ':']));
     if let Some(p) = agente.and_then(|a| a.permission.as_ref()).filter(|_| tipo == Tipo::Precisa) {
         let o_que = if p.title.trim().is_empty() { p.tool.trim() } else { p.title.trim() };
@@ -273,9 +273,9 @@ pub fn clicou(c: Clique) {
 }
 
 /// A identidade do app para o toast: o AppUserModelID do processo e o registro dele em
-/// `HKCU\Software\Classes\AppUserModelId\<AUMID>` (nome "Crew" e o ícone, o logo escolhido, gravado na pasta de
+/// `HKCU\Software\Classes\AppUserModelId\<AUMID>` (nome "Office" e o ícone, o logo escolhido, gravado na pasta de
 /// dados), para funcionar também sem o atalho do instalador; e o esquema `escritorio-rs:` do clique (ver `ativacao`).
-/// Chamar antes de abrir a janela. Um Crew de teste (outra pasta de dados) usa uma identidade só dele
+/// Chamar antes de abrir a janela. Um Office de teste (outra pasta de dados) usa uma identidade só dele
 /// (`Escritorio.EscritorioRs.Teste`, `escritorio-rs-teste:`) e nunca regrava a do de verdade.
 #[cfg(windows)]
 pub fn iniciar(cx: &mut gpui::App) {
@@ -286,8 +286,8 @@ pub fn iniciar(cx: &mut gpui::App) {
         log::warn!("não deu para registrar o AppUserModelID das notificações: {e}");
     }
     icone();
-    // os ícones de antes (o do Escritório e os dois logos do Bullpen): o Windows os guardava pelo caminho
-    for velho in ["notificacao.png", "notificacao-campo.png", "notificacao-homeplate.png"] {
+    // os ícones de antes (o do Escritório, os dois logos do Bullpen e o do Crew): o Windows os guardava pelo caminho
+    for velho in ["notificacao.png", "notificacao-campo.png", "notificacao-homeplate.png", "notificacao-crew.png"] {
         let _ = std::fs::remove_file(id.dados.join(velho));
     }
     crate::ativacao::registrar_protocolo();

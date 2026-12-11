@@ -532,7 +532,7 @@ impl Principal {
         };
         p.vigiar_tarefas(cx);
         p.ligar_notificacoes(window, cx);
-        // a bandeja, o clique numa notificação e um segundo Crew aberto pelo menu trazem esta janela; fechada (o app
+        // a bandeja, o clique numa notificação e um segundo Office aberto pelo menu trazem esta janela; fechada (o app
         // continua na bandeja), a próxima volta como esta estava
         crate::janela_principal::registrar(window.window_handle(), cx.entity().downgrade(), cx);
         Self::lembrar_ao_fechar(cx);
@@ -624,7 +624,7 @@ impl Principal {
                             .gap(px(8.))
                             .pr(px(2.))
                             .child(img(crate::marca::imagem()).size(px(22.)))
-                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child("Crew")),
+                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child("Office")),
                     ),
             )
             .child(
@@ -887,7 +887,7 @@ impl Principal {
                     .px(px(14.))
                     .pt(px(12.))
                     .pb(px(8.))
-                    .child(div().font_weight(FontWeight::BOLD).child(tr!("Sessões abertas fora do Crew")))
+                    .child(div().font_weight(FontWeight::BOLD).child(tr!("Sessões abertas fora do Office")))
                     .child(div().text_size(px(12.)).text_color(t.apagado).child(tr!("Importar para a barra lateral? Elas aparecem lá como as abertas aqui."))),
             )
             .child(div().flex().flex_col().px(px(6.)).children(itens))

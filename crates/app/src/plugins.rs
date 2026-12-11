@@ -171,7 +171,7 @@ impl Mensagens {
                         id: format!("{}#msg:{}", i.envio.agente, i.envio.id),
                         kind: ActivityKind::Communicate,
                         icon: "✉️".into(),
-                        text: tr!("Mensagem pelo Crew").into(),
+                        text: tr!("Mensagem pelo Office").into(),
                         detail: (!detalhe.is_empty()).then_some(detalhe),
                         tool: Some("EscritorioMessage".into()),
                         at: agora,
@@ -414,7 +414,7 @@ mod testes {
         assert!(m.ack("s2", &[(e.id.clone(), true, None)], 2_500).is_empty());
         let ent = m.ack("s1", &[(e.id.clone(), true, None)], 3_000);
         assert_eq!(ent.len(), 1);
-        assert_eq!(ent[0].atividade.text, "Mensagem pelo Crew");
+        assert_eq!(ent[0].atividade.text, "Mensagem pelo Office");
         assert_eq!(m.situacao(&e.id).unwrap().situacao, Situacao::Entregue);
     }
 

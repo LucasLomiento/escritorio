@@ -1,8 +1,8 @@
 {
   "name": "escritorio",
-  "displayName": "Crew",
+  "displayName": "Office",
   "version": "0.1.0",
-  "description": "Liga a sessão ao Crew: grava o uso do plano (5h e semanal) para o Crew, avisa embaixo do prompt quando outra sessão precisa de você e adiciona o comando /escritorio.",
+  "description": "Liga a sessão ao Office: grava o uso do plano (5h e semanal) para o Office, avisa embaixo do prompt quando outra sessão precisa de você e adiciona o comando /escritorio.",
   "author": {
     "name": "Lucas Lomiento",
     "url": "https://github.com/LucasLomiento"

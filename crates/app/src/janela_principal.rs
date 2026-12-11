@@ -1,4 +1,4 @@
-//! A janela principal vista do app: qual está aberta, para a bandeja, um segundo Crew aberto pelo menu e o clique numa
+//! A janela principal vista do app: qual está aberta, para a bandeja, um segundo Office aberto pelo menu e o clique numa
 //! notificação a trazerem para a frente (ou a abrirem de novo, se foi fechada); e o que o app faz com ela fechada (no
 //! Linux, ele continua na bandeja): o sino, o estalo e as notificações do sistema dos agentes continuam.
 

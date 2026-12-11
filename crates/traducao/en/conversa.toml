@@ -76,13 +76,13 @@
 "{qtd} tarefas concluídas" = "{qtd} tasks done"
 
 [principal/meu_dia_ui]
-"Tempo de agentes é a soma de todos eles: dois agentes trabalhando por 1 hora contam 2 horas. “Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). O Crew só conta o que acontece enquanto ele está rodando." = "Agent time is the sum across all agents: two agents working for 1 hour count as 2 hours. “Waiting for you” is the time spent with a hand raised in the office (permission, question or choice). Crew only counts what happens while it's running."
+"Tempo de agentes é a soma de todos eles: dois agentes trabalhando por 1 hora contam 2 horas. “Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). O Office só conta o que acontece enquanto ele está rodando." = "Agent time is the sum across all agents: two agents working for 1 hour count as 2 hours. “Waiting for you” is the time spent with a hand raised in the office (permission, question or choice). Office only counts what happens while it's running."
 "dia inválido" = "invalid day"
 "as estatísticas só existem com o app lendo o ~/.claude" = "stats are only available while the app reads ~/.claude"
 "Não foi possível carregar as estatísticas ({e})." = "Couldn't load the stats ({e})."
 "Carregando…" = "Loading…"
 "Atualizado às {hora} · atualiza a cada 30 s" = "Updated at {hora} · refreshes every 30 s"
-"Ainda não há tempo registrado hoje. Os números aparecem assim que algum agente trabalhar com o Crew aberto." = "No time recorded today yet. Numbers show up as soon as an agent works while Crew is open."
+"Ainda não há tempo registrado hoje. Os números aparecem assim que algum agente trabalhar com o Office aberto." = "No time recorded today yet. Numbers show up as soon as an agent works while Office is open."
 "Nada registrado neste dia." = "Nothing recorded on this day."
 "Maiores esperas" = "Longest waits"
 "Quanto tempo cada agente ficou de mão levantada esperando você" = "How long each agent had its hand raised waiting for you"
@@ -118,12 +118,12 @@
 "{parte}% do trabalho do dia" = "{parte}% of the day's work"
 
 [janela_conversa]
-"Terminal de {n} · Crew" = "{n}'s Terminal · Crew"
+"Terminal de {n} · Office" = "{n}'s Terminal · Office"
 
 [novo_agente]
 "não deu para ler {arquivo}: {e}" = "couldn't read {arquivo}: {e}"
-"Anexo enviado pelo Crew (leia antes de começar):" = "Attachment sent by Crew (read it before you start):"
-"Anexos enviados pelo Crew (leia antes de começar):" = "Attachments sent by Crew (read them before you start):"
+"Anexo enviado pelo Office (leia antes de começar):" = "Attachment sent by Office (read it before you start):"
+"Anexos enviados pelo Office (leia antes de começar):" = "Attachments sent by Office (read them before you start):"
 "No máximo {n} anexos por pedido." = "At most {n} attachments per prompt."
 "{nome} passa de 15 MB." = "{nome} is over 15 MB."
 "Caminho da pasta" = "Folder path"
@@ -138,7 +138,7 @@
 "Anexar" = "Attach"
 "Acesso pelo celular (Remote Control)" = "Phone access (Remote Control)"
 "Continue a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code." = "Continue the conversation in the Claude app on your phone or at claude.ai/code. Claude Code handles the connection."
-"Abre o Claude Code no Crew (no terminal ou na conversa, como escolhido nas Configurações), na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos." = "Opens Claude Code in Crew (in the terminal or in the conversation, as chosen in Settings), in the chosen folder, with your prompt. Attachments go to ~/.local/share/escritorio-rs/anexos and the prompt includes their paths."
+"Abre o Claude Code no Office (no terminal ou na conversa, como escolhido nas Configurações), na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos." = "Opens Claude Code in Office (in the terminal or in the conversation, as chosen in Settings), in the chosen folder, with your prompt. Attachments go to ~/.local/share/escritorio-rs/anexos and the prompt includes their paths."
 "Começar" = "Start"
 
 [conversa]
@@ -156,7 +156,7 @@
 "Subagente concluído · sessão encerrada" = "Subagent finished · session ended"
 "Esperando o shell: {rotulo}" = "Waiting on shell: {rotulo}"
 "Esperando você: {w}" = "Waiting for you: {w}"
-"{t} · responda no Claude Code: este pedido não chegou ao Crew ou passou do tempo de espera" = "{t} · answer in Claude Code: this request didn't reach Crew or timed out"
+"{t} · responda no Claude Code: este pedido não chegou ao Office ou passou do tempo de espera" = "{t} · answer in Claude Code: this request didn't reach Office or timed out"
 "Aguardando o próximo prompt" = "Waiting for the next prompt"
 "Sessão encerrada às {hora}" = "Session ended at {hora}"
 "Sessão encerrada ontem às {hora}" = "Session ended yesterday at {hora}"
@@ -181,7 +181,7 @@
 "Maximizar o painel (clique duplo na barra)" = "Maximize panel (double-click the bar)"
 "Restaurar o tamanho do painel (clique duplo na barra)" = "Restore panel size (double-click the bar)"
 "Maximizar" = "Maximize"
-"Voltar para dentro do Crew" = "Move back into Crew"
+"Voltar para dentro do Office" = "Move back into Office"
 "Levar para uma janela separada" = "Move to a separate window"
 "Arraste para a área dos editores para virar uma aba" = "Drag onto the editor area to make it a tab"
 "Aba do editor" = "Editor tab"
@@ -195,7 +195,7 @@
 "Abrir no terminal" = "Open in terminal"
 "Abrir na conversa" = "Open in conversation"
 "Espere ele terminar o turno para trocar" = "Wait for the turn to finish to switch"
-"Continua esta conversa na conversa do Crew, como a extensão do VS Code" = "Continues this conversation in Crew's chat, like the VS Code extension"
+"Continua esta conversa na conversa do Office, como a extensão do VS Code" = "Continues this conversation in Office's chat, like the VS Code extension"
 "Buscar na conversa" = "Search conversation"
 "Trocando…" = "Switching…"
 "Para responder, use o terminal do Claude Code" = "To reply, use the Claude Code terminal"
@@ -223,7 +223,7 @@
 "Cancelar a gravação" = "Cancel recording"
 "Copiado" = "Copied"
 "Para ditar, falta instalar:" = "To dictate, you still need to install:"
-"O Crew não baixa nem instala nada: o ditado roda neste computador e a voz não sai dele. Depois de instalar, \"Procurar de novo\" (não precisa reabrir o app)." = "Crew doesn't download or install anything: dictation runs on this computer and your voice never leaves it. After installing, click \"Search again\" (no need to reopen the app)."
+"O Office não baixa nem instala nada: o ditado roda neste computador e a voz não sai dele. Depois de instalar, \"Procurar de novo\" (não precisa reabrir o app)." = "Office doesn't download or install anything: dictation runs on this computer and your voice never leaves it. After installing, click \"Search again\" (no need to reopen the app)."
 "Procurei de novo: ainda falta o que está acima." = "Searched again: what's listed above is still missing."
 "Achei o Whisper: clique no microfone (ou {tecla}) para ditar." = "Found Whisper: click the microphone (or {tecla}) to dictate."
 "Clique de novo para compactar a conversa agora (/compact)" = "Click again to compact the conversation now (/compact)"
@@ -296,7 +296,7 @@
 "uso extra" = "extra usage"
 
 [conversa/fila]
-"Na fila do Crew: vai para o Claude quando ele terminar o turno" = "Queued in Crew: goes to Claude when it finishes the turn"
+"Na fila do Office: vai para o Claude quando ele terminar o turno" = "Queued in Office: goes to Claude when it finishes the turn"
 "Mandar agora (ele lê no meio do trabalho)" = "Send now (Claude reads it mid-task)"
 "Editar (volta para a caixa)" = "Edit (back to the input box)"
 "Tirar da fila" = "Remove from queue"
@@ -308,7 +308,7 @@
 [conversa/proximo_pedido]
 "Tab para usar" = "Tab to use"
 "Nenhuma sessão no painel. Abra um agente ou comece uma sessão nova" = "No session in the panel. Open an agent or start a new session"
-"Abrir um terminal nesta pasta (o do sistema, fora do Crew)" = "Open a terminal in this folder (the system one, outside Crew)"
+"Abrir um terminal nesta pasta (o do sistema, fora do Office)" = "Open a terminal in this folder (the system one, outside Office)"
 "A pasta não existe mais: {pasta}" = "The folder no longer exists: {pasta}"
 "Não achei um terminal neste computador. Defina a variável TERMINAL com o seu." = "Couldn't find a terminal on this computer. Set the TERMINAL variable to yours."
 "Não deu para abrir o terminal: {erro}" = "Couldn't open the terminal: {erro}"

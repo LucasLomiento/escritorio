@@ -48,7 +48,7 @@ pub fn definicao(rota: &Rota, s: &Situacao, so_quando_pedir: bool) -> Value {
     };
     let ordem: Vec<&str> = rota.ordem().into_iter().map(como).collect();
     let mut d = format!(
-        "Generate or edit an image with the user's other AIs and save it as a PNG inside the project folder. Order set in Crew: {}; the next one is tried when one fails or is over quota. Returns which AI made it, the path, the size and a preview. Outputs are at least about 1024 px and never exact pixel art: for sprites or tiles call pixelizar_imagem afterwards (background \"auto\" makes the background transparent). Pass existing sprites or screenshots in `reference` to keep the style and palette, or to edit them; generate one frame per call. The prompt and the references are sent to that AI's company. It can take a few minutes.",
+        "Generate or edit an image with the user's other AIs and save it as a PNG inside the project folder. Order set in Office: {}; the next one is tried when one fails or is over quota. Returns which AI made it, the path, the size and a preview. Outputs are at least about 1024 px and never exact pixel art: for sprites or tiles call pixelizar_imagem afterwards (background \"auto\" makes the background transparent). Pass existing sprites or screenshots in `reference` to keep the style and palette, or to edit them; generate one frame per call. The prompt and the references are sent to that AI's company. It can take a few minutes.",
         ordem.join(", then ")
     );
     if rota.ordem().iter().any(|ia| s.aviso(*ia, Tarefa::GerarImagem).is_some()) {

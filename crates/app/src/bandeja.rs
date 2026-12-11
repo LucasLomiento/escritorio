@@ -1,6 +1,6 @@
-//! O ícone do Crew na bandeja do sistema (StatusNotifierItem, pelo D-Bus da sessão; só no Linux). Fechar a janela
-//! deixa o Crew aqui, rodando (os avisos e as notificações continuam); o clique traz a janela (ou a abre de novo); o
-//! menu fecha o Crew deixando as sessões rodando (elas ficam nos guardiões e voltam quando ele abre de novo) ou fecha
+//! O ícone do Office na bandeja do sistema (StatusNotifierItem, pelo D-Bus da sessão; só no Linux). Fechar a janela
+//! deixa o Office aqui, rodando (os avisos e as notificações continuam); o clique traz a janela (ou a abre de novo); o
+//! menu fecha o Office deixando as sessões rodando (elas ficam nos guardiões e voltam quando ele abre de novo) ou fecha
 //! tudo, encerrando antes as sessões e os terminais abertos por ele. Sem uma barra que mostre a bandeja, o app segue
 //! sem o ícone, e fechar a janela fecha o app; se a barra reinicia, o ícone volta sozinho.
 
@@ -81,9 +81,9 @@ enum Linha {
 }
 
 fn linhas(a: Abertas) -> Vec<Linha> {
-    let mut v = vec![Linha::Item(tr!("Abrir o Crew").into(), Some(Pedido::Abrir)), Linha::Separador, Linha::Item(resumo(a), None)];
+    let mut v = vec![Linha::Item(tr!("Abrir o Office").into(), Some(Pedido::Abrir)), Linha::Separador, Linha::Item(resumo(a), None)];
     if a.nenhuma() {
-        v.push(Linha::Item(tr!("Fechar o Crew").into(), Some(Pedido::Fechar)));
+        v.push(Linha::Item(tr!("Fechar o Office").into(), Some(Pedido::Fechar)));
     } else {
         let (deixar, encerrar) = fechar(a);
         v.push(Linha::Item(deixar.into(), Some(Pedido::Fechar)));
@@ -126,7 +126,7 @@ impl ksni::Tray for Icone {
     }
 
     fn title(&self) -> String {
-        "Crew".into()
+        "Office".into()
     }
 
     fn category(&self) -> ksni::Category {
@@ -138,7 +138,7 @@ impl ksni::Tray for Icone {
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
-        ksni::ToolTip { title: "Crew".into(), description: resumo(self.abertas), ..Default::default() }
+        ksni::ToolTip { title: "Office".into(), description: resumo(self.abertas), ..Default::default() }
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -182,7 +182,7 @@ impl ksni::Tray for Icone {
     }
 }
 
-/// Põe o ícone na bandeja e atende o que ele pede (e o pedido de abrir de um segundo Crew, pelo `dono`).
+/// Põe o ícone na bandeja e atende o que ele pede (e o pedido de abrir de um segundo Office, pelo `dono`).
 pub fn ligar(escritorio: Entity<Escritorio>, dono: Option<crate::unica::Dono>, cx: &mut App) {
     let (pedir, pedidos) = async_channel::unbounded();
     if let Some(dono) = dono {
@@ -288,7 +288,7 @@ mod testes {
 
     #[test]
     fn sem_nada_aberto_so_fecha() {
-        assert_eq!(textos(Abertas::default()), ["Abrir o Crew", "—", "(Nenhuma sessão aberta)", "Fechar o Crew"]);
+        assert_eq!(textos(Abertas::default()), ["Abrir o Office", "—", "(Nenhuma sessão aberta)", "Fechar o Office"]);
     }
 
     #[test]

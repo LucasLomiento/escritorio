@@ -151,7 +151,7 @@ impl Ia {
         }
     }
 
-    /// O nome completo da ferramenta como o Claude Code a mostra (`mcp__crew__pedir_ao_gemini`).
+    /// O nome completo da ferramenta como o Claude Code a mostra (`mcp__office__pedir_ao_gemini`).
     pub fn ferramenta_mcp(self) -> String {
         format!("mcp__{}__{}", crate::SERVIDOR, self.ferramenta())
     }
@@ -823,7 +823,7 @@ pub(crate) mod testes {
 
     #[test]
     fn nomes_chaves_e_ferramentas() {
-        assert_eq!(Ia::Gemini.ferramenta_mcp(), "mcp__crew__pedir_ao_gemini");
+        assert_eq!(Ia::Gemini.ferramenta_mcp(), "mcp__office__pedir_ao_gemini");
         assert_eq!(Ia::da_ferramenta("pedir_ao_chatgpt"), Some(Ia::Chatgpt));
         assert_eq!(Ia::da_ferramenta("outra"), None);
         assert_eq!(Ia::da_ferramenta("pedir_ao_nemotron"), Some(Ia::Nemotron));
@@ -1098,7 +1098,7 @@ pub(crate) mod testes {
         let ia = Ia::da_chave("exemplo_aj").unwrap();
         assert_eq!(a.todas(), [Ia::Chatgpt, Ia::Gemini, Ia::Nemotron, ia]);
         assert_eq!((a.nome(ia), a.variavel(ia), ia.nome(), ia.ferramenta()), ("Exemplo IA", Some("EXEMPLO_API_KEY"), "Exemplo Aj", "pedir_ao_exemplo_aj"));
-        assert_eq!(ia.ferramenta_mcp(), "mcp__crew__pedir_ao_exemplo_aj");
+        assert_eq!(ia.ferramenta_mcp(), "mcp__office__pedir_ao_exemplo_aj");
         assert_eq!(Ia::da_ferramenta("pedir_ao_exemplo_aj"), Some(ia));
         assert_eq!(Ia::da_ferramenta("pedir_ao_nunca_cadastrada_xyz"), None);
         assert_eq!(Cli::do_caminho(ia, &codex), Cli::Codex);

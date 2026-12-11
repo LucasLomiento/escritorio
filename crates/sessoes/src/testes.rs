@@ -321,7 +321,7 @@ fn pedido_aparece_sem_janela_sem_prazo_e_aprovar_com_a_sugestao_responde_ao_clau
     );
     assert!(b.sessoes.pedidos().is_empty());
     assert_eq!(b.sessoes.responder(&perm.id, Decisao::Aprovar { sugestao: None }), ResultadoDecisao::NaoAchado);
-    assert!(eventos.try_iter().any(|e| matches!(e, Evento::Atividade { atividade, .. } if atividade.text == "Aprovado no Crew (sempre permitir)")));
+    assert!(eventos.try_iter().any(|e| matches!(e, Evento::Atividade { atividade, .. } if atividade.text == "Aprovado no Office (sempre permitir)")));
 }
 
 #[test]
@@ -331,7 +331,7 @@ fn plano_aprovado_vai_com_o_modo_e_pedido_desconhecido_tem_resposta() {
     let p = b.proc(0);
     p.out(init());
     p.out(json!({"type": "control_request", "request_id": "x1", "request": {"subtype": "hook_callback", "callback_id": "h"}}));
-    assert_eq!(p.msgs().last().unwrap()["response"], json!({"subtype": "error", "request_id": "x1", "error": "unsupported control request in Crew: hook_callback"}));
+    assert_eq!(p.msgs().last().unwrap()["response"], json!({"subtype": "error", "request_id": "x1", "error": "unsupported control request in Office: hook_callback"}));
     p.out(json!({"type": "control_request", "request_id": "pl1", "request": {"subtype": "can_use_tool", "tool_name": "ExitPlanMode", "input": {"plan": "1. fazer"}}}));
     let plano = b.sessoes.pedidos()[0].clone();
     // só no plano, e nunca para o próprio plan nem para o bypass
@@ -383,7 +383,7 @@ fn pergunta_respondida_por_posicao_recusa_com_motivo_e_o_claude_cancela() {
     assert_eq!(b.sessoes.responder(&bash.id, Decisao::Recusar { motivo: Some("não apague".into()), interromper: true }), ResultadoDecisao::Ok);
     let r = p.msgs().last().unwrap().clone();
     assert_eq!(r["response"]["request_id"], "b1");
-    assert_eq!(r["response"]["response"], json!({"behavior": "deny", "message": "Recusado pelo usuário no Crew: não apague", "interrupt": true}));
+    assert_eq!(r["response"]["response"], json!({"behavior": "deny", "message": "Recusado pelo usuário no Office: não apague", "interrupt": true}));
 
     p.out(json!({"type": "control_request", "request_id": "b2", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}}));
     assert_eq!(b.sessoes.pedidos().len(), 1);
@@ -403,7 +403,7 @@ fn pergunta_que_nao_da_para_mostrar_inteira_e_recusada_com_pedido_de_texto() {
     assert!(b.sessoes.pedidos().is_empty());
     let r = p.msgs().last().unwrap().clone();
     assert_eq!(r["response"]["request_id"], "q9");
-    assert_eq!(r["response"]["response"], json!({"behavior": "deny", "message": "O Crew não conseguiu mostrar esta pergunta. Pergunte de outro jeito, em texto."}));
+    assert_eq!(r["response"]["response"], json!({"behavior": "deny", "message": "O Office não conseguiu mostrar esta pergunta. Pergunte de outro jeito, em texto."}));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! A janela principal fechada com o app na bandeja e aberta de novo (pela bandeja, por um segundo Crew aberto pelo menu
+//! A janela principal fechada com o app na bandeja e aberta de novo (pela bandeja, por um segundo Office aberto pelo menu
 //! ou pelo clique numa notificação) volta como estava: o projeto aberto na IDE, o agente selecionado, o painel do lado,
 //! o de baixo e a barra lateral.
 

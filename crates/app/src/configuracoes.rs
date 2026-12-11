@@ -239,7 +239,7 @@ fn item_tema(t: &Tema, p: &Preferencias, cx: &App) -> Item {
     let dica = match e.origem {
         Some(Origem::VsCode(_)) => tr!("As cores da interface, do editor e do terminal, a fonte e a altura da linha do editor vêm do VS Code (com as personalizações do settings.json dele). Mudou lá, muda aqui."),
         Some(Origem::Zed) => tr!("As cores e as fontes vêm do settings.json do Zed. Mudou lá, muda aqui."),
-        _ => tr!("As cores do Crew."),
+        _ => tr!("As cores do Office."),
     };
     // o realce semântico (as cores do servidor de linguagem por cima do realce de sintaxe) segue o VS Code
     let s = s.when_some(e.semantico.filter(|_| matches!(e.origem, Some(Origem::VsCode(_)))), |s, texto| {
@@ -414,13 +414,13 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
     let mut v = vec![Item::novo(
         Categoria::OutrasIas,
         tr!("Como funciona"),
-        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt, pedir_ao_gemini, pedir_ao_nemotron e gerar_imagem (e uma pedir_ao_… para cada IA que você cadastrar em Suas IAs), de um servidor do Crew. Elas rodam os programas instalados neste computador, com as suas contas: o Crew não guarda senha nem chave e não fala com nenhum serviço (as chaves da NVIDIA e das suas IAs ficam em variáveis de ambiente suas, que só o Codex CLI lê). Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam."),
+        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt, pedir_ao_gemini, pedir_ao_nemotron e gerar_imagem (e uma pedir_ao_… para cada IA que você cadastrar em Suas IAs), de um servidor do Office. Elas rodam os programas instalados neste computador, com as suas contas: o Office não guarda senha nem chave e não fala com nenhum serviço (as chaves da NVIDIA e das suas IAs ficam em variáveis de ambiente suas, que só o Codex CLI lê). Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam."),
         pequeno(t, trf!("Cada chamada fica anotada em {arquivo}.", arquivo = registro.display())),
     )];
     v.push(item_planos(t, p));
     for ia in Ia::TODAS {
         let descricao = match ia {
-            Ia::Chatgpt => tr!("Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar, e gerar imagem (do plano Go para cima). O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only); a imagem fica na pasta do Codex e o Crew a copia para a pasta da sessão."),
+            Ia::Chatgpt => tr!("Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar, e gerar imagem (do plano Go para cima). O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only); a imagem fica na pasta do Codex e o Office a copia para a pasta da sessão."),
             Ia::Gemini => tr!("Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender PDF, vídeo e áudio, buscar informação atual na web e gerar imagem. O Claude Code chama o agy -p do seu Antigravity CLI, com a sua conta do Google, no modo plan (só lendo: sem editar arquivos nem rodar comandos); para gerar imagem, sem o plan, mas com a escrita de arquivos, os comandos, a web e o MCP negados. Para entrar, rode agy uma vez no terminal. Sem o agy, vai pelo gemini -p do Gemini CLI, que hoje só funciona com uma chave da API (e não gera imagem)."),
             _ => tr!("Trabalho em volume, mecânico ou com muita entrada: resumir logs longos, a saída de testes e builds ou muitos arquivos, traduzir, extrair e classificar, rascunhar textos padrão e mensagens de commit, uma opinião extra barata. Não serve para decisões difíceis de arquitetura, bugs sutis nem código de qualidade. O Claude Code chama o codex exec do seu Codex CLI apontado para a API da NVIDIA (o sandbox read-only), com a sua chave: o pedido e os arquivos lidos vão para os servidores da NVIDIA."),
         };
@@ -456,7 +456,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
                             .child(botao(t, "configurar-nemotron", tr!("Como configurar")).on_click(|_, _, cx| crate::links_ui::abrir(ponte_ias::ajustes::PAGINA_DA_NVIDIA, true, None, cx))),
                     )
                     .child(div().text_color(t.apagado).child(trf!(
-                        "Crie uma chave da API em build.nvidia.com (entre com a sua conta da NVIDIA e gere uma chave, que começa com nvapi-). No Windows, guarde-a como variável de ambiente do seu usuário: num terminal, rode setx {var} \"nvapi-...\" e reabra o Crew (a variável só chega aos programas abertos depois). O Crew não lê nem guarda a chave: quem a usa é o Codex CLI.",
+                        "Crie uma chave da API em build.nvidia.com (entre com a sua conta da NVIDIA e gere uma chave, que começa com nvapi-). No Windows, guarde-a como variável de ambiente do seu usuário: num terminal, rode setx {var} \"nvapi-...\" e reabra o Office (a variável só chega aos programas abertos depois). O Office não lê nem guarda a chave: quem a usa é o Codex CLI.",
                         var
                     )))
             }
@@ -569,7 +569,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
     v.push(Item::sim_nao(
         Categoria::OutrasIas,
         tr!("Ferramentas de imagem locais (pixelizar e comparar imagens)"),
-        tr!("O Claude Code ganha as ferramentas pixelizar_imagem (deixa uma imagem em pixel art limpo: a grade, a paleta e o fundo transparente) e comparar_imagens (acha o que mudou entre duas capturas de tela). Rodam só neste computador, sem nenhuma IA e sem contar nos limites do dia, e gravam só na pasta da sessão. Ligadas, o servidor do Crew vai às sessões mesmo com as IAs desligadas. Vale para as sessões abertas depois."),
+        tr!("O Claude Code ganha as ferramentas pixelizar_imagem (deixa uma imagem em pixel art limpo: a grade, a paleta e o fundo transparente) e comparar_imagens (acha o que mudou entre duas capturas de tela). Rodam só neste computador, sem nenhuma IA e sem contar nos limites do dia, e gravam só na pasta da sessão. Ligadas, o servidor do Office vai às sessões mesmo com as IAs desligadas. Vale para as sessões abertas depois."),
         p.outras_ias.imagens_locais(),
         |_, cx| Preferencias::mudar(cx, |p| p.outras_ias.imagens_locais = Some(!p.outras_ias.imagens_locais())),
     ));
@@ -795,7 +795,7 @@ fn item_suas_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Campos)
                 .when_some(rascunho.erro.clone(), |d, e| d.child(div().text_size(px(12.)).text_color(t.erro).child(e)))
                 .child(pequeno(
                     t,
-                    tr!("O endereço é o da API do serviço, sem o /responses (por exemplo https://api.exemplo.com/v1). A variável é o nome de uma variável de ambiente sua com a chave (por exemplo DEEPSEEK_API_KEY): no Windows, rode num terminal setx DEEPSEEK_API_KEY \"sua-chave\" e reabra o Crew. O nome da ferramenta (pedir_ao_…) sai do nome e não muda depois."),
+                    tr!("O endereço é o da API do serviço, sem o /responses (por exemplo https://api.exemplo.com/v1). A variável é o nome de uma variável de ambiente sua com a chave (por exemplo DEEPSEEK_API_KEY): no Windows, rode num terminal setx DEEPSEEK_API_KEY \"sua-chave\" e reabra o Office. O nome da ferramenta (pedir_ao_…) sai do nome e não muda depois."),
                 ))
                 .child(
                     div()
@@ -826,7 +826,7 @@ fn item_suas_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Campos)
     Item::novo(
         Categoria::OutrasIas,
         tr!("Suas IAs"),
-        tr!("Outras IAs pelo seu Codex CLI: qualquer serviço que ofereça a Responses API da OpenAI (/v1/responses), porque a chamada passa pelo Codex CLI (os que só têm o Chat Completions não funcionam). A chave fica numa variável de ambiente que você cria; o Crew só confere se ela existe, sem ler nem guardar o valor. O pedido e os arquivos lidos vão para esse serviço. Cada uma vira uma ferramenta pedir_ao_… para o Claude Code, e em Quem faz o quê só entra se você escolher. Vale para as sessões abertas depois."),
+        tr!("Outras IAs pelo seu Codex CLI: qualquer serviço que ofereça a Responses API da OpenAI (/v1/responses), porque a chamada passa pelo Codex CLI (os que só têm o Chat Completions não funcionam). A chave fica numa variável de ambiente que você cria; o Office só confere se ela existe, sem ler nem guardar o valor. O pedido e os arquivos lidos vão para esse serviço. Cada uma vira uma ferramenta pedir_ao_… para o Claude Code, e em Quem faz o quê só entra se você escolher. Vale para as sessões abertas depois."),
         lista,
     )
 }
@@ -848,7 +848,7 @@ fn item_planos(t: &Tema, p: &Preferencias) -> Item {
     Item::novo(
         Categoria::OutrasIas,
         tr!("Seus planos"),
-        tr!("O plano que você tem em cada serviço. Ele decide quem o Crew recomenda para cada tarefa (em Quem faz o quê, mais abaixo) e o que o Claude fica sabendo de cada IA. Sem escolher, vale Gratuito se o programa está instalado e Nenhum se não está."),
+        tr!("O plano que você tem em cada serviço. Ele decide quem o Office recomenda para cada tarefa (em Quem faz o quê, mais abaixo) e o que o Claude fica sabendo de cada IA. Sem escolher, vale Gratuito se o programa está instalado e Nenhum se não está."),
         div()
             .flex()
             .flex_col()
@@ -959,7 +959,7 @@ fn itens(
         v.push(Item::sim_nao(
             C::BarraLateral,
             tr!("Mostrar sempre as sessões de fora"),
-            tr!("Sessões do Claude abertas fora do Crew (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa."),
+            tr!("Sessões do Claude abertas fora do Office (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa."),
             todas,
             move |w, cx| ao_mostrar_todas(w, cx),
         ));
@@ -1040,7 +1040,7 @@ fn itens(
         v.push(Item::novo(
             C::Sessoes,
             tr!("Abrir sessões em"),
-            tr!("Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Crew, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta."),
+            tr!("Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Office, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta."),
             escolhas(t, "abrir-sessoes", &opcoes, atual, |k, cx| {
                 let k = k.to_string();
                 Preferencias::mudar(cx, move |p| p.abrir_sessoes = k)
@@ -1156,14 +1156,14 @@ fn itens(
     v.push(Item::sim_nao(
         C::Celular,
         tr!("Acesso pelo celular (Remote Control)"),
-        tr!("Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Crew. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Remote Control embaixo da caixa liga e desliga)."),
+        tr!("Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Office. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Remote Control embaixo da caixa liga e desliga)."),
         p.controle_remoto,
         |_, cx| Preferencias::mudar(cx, |p| p.controle_remoto = !p.controle_remoto),
     ));
     v.push(Item::sim_nao(
         C::Avisos,
         tr!("Notificações do sistema"),
-        tr!("Avisa quando alguém precisa de você ou conclui e a janela do Crew está em segundo plano."),
+        tr!("Avisa quando alguém precisa de você ou conclui e a janela do Office está em segundo plano."),
         p.notificacoes,
         |_, cx| Preferencias::mudar(cx, |p| p.notificacoes = !p.notificacoes),
     ));
@@ -1201,7 +1201,7 @@ fn itens(
     }
     v.push(Item {
         categoria: C::Sobre,
-        titulo: format!("Crew v{}", env!("CARGO_PKG_VERSION")),
+        titulo: format!("Office v{}", env!("CARGO_PKG_VERSION")),
         descricao: tr!("Uso pessoal: roda só neste computador e não fala com nenhum serviço de fora.").into(),
         controle: Controle::Nenhum,
         extra: String::new(),

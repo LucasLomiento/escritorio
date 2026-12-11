@@ -29,12 +29,12 @@ BEGIN
   BEGIN
     BLOCK "041604B0"
     BEGIN
-      VALUE "CompanyName", "Crew"
-      VALUE "FileDescription", "Crew"
+      VALUE "CompanyName", "Office"
+      VALUE "FileDescription", "Office"
       VALUE "FileVersion", "{versao}"
       VALUE "InternalName", "escritorio-rs"
       VALUE "OriginalFilename", "escritorio-rs.exe"
-      VALUE "ProductName", "Crew"
+      VALUE "ProductName", "Office"
       VALUE "ProductVersion", "{versao}"
     END
   END

@@ -142,7 +142,7 @@ impl Principal {
             ItemMenu::novo(if cfg!(windows) { tr!("Abrir pasta no Explorador de Arquivos") } else { tr!("Abrir pasta no gerenciador de arquivos") }, self.agir(move |_, _, _| {
                 terminal::links::abrir_no_sistema_em_fundo(std::ffi::OsString::from(&caminho1));
             })),
-            // o terminal do sistema (fora do Crew, sem o Claude Code), como o botão da barra da sessão
+            // o terminal do sistema (fora do Office, sem o Claude Code), como o botão da barra da sessão
             ItemMenu::novo(tr!("Abrir terminal na pasta"), self.agir(move |p, _, cx| {
                 if let Err(e) = crate::terminal_externo::abrir(&caminho2) {
                     p.avisar(e, cx);

@@ -788,12 +788,12 @@ impl Leitor {
             Some("can_use_tool") => {}
             Some("elicitation") => return vec![Efeito::Mandar(resposta_de_controle(request_id, json!({"action": "decline"})))],
             outro => {
-                let erro = format!("unsupported control request in Crew: {}", outro.unwrap_or("?"));
+                let erro = format!("unsupported control request in Office: {}", outro.unwrap_or("?"));
                 return vec![Efeito::Mandar(erro_de_controle(request_id, &erro))];
             }
         }
         let Some(tool) = texto(r.get("tool_name")) else {
-            return vec![Efeito::Mandar(resposta_de_controle(request_id, json!({"behavior": "deny", "message": tr!("O Crew não conseguiu mostrar este pedido.")})))];
+            return vec![Efeito::Mandar(resposta_de_controle(request_id, json!({"behavior": "deny", "message": tr!("O Office não conseguiu mostrar este pedido.")})))];
         };
         let pedido = PedidoNativo {
             request_id: request_id.to_string(),
@@ -1160,7 +1160,7 @@ pub fn resposta_da_decisao(d: &DecisaoTomada, pedido: &PedidoNativo) -> Value {
                 input.insert("answers".into(), Value::Object(answers));
                 json!({"behavior": "allow", "updatedInput": input})
             }
-            None => json!({"behavior": "deny", "message": tr!("O Crew não conseguiu entregar as respostas. Pergunte de novo.")}),
+            None => json!({"behavior": "deny", "message": tr!("O Office não conseguiu entregar as respostas. Pergunte de novo.")}),
         },
         DecisaoTomada::Aprovar { sugestao } => {
             let mut r = json!({"behavior": "allow", "updatedInput": pedido.input});
@@ -1178,8 +1178,8 @@ pub fn resposta_da_decisao(d: &DecisaoTomada, pedido: &PedidoNativo) -> Value {
         DecisaoTomada::Recusar { motivo, interromper } => {
             let motivo = motivo.as_deref().map(|m| corta(js::trim(m), 1_000)).filter(|m| !m.is_empty());
             let message = match motivo {
-                Some(m) => trf!("Recusado pelo usuário no Crew: {m}", m),
-                None => tr!("Recusado pelo usuário no Crew.").into(),
+                Some(m) => trf!("Recusado pelo usuário no Office: {m}", m),
+                None => tr!("Recusado pelo usuário no Office.").into(),
             };
             let mut r = json!({"behavior": "deny", "message": message});
             if *interromper {

@@ -119,7 +119,7 @@ pub fn pedido_com_anexos(pedido: &str, caminhos: &[PathBuf]) -> String {
         return pedido.to_string();
     }
     let lista: Vec<String> = caminhos.iter().map(|p| format!("- {}", p.display())).collect();
-    let cabeca = if caminhos.len() == 1 { tr!("Anexo enviado pelo Crew (leia antes de começar):") } else { tr!("Anexos enviados pelo Crew (leia antes de começar):") };
+    let cabeca = if caminhos.len() == 1 { tr!("Anexo enviado pelo Office (leia antes de começar):") } else { tr!("Anexos enviados pelo Office (leia antes de começar):") };
     let antes = if pedido.trim().is_empty() { String::new() } else { format!("{}\n\n", pedido.trim_end()) };
     format!("{antes}{cabeca}\n{}", lista.join("\n"))
 }
@@ -488,7 +488,7 @@ impl NovoAgente {
                 div()
                     .text_size(px(12.))
                     .text_color(t.apagado)
-                    .child(tr!("Abre o Claude Code no Crew (no terminal ou na conversa, como escolhido nas Configurações), na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos.")),
+                    .child(tr!("Abre o Claude Code no Office (no terminal ou na conversa, como escolhido nas Configurações), na pasta escolhida, já com o pedido. Anexos vão para ~/.local/share/escritorio-rs/anexos e o pedido leva os caminhos.")),
             )
             .children(self.status.clone().map(|(s, erro)| div().text_size(px(12.)).text_color(if erro { t.erro } else { t.apagado }).child(s)))
             .child(
@@ -523,8 +523,8 @@ mod testes {
         assert_eq!(nome_seguro("../a/.oculto:x.png"), "oculto_x.png");
         assert_eq!(nome_seguro("   "), "arquivo");
         let p = pedido_com_anexos("arrumar o login", &[PathBuf::from("/a/b.png")]);
-        assert_eq!(p, "arrumar o login\n\nAnexo enviado pelo Crew (leia antes de começar):\n- /a/b.png");
-        assert_eq!(pedido_com_anexos("", &[PathBuf::from("/a"), PathBuf::from("/b")]), "Anexos enviados pelo Crew (leia antes de começar):\n- /a\n- /b");
+        assert_eq!(p, "arrumar o login\n\nAnexo enviado pelo Office (leia antes de começar):\n- /a/b.png");
+        assert_eq!(pedido_com_anexos("", &[PathBuf::from("/a"), PathBuf::from("/b")]), "Anexos enviados pelo Office (leia antes de começar):\n- /a\n- /b");
         let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/teste/anexos-teste");
         let _ = std::fs::remove_dir_all(&raiz);
         std::fs::create_dir_all(&raiz).unwrap();

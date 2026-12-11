@@ -90,7 +90,7 @@ thread_local! {
 }
 
 /// Os argumentos que o app soma a cada sessão do Claude (o `Config::outras_ias` das sessões), lidos das Configurações
-/// a cada abertura: o servidor do Crew (as outras IAs, as ferramentas de imagem e o controle do computador) e o
+/// a cada abertura: o servidor do Office (as outras IAs, as ferramentas de imagem e o controle do computador) e o
 /// `--chrome` (o Claude in Chrome).
 pub fn args_do_claude(_cwd: &str) -> Vec<String> {
     let p = Preferencias::carregar();

@@ -49,7 +49,7 @@ const DESCRICAO_COMPARAR: &str = "Compare two images locally (no AI, nothing lea
 
 /// As definições das duas ferramentas (em inglês: são para o Claude).
 pub fn definicoes() -> Vec<Value> {
-    let saida = "Where to save the PNG result (must end in .png), absolute or relative to the project folder. Only inside the project folder or Crew's temp folder; never over the input.";
+    let saida = "Where to save the PNG result (must end in .png), absolute or relative to the project folder. Only inside the project folder or Office's temp folder; never over the input.";
     let sobrescrever = json!({"type": "boolean", "description": "Replace the output file if it already exists (default false)."});
     vec![
         json!({
@@ -88,7 +88,7 @@ pub fn definicoes() -> Vec<Value> {
                     "a": {"type": "string", "description": "The first image (for example the screenshot before), absolute or relative to the project folder."},
                     "b": {"type": "string", "description": "The second image (for example the screenshot after)."},
                     "tolerance": {"type": "integer", "minimum": 0, "maximum": 255, "description": "A pixel counts as changed when some channel differs by more than this, 0-255 (default 8)."},
-                    "output": {"type": "string", "description": "Where to save the diff image (.png). Default: a file in Crew's temp folder."},
+                    "output": {"type": "string", "description": "Where to save the diff image (.png). Default: a file in Office's temp folder."},
                     "overwrite": sobrescrever
                 },
                 "required": ["a", "b"],
@@ -164,7 +164,7 @@ impl Contexto {
         let r = real(p);
         if ![&self.pasta, &self.temp].iter().any(|raiz| r.starts_with(real(raiz))) {
             return Err(trf!(
-                "só gravo dentro da pasta da sessão ({pasta}) ou na pasta temporária do Crew ({temp}); escolha outro lugar para {caminho}",
+                "só gravo dentro da pasta da sessão ({pasta}) ou na pasta temporária do Office ({temp}); escolha outro lugar para {caminho}",
                 pasta = self.pasta.display(),
                 temp = self.temp.display(),
                 caminho

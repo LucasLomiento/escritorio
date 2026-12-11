@@ -487,7 +487,7 @@ impl Registro {
                     id: format!("{}#perm-answer:{}", p.agente, p.info.id),
                     kind: ActivityKind::Other,
                     icon: "💬".into(),
-                    text: tr!("Respondido no Crew").into(),
+                    text: tr!("Respondido no Office").into(),
                     detail: Some(answer_summary(&p.info.questions, &answers)),
                     tool: Some(FERRAMENTA_DO_PEDIDO.into()),
                     at: agora,
@@ -498,7 +498,7 @@ impl Registro {
                 (T::Responder(answers), a)
             }
             Decisao::Aprovar { sugestao } => {
-                let text = if sugestao.is_some() { tr!("Aprovado no Crew (sempre permitir)") } else { tr!("Aprovado no Crew") };
+                let text = if sugestao.is_some() { tr!("Aprovado no Office (sempre permitir)") } else { tr!("Aprovado no Office") };
                 let a = Activity {
                     id: format!("{}#perm-ok:{}", p.agente, p.info.id),
                     kind: ActivityKind::Other,
@@ -519,7 +519,7 @@ impl Registro {
                     id: format!("{}#perm-ok:{}", p.agente, p.info.id),
                     kind: ActivityKind::Other,
                     icon: "✅".into(),
-                    text: tr!("Plano aprovado no Crew").into(),
+                    text: tr!("Plano aprovado no Office").into(),
                     detail: Some(p.info.title.clone()),
                     tool: Some(FERRAMENTA_DO_PEDIDO.into()),
                     at: agora,
@@ -539,7 +539,7 @@ impl Registro {
                     id: format!("{}#perm-no:{}", p.agente, p.info.id),
                     kind: ActivityKind::Wait,
                     icon: "🚫".into(),
-                    text: tr!("Recusado no Crew").into(),
+                    text: tr!("Recusado no Office").into(),
                     detail: Some(detail),
                     tool: Some(FERRAMENTA_DO_PEDIDO.into()),
                     at: agora,

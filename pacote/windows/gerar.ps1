@@ -1,4 +1,4 @@
-﻿# Gera o instalador do Crew para Windows: target\pacote\Escritorio-<versão>-setup.exe (+ .sha256). Fica só o
+﻿# Gera o instalador do Office para Windows: target\pacote\Escritorio-<versão>-setup.exe (+ .sha256). Fica só o
 # instalador mais novo: os das outras versões (e os .sha256 deles) são apagados depois que o novo sai.
 #
 #   powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1               compila e gera o instalador
@@ -101,7 +101,7 @@ if (-not $iscc) { Sair 'não achei o Inno Setup 6 (ISCC.exe). Instale com: winge
 
 # --- compilar -------------------------------------------------------------------------------------------------------
 if (-not $SemCompilar) {
-    Write-Host "Compilando o Crew $versao (perfil $perfil)…"
+    Write-Host "Compilando o Office $versao (perfil $perfil)…"
     # com --target, o crt-static vale só para o programa (não para os build scripts)
     $antes = $env:RUSTFLAGS
     $env:RUSTFLAGS = (@($antes, '-C target-feature=+crt-static') | Where-Object { $_ }) -join ' '

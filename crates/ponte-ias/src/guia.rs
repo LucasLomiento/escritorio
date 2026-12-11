@@ -11,7 +11,7 @@ use crate::{Ia, Modo};
 /// A introdução padrão (as Configurações mostram este texto para editar; "Voltar ao padrão" volta a ele). O que muda
 /// com os planos e a tabela vem depois, gerado ([`montar`]).
 pub const GUIA_PADRAO: &str = "\
-Other AIs: through the crew tools you can ask the user's other AIs for help. They run with the user's own programs \
+Other AIs: through the office tools you can ask the user's other AIs for help. They run with the user's own programs \
 and accounts, read-only, in this project folder; each call costs the user's quota and time and sends the prompt and \
 the files it reads to that AI's company. You are the lead agent: do the ordinary work yourself and delegate only when \
 the other AI adds something you cannot do as well (see the routing below). Do not delegate small lookups, reading a \
@@ -44,16 +44,16 @@ pub fn montar(texto: &str, ligadas: &[(Ia, Modo)], s: &Situacao, rotas: &[Rota])
             format!("- {} ({}): {quando}.", ia.ferramenta_mcp(), s.nome(*ia))
         })
         .collect();
-    g.push_str("\n\nRules set by the user in Crew for this session:\n");
+    g.push_str("\n\nRules set by the user in Office for this session:\n");
     g.push_str(&regras.join("\n"));
     g
 }
 
 /// O parágrafo das ferramentas de imagem locais (vai quando elas estão ligadas; a pessoa não edita).
-pub const GUIA_IMAGENS: &str = "Local image tools: the crew tools pixelizar_imagem and comparar_imagens run on this computer, with no AI and no daily limit. After generating or receiving an image meant to be pixel art (a sprite or a tile), use pixelizar_imagem to snap it to a clean grid and palette (and a transparent background) and check the preview it returns. For a visual check between two screenshots (before/after), use comparar_imagens first and then interpret the changed regions it lists yourself.";
+pub const GUIA_IMAGENS: &str = "Local image tools: the office tools pixelizar_imagem and comparar_imagens run on this computer, with no AI and no daily limit. After generating or receiving an image meant to be pixel art (a sprite or a tile), use pixelizar_imagem to snap it to a clean grid and palette (and a transparent background) and check the preview it returns. For a visual check between two screenshots (before/after), use comparar_imagens first and then interpret the changed regions it lists yourself.";
 
 /// O parágrafo do controle do computador (vai quando ele está ligado; a pessoa não edita).
-pub const GUIA_COMPUTADOR: &str = "Computer control: the crew tools computer_screenshot, computer_click, computer_move, computer_drag, computer_scroll, computer_type, computer_key and computer_wait see and drive this computer's screen, mouse and keyboard, so you can use any desktop program (open apps, click buttons, fill forms, check how something looks). Prefer the command line, files and APIs when they can do the job; use the screen for what only works through a graphical interface, or when the user asks you to. Take a screenshot first, act with the coordinates of the latest screenshot, and check the screenshot each action returns before the next one. Never type passwords or confirm payments or purchases without the user's explicit request in this conversation.";
+pub const GUIA_COMPUTADOR: &str = "Computer control: the office tools computer_screenshot, computer_click, computer_move, computer_drag, computer_scroll, computer_type, computer_key and computer_wait see and drive this computer's screen, mouse and keyboard, so you can use any desktop program (open apps, click buttons, fill forms, check how something looks). Prefer the command line, files and APIs when they can do the job; use the screen for what only works through a graphical interface, or when the user asks you to. Take a screenshot first, act with the coordinates of the latest screenshot, and check the screenshot each action returns before the next one. Never type passwords or confirm payments or purchases without the user's explicit request in this conversation.";
 
 /// O guia inteiro: o das IAs ([`montar`]) se houver alguma ligada, o das ferramentas de imagem e o do controle do
 /// computador, se ligados.
@@ -111,9 +111,9 @@ mod testes {
     fn padrao_quando_vazio_tabela_planos_e_regras_de_cada_modo() {
         let s = situacao(PlanoChatgpt::Go, PlanoGoogle::Gratuito, &[Ia::Gemini, Ia::Chatgpt]);
         let g = guia("  ", &[(Ia::Gemini, Modo::Pedir), (Ia::Chatgpt, Modo::Auto)], &s);
-        assert!(g.starts_with(&format!("{GUIA_PADRAO}\n\nRouting set in Crew")), "{g}");
-        assert!(g.contains("- mcp__crew__pedir_ao_gemini (Gemini): call it only when the user explicitly asks for Gemini."));
-        assert!(g.contains("- mcp__crew__pedir_ao_chatgpt (ChatGPT): you may call it on your own"));
+        assert!(g.starts_with(&format!("{GUIA_PADRAO}\n\nRouting set in Office")), "{g}");
+        assert!(g.contains("- mcp__office__pedir_ao_gemini (Gemini): call it only when the user explicitly asks for Gemini."));
+        assert!(g.contains("- mcp__office__pedir_ao_chatgpt (ChatGPT): you may call it on your own"));
         assert!(g.contains("- ChatGPT (pedir_ao_chatgpt): On this user's ChatGPT Go plan it runs GPT-6 Luna"), "{g}");
         assert!(g.contains("- Gemini (pedir_ao_gemini): On this user's free Google plan"), "{g}");
         assert!(!g.contains("Nemotron ("));
@@ -126,7 +126,7 @@ mod testes {
         let s = situacao(PlanoChatgpt::Nenhum, PlanoGoogle::Nenhum, &[Ia::Nemotron]);
         let g = guia("", &[(Ia::Nemotron, Modo::Pedir)], &s);
         assert!(g.contains("- Nemotron (pedir_ao_nemotron): It runs nvidia/nemotron-3.5-super-vl-120b-a12b on NVIDIA's free API"), "{g}");
-        assert!(g.contains("- mcp__crew__pedir_ao_nemotron (Nemotron): call it only when the user explicitly asks for Nemotron."));
+        assert!(g.contains("- mcp__office__pedir_ao_nemotron (Nemotron): call it only when the user explicitly asks for Nemotron."));
         assert!(g.contains("High-volume mechanical work (translation, extraction, classification, boilerplate, commit message drafts): pedir_ao_nemotron (Nemotron)."), "{g}");
     }
 
@@ -137,12 +137,12 @@ mod testes {
         let mut s = situacao(PlanoChatgpt::Go, PlanoGoogle::Gratuito, &[Ia::Gemini, ia]);
         s.proprias.push(SobrePropria { ia, nome: "Exemplo IA".into(), modelo: "exemplo-chat-v2".into(), servidor: "api.exemplo.com".into(), imagens: false, para_que: "traduzir textos".into() });
         let g = guia("", &[(Ia::Gemini, Modo::Auto), (ia, Modo::Pedir)], &s);
-        assert!(g.contains("- Exemplo IA (pedir_ao_exemplo_gu): A service the user added in Crew: it runs exemplo-chat-v2 on api.exemplo.com"), "{g}");
+        assert!(g.contains("- Exemplo IA (pedir_ao_exemplo_gu): A service the user added in Office: it runs exemplo-chat-v2 on api.exemplo.com"), "{g}");
         assert!(g.contains("The user added it for: \"traduzir textos\"."), "{g}");
-        assert!(g.contains("- mcp__crew__pedir_ao_exemplo_gu (Exemplo IA): call it only when the user explicitly asks for Exemplo IA."), "{g}");
+        assert!(g.contains("- mcp__office__pedir_ao_exemplo_gu (Exemplo IA): call it only when the user explicitly asks for Exemplo IA."), "{g}");
         // na tabela, só escolhida: a recomendada não a cita
         assert!(!g.contains("pedir_ao_exemplo_gu (Exemplo IA), then") && !g.contains("then pedir_ao_exemplo_gu"), "{g}");
         let g = guia("", &[(ia, Modo::Auto)], &s);
-        assert!(g.contains("- mcp__crew__pedir_ao_exemplo_gu (Exemplo IA): you may call it on your own when it clearly helps, but only for what the user added it for."), "{g}");
+        assert!(g.contains("- mcp__office__pedir_ao_exemplo_gu (Exemplo IA): you may call it on your own when it clearly helps, but only for what the user added it for."), "{g}");
     }
 }

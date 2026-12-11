@@ -387,9 +387,9 @@ fn aprovar_responder_e_recusar() {
     assert_eq!(resposta_da_decisao(&DecisaoTomada::Responder(vec![r(0, &[0], None), r(1, &[1], None)]), &pergunta), json!({"behavior": "allow", "updatedInput": esperado}));
     assert_eq!(
         resposta_da_decisao(&DecisaoTomada::Recusar { motivo: Some(" use pnpm ".into()), interromper: true }, &write),
-        json!({"behavior": "deny", "message": "Recusado pelo usuário no Crew: use pnpm", "interrupt": true})
+        json!({"behavior": "deny", "message": "Recusado pelo usuário no Office: use pnpm", "interrupt": true})
     );
-    assert_eq!(resposta_da_decisao(&DecisaoTomada::Recusar { motivo: None, interromper: false }, &write), json!({"behavior": "deny", "message": "Recusado pelo usuário no Crew."}));
+    assert_eq!(resposta_da_decisao(&DecisaoTomada::Recusar { motivo: None, interromper: false }, &write), json!({"behavior": "deny", "message": "Recusado pelo usuário no Office."}));
 }
 
 #[test]
@@ -811,7 +811,7 @@ fn plano_aprovado_leva_o_modo_na_mesma_resposta() {
     // continuar planejando com o que mudar: o texto vai para o Claude
     assert_eq!(
         resposta_da_decisao(&DecisaoTomada::Recusar { motivo: Some("faltou o teste".into()), interromper: false }, &plano),
-        json!({"behavior": "deny", "message": "Recusado pelo usuário no Crew: faltou o teste"})
+        json!({"behavior": "deny", "message": "Recusado pelo usuário no Office: faltou o teste"})
     );
 }
 

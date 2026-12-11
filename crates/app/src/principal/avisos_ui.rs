@@ -1,6 +1,6 @@
 //! Os avisos na janela principal: os toasts no canto de baixo, à direita (acima do feed, à esquerda da gaveta), o
 //! sino e o estalo, a notificação do sistema com a janela em segundo plano (o clique nela e os avisos com a janela
-//! fechada são do app, em `janela_principal`) e o título "(N) Crew".
+//! fechada são do app, em `janela_principal`) e o título "(N) Office".
 
 use super::*;
 use nucleo::tipos::{Notice, NoticeLevel};
@@ -75,7 +75,7 @@ impl Principal {
             cx.background_executor().timer(std::time::Duration::from_secs(espera)).await;
             let _ = eu.update(cx, |p: &mut Principal, cx| {
                 let agente = p.escritorio.read(cx).snapshot.agents.first().map(|a| (a.id.clone(), a.name.clone(), a.account.clone(), a.session_id.clone()));
-                let (etiqueta, titulo, conta, sessao) = agente.unwrap_or_else(|| ("teste".into(), "Crew".into(), String::new(), String::new()));
+                let (etiqueta, titulo, conta, sessao) = agente.unwrap_or_else(|| ("teste".into(), "Office".into(), String::new(), String::new()));
                 let corpo = tr!("Notificação de teste: clique para abrir").to_string();
                 crate::notificacoes::mostrar(&crate::notificacoes::Pedido { etiqueta, titulo, corpo, tipo: crate::notificacoes::Tipo::Concluiu, conta, sessao });
             });
@@ -108,7 +108,7 @@ impl Principal {
     /// O título da janela: "(N) Escritório" com gente esperando você.
     pub(super) fn atualizar_titulo(&mut self, snap: &OfficeSnapshot, window: &mut Window) {
         let esperando = modelo::contadores(snap, crate::escritorio::agora_ms()).esperando;
-        let titulo = if esperando > 0 { format!("({esperando}) Crew") } else { "Crew".to_string() };
+        let titulo = if esperando > 0 { format!("({esperando}) Office") } else { "Office".to_string() };
         if titulo != self.titulo {
             window.set_window_title(&titulo);
             self.titulo = titulo;

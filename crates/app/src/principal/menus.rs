@@ -311,7 +311,7 @@ impl Principal {
         self.fixadas_no_teste.push(pasta.clone());
         let t = self.escritorio.read(cx).com_nucleo(cx, move |e| e.fixar_sala(&pasta, None).map(|id| (id, e.snapshot().clone())));
         cx.spawn(async move |this, cx| {
-            let r = t.await.unwrap_or(Err(tr!("o Crew não respondeu").into()));
+            let r = t.await.unwrap_or(Err(tr!("o Office não respondeu").into()));
             let _ = this.update(cx, |p: &mut Principal, cx| {
                 match r {
                     Ok((id, snap)) => {
@@ -653,7 +653,7 @@ impl Principal {
                     AlvoNome::Vazio(_) | AlvoNome::NovoVazio => return,
                 };
                 cx.spawn(async move |this, cx| {
-                    let r = t.await.unwrap_or(Err(tr!("o Crew não respondeu").into()));
+                    let r = t.await.unwrap_or(Err(tr!("o Office não respondeu").into()));
                     let _ = this.update(cx, |p: &mut Principal, cx| {
                         match r {
                             Ok(()) => p.form = None,
@@ -700,7 +700,7 @@ impl Principal {
                     }
                 });
                 cx.spawn(async move |this, cx| {
-                    let r = t.await.unwrap_or(Err(tr!("o Crew não respondeu").into()));
+                    let r = t.await.unwrap_or(Err(tr!("o Office não respondeu").into()));
                     let _ = this.update(cx, |p: &mut Principal, cx| {
                         match r {
                             Ok(()) => p.form = None,

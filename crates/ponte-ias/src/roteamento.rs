@@ -232,12 +232,12 @@ pub fn nemotron_ve_imagem(modelo: &str) -> bool {
     m.contains("-vl") || m.contains("omni")
 }
 
-/// O modelo do ChatGPT está no plano? (`None`: um modelo que o Crew não conhece.)
+/// O modelo do ChatGPT está no plano? (`None`: um modelo que o Office não conhece.)
 pub fn modelo_chatgpt_no_plano(modelo: &str, plano: PlanoChatgpt) -> Option<bool> {
     ajustes::MODELOS_CHATGPT.iter().find(|m| m.id == modelo).map(|m| plano != PlanoChatgpt::Nenhum && (!m.so_planos_altos || plano.forte()))
 }
 
-/// O modelo do Gemini está no plano? (`None`: um modelo que o Crew não conhece.)
+/// O modelo do Gemini está no plano? (`None`: um modelo que o Office não conhece.)
 pub fn modelo_gemini_no_plano(modelo: &str, plano: PlanoGoogle) -> Option<bool> {
     ajustes::MODELOS_GEMINI.iter().find(|m| m.id == modelo).map(|m| plano != PlanoGoogle::Nenhum && (!m.so_planos_altos || plano.forte()))
 }
@@ -434,7 +434,7 @@ fn ferramenta(tarefa: Tarefa, ia: Ia) -> &'static str {
 
 /// A seção do guia com a tabela (em inglês, para o Claude): para cada tarefa, quem chamar primeiro e depois.
 pub fn guia_da_tabela(rotas: &[Rota], s: &Situacao) -> String {
-    let mut linhas = vec!["Routing set in Crew from the user's plans (who to ask for what; the second one is the fallback when the first fails or is over quota):".to_string()];
+    let mut linhas = vec!["Routing set in Office from the user's plans (who to ask for what; the second one is the fallback when the first fails or is over quota):".to_string()];
     for r in rotas {
         let desc = r.tarefa.ingles();
         let linha = match (r.tarefa, r.principal, r.alternativa) {
@@ -497,23 +497,23 @@ fn sobre_o_modelo_do_chatgpt(modelo: &str) -> &'static str {
     }
 }
 
-/// "GPT-6.2 Sol (gpt-6.2-sol)", ou só o id de um modelo que o Crew não conhece.
+/// "GPT-6.2 Sol (gpt-6.2-sol)", ou só o id de um modelo que o Office não conhece.
 fn modelo_com_nome(id: &str) -> String {
     let nome = ajustes::nome_do_modelo(id);
     if nome == id { id.to_string() } else { format!("{nome} ({id})") }
 }
 
 /// O aviso de um modelo escolhido fora do plano (em inglês).
-const FORA_DO_PLANO: &str = "As far as Crew knows, that model is not included in this plan: if the call fails for that reason, tell the user.";
+const FORA_DO_PLANO: &str = "As far as Office knows, that model is not included in this plan: if the call fails for that reason, tell the user.";
 
 /// O que dizer ao Claude sobre a IA no plano da pessoa (em inglês; vai no guia e na descrição da ferramenta). Com um
 /// modelo escolhido nas Configurações, o nome dele.
 pub fn sobre_a_ia(ia: Ia, s: &Situacao) -> String {
     match ia {
         Ia::Chatgpt => match (s.planos.chatgpt, s.modelo_chatgpt.as_deref()) {
-            (PlanoChatgpt::Nenhum, _) => "The user set no ChatGPT plan in Crew: it may not work.".to_string(),
+            (PlanoChatgpt::Nenhum, _) => "The user set no ChatGPT plan in Office: it may not work.".to_string(),
             (p, Some(m)) => {
-                let mut t = format!("On this user's ChatGPT {} plan it runs {}, the model the user chose in Crew.", p.ingles(), modelo_com_nome(m));
+                let mut t = format!("On this user's ChatGPT {} plan it runs {}, the model the user chose in Office.", p.ingles(), modelo_com_nome(m));
                 for frase in [sobre_o_modelo_do_chatgpt(m), "It uses the user's 5-hour and weekly quota: prefer one well-specified call over several small ones."] {
                     if !frase.is_empty() {
                         t.push(' ');
@@ -533,10 +533,10 @@ pub fn sobre_a_ia(ia: Ia, s: &Situacao) -> String {
             (p, None) => format!("On this user's ChatGPT {} plan it runs GPT-6 Luna: fast but weaker; use it for quick checks, not as the main second opinion.", p.ingles()),
         },
         Ia::Gemini => match (s.planos.google, s.modelo_gemini.as_deref().filter(|_| s.gemini_pelo_agy)) {
-            (PlanoGoogle::Nenhum, _) => "The user set no Google plan in Crew: it may not work.".to_string(),
+            (PlanoGoogle::Nenhum, _) => "The user set no Google plan in Office: it may not work.".to_string(),
             (p, Some(m)) => {
                 let mut t = format!(
-                    "On this user's {} plan it runs {}, the model the user chose in Crew: good for skimming very large inputs (up to about 1M tokens) without filling your own context, PDFs, video and audio, and Google Search grounding.",
+                    "On this user's {} plan it runs {}, the model the user chose in Office: good for skimming very large inputs (up to about 1M tokens) without filling your own context, PDFs, video and audio, and Google Search grounding.",
                     p.ingles(),
                     modelo_com_nome(m)
                 );
@@ -573,7 +573,7 @@ pub fn sobre_a_ia(ia: Ia, s: &Situacao) -> String {
         Ia::Propria(_) => match s.propria(ia) {
             Some(p) => {
                 let mut t = format!(
-                    "A service the user added in Crew: it runs {} on {} through the user's Codex CLI, with the user's API key; the prompt and the files it reads are sent to that service, so never send secrets or personal data.",
+                    "A service the user added in Office: it runs {} on {} through the user's Codex CLI, with the user's API key; the prompt and the files it reads are sent to that service, so never send secrets or personal data.",
                     p.modelo, p.servidor
                 );
                 if p.imagens {
@@ -582,11 +582,11 @@ pub fn sobre_a_ia(ia: Ia, s: &Situacao) -> String {
                 if p.para_que.is_empty() {
                     t.push_str(" The user gave no description of what it is for: use it only when the user asks for it.");
                 } else {
-                    t.push_str(&format!(" The user added it for: \"{}\". Crew does not know how strong it is: use it only for that, and check its answers.", p.para_que));
+                    t.push_str(&format!(" The user added it for: \"{}\". Office does not know how strong it is: use it only for that, and check its answers.", p.para_que));
                 }
                 t
             }
-            None => "A service the user added in Crew, through the user's Codex CLI.".to_string(),
+            None => "A service the user added in Office, through the user's Codex CLI.".to_string(),
         },
     }
 }
@@ -785,7 +785,7 @@ mod testes {
         s.modelo_chatgpt = Some("gpt-6-luna".into());
         s.modelo_gemini = Some("gemini-4-hydrogen-xhigh".into());
         let c = sobre_a_ia(Ia::Chatgpt, &s);
-        assert!(c.starts_with("On this user's ChatGPT Go plan it runs GPT-6 Luna (gpt-6-luna), the model the user chose in Crew. Fast but weaker"), "{c}");
+        assert!(c.starts_with("On this user's ChatGPT Go plan it runs GPT-6 Luna (gpt-6-luna), the model the user chose in Office. Fast but weaker"), "{c}");
         assert!(!c.contains("not included"));
         let g = sobre_a_ia(Ia::Gemini, &s);
         assert!(g.starts_with("On this user's free plan it runs Gemini 4 Hydrogen (Extra High) (gemini-4-hydrogen-xhigh), the model the user chose"), "{g}");
@@ -799,7 +799,7 @@ mod testes {
         s.modelo_gemini = Some("gemini-4-carbon-high".into());
         assert!(sobre_a_ia(Ia::Gemini, &s).contains("Gemini 4 Carbon (High)") && sobre_a_ia(Ia::Gemini, &s).contains("top of coding benchmarks"));
         assert!(!sobre_a_ia(Ia::Chatgpt, &s).contains("not included") && !sobre_a_ia(Ia::Gemini, &s).contains("not included"));
-        // um id que o Crew não conhece: só o id, sem aviso
+        // um id que o Office não conhece: só o id, sem aviso
         s.modelo_chatgpt = Some("gpt-7-novo".into());
         assert!(sobre_a_ia(Ia::Chatgpt, &s).contains("it runs gpt-7-novo, the model") && !sobre_a_ia(Ia::Chatgpt, &s).contains("not included"));
         // pelo Gemini CLI o modelo não vai: fica o texto do plano

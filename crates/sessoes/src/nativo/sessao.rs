@@ -400,10 +400,10 @@ impl SessaoNativa {
                 self.registrados.insert(request_id.to_string(), id);
             }
             Registrado::FerramentaNaoSuportada => {
-                self.responder(&pedido, json!({"behavior": "deny", "message": tr!("O Crew não conseguiu mostrar esta pergunta. Pergunte de outro jeito, em texto.")}));
+                self.responder(&pedido, json!({"behavior": "deny", "message": tr!("O Office não conseguiu mostrar esta pergunta. Pergunte de outro jeito, em texto.")}));
             }
             Registrado::Invalido => {
-                self.responder(&pedido, json!({"behavior": "deny", "message": tr!("O Crew não conseguiu mostrar este pedido.")}));
+                self.responder(&pedido, json!({"behavior": "deny", "message": tr!("O Office não conseguiu mostrar este pedido.")}));
             }
             Registrado::Demais => {
                 self.a_registrar.insert(request_id.to_string());

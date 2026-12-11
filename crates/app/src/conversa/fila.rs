@@ -1,4 +1,4 @@
-//! A fila do Crew na conversa nativa: o que você manda com o Claude trabalhando fica aqui, no app, e só vai para o
+//! A fila do Office na conversa nativa: o que você manda com o Claude trabalhando fica aqui, no app, e só vai para o
 //! Claude Code quando o turno acaba (uma de cada vez, na ordem). Enquanto espera, cada mensagem tem três botões: mandar
 //! agora (vai já para o Claude Code, que a lê no meio do trabalho, como antes), editar (volta para a caixa e sai da fila)
 //! e tirar da fila.
@@ -250,7 +250,7 @@ impl Conversa {
                     .gap(px(8.))
                     .text_color(c.dim)
                     .child(div().flex_none().child("⏸"))
-                    .child(div().id(SharedString::from(format!("fila-texto:{id}"))).flex_1().min_w_0().truncate().tooltip(crate::dica::dica(tr!("Na fila do Crew: vai para o Claude quando ele terminar o turno"))).child(texto))
+                    .child(div().id(SharedString::from(format!("fila-texto:{id}"))).flex_1().min_w_0().truncate().tooltip(crate::dica::dica(tr!("Na fila do Office: vai para o Claude quando ele terminar o turno"))).child(texto))
                     .child(botao(format!("fila-mandar:{id}"), "arrow-up", tr!("Mandar agora (ele lê no meio do trabalho)")).on_click(cx.listener(move |this, _, _, cx| this.mandar_da_fila(id, cx))))
                     .child(botao(format!("fila-editar:{id}"), "pencil", tr!("Editar (volta para a caixa)")).on_click(cx.listener(move |this, _, window, cx| this.editar_da_fila(id, window, cx))))
                     .child(botao(format!("fila-tirar:{id}"), "x", tr!("Tirar da fila")).on_click(cx.listener(move |this, _, _, cx| this.tirar_da_fila(id, cx))))

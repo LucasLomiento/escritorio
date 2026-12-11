@@ -1123,11 +1123,11 @@ fn humanize(id: &str) -> String {
 
 fn describe_mcp(name: &str, input: &Map<String, Value>) -> ActivityDescription {
     use ActivityKind as K;
-    // as outras IAs do app (o servidor MCP `crew`)
+    // as outras IAs do app (o servidor MCP `office`)
     if let Some(ia) = crate::conversa::outra_ia(name) {
         return make(K::Mcp, "💬", &trf!("Perguntando ao {ia}", ia), Some(txt(input, "prompt")));
     }
-    match name.strip_prefix("mcp__crew__") {
+    match name.strip_prefix("mcp__office__") {
         Some("gerar_imagem") => return make(K::Mcp, "🎨", tr!("Gerando imagem"), Some(txt(input, "prompt"))),
         Some("pixelizar_imagem") => return make(K::Mcp, "🎨", tr!("Pixelizando imagem"), Some(txt(input, "input"))),
         Some("comparar_imagens") => return make(K::Mcp, "🎨", tr!("Comparando imagens"), Some(txt(input, "a"))),
@@ -1613,21 +1613,21 @@ mod testes {
         assert_eq!(special::cleared().kind, ActivityKind::Compact);
         assert_eq!(describe_waiting_for(Some("worker request")), "aprovar o pedido de um worker");
         assert_eq!(describe_waiting_for(None), "responder no terminal");
-        let ia = describe_tool("mcp__crew__pedir_ao_gemini", &json!({ "prompt": "Resuma o log" }));
+        let ia = describe_tool("mcp__office__pedir_ao_gemini", &json!({ "prompt": "Resuma o log" }));
         assert_eq!((ia.kind, ia.text.as_str(), ia.detail.as_deref()), (ActivityKind::Mcp, "Perguntando ao Gemini", Some("Resuma o log")));
-        assert_eq!(describe_tool("mcp__crew__pedir_ao_chatgpt", &json!({})).text, "Perguntando ao ChatGPT");
-        assert_eq!(describe_tool("mcp__crew__pedir_ao_nemotron", &json!({})).text, "Perguntando ao Nemotron");
+        assert_eq!(describe_tool("mcp__office__pedir_ao_chatgpt", &json!({})).text, "Perguntando ao ChatGPT");
+        assert_eq!(describe_tool("mcp__office__pedir_ao_nemotron", &json!({})).text, "Perguntando ao Nemotron");
         // uma IA cadastrada: o nome que a pessoa deu (o app o passa ao núcleo) ou, sem ele, o id com maiúsculas
         crate::conversa::definir_nomes_das_ias(vec![("exemplo_atividade".into(), "Exemplo IA".into())]);
-        assert_eq!(describe_tool("mcp__crew__pedir_ao_exemplo_atividade", &json!({ "prompt": "Traduza" })).text, "Perguntando ao Exemplo IA");
-        assert_eq!(describe_tool("mcp__crew__pedir_ao_sem_nome_x", &json!({})).text, "Perguntando ao Sem Nome X");
+        assert_eq!(describe_tool("mcp__office__pedir_ao_exemplo_atividade", &json!({ "prompt": "Traduza" })).text, "Perguntando ao Exemplo IA");
+        assert_eq!(describe_tool("mcp__office__pedir_ao_sem_nome_x", &json!({})).text, "Perguntando ao Sem Nome X");
         // o que não é um id de IA não vira IA
-        assert_ne!(describe_tool("mcp__crew__pedir_ao_Maiuscula", &json!({})).text, "Perguntando ao Maiuscula");
+        assert_ne!(describe_tool("mcp__office__pedir_ao_Maiuscula", &json!({})).text, "Perguntando ao Maiuscula");
         assert_eq!(crate::conversa::outra_ia("mcp__outro__pedir_ao_exemplo_atividade"), None);
-        let gi = describe_tool("mcp__crew__gerar_imagem", &json!({ "prompt": "Um gato" }));
+        let gi = describe_tool("mcp__office__gerar_imagem", &json!({ "prompt": "Um gato" }));
         assert_eq!((gi.text.as_str(), gi.detail.as_deref()), ("Gerando imagem", Some("Um gato")));
-        assert_eq!(describe_tool("mcp__crew__pixelizar_imagem", &json!({ "input": "a.png" })).text, "Pixelizando imagem");
-        assert_eq!(describe_tool("mcp__crew__comparar_imagens", &json!({ "a": "a.png" })).text, "Comparando imagens");
+        assert_eq!(describe_tool("mcp__office__pixelizar_imagem", &json!({ "input": "a.png" })).text, "Pixelizando imagem");
+        assert_eq!(describe_tool("mcp__office__comparar_imagens", &json!({ "a": "a.png" })).text, "Comparando imagens");
     }
 
     // shells

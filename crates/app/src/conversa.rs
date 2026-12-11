@@ -380,7 +380,7 @@ pub fn rodape(a: Option<&AgentInfo>, agentes: &[AgentInfo], agora: i64) -> Rodap
         }
         AgentStatus::Waiting => {
             let t = a.waiting_for.as_ref().map(|w| trf!("Esperando você: {w}", w)).unwrap_or_else(|| tr!("Esperando você").into());
-            let texto = if a.permission.is_some() { t } else { trf!("{t} · responda no Claude Code: este pedido não chegou ao Crew ou passou do tempo de espera", t) };
+            let texto = if a.permission.is_some() { t } else { trf!("{t} · responda no Claude Code: este pedido não chegou ao Office ou passou do tempo de espera", t) };
             Rodape { tipo: TipoRodape::Esperando, texto, desde: Some(a.status_since) }
         }
         _ => r(TipoRodape::Ocioso, tr!("Aguardando o próximo prompt"), None),
@@ -2747,7 +2747,7 @@ impl Conversa {
             )
             // o terminal do sistema na pasta da sessão, para rodar comandos sem o Claude
             .when(hist.is_none() && self.cwd.is_some() && self.agente_id.is_some(), |d| {
-                d.child(icone_btn("terminal-externo", "terminal").debug_selector(|| "barra-terminal-externo".into()).tooltip(crate::dica::dica(tr!("Abrir um terminal nesta pasta (o do sistema, fora do Crew)"))).on_click(cx.listener(|this, _, _, cx| this.abrir_terminal_externo(cx))))
+                d.child(icone_btn("terminal-externo", "terminal").debug_selector(|| "barra-terminal-externo".into()).tooltip(crate::dica::dica(tr!("Abrir um terminal nesta pasta (o do sistema, fora do Office)"))).on_click(cx.listener(|this, _, _, cx| this.abrir_terminal_externo(cx))))
             })
             // o "⋯": as ações da sessão (as do botão direito na aba) e as da janela
             .when(hist.is_none() && self.agente_id.is_some(), |d| {
@@ -2834,7 +2834,7 @@ impl Conversa {
             })
             // a janela separada volta para dentro por aqui (levar para ela, mais uma janela e mudar de lugar estão no "⋯")
             .when(fora == Some(Fora::Separada) && self.ao_separar.is_some(), |d| {
-                d.child(icone_btn("separar", "square-arrow-down-left").tooltip(crate::dica::dica(tr!("Voltar para dentro do Crew"))).on_click(cx.listener(|this, _, window, cx| {
+                d.child(icone_btn("separar", "square-arrow-down-left").tooltip(crate::dica::dica(tr!("Voltar para dentro do Office"))).on_click(cx.listener(|this, _, window, cx| {
                     if let Some(f) = this.ao_separar.clone() {
                         f(this.agente_id.clone(), window, cx);
                     }

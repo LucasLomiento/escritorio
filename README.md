@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="crates/app/assets/brand/icon-512.png" width="96" alt="Crew">
+  <img src="crates/app/assets/brand/icon-512.png" width="96" alt="Office">
 </p>
 
-<h1 align="center">Crew</h1>
+<h1 align="center">Office</h1>
 
 <p align="center">
   <b>Os seus agentes do Claude Code num escritório em pixel art</b>, com uma IDE e o terminal de cada sessão na mesma janela.<br>
-  Crew é a equipe: cada sessão é alguém trabalhando no seu projeto, e você vê quem precisa de você.<br>
+  Office é a equipe: cada sessão é alguém trabalhando no seu projeto, e você vê quem precisa de você.<br>
   Nativo para Linux (e, em teste, Windows), escrito em Rust. Nada sai do seu computador.
 </p>
 
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/imagens/escritorio.png" alt="O Crew: a barra lateral com os projetos e os agentes, a IDE com o projeto aberto e o terminal do Claude Code trabalhando">
+  <img src="docs/imagens/escritorio.png" alt="O Office: a barra lateral com os projetos e os agentes, a IDE com o projeto aberto e o terminal do Claude Code trabalhando">
 </p>
 
 Cada projeto (uma pasta) fica na barra lateral e cada sessão do Claude Code vira um **personagem** que diz, em
@@ -61,7 +61,7 @@ três projetos e duas contas sem trocar de janela, e sabe na hora quem está par
 
 ### O Claude Code de verdade, com filtros
 
-Toda sessão aberta pelo Crew roda no Claude Code de verdade, num terminal do próprio app: permissões, perguntas,
+Toda sessão aberta pelo Office roda no Claude Code de verdade, num terminal do próprio app: permissões, perguntas,
 planos, `/config`, `Shift+Tab`, `Ctrl+V` de imagem, tudo funciona como no seu terminal. Por cima dele, os filtros
 **Só prompts** e **Sem ferramentas** mostram a conversa limpa (lida do transcript) e deixam embaixo só a caixa de
 digitar do Claude.
@@ -83,7 +83,7 @@ digitar do Claude.
   abrem com o Remote Control do Claude Code
   (`--remote-control`) e a conversa continua pelo app Claude no celular ou em claude.ai/code, com o título que o
   próprio Claude Code dá a ela (ou o nome que você deu ao agente no app). Quem conecta é o Claude Code, na sua conta;
-  o Crew só passa a opção.
+  o Office só passa a opção.
 - **Outras IAs (opcional):** em Configurações > Outras IAs, o Claude Code pode pedir ajuda ao ChatGPT (o seu Codex
   CLI) e ao Gemini (o seu Antigravity CLI, o `agy`; sem ele, o Gemini CLI, que desde junho de 2026 só funciona com uma
   chave da API), se estiverem instalados: o Gemini para ler muita coisa de uma vez (um repositório inteiro, logs
@@ -91,17 +91,17 @@ digitar do Claude.
   decisão difícil. Para o Gemini com a conta pessoal do Google, instale o Antigravity CLI
   (https://antigravity.google/docs/install/) e rode `agy` uma vez no terminal para entrar. Cada IA fica Desligada (o padrão), "Só quando eu pedir" ou Automática, com
   um limite de chamadas por dia; elas só leem os arquivos do projeto, cada chamada passa pela permissão do Claude Code
-  e fica anotada num registro. O Crew entrega ao Claude Code um servidor MCP próprio (`--mcp-config`) e um guia de
+  e fica anotada num registro. O Office entrega ao Claude Code um servidor MCP próprio (`--mcp-config`) e um guia de
   quando delegar, sem mexer no `~/.claude`.
 - **Nemotron da NVIDIA (opcional, nas mesmas Configurações):** um terceiro ajudante para trabalho em volume ou
   mecânico (resumir logs longos e a saída de testes e builds, traduzir, extrair, rascunhar mensagens de commit), pelo
   seu Codex CLI apontado para a API da NVIDIA (`codex exec --ephemeral` com `-c model_provider=nvidia` e o provedor só
   daquela chamada; nada vai para o `~/.codex/config.toml`). Crie uma chave em https://build.nvidia.com/ e guarde-a como
   variável de ambiente do seu usuário (no Windows, `setx NVIDIA_API_KEY "nvapi-..."` num terminal, e reabra o
-  Crew): o Crew só confere se a variável existe, nunca lê nem guarda o valor; quem a usa é o Codex. O modelo se
+  Office): o Office só confere se a variável existe, nunca lê nem guarda o valor; quem a usa é o Codex. O modelo se
   escolhe nas Configurações (o padrão é o `nvidia/nemotron-3.5-super-vl-120b-a12b`, ou outro que a API sirva). O
   Codex 0.174 com o Responses API (`wire_api = "responses"`) e esse modelo foi conferido respondendo de verdade; os
-  outros modelos, não. Com o Codex do npm, o Crew roda o `codex.exe` do pacote direto (os argumentos não passam
+  outros modelos, não. Com o Codex do npm, o Office roda o `codex.exe` do pacote direto (os argumentos não passam
   pelo cmd.exe).
 - **O modelo de cada IA:** nas mesmas Configurações, o ChatGPT e o Gemini (pelo `agy`) têm um seletor de modelo:
   "Padrão do Codex"/"Padrão do Antigravity" (o programa escolhe), os modelos da documentação de cada um (os que o seu
@@ -111,16 +111,16 @@ digitar do Claude.
   Responses API da OpenAI (`/v1/responses`): o nome, o endereço `https://…/v1`, a variável de ambiente com a chave, o
   modelo, se aceita imagens e para que serve. Cada uma vira a ferramenta `pedir_ao_<id>`, que roda o seu Codex CLI
   com o provedor só daquela chamada, como o Nemotron, e entra em Quem faz o quê só se você escolher. Guarde a chave
-  com `setx NOME "valor"` num terminal e reabra o Crew; o Crew só confere se a variável existe. O pedido e os
+  com `setx NOME "valor"` num terminal e reabra o Office; o Office só confere se a variável existe. O pedido e os
   arquivos lidos vão para esse serviço. Serviços que só oferecem o Chat Completions não funcionam (o Codex não o usa
   mais). Nenhum serviço de terceiros foi conferido de verdade por esse caminho.
 - **Uma sessão com outra IA (opcional):** no painel do projeto (a setinha do "Nova sessão" troca a IA do botão: Claude Code, ChatGPT, Gemini, Nemotron ou uma cadastrada) e no
   menu do projeto na barra lateral, uma sessão que roda o programa da outra IA no terminal, na pasta do projeto, no
   lugar do Claude Code: o `codex` (ChatGPT), o `agy` (Gemini), o `codex` com o provedor da NVIDIA (Nemotron) ou o
   de uma IA que você cadastrou, cada uma com o modelo das Configurações. Só aparecem as prontas: o Codex achado, o
-  `agy` achado, o Codex e a variável da chave (`NVIDIA_API_KEY` ou a da cadastrada; o Crew só confere se ela
+  `agy` achado, o Codex e a variável da chave (`NVIDIA_API_KEY` ou a da cadastrada; o Office só confere se ela
   existe). É o programa de verdade, com a sua conta e as aprovações dele
-  (o Crew nunca passa opção que pule as aprovações). No escritório, o agente veste a camisa do outro time (verde do
+  (o Office nunca passa opção que pule as aprovações). No escritório, o agente veste a camisa do outro time (verde do
   ChatGPT, azul do Gemini, verde-amarelado da NVIDIA) e trabalha enquanto o terminal escreve. Fechado o app, a sessão
   continua; depois de reiniciar o computador, volta nova, na mesma pasta,
   sem retomar a conversa de antes. Não há nela o que é do Claude Code: filtros e transcript, histórico da pasta,
@@ -190,7 +190,7 @@ digitar do Claude.
   tokens e as linhas mexidas, e a caixa **Mandar mensagem**, que entra na sessão como se você tivesse digitado.
 - **Tarefas** de cada projeto, numa aba da IDE: seções, checkpoints, prazos em palavras ("amanhã", "sexta") e
   repetição. Ficam num Markdown fora do repositório, no formato do Tasks do Obsidian, e o Claude das sessões abertas
-  pelo Crew sabe onde está a lista e marca o que fez. Um botão na barra de cima junta as de todos os projetos, por
+  pelo Office sabe onde está a lista e marca o que fez. Um botão na barra de cima junta as de todos os projetos, por
   prazo, e as Feitas mostram o que foi feito em cada dia, separado por tipo (adicionado, corrigido, removido…).
 - **Bifurcar**, **Assumir daqui** e **Encerrar** uma conversa; **Continuar** a última sessão do projeto. Com mais de um
   terminal no projeto (uma bifurcação, por exemplo), cada um ganha uma aba na janela.
@@ -225,10 +225,10 @@ os pedidos, as ferramentas e os tokens. Tecla `D`.
 Um binário nativo (GPUI, o motor do Zed, desenhando direto na GPU), sem navegador embutido nem servidor. Abre em
 fração de segundo mostrando a última tela enquanto lê as sessões, e fica em poucos por cento de CPU parado.
 
-Fica um ícone na bandeja do sistema. Fechar a janela (no X ou no atalho do sistema, como o Super+W) deixa o Crew
-rodando ali, com o som e as notificações dos agentes; o clique no ícone, o clique numa notificação ou abrir o Crew de
-novo pelo menu de aplicativos traz a janela como estava. O menu do ícone fecha o Crew deixando as sessões rodando (elas
-voltam quando ele abre de novo) ou encerrando tudo. Sem uma barra que mostre a bandeja, fechar a janela fecha o Crew.
+Fica um ícone na bandeja do sistema. Fechar a janela (no X ou no atalho do sistema, como o Super+W) deixa o Office
+rodando ali, com o som e as notificações dos agentes; o clique no ícone, o clique numa notificação ou abrir o Office de
+novo pelo menu de aplicativos traz a janela como estava. O menu do ícone fecha o Office deixando as sessões rodando (elas
+voltam quando ele abre de novo) ou encerrando tudo. Sem uma barra que mostre a bandeja, fechar a janela fecha o Office.
 
 ## Instalar
 
@@ -259,9 +259,9 @@ com a saída.
 
 ### Plugins do Claude Code (opcionais)
 
-Em [`plugins/`](plugins/), dois plugins pequenos que ligam as sessões ao Crew: o uso do plano (5 h e semana) nos
+Em [`plugins/`](plugins/), dois plugins pequenos que ligam as sessões ao Office: o uso do plano (5 h e semana) nos
 cartões da barra de cima, um aviso embaixo do prompt quando outra sessão precisa de você, e a caixa **Mandar mensagem**
-do painel do agente. Falam só com o Crew da sua máquina (`127.0.0.1`) e não leem a conversa. O instalador oferece;
+do painel do agente. Falam só com o Office da sua máquina (`127.0.0.1`) e não leem a conversa. O instalador oferece;
 à mão:
 
 ```bash
@@ -312,7 +312,7 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 - As outras IAs vêm desligadas. Ligadas, quem fala com a OpenAI e o Google são o Codex CLI e o Antigravity CLI (ou o
   Gemini CLI) instalados por você, com as suas contas, e só quando o Claude Code chama a ferramenta (com a permissão
   dele). O Nemotron também vai pelo seu Codex CLI, para a API da NVIDIA, com a chave da sua variável de ambiente
-  (que o Crew não lê nem guarda): o pedido e os arquivos lidos vão para os servidores da NVIDIA. As IAs que você
+  (que o Office não lê nem guarda): o pedido e os arquivos lidos vão para os servidores da NVIDIA. As IAs que você
   cadastrar em Suas IAs vão do mesmo jeito para o endereço que você deu, com a chave da variável que você escolheu.
 - As ferramentas de imagem locais (pixelizar e comparar imagens) não falam com nada: leem e gravam arquivos neste
   computador.
@@ -335,7 +335,7 @@ Como o código está organizado em [`docs/PLANO.md`](docs/PLANO.md).
 
 ### Windows (em teste)
 
-O Crew também roda no Windows 10 (1809 ou mais novo) e no Windows 11 (x64). Precisa do Claude Code (o
+O Office também roda no Windows 10 (1809 ou mais novo) e no Windows 11 (x64). Precisa do Claude Code (o
 `claude.exe` do instalador nativo, em `~\.local\bin`, ou o do npm; outro lugar: `ESCRITORIO_CLAUDE_BIN`) e, para
 compilar, do Rust (estável, com as ferramentas de build do Visual Studio).
 
@@ -360,9 +360,9 @@ O `gerar.ps1` compila com o perfil `release` (recompila em cerca de 1 min depois
 `-Distribuicao`, usa o perfil `distribuicao` do `Cargo.toml` (o `release` com LTO completo e uma unidade de código só):
 o executável sai uns 4% menor, mas cada compilação refaz o LTO inteiro (uns 6 a 9 min).
 
-O instalador não pede administrador: põe o Crew só para o seu usuário em `%LOCALAPPDATA%\Programs\Escritorio`
+O instalador não pede administrador: põe o Office só para o seu usuário em `%LOCALAPPDATA%\Programs\Escritorio`
 (um executável só, com o runtime do C embutido, e as licenças), com atalho no menu Iniciar e, se você marcar, na área
-de trabalho e "Abrir o Crew com o Windows". Desinstala por Configurações > Aplicativos (ou "Adicionar ou remover
+de trabalho e "Abrir o Office com o Windows". Desinstala por Configurações > Aplicativos (ou "Adicionar ou remover
 programas"), que pergunta antes de apagar os seus dados. Os plugins do Claude Code são uma opção desmarcada: o
 instalador só os copia para `plugins\` e mostra os comandos `claude plugin …` para instalá-los, sem tocar no
 `~\.claude`. Sem janelas: `Escritorio-<versão>-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER` (e
@@ -394,9 +394,9 @@ cola como no VS Code: arquivos copiados viram os caminhos, e um print vira um ar
 cujo caminho vai colado, e o Claude Code anexa a imagem. Com a janela sem foco ou minimizada,
 "precisa de você" e "concluiu" viram notificações do Windows (clicar traz a janela e mostra o agente, mesmo com o app
 já fechado: a notificação abre o endereço `escritorio-rs://agente/…`, e o programa aberto por ele entrega o clique ao
-app aberto, por um cano local, ou abre o app); o app se registra como "Crew" em
+app aberto, por um cano local, ou abre o app); o app se registra como "Office" em
 `HKCU\Software\Classes\AppUserModelId\Escritorio.EscritorioRs` e o esquema em `HKCU\Software\Classes\escritorio-rs`
-(nada em HKLM; o desinstalador tira os dois; um Crew de teste, com outro `XDG_DATA_HOME`, usa
+(nada em HKLM; o desinstalador tira os dois; um Office de teste, com outro `XDG_DATA_HOME`, usa
 `Escritorio.EscritorioRs.Teste` e `escritorio-rs-teste:`), e elas se desligam
 nas Configurações do app ou em Configurações > Sistema > Notificações do Windows (o "Não incomodar" do Windows também
 as segura). Ainda faltam as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o `whisper-cli` para o ditado.
@@ -414,7 +414,7 @@ foram achados, onde e qual o app usa.
 
 ## Créditos
 
-O Crew é uma reescrita, do zero e em Rust, do [**Habblaud**](https://github.com/marmottajr/habblaud), de
+O Office é uma reescrita, do zero e em Rust, do [**Habblaud**](https://github.com/marmottajr/habblaud), de
 **Márcio Junior**: a ideia, o desenho do escritório, os personagens em pixel art (aqui redesenhados por código) e os
 plugins do Claude Code vêm de lá. Interface em [GPUI](https://github.com/zed-industries/zed) com o
 [gpui-component](https://github.com/longbridge/gpui-kit), terminal com o `alacritty_terminal`, fontes IBM Plex
@@ -422,12 +422,12 @@ Sans, Lilex e Noto Sans Symbols, ícones do Lucide (ISC) e ícones coloridos de 
 [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT). Detalhes em
 [`NOTICE.md`](NOTICE.md).
 
-Até a versão 0.1.19 o app se chamava Escritório. O nome que aparece mudou; o resto ficou, para quem já usa não
+Até a versão 0.1.19 o app se chamava Escritório, e na 0.2.0 e na 0.2.1, Crew. O nome que aparece mudou; o resto ficou, para quem já usa não
 perder nada: o programa (`escritorio-rs`), a pasta de dados (`~/.local/share/escritorio-rs`), as variáveis
 `ESCRITORIO_*`, os plugins (`escritorio`, `escritorio-mensagens`), a pasta de instalação e o nome do instalador no
 Windows (`Escritorio-<versão>-setup.exe`).
 
-O Crew não é afiliado à Anthropic. "Claude" e "Claude Code" são marcas da Anthropic.
+O Office não é afiliado à Anthropic nem à Microsoft. "Claude" e "Claude Code" são marcas da Anthropic.
 
 ## Licença
 
@@ -437,7 +437,7 @@ O Crew não é afiliado à Anthropic. "Claude" e "Claude Code" são marcas da An
 
 ## English
 
-**Crew** (your crew of agents; it used to be called Escritório) is a native Linux app that shows your Claude Code agents as pixel-art characters in an office:
+**Office** (it used to be called Escritório, then Crew) is a native Linux app that shows your Claude Code agents as pixel-art characters in an office:
 each project (a folder) sits in the sidebar, each session is a character that tells you in plain words what it is
 doing (working, running tests, waiting on a shell, **waiting for you**). Click an agent and its project opens in a built-in IDE (git colors,
 side-by-side diffs, commit history, quick open, per-project task lists) next to the real Claude Code running in the app's own terminal, with

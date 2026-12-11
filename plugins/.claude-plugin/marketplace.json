@@ -4,19 +4,19 @@
     "name": "Lucas Lomiento",
     "url": "https://github.com/LucasLomiento"
   },
-  "description": "Plugins do Crew (o app em Rust): uso do plano nos cartões da barra de cima, aviso de quem precisa de você e \"Mandar mensagem\".",
+  "description": "Plugins do Office (o app em Rust): uso do plano nos cartões da barra de cima, aviso de quem precisa de você e \"Mandar mensagem\".",
   "version": "0.1.0",
   "plugins": [
     {
       "name": "escritorio",
       "source": "./escritorio",
-      "description": "Uso do plano (5 h e semana) para os cartões do Crew, aviso embaixo do prompt quando outra sessão precisa de você e o comando /escritorio.",
+      "description": "Uso do plano (5 h e semana) para os cartões do Office, aviso embaixo do prompt quando outra sessão precisa de você e o comando /escritorio.",
       "category": "productivity"
     },
     {
       "name": "escritorio-mensagens",
       "source": "./escritorio-mensagens",
-      "description": "Mandar mensagens pelo Crew: o que você digita no painel do agente entra na sessão como se você tivesse digitado no terminal.",
+      "description": "Mandar mensagens pelo Office: o que você digita no painel do agente entra na sessão como se você tivesse digitado no terminal.",
       "category": "productivity"
     }
   ]

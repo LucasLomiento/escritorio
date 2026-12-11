@@ -282,7 +282,7 @@ impl Ator {
         let nome_pasta = self.chave.raiz.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let params = json!({
             "processId": std::process::id(),
-            "clientInfo": { "name": "Crew", "version": env!("CARGO_PKG_VERSION") },
+            "clientInfo": { "name": "Office", "version": env!("CARGO_PKG_VERSION") },
             "locale": "pt-br",
             "rootPath": crate::uri::sem_prefixo_longo(&self.chave.raiz),
             "rootUri": raiz_uri,

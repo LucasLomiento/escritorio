@@ -225,7 +225,7 @@ describe('/escritorio', () => {
     expect(w.fetches).toEqual([SUMMARY_URL])
     expect(out.text).toBe(
       [
-        'Crew 0.3.0 em http://localhost:4850',
+        'Office 0.3.0 em http://localhost:4850',
         '7 agentes · 3 trabalhando · 2 precisam de você',
         '✋ Valentina (loja-virtual): aprovar uma permissão · dá para responder pelo escritório',
         '✋ Elias (app-mobile): responder no terminal',
@@ -236,19 +236,19 @@ describe('/escritorio', () => {
   test('no ar e ninguém esperando', async ($, on) => {
     world(on, { answer: () => summary([], { agents: 1, working: 0 }) })
     const out = await $.command.run(RUN)
-    expect(out.text).toBe('Crew 0.3.0 em http://localhost:4850\n1 agente · 0 trabalhando · ninguém precisa de você')
+    expect(out.text).toBe('Office 0.3.0 em http://localhost:4850\n1 agente · 0 trabalhando · ninguém precisa de você')
   })
 
   test('fora do ar: diz como subir', async ($, on) => {
     world(on, { answer: () => 'offline' })
     const out = await $.command.run(RUN)
-    expect(out.text).toBe('O Crew não respondeu em http://localhost:4850. Abra o Crew e tente de novo.')
+    expect(out.text).toBe('O Office não respondeu em http://localhost:4850. Abra o Office e tente de novo.')
   })
 
   test('Escritório de antes do mod (404 "rota desconhecida"): pede para atualizar', async ($, on) => {
     world(on, { env: { HOME: '/home/fulano' }, answer: () => ({ status: 404, text: '{"error":"rota desconhecida"}' }) })
     const out = await $.command.run(RUN)
-    expect(out.text).toMatch(/^O Crew em http:\/\/localhost:4747 está numa versão sem a rota do mod/)
+    expect(out.text).toMatch(/^O Office em http:\/\/localhost:4747 está numa versão sem a rota do mod/)
   })
 })
 

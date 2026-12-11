@@ -234,15 +234,15 @@ pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path
         Ia::Gemini => (ajustes.modelo_gemini().map(String::from), None),
         Ia::Nemotron => (Some(ajustes.modelo_nemotron().to_string()), Some(Api::nvidia())),
         Ia::Propria(_) => {
-            let p = ajustes.propria(ia).ok_or_else(|| trf!("a IA {ia} não está mais cadastrada no Crew", ia = ia.chave()))?;
-            p.conferir().map_err(|e| trf!("o cadastro de {ia} não vale: {e}. Para mudar: Configurações > Outras IAs > Suas IAs, no Crew.", ia = ajustes.nome(ia), e))?;
+            let p = ajustes.propria(ia).ok_or_else(|| trf!("a IA {ia} não está mais cadastrada no Office", ia = ia.chave()))?;
+            p.conferir().map_err(|e| trf!("o cadastro de {ia} não vale: {e}. Para mudar: Configurações > Outras IAs > Suas IAs, no Office.", ia = ajustes.nome(ia), e))?;
             (Some(p.modelo.trim().to_string()), Some(Api::da_propria(p, ajustes.nome(ia))))
         }
     };
     if let Some(m) = &modelo
         && !ajustes::modelo_valido(m)
     {
-        return Err(trf!("o modelo do {ia} não é válido: {modelo}. Para mudar: Configurações > Outras IAs > {ia}, no Crew.", ia = ajustes.nome(ia), modelo = m));
+        return Err(trf!("o modelo do {ia} não é válido: {modelo}. Para mudar: Configurações > Outras IAs > {ia}, no Office.", ia = ajustes.nome(ia), modelo = m));
     }
     let mut caminhos: Vec<PathBuf> = Vec::new();
     for c in pedido.caminhos.iter().map(|c| c.trim()).filter(|c| !c.is_empty()) {
@@ -528,11 +528,11 @@ pub fn interpretar(c: &Comando, s: &Saidas) -> Fim {
         match erro_da_api(&tudo) {
             Some(ErroApi::Chave) => return Fim::SemLogin,
             Some(ErroApi::Modelo) if nvidia => {
-                return Fim::Erro(trf!("a NVIDIA não achou o modelo {modelo} (ou não aceitou o pedido do Codex, que usa o Responses API). Confira o modelo em Configurações > Outras IAs > Nemotron, no Crew.", modelo));
+                return Fim::Erro(trf!("a NVIDIA não achou o modelo {modelo} (ou não aceitou o pedido do Codex, que usa o Responses API). Confira o modelo em Configurações > Outras IAs > Nemotron, no Office.", modelo));
             }
             Some(ErroApi::Modelo) => {
                 return Fim::Erro(trf!(
-                    "o {servico} não achou o modelo {modelo} ou não oferece a Responses API, que o Codex usa (404). Confira o endereço e o modelo em Configurações > Outras IAs > Suas IAs, no Crew.",
+                    "o {servico} não achou o modelo {modelo} ou não oferece a Responses API, que o Codex usa (404). Confira o endereço e o modelo em Configurações > Outras IAs > Suas IAs, no Office.",
                     servico = api.nome,
                     modelo
                 ));
