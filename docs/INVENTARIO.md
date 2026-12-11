@@ -446,3 +446,16 @@ Uma sessão que roda o programa interativo de outra IA no terminal, na pasta do 
   Os testes usam uma máquina de mentira (não mexem no mouse nem no teclado).
 - Claude in Chrome (Configurações > Sessões, ligado por padrão): as sessões abrem com o `--chrome` do Claude Code, que
   usa o Chrome da pessoa com a extensão dela.
+
+## Comandos de edição do VS Code no editor (0.1.41)
+
+- `crates/app/src/ide/vista/comandos_editor.rs`, com as teclas no registro dos atalhos (Configurações > Atalhos, grupo
+  Editor): Ctrl+/ comenta e descomenta (pela extensão: `//`, `#`, `--`, `;`, `%`, `'`, REM; bloco no CSS e no HTML),
+  Alt+↑/↓ move as linhas, Shift+Alt+↑/↓ copia (no lugar do "mais um cursor" do gpui-kit, que segue no Ctrl+Alt+↑/↓),
+  Ctrl+Alt+K apaga (o Ctrl+Shift+K do VS Code já é "Ir para a caixa da conversa"), Ctrl+L seleciona a linha, Ctrl+Enter
+  e Ctrl+Alt+Enter inserem linha abaixo e acima (o Ctrl+Shift+Enter roda o trecho), Ctrl+D põe mais um cursor na
+  próxima ocorrência, Ctrl+Shift+L em todas, Ctrl+Shift+\ vai ao par do colchete, Ctrl+G abre a busca com ":" (ir para
+  a linha; "arquivo:42" abre o arquivo na linha).
+- Botão do meio arrastando: seleção em coluna (um cursor por linha), como no VS Code. Alt+clique e Shift+Alt+arrasto
+  já vinham do gpui-kit.
+- Cada comando é uma troca só (um passo do desfazer); com vários cursores, vale o principal.

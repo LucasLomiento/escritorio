@@ -8,6 +8,7 @@
 mod arvore_arrasto;
 mod buscar;
 mod cartao;
+pub(crate) mod comandos_editor;
 mod conversa_aba;
 mod desenho;
 // o clique numa edição da conversa abre o diff do arquivo (ou o arquivo)
@@ -39,6 +40,8 @@ mod snippet_ativo;
 pub(crate) mod testes_arrasto;
 #[cfg(test)]
 mod testes_arvore;
+#[cfg(test)]
+mod testes_comandos;
 #[cfg(test)]
 mod testes_git;
 #[cfg(test)]
@@ -247,6 +250,10 @@ pub struct Ide {
     ancora: Option<String>,
     ordem: Vec<String>,
     edicao: Option<Edicao>,
+    /// O Ctrl+D em andamento (as ocorrências já com cursor) e a seleção em coluna com o botão do meio
+    /// (`comandos_editor.rs`).
+    ocorrencias: Option<comandos_editor::Ocorrencias>,
+    coluna: Option<comandos_editor::Coluna>,
     recortados: Option<Vec<String>>,
     busca: Option<Busca>,
     arquivos: Option<Vec<String>>,
@@ -465,6 +472,8 @@ impl Ide {
             ancora: None,
             ordem: Vec::new(),
             edicao: None,
+            ocorrencias: None,
+            coluna: None,
             recortados: None,
             busca: None,
             arquivos: None,
@@ -1970,11 +1979,28 @@ impl Ide {
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => {
+                let q = this.busca.as_ref().map(|b| b.campo.read(cx).value().trim().to_string()).unwrap_or_default();
+                // ":42" (o Ctrl+G): a linha no editor ativo
+                if q.starts_with(':') {
+                    if let Some((l, c)) = comandos_editor::linha_e_coluna(&q) {
+                        this.busca = None;
+                        let ed = this.ativa().and_then(|i| match &this.abas[i].vista {
+                            Vista::Editor(ed) => Some(ed.clone()),
+                            _ => None,
+                        });
+                        if let Some(ed) = ed {
+                            this.levar_a_linha(&ed, l, c, window, cx);
+                        }
+                        cx.notify();
+                    }
+                    return;
+                }
                 let achados = this.achados(cx);
                 let sel = this.busca.as_ref().map(|b| b.sel).unwrap_or(0);
                 if let Some(f) = achados.get(sel).cloned() {
                     this.busca = None;
-                    this.abrir_arquivo(&f, None, true, window, cx);
+                    // "arquivo:42": abre na linha
+                    this.abrir_arquivo(&f, linha_no_fim(&q), true, window, cx);
                     cx.notify();
                 }
             }
@@ -1998,6 +2024,14 @@ impl Ide {
     fn achados(&self, cx: &App) -> Vec<String> {
         let (Some(b), Some(arq)) = (&self.busca, &self.arquivos) else { return Vec::new() };
         let q = b.campo.read(cx).value().trim().to_string();
+        // ":42" vai para a linha (nenhum arquivo); "arquivo:42" procura o arquivo
+        if q.starts_with(':') {
+            return Vec::new();
+        }
+        let q = match q.rsplit_once(':') {
+            Some((nome, n)) if comandos_editor::linha_e_coluna(n).is_some() => nome.to_string(),
+            _ => q,
+        };
         let foco = self.pasta_foco();
         let mut v: Vec<(&String, f64)> = arq.iter().filter(|f| na_pasta(&foco, f)).map(|f| (f, pontuar(f, &q))).filter(|(_, s)| *s > 0.).collect();
         v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -2378,6 +2412,15 @@ pub struct Status {
 }
 
 /// As linhas (1..) da seleção no editor, ou a do cursor.
+/// A linha (e a coluna) no fim do que foi digitado na busca de arquivos ("main.rs:42", "main.rs:42:7").
+fn linha_no_fim(q: &str) -> Option<(u32, u32)> {
+    let (antes, ultimo) = q.rsplit_once(':')?;
+    match antes.rsplit_once(':') {
+        Some((_, l)) if l.trim().parse::<u32>().is_ok() => comandos_editor::linha_e_coluna(&format!("{l}:{ultimo}")),
+        _ => comandos_editor::linha_e_coluna(ultimo),
+    }
+}
+
 fn linhas_selecionadas(ed: &Entity<EditorState>, cx: &App) -> (usize, usize) {
     let st = ed.read(cx);
     let r = st.selected_range();

@@ -170,6 +170,8 @@
 "Salvar a minha por cima" = "Overwrite with Mine"
 "Usar a do disco" = "Use Disk Version"
 "Nenhum arquivo com esse nome." = "No file with that name."
+"Ir para a linha {linha} (Enter)" = "Go to line {linha} (Enter)"
+"Digite o número da linha (e :coluna, se quiser)" = "Type the line number (and :column, if you like)"
 
 [ide/vista/lsp.rs]
 "a janela fechou" = "the window was closed"

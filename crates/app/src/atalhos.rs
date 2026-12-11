@@ -61,6 +61,19 @@ pub enum Acao {
     MostrarHover,
     RenomearSimbolo,
     AcoesDeCodigo,
+    AlternarComentario,
+    MoverLinhaAcima,
+    MoverLinhaAbaixo,
+    CopiarLinhaAcima,
+    CopiarLinhaAbaixo,
+    ApagarLinha,
+    SelecionarLinha,
+    InserirLinhaAbaixo,
+    InserirLinhaAcima,
+    ProximaOcorrencia,
+    TodasAsOcorrencias,
+    IrParaColchete,
+    IrParaLinha,
     ArvoreRenomear,
     ArvoreLixeira,
     ArvoreRecortar,
@@ -223,6 +236,51 @@ fn acoes_de_codigo() -> Box<dyn Action> {
     Box::new(gpui_kit::component::input::ToggleCodeActions)
 }
 
+/// Os comandos de edição do VS Code que o app soma ao editor (`ide::vista::comandos_editor`).
+mod do_editor {
+    use crate::ide::comandos as c;
+    use gpui::Action;
+    pub fn comentar() -> Box<dyn Action> {
+        Box::new(c::AlternarComentario)
+    }
+    pub fn mover_acima() -> Box<dyn Action> {
+        Box::new(c::MoverLinhaAcima)
+    }
+    pub fn mover_abaixo() -> Box<dyn Action> {
+        Box::new(c::MoverLinhaAbaixo)
+    }
+    pub fn copiar_acima() -> Box<dyn Action> {
+        Box::new(c::CopiarLinhaAcima)
+    }
+    pub fn copiar_abaixo() -> Box<dyn Action> {
+        Box::new(c::CopiarLinhaAbaixo)
+    }
+    pub fn apagar() -> Box<dyn Action> {
+        Box::new(c::ApagarLinha)
+    }
+    pub fn selecionar() -> Box<dyn Action> {
+        Box::new(c::SelecionarLinha)
+    }
+    pub fn inserir_abaixo() -> Box<dyn Action> {
+        Box::new(c::InserirLinhaAbaixo)
+    }
+    pub fn inserir_acima() -> Box<dyn Action> {
+        Box::new(c::InserirLinhaAcima)
+    }
+    pub fn proxima() -> Box<dyn Action> {
+        Box::new(c::ProximaOcorrencia)
+    }
+    pub fn todas() -> Box<dyn Action> {
+        Box::new(c::TodasAsOcorrencias)
+    }
+    pub fn colchete() -> Box<dyn Action> {
+        Box::new(c::IrParaColchete)
+    }
+    pub fn linha() -> Box<dyn Action> {
+        Box::new(c::IrParaLinha)
+    }
+}
+
 /// O contexto das ações do editor da IDE (o `Input` do gpui-kit no modo editor).
 const NO_EDITOR: &str = "Input && mode == editor";
 /// O das teclas que o gpui-kit liga em todo campo de texto.
@@ -282,6 +340,19 @@ pub const DEFS: &[Def] = &[
     def!(Sugestoes, "editor.show_completions", tm!("Mostrar as sugestões do autocompletar"), Editor, Editor, [p("ctrl-space")], sugestoes, NO_EDITOR, false),
     def!(MostrarHover, "editor.show_hover", tm!("Mostrar a informação do símbolo"), Editor, Editor, [p("ctrl-k ctrl-i")], mostrar_hover, NO_EDITOR, false),
     def!(RenomearSimbolo, "editor.rename_symbol", tm!("Renomear o símbolo"), Editor, Editor, [p("f2")], renomear_simbolo, NO_EDITOR, false),
+    def!(AlternarComentario, "editor.toggle_line_comment", tm!("Comentar ou descomentar as linhas"), Editor, Editor, [p("ctrl-/")], do_editor::comentar, NO_EDITOR, false),
+    def!(MoverLinhaAcima, "editor.move_lines_up", tm!("Mover as linhas para cima"), Editor, Editor, [p("alt-up")], do_editor::mover_acima, NO_EDITOR, false),
+    def!(MoverLinhaAbaixo, "editor.move_lines_down", tm!("Mover as linhas para baixo"), Editor, Editor, [p("alt-down")], do_editor::mover_abaixo, NO_EDITOR, false),
+    def!(CopiarLinhaAcima, "editor.copy_lines_up", tm!("Copiar as linhas para cima"), Editor, Editor, [p("alt-shift-up")], do_editor::copiar_acima, NO_EDITOR, false),
+    def!(CopiarLinhaAbaixo, "editor.copy_lines_down", tm!("Copiar as linhas para baixo"), Editor, Editor, [p("alt-shift-down")], do_editor::copiar_abaixo, NO_EDITOR, false),
+    def!(ApagarLinha, "editor.delete_lines", tm!("Apagar as linhas (no VS Code, Ctrl+Shift+K, que aqui vai para a caixa da conversa)"), Editor, Editor, [p("ctrl-alt-k")], do_editor::apagar, NO_EDITOR, false),
+    def!(SelecionarLinha, "editor.expand_line_selection", tm!("Selecionar a linha (de novo: mais uma)"), Editor, Editor, [p("ctrl-l")], do_editor::selecionar, NO_EDITOR, false),
+    def!(InserirLinhaAbaixo, "editor.insert_line_below", tm!("Inserir uma linha abaixo"), Editor, Editor, [p("ctrl-enter")], do_editor::inserir_abaixo, NO_EDITOR, false),
+    def!(InserirLinhaAcima, "editor.insert_line_above", tm!("Inserir uma linha acima (no VS Code, Ctrl+Shift+Enter, que aqui roda o trecho)"), Editor, Editor, [p("ctrl-alt-enter")], do_editor::inserir_acima, NO_EDITOR, false),
+    def!(ProximaOcorrencia, "editor.add_selection_to_next_match", tm!("Mais um cursor na próxima ocorrência"), Editor, Editor, [p("ctrl-d")], do_editor::proxima, NO_EDITOR, false),
+    def!(TodasAsOcorrencias, "editor.select_all_matches", tm!("Um cursor em cada ocorrência"), Editor, Editor, [p("ctrl-shift-l")], do_editor::todas, NO_EDITOR, false),
+    def!(IrParaColchete, "editor.jump_to_bracket", tm!("Ir para o par do colchete"), Editor, Editor, [p("ctrl-shift-\\")], do_editor::colchete, NO_EDITOR, false),
+    def!(IrParaLinha, "editor.go_to_line", tm!("Ir para a linha"), Editor, Editor, [p("ctrl-g")], do_editor::linha, NO_EDITOR, false),
     def!(ArvoreRenomear, "tree.rename", tm!("Renomear o arquivo ou a pasta"), Arvore, Arvore, [pt("f2", "shift-alt-cmd")]),
     def!(ArvoreLixeira, "tree.delete", tm!("Mandar para a lixeira"), Arvore, Arvore, [pt("delete", "shift-alt-cmd")]),
     def!(ArvoreRecortar, "tree.cut", tm!("Recortar"), Arvore, Arvore, [pt("ctrl-x", "alt-cmd")]),
