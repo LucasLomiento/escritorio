@@ -530,3 +530,8 @@ os ajustes para o que a 0.2.0 e a 0.2.1 já tinham decidido:
   vem ligado, como no branch dele.
 - [x] No Linux a janela abre do tamanho de sempre; maximizada, só no Windows.
 - [x] Ctrl+Shift+Enter insere uma linha acima no editor, como no VS Code (o "Rodar no terminal" saiu na 0.2.0).
+
+## Cor do git nas abas (0.1.43)
+
+- A aba de um arquivo alterado tem a cor do git dele, a mesma da árvore (modificado, novo, apagado, conflito), como no
+  VS Code; nas abas que não estão à vista, a cor fica um pouco mais fraca. Depois do commit, volta à cor de sempre.

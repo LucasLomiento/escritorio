@@ -432,6 +432,15 @@ impl Ide {
             .into_any_element()
     }
 
+    /// O estado do git do arquivo de uma aba do editor (a cor do nome dela); nada nas abas do diff, das conversas, do Git
+    /// e do GitHub, nem no arquivo sem alteração.
+    pub(super) fn tipo_git_da_aba(&self, a: &Aba) -> Option<TipoGit> {
+        if a.diff.is_some() || !matches!(a.vista, Vista::Editor(_) | Vista::Imagem(_) | Vista::Aviso(_)) {
+            return None;
+        }
+        self.git.as_ref()?.mudancas.iter().find(|m| m.caminho == a.caminho).map(|m| m.tipo)
+    }
+
     /// A barra das abas do grupo `g`: as abas (arrastáveis), o marcador de onde a aba arrastada cai e, à direita, o
     /// modo do diff, a prévia do Markdown e o "Dividir à direita".
     fn abas_el(&self, g: usize, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
@@ -477,6 +486,8 @@ impl Ide {
                     None => (None, a.caminho.rsplit('/').next().unwrap_or(&a.caminho).to_string()),
                 };
                 let eh_diff = a.diff.is_some();
+                // a aba de um arquivo alterado tem a cor do git dele, como na árvore (e no VS Code)
+                let cor_git = self.tipo_git_da_aba(a).map(|tipo| cor_do_git(t, tipo));
                 let grupo = SharedString::from(format!("aba-g:{}:{g}", a.id));
                 let arrastada = arrastando && self.arrasto.as_ref().is_some_and(|(id, de)| *id == a.id && *de == g);
                 let fraca = cx.entity().downgrade();
@@ -547,7 +558,17 @@ impl Ide {
                         Some(i) => i,
                         None => icones::de_arquivo(&nome, 16., t.escuro).when(!on, |s| s.opacity(0.75)).into_any_element(),
                     })
-                    .child(div().text_color(if eh_diff { t.vc_modificado } else if on { t.texto } else { t.apagado }).when(a.provisoria, |d| d.italic()).child(nome))
+                    .child({
+                        let id = a.id.clone();
+                        let cor = match cor_git {
+                            Some(c) if on => c,
+                            Some(c) => c.opacity(0.8),
+                            None if eh_diff => t.vc_modificado,
+                            None if on => t.texto,
+                            None => t.apagado,
+                        };
+                        div().debug_selector(move || format!("aba-nome:{id}:{g}")).text_color(cor).when(a.provisoria, |d| d.italic()).child(nome)
+                    })
                     .child(
                         div()
                             .id(SharedString::from(format!("fechar:{}:{g}", a.id)))
