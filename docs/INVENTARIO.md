@@ -423,3 +423,14 @@ Uma sessão que roda o programa interativo de outra IA no terminal, na pasta do 
 - [ ] Codex
 - [x] Inglês (crate `traducao`): o texto em português é a chave (`tr!`, `trf!` com `{nome}`, `trn!` com singular e plural, `tm!` para tabelas), o catálogo inglês em `crates/traducao/en/*.toml` embutido no binário; o teste `crates/traducao/tests/catalogo.rs` varre o código e falha com texto sem tradução, entrada órfã ou `{nome}` que não bate. Configurações > Idioma: Automático (o idioma da interface do Windows, ou `LC_ALL`/`LC_MESSAGES`/`LANG` fora dele: pt-* fica em português, o resto em inglês), Português ou English; "es" e "fr" gravados por versões antigas valem como automático. Trocar redesenha todas as janelas na hora; o que já foi montado antes (as atividades que os agentes já mostram, as mensagens de aviso já na tela, o guardião de uma sessão aberta) fica no idioma de antes até ser refeito. O instalador também tem inglês, escolhido pelo idioma do Windows
 - [ ] Espanhol e francês
+
+## Cartão de perguntas e de permissão (0.1.38)
+
+- O cartão acima da caixa de mensagem ganhou moldura, ícone e título ("O Claude tem uma pergunta", "Permitir Bash?",
+  "Terminou de planejar e quer começar"), como o da extensão.
+- Cada opção é uma linha com a explicação embaixo e o número à direita; com a caixa de mensagem vazia, as teclas 1–9
+  escolhem (nas perguntas, a da primeira pergunta sem resposta). Permissão: Sim / Sim, e não perguntar de novo / Não /
+  Não, e dizer o que fazer diferente…, como no Claude Code.
+- Perguntas: círculo (uma escolha) ou caixinha (várias, `multiSelect`), "Outro…" com a resposta em texto livre (Enter
+  usa, Esc desiste) e "N de M respondidas"; uma pergunta só, de uma escolha só, responde no clique.
+

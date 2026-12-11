@@ -274,3 +274,78 @@ fn plano_continuar_planejando_e_recusar_com_motivo_abrem_o_campo(cx: &mut TestAp
     redesenhar(vcx);
     assert!(c.read_with(vcx, |c, _| c.recusa.is_none()));
 }
+
+fn perguntas(id: &str, multi: bool) -> nucleo::tipos::PermissionRequestInfo {
+    let q = |i: usize, texto: &str, multi: bool| {
+        serde_json::json!({"index": i, "question": texto, "header": "Tema", "multiSelect": multi,
+            "options": [{"index": 0, "label": "Claro", "description": "fundo branco"}, {"index": 1, "label": "Escuro"}]})
+    };
+    serde_json::from_value(serde_json::json!({"id": id, "tool": "AskUserQuestion", "title": "AskUserQuestion", "nativo": true,
+        "questions": [q(0, "Qual tema?", false), q(1, "Quais telas?", multi)]}))
+    .unwrap()
+}
+
+#[gpui::test]
+fn cartao_de_perguntas_com_numeros_outro_e_varias_escolhas(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, estado());
+    c.update(vcx, |c, _| c.agente.as_mut().unwrap().permission = Some(perguntas("q1", true)));
+    redesenhar(vcx);
+    assert!(tem(vcx, "opc:q1:0:1") && tem(vcx, "outro:q1:1") && tem(vcx, "resp:q1"));
+    let marcadas = |vcx: &mut VisualTestContext| c.read_with(vcx, |c, _| c.marcadas.1.clone());
+    // com a caixa vazia, o número escolhe na primeira pergunta sem resposta; depois, na seguinte
+    let caixa_texto = c.read_with(vcx, |c, _| c.caixa.clone().unwrap());
+    caixa_texto.update_in(vcx, |t, window, cx| t.focus(window, cx));
+    vcx.simulate_keystrokes("2");
+    redesenhar(vcx);
+    assert_eq!(marcadas(vcx).get(&0).map(|r| r.opcoes.clone()), Some(vec![1]));
+    // a segunda é de várias escolhas: os números ligam e desligam
+    vcx.simulate_keystrokes("1");
+    redesenhar(vcx);
+    clicar(vcx, "opc:q1:1:1");
+    assert_eq!(marcadas(vcx).get(&1).map(|r| r.opcoes.clone()), Some(vec![0, 1]));
+    clicar(vcx, "opc:q1:1:0");
+    assert_eq!(marcadas(vcx).get(&1).map(|r| r.opcoes.clone()), Some(vec![1]));
+    // a caixa ficou vazia o tempo todo (os números não viraram texto)
+    assert_eq!(caixa_texto.read_with(vcx, |t, _| t.value().to_string()), "");
+    // com texto na caixa, o número é texto
+    caixa_texto.update_in(vcx, |t, window, cx| t.set_value("a", window, cx));
+    vcx.simulate_keystrokes("1");
+    redesenhar(vcx);
+    assert_eq!(marcadas(vcx).get(&0).map(|r| r.opcoes.clone()), Some(vec![1]));
+    caixa_texto.update_in(vcx, |t, window, cx| t.set_value("", window, cx));
+    // "Outro…": o campo no lugar dele; Enter usa o texto, que vale no lugar da opção (uma escolha só)
+    clicar(vcx, "outro:q1:0");
+    assert!(tem(vcx, "outro-ok:q1:0") && !tem(vcx, "outro:q1:0"));
+    let campo = c.read_with(vcx, |c, _| c.campo_outro.as_ref().map(|(_, q, campo, _)| (*q, campo.clone()))).unwrap();
+    assert_eq!(campo.0, 0);
+    campo.1.update_in(vcx, |t, window, cx| t.set_value("Sépia", window, cx));
+    clicar(vcx, "outro-ok:q1:0");
+    let r = marcadas(vcx).get(&0).cloned().unwrap();
+    assert_eq!((r.opcoes, r.outro.as_deref()), (vec![], Some("Sépia")));
+    assert!(c.read_with(vcx, |c, _| c.campo_outro.is_none()));
+    assert!(tem(vcx, "outro:q1:0"));
+    // Esc no campo desiste sem mudar a resposta
+    clicar(vcx, "outro:q1:0");
+    vcx.simulate_keystrokes("escape");
+    redesenhar(vcx);
+    assert!(c.read_with(vcx, |c, _| c.campo_outro.is_none()));
+    assert_eq!(marcadas(vcx).get(&0).and_then(|r| r.outro.clone()).as_deref(), Some("Sépia"));
+}
+
+#[gpui::test]
+fn cartao_de_permissao_numerado(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, estado());
+    c.update(vcx, |c, _| c.agente.as_mut().unwrap().permission = Some(pedido("perm3", "Bash")));
+    redesenhar(vcx);
+    // Sim, Não e "Não, e dizer o que fazer diferente…", de cima para baixo
+    let y = |vcx: &mut VisualTestContext, s: &str| caixa(vcx, s.to_string()).origin.y;
+    let ordem: Vec<_> = ["ok:perm3", "rec:perm3", "recm:perm3"].iter().map(|s| y(vcx, s)).collect();
+    assert!(ordem.windows(2).all(|w| w[0] < w[1]), "fora de ordem: {ordem:?}");
+    // o 3 abre o campo do motivo
+    let caixa_texto = c.read_with(vcx, |c, _| c.caixa.clone().unwrap());
+    caixa_texto.update_in(vcx, |t, window, cx| t.focus(window, cx));
+    vcx.simulate_keystrokes("3");
+    redesenhar(vcx);
+    assert!(tem(vcx, "mot-ok:perm3"));
+    assert!(c.read_with(vcx, |c, _| c.recusa.is_some()));
+}

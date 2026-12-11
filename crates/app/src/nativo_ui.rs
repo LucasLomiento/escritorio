@@ -379,12 +379,19 @@ impl Rajada {
 // ---------------------------------------------------------------- o cartão do pedido
 
 /// O que o cartão faz quando a pessoa decide.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Escolha {
     Aprovar(Option<usize>),
     Recusar,
     Responder(Vec<sessoes::Resposta>),
-    /// Marcou uma opção de uma das perguntas (com mais de uma pergunta, a resposta vai no "✓ Responder").
-    Marcar { pergunta: usize, opcao: usize },
+    /// Marcou uma opção (numa pergunta de várias escolhas, marca ou desmarca); a resposta vai no "Responder".
+    Marcar { pergunta: usize, opcao: usize, varias: bool },
+    /// Abre o campo do "Outro" da pergunta (a resposta com as palavras da pessoa).
+    AbrirOutro(usize),
+    /// Usa o texto do campo do "Outro" (Enter no campo faz o mesmo).
+    UsarOutro,
+    /// Fecha o campo do "Outro" sem mudar a resposta.
+    FecharOutro,
     /// Plano aprovado, passando para outro modo (na mesma resposta).
     AprovarPlano(String),
     /// Abre o campo do motivo (recusar com motivo; no plano, "Continuar planejando" com o que mudar).
@@ -396,6 +403,148 @@ pub enum Escolha {
 }
 
 type AoEscolher = Rc<dyn Fn(Escolha, &mut Window, &mut App)>;
+type Campo = gpui::Entity<gpui_kit::component::input::InputState>;
+
+/// As respostas marcadas no cartão de perguntas, por pergunta (`AskQuestion.index`).
+pub type Marcadas = std::collections::HashMap<usize, sessoes::Resposta>;
+
+/// Marca a opção: numa pergunta de várias escolhas, liga ou desliga; numa de uma só, fica só ela (e o "Outro" sai).
+pub fn marcar(m: &mut Marcadas, pergunta: usize, opcao: usize, varias: bool) {
+    let r = m.entry(pergunta).or_insert_with(|| sessoes::Resposta { pergunta, ..Default::default() });
+    if !varias {
+        r.opcoes = vec![opcao];
+        r.outro = None;
+    } else if let Some(i) = r.opcoes.iter().position(|&o| o == opcao) {
+        r.opcoes.remove(i);
+    } else {
+        r.opcoes.push(opcao);
+        r.opcoes.sort_unstable();
+    }
+    if r.opcoes.is_empty() && r.outro.is_none() {
+        m.remove(&pergunta);
+    }
+}
+
+/// O texto do "Outro" (vazio tira). Numa pergunta de uma escolha só, ele vale no lugar da opção marcada.
+pub fn escrever_outro(m: &mut Marcadas, pergunta: usize, texto: &str, varias: bool) {
+    let texto = texto.trim();
+    let r = m.entry(pergunta).or_insert_with(|| sessoes::Resposta { pergunta, ..Default::default() });
+    if texto.is_empty() {
+        r.outro = None;
+    } else {
+        r.outro = Some(texto.to_string());
+        if !varias {
+            r.opcoes.clear();
+        }
+    }
+    if r.opcoes.is_empty() && r.outro.is_none() {
+        m.remove(&pergunta);
+    }
+}
+
+fn respondida(m: &Marcadas, q: &nucleo::tipos::AskQuestion) -> bool {
+    m.get(&q.index).is_some_and(|r| !r.opcoes.is_empty() || r.outro.is_some())
+}
+
+/// A pergunta que os números do teclado escolhem: a primeira sem resposta (todas respondidas: a última).
+pub fn pergunta_ativa<'a>(p: &'a PermissionRequestInfo, m: &Marcadas) -> Option<&'a nucleo::tipos::AskQuestion> {
+    p.questions.iter().find(|q| !respondida(m, q)).or(p.questions.last())
+}
+
+/// Uma pergunta só, de uma escolha só: escolher já responde (sem o "Responder").
+pub fn responde_na_hora(p: &PermissionRequestInfo, q: &nucleo::tipos::AskQuestion) -> bool {
+    p.questions.len() == 1 && !q.multi_select
+}
+
+/// As respostas para mandar, na ordem das perguntas (só quando todas têm resposta).
+pub fn respostas(p: &PermissionRequestInfo, m: &Marcadas) -> Option<Vec<sessoes::Resposta>> {
+    p.questions.iter().map(|q| m.get(&q.index).filter(|_| respondida(m, q)).cloned()).collect()
+}
+
+/// Uma linha de opção do cartão: o seletor (id), o texto, a explicação embaixo e o que ela faz.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opcao {
+    pub id: String,
+    pub rotulo: String,
+    pub descricao: Option<String>,
+    pub escolha: Escolha,
+}
+
+/// As opções de uma pergunta, com o "Outro…" no fim.
+pub fn opcoes_da_pergunta(p: &PermissionRequestInfo, q: &nucleo::tipos::AskQuestion) -> Vec<Opcao> {
+    let na_hora = responde_na_hora(p, q);
+    let mut v: Vec<Opcao> = q
+        .options
+        .iter()
+        .map(|o| Opcao {
+            id: format!("opc:{}:{}:{}", p.id, q.index, o.index),
+            rotulo: o.label.clone(),
+            descricao: o.description.clone(),
+            escolha: if na_hora {
+                Escolha::Responder(vec![sessoes::Resposta { pergunta: q.index, opcoes: vec![o.index], outro: None }])
+            } else {
+                Escolha::Marcar { pergunta: q.index, opcao: o.index, varias: q.multi_select }
+            },
+        })
+        .collect();
+    v.push(Opcao {
+        id: format!("outro:{}:{}", p.id, q.index),
+        rotulo: tr!("Outro…").into(),
+        descricao: Some(tr!("Responder com as suas palavras").into()),
+        escolha: Escolha::AbrirOutro(q.index),
+    });
+    v
+}
+
+/// As opções de um pedido de permissão (ou do plano), na ordem dos números, como no Claude Code.
+pub fn opcoes_do_pedido(p: &PermissionRequestInfo) -> Vec<Opcao> {
+    let id = &p.id;
+    if p.tool == "ExitPlanMode" {
+        return vec![
+            Opcao {
+                id: format!("p1:{id}"),
+                rotulo: tr!("Sim, e aceitar as edições").into(),
+                descricao: Some(tr!("Começa a fazer e edita os arquivos sem perguntar").into()),
+                escolha: Escolha::AprovarPlano("acceptEdits".into()),
+            },
+            Opcao {
+                id: format!("p2:{id}"),
+                rotulo: tr!("Sim, pedindo permissão").into(),
+                descricao: Some(tr!("Começa a fazer e pergunta antes de cada edição").into()),
+                escolha: Escolha::AprovarPlano("default".into()),
+            },
+            Opcao {
+                id: format!("p3:{id}"),
+                rotulo: tr!("Não, continuar planejando…").into(),
+                descricao: Some(tr!("Diga o que mudar no plano").into()),
+                escolha: Escolha::AbrirMotivo,
+            },
+        ];
+    }
+    let mut v = vec![Opcao { id: format!("ok:{id}"), rotulo: tr!("Sim").into(), descricao: None, escolha: Escolha::Aprovar(None) }];
+    for s in &p.suggestions {
+        let (rotulo, descricao) = match &s.mode {
+            Some(m) => (trf!("Sim, e mudar para \"{modo}\"", modo = rotulo_modo(m)), None),
+            None => (tr!("Sim, e não perguntar de novo").into(), Some(format!("{} ({})", s.rules.join(", "), destino(&s.destination)))),
+        };
+        v.push(Opcao { id: format!("sug:{id}:{}", s.index), rotulo, descricao, escolha: Escolha::Aprovar(Some(s.index)) });
+    }
+    v.push(Opcao { id: format!("rec:{id}"), rotulo: tr!("Não").into(), descricao: None, escolha: Escolha::Recusar });
+    v.push(Opcao {
+        id: format!("recm:{id}"),
+        rotulo: tr!("Não, e dizer o que fazer diferente…").into(),
+        descricao: Some(tr!("O Claude vê o motivo").into()),
+        escolha: Escolha::AbrirMotivo,
+    });
+    v
+}
+
+/// O que o número `n` (1–9) do teclado escolhe no cartão: nas perguntas, a opção da pergunta ativa.
+pub fn escolha_do_numero(p: &PermissionRequestInfo, m: &Marcadas, n: usize) -> Option<Escolha> {
+    let i = n.checked_sub(1).filter(|_| n <= 9)?;
+    let opcoes = if p.questions.is_empty() { opcoes_do_pedido(p) } else { opcoes_da_pergunta(p, pergunta_ativa(p, m)?) };
+    opcoes.into_iter().nth(i).map(|o| o.escolha)
+}
 
 fn botao(id: String, rotulo: String, primario: bool, t: &Tema, ao: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
     let seletor = id.clone();
@@ -403,36 +552,182 @@ fn botao(id: String, rotulo: String, primario: bool, t: &Tema, ao: impl Fn(&mut 
         .id(SharedString::from(id))
         .debug_selector(move || seletor)
         .h(px(26.))
-        .px(px(10.))
+        .px(px(12.))
         .flex()
         .items_center()
         .rounded(px(6.))
-        .when(primario, |d| d.bg(t.selecionado))
-        .when(!primario, |d| d.bg(t.el_fundo))
-        .hover(|d| d.bg(t.el_hover))
+        .when(primario, |d| d.bg(t.destaque).text_color(t.janela))
+        .when(!primario, |d| d.bg(t.el_fundo).text_color(t.texto).hover(|d| d.bg(t.el_hover)))
         .text_size(px(12.5))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(t.texto)
+        .cursor_pointer()
         .on_click(move |_, w, cx| ao(w, cx))
         .child(rotulo)
 }
 
-/// O campo do motivo aberto no cartão: o texto e os botões de mandar e de desistir (Enter manda, Esc desiste).
-fn campo_do_motivo(id: &str, campo: &gpui::Entity<gpui_kit::component::input::InputState>, mandar: String, t: &Tema, c: &CoresTerm, ao: AoEscolher) -> AnyElement {
+/// O número da opção, como uma tecla.
+fn tecla(n: usize, t: &Tema, c: &CoresTerm) -> impl IntoElement {
+    div()
+        .flex_none()
+        .min_w(px(18.))
+        .h(px(18.))
+        .px(px(4.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(t.linha_forte)
+        .text_size(px(11.))
+        .text_color(c.dim)
+        .child(n.to_string())
+}
+
+/// A marca à esquerda da opção: o círculo (uma escolha) ou a caixinha (várias).
+#[derive(Clone, Copy)]
+enum Marca {
+    Nenhuma,
+    Circulo(bool),
+    Caixa(bool),
+}
+
+fn marca_el(m: Marca, t: &Tema) -> Option<AnyElement> {
+    let (marcada, redonda) = match m {
+        Marca::Nenhuma => return None,
+        Marca::Circulo(x) => (x, true),
+        Marca::Caixa(x) => (x, false),
+    };
+    let base = div()
+        .flex_none()
+        .size(px(15.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(if marcada { t.destaque } else { t.linha_forte })
+        .when(redonda, |d| d.rounded_full())
+        .when(!redonda, |d| d.rounded(px(3.)));
+    Some(
+        match (marcada, redonda) {
+            (true, true) => base.child(div().size(px(7.)).rounded_full().bg(t.destaque)),
+            (true, false) => base.bg(t.destaque).text_size(px(10.)).text_color(t.janela).child("✓"),
+            _ => base,
+        }
+        .into_any_element(),
+    )
+}
+
+/// Uma linha de opção: a marca, o texto com a explicação embaixo e o número à direita.
+fn linha(o: Opcao, numero: Option<usize>, marca: Marca, t: &Tema, c: &CoresTerm, ao: AoEscolher) -> AnyElement {
+    let Opcao { id, rotulo, descricao, escolha } = o;
+    let seletor = id.clone();
+    let marcada = matches!(marca, Marca::Circulo(true) | Marca::Caixa(true));
+    let hover = t.el_hover;
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || seletor)
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(if marcada { t.destaque } else { t.linha })
+        .bg(if marcada { t.selecionado } else { t.el_fundo })
+        .hover(move |d| d.bg(hover))
+        .cursor_pointer()
+        .on_click(move |_, w, cx| ao(escolha.clone(), w, cx))
+        .children(marca_el(marca, t))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().font_weight(FontWeight::MEDIUM).text_color(c.forte).child(rotulo))
+                .children(descricao.map(|d| div().text_size(px(12.)).text_color(c.dim).child(d))),
+        )
+        .children(numero.filter(|n| *n <= 9).map(|n| tecla(n, t, c)))
+        .into_any_element()
+}
+
+/// O cartão com a moldura: o ícone na cor do pedido, o título, um texto à direita e o corpo.
+fn moldura(icone: &'static str, titulo: String, direita: Option<String>, corpo: gpui::Div, t: &Tema, c: &CoresTerm) -> AnyElement {
+    let cor = t.st_esperando;
+    div()
+        .px(px(12.))
+        .pt(px(8.))
+        .pb(px(4.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(12.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(cor.opacity(0.55))
+                .bg(t.elevado)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(22.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(cor.opacity(0.18))
+                                .text_color(cor)
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::BOLD)
+                                .child(icone),
+                        )
+                        .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(c.forte).child(titulo))
+                        .children(direita.map(|d| div().flex_none().text_size(px(11.5)).text_color(c.dim).child(d))),
+                )
+                .child(corpo),
+        )
+        .into_any_element()
+}
+
+/// O rodapé: a dica dos números à esquerda e os botões à direita.
+fn rodape(botoes: Vec<AnyElement>, c: &CoresTerm) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(div().flex_1().min_w_0().text_size(px(11.)).text_color(c.dim).child(tr!("Os números escolhem com a caixa de mensagem vazia")))
+        .children(botoes)
+}
+
+/// Um campo de texto no cartão com os botões de mandar e de desistir (Enter manda, Esc desiste).
+fn campo_com_botoes(ids: (String, String), campo: &Campo, mandar: String, escolhas: (Escolha, Escolha), t: &Tema, c: &CoresTerm, ao: AoEscolher) -> AnyElement {
     let (a1, a2) = (ao.clone(), ao);
+    let (e1, e2) = escolhas;
     div()
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().px(px(8.)).py(px(3.)).rounded(px(5.)).border_1().border_color(c.linha).bg(t.el_fundo).child(gpui_kit::component::input::Input::new(campo).appearance(false).bordered(false)))
+        .child(div().px(px(8.)).py(px(3.)).rounded(px(6.)).border_1().border_color(t.destaque).bg(c.fundo).child(gpui_kit::component::input::Input::new(campo).appearance(false).bordered(false)))
         .child(
             div()
                 .flex()
                 .gap(px(6.))
-                .child(botao(format!("mot-ok:{id}"), mandar, true, t, move |w, cx| a1(Escolha::RecusarComMotivo, w, cx)))
-                .child(botao(format!("mot-x:{id}"), tr!("Cancelar").into(), false, t, move |w, cx| a2(Escolha::FecharMotivo, w, cx))),
+                .child(botao(ids.0, mandar, true, t, move |w, cx| a1(e1.clone(), w, cx)))
+                .child(botao(ids.1, tr!("Cancelar").into(), false, t, move |w, cx| a2(e2.clone(), w, cx))),
         )
         .into_any_element()
+}
+
+/// O campo do motivo aberto no cartão (recusar com motivo; no plano, o que mudar).
+fn campo_do_motivo(id: &str, campo: &Campo, mandar: String, t: &Tema, c: &CoresTerm, ao: AoEscolher) -> AnyElement {
+    campo_com_botoes((format!("mot-ok:{id}"), format!("mot-x:{id}")), campo, mandar, (Escolha::RecusarComMotivo, Escolha::FecharMotivo), t, c, ao)
 }
 
 fn destino(d: &str) -> &'static str {
@@ -445,119 +740,56 @@ fn destino(d: &str) -> &'static str {
     }
 }
 
-/// O cartão do pedido de permissão (ou das perguntas, ou do plano), acima da caixa de mensagem. `motivo`: o campo do
-/// motivo aberto (recusar com motivo; no plano, continuar planejando com o que mudar).
-pub fn cartao(
-    p: &PermissionRequestInfo,
-    marcadas: &std::collections::HashMap<usize, usize>,
-    motivo: Option<&gpui::Entity<gpui_kit::component::input::InputState>>,
-    t: &Tema,
-    c: &CoresTerm,
-    ao: AoEscolher,
-) -> AnyElement {
+/// O que o cartão mostra além do pedido: as respostas marcadas e os campos abertos.
+pub struct EstadoDoCartao<'a> {
+    pub marcadas: &'a Marcadas,
+    /// O campo do motivo aberto (recusar com motivo; no plano, continuar planejando com o que mudar).
+    pub motivo: Option<&'a Campo>,
+    /// O campo do "Outro" aberto: a pergunta e o campo.
+    pub outro: Option<(usize, &'a Campo)>,
+}
+
+/// O cartão do pedido de permissão (ou das perguntas, ou do plano), acima da caixa de mensagem.
+pub fn cartao(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c: &CoresTerm, ao: AoEscolher) -> AnyElement {
     let id = p.id.clone();
-    let mut corpo = div().flex().flex_col().gap(px(8.)).px(px(16.)).pt(px(10.)).pb(px(4.));
-    // perguntas do AskUserQuestion: cada opção responde (uma pergunta só: o clique já manda)
+    let numeradas = |opcoes: Vec<Opcao>, ao: &AoEscolher| -> Vec<AnyElement> {
+        opcoes.into_iter().enumerate().map(|(i, o)| linha(o, Some(i + 1), Marca::Nenhuma, t, c, ao.clone())).collect()
+    };
+    let corpo = div().flex().flex_col().gap(px(10.));
+    // perguntas do AskUserQuestion
     if !p.questions.is_empty() {
-        corpo = corpo.child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.st_esperando).child(tr!("Perguntas do agente")));
-        for q in &p.questions {
-            let qi = q.index;
-            corpo = corpo.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .children(q.header.clone().map(|h| div().px(px(6.)).rounded(px(4.)).bg(t.el_fundo).text_color(c.dim).child(h)))
-                            .child(div().font_weight(FontWeight::BOLD).text_color(c.forte).child(q.question.clone())),
-                    )
-                    .children(q.options.iter().map(|o| {
-                        let ao = ao.clone();
-                        let oi = o.index;
-                        let uma = p.questions.len() == 1;
-                        let marcada = marcadas.get(&qi) == Some(&oi);
-                        div()
-                            .id(SharedString::from(format!("opc:{id}:{qi}:{oi}")))
-                            .flex()
-                            .gap(px(8.))
-                            .px(px(8.))
-                            .py(px(3.))
-                            .rounded(px(5.))
-                            .when(marcada, |d| d.bg(t.selecionado))
-                            .hover(|d| d.bg(t.hover))
-                            .on_click(move |_, w, cx| {
-                                // uma pergunta só: o clique já responde
-                                if uma {
-                                    ao(Escolha::Responder(vec![sessoes::Resposta { pergunta: qi, opcoes: vec![oi], outro: None }]), w, cx)
-                                } else {
-                                    ao(Escolha::Marcar { pergunta: qi, opcao: oi }, w, cx)
-                                }
-                            })
-                            .child(div().text_color(if marcada { t.destaque } else { c.dim }).child(if marcada { "●" } else { "○" }))
-                            .child(div().text_color(c.texto).child(o.label.clone()))
-                            .children(o.description.clone().map(|d| div().text_color(c.dim).child(format!("— {d}"))))
-                    })),
-            );
-        }
-        let ao2 = ao.clone();
-        let mut botoes = div().flex().gap(px(6.));
-        if p.questions.len() > 1 {
-            let todas = p.questions.iter().all(|q| marcadas.contains_key(&q.index));
-            let respostas: Vec<sessoes::Resposta> =
-                p.questions.iter().filter_map(|q| marcadas.get(&q.index).map(|o| sessoes::Resposta { pergunta: q.index, opcoes: vec![*o], outro: None })).collect();
-            let ao3 = ao.clone();
-            botoes = botoes.child(
-                div()
-                    .opacity(if todas { 1.0 } else { 0.5 })
-                    .child(botao(format!("resp:{id}"), tr!("✓ Responder").into(), true, t, move |w, cx| {
-                        if todas {
-                            ao3(Escolha::Responder(respostas.clone()), w, cx)
-                        }
-                    })),
-            );
-        }
-        botoes = botoes.child(botao(format!("rec:{id}"), tr!("Recusar").into(), false, t, move |w, cx| ao2(Escolha::Recusar, w, cx)));
-        corpo = corpo.child(botoes);
-        return div().border_t_1().border_color(c.linha).child(corpo).into_any_element();
+        return cartao_de_perguntas(p, e, t, c, ao);
     }
-    // o plano (sair do modo de planejar)
+    // o plano (sair do modo de planejar): "Continuar planejando…" abre o campo do que mudar, que vai ao Claude
     if p.tool == "ExitPlanMode" {
         let plano = p.input.clone().unwrap_or_default();
-        let (a1, a2, a3) = (ao.clone(), ao.clone(), ao.clone());
-        // "Continuar planejando…" abre o campo: o texto (o que mudar) vai ao Claude, que continua no modo de planejar
-        let acoes = match motivo {
+        let acoes = match e.motivo {
             Some(campo) => campo_do_motivo(&id, campo, tr!("Continuar planejando").into(), t, c, ao.clone()),
-            None => div()
-                .flex()
-                .flex_wrap()
-                .gap(px(6.))
-                .child(botao(format!("p1:{id}"), tr!("✓ Aprovar e aceitar edições").into(), true, t, move |w, cx| a1(Escolha::AprovarPlano("acceptEdits".into()), w, cx)))
-                .child(botao(format!("p2:{id}"), tr!("Aprovar, pedindo permissão").into(), false, t, move |w, cx| a2(Escolha::AprovarPlano("default".into()), w, cx)))
-                .child(botao(format!("p3:{id}"), tr!("Continuar planejando…").into(), false, t, move |w, cx| a3(Escolha::AbrirMotivo, w, cx)))
-                .into_any_element(),
+            None => div().flex().flex_col().gap(px(4.)).children(numeradas(opcoes_do_pedido(p), &ao)).child(rodape(vec![], c)).into_any_element(),
         };
-        corpo = corpo
-            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.st_esperando).child(tr!("Terminou de planejar e quer começar")))
-            .child(div().id(SharedString::from(format!("plano:{id}"))).max_h(px(220.)).overflow_y_scroll().child(markdown::render(&plano, &c.md)))
+        let corpo = corpo
+            .child(
+                div()
+                    .id(SharedString::from(format!("plano:{id}")))
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(t.linha)
+                    .bg(c.fundo)
+                    .child(markdown::render(&plano, &c.md)),
+            )
             .child(acoes);
-        return div().border_t_1().border_color(c.linha).child(corpo).into_any_element();
+        return moldura("▶", tr!("Terminou de planejar e quer começar").into(), None, corpo, t, c);
     }
     // pedido de permissão comum
     let (nome, args) = crate::conversa::split_tool_title(&p.title);
-    corpo = corpo
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(div().text_color(t.st_esperando).child("✋"))
-                .child(div().font_weight(FontWeight::BOLD).text_color(c.forte).child(nome))
-                .child(div().min_w_0().truncate().text_color(c.args).child(args)),
-        )
-        .child(div().text_color(t.apagado).child(p.text.clone()))
+    let direita = p.subagent.clone().map(|s| trf!("pedido do subagente {nome}", nome = s)).or_else(|| (p.queued > 0).then(|| trf!("+{n} na fila", n = p.queued)));
+    let corpo = corpo
+        .when(!args.is_empty(), |d| d.child(div().min_w_0().truncate().font_family(t.fontes.editor.clone()).text_size(px(12.5)).text_color(c.args).child(args)))
+        .when(!p.text.trim().is_empty(), |d| d.child(div().text_color(c.dim).child(p.text.clone())))
         .when_some(p.input.clone().filter(|i| !i.trim().is_empty()), |d, i| {
             d.child(
                 div()
@@ -566,39 +798,184 @@ pub fn cartao(
                     .overflow_y_scroll()
                     .px(px(9.))
                     .py(px(5.))
-                    .rounded(px(5.))
+                    .rounded(px(6.))
                     .bg(gpui::rgba(0x0000004d))
                     .border_1()
                     .border_color(c.linha)
+                    .font_family(t.fontes.editor.clone())
+                    .text_size(px(12.5))
                     .text_color(c.entrada)
                     .child(i),
             )
         });
-    // recusar com motivo: o campo no lugar dos botões
-    if let Some(campo) = motivo {
-        return div().border_t_1().border_color(c.linha).child(corpo.child(campo_do_motivo(&id, campo, tr!("✕ Recusar").into(), t, c, ao))).into_any_element();
+    // recusar com motivo: o campo no lugar das opções
+    let corpo = match e.motivo {
+        Some(campo) => corpo.child(campo_do_motivo(&id, campo, tr!("Recusar").into(), t, c, ao)),
+        None => corpo.child(div().flex().flex_col().gap(px(4.)).children(numeradas(opcoes_do_pedido(p), &ao)).child(rodape(vec![], c))),
+    };
+    moldura("✋", trf!("Permitir {ferramenta}?", ferramenta = nome), direita, corpo, t, c)
+}
+
+fn cartao_de_perguntas(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c: &CoresTerm, ao: AoEscolher) -> AnyElement {
+    let id = p.id.clone();
+    let m = e.marcadas;
+    let ativa = pergunta_ativa(p, m).map(|q| q.index);
+    let total = p.questions.len();
+    let feitas = p.questions.iter().filter(|q| respondida(m, q)).count();
+    let mut corpo = div().flex().flex_col().gap(px(14.));
+    for q in &p.questions {
+        let qi = q.index;
+        let resposta = m.get(&qi);
+        let numerar = ativa == Some(qi);
+        let opcoes = opcoes_da_pergunta(p, q);
+        let n_opcoes = opcoes.len();
+        let mut linhas: Vec<AnyElement> = Vec::new();
+        for (i, mut o) in opcoes.into_iter().enumerate() {
+            let numero = numerar.then_some(i + 1);
+            let e_outro = i + 1 == n_opcoes;
+            if e_outro {
+                // o campo aberto fica no lugar do "Outro…"
+                if let Some((_, campo)) = e.outro.filter(|(pq, _)| *pq == qi) {
+                    linhas.push(campo_com_botoes((format!("outro-ok:{id}:{qi}"), format!("outro-x:{id}:{qi}")), campo, tr!("Usar").into(), (Escolha::UsarOutro, Escolha::FecharOutro), t, c, ao.clone()));
+                    continue;
+                }
+                let escrito = resposta.and_then(|r| r.outro.clone());
+                if let Some(texto) = &escrito {
+                    o.rotulo = trf!("Outro: {texto}", texto = texto);
+                    o.descricao = Some(tr!("Clique para mudar").into());
+                }
+                let marca = if q.multi_select { Marca::Caixa(escrito.is_some()) } else { Marca::Circulo(escrito.is_some()) };
+                linhas.push(linha(o, numero, marca, t, c, ao.clone()));
+                continue;
+            }
+            let oi = i;
+            let marcada = resposta.is_some_and(|r| r.opcoes.contains(&q.options[oi].index));
+            let marca = if q.multi_select { Marca::Caixa(marcada) } else { Marca::Circulo(marcada) };
+            linhas.push(linha(o, numero, marca, t, c, ao.clone()));
+        }
+        corpo = corpo.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .children(q.header.clone().map(|h| div().flex_none().px(px(7.)).py(px(1.)).rounded(px(4.)).bg(t.st_esperando.opacity(0.16)).text_size(px(11.5)).text_color(t.st_esperando).child(h)))
+                        .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(c.forte).child(q.question.clone()))
+                        .when(total > 1 && respondida(m, q), |d| d.child(div().flex_none().text_color(c.ok).child("✓"))),
+                )
+                .when(q.multi_select, |d| d.child(div().text_size(px(11.5)).text_color(c.dim).child(tr!("Escolha uma ou mais"))))
+                .child(div().flex().flex_col().gap(px(4.)).children(linhas)),
+        );
     }
-    let mut botoes = div().flex().flex_wrap().gap(px(6.));
-    let a1 = ao.clone();
-    botoes = botoes.child(botao(format!("ok:{id}"), tr!("✓ Aprovar").into(), true, t, move |w, cx| a1(Escolha::Aprovar(None), w, cx)));
-    for s in &p.suggestions {
+    // uma pergunta só, de uma escolha só: o clique já responde; senão, o "Responder" manda tudo
+    let mut botoes: Vec<AnyElement> = Vec::new();
+    if !p.questions.first().is_some_and(|q| responde_na_hora(p, q)) {
+        let prontas = respostas(p, m);
+        let ok = prontas.is_some();
         let a = ao.clone();
-        let idx = s.index;
-        let rotulo = match &s.mode {
-            Some(m) => trf!("✓ Aprovar e mudar para \"{modo}\"", modo = rotulo_modo(m)),
-            None => trf!("Aprovar e não perguntar de novo: {regras} ({destino})", regras = s.rules.join(", "), destino = destino(&s.destination)),
-        };
-        botoes = botoes.child(botao(format!("sug:{id}:{idx}"), rotulo, false, t, move |w, cx| a(Escolha::Aprovar(Some(idx)), w, cx)));
+        botoes.push(
+            div()
+                .opacity(if ok { 1.0 } else { 0.5 })
+                .child(botao(format!("resp:{id}"), tr!("Responder").into(), true, t, move |w, cx| {
+                    if let Some(r) = &prontas {
+                        a(Escolha::Responder(r.clone()), w, cx)
+                    }
+                }))
+                .into_any_element(),
+        );
     }
-    let (a2, a3) = (ao.clone(), ao);
-    botoes = botoes.child(botao(format!("rec:{id}"), tr!("✕ Recusar").into(), false, t, move |w, cx| a2(Escolha::Recusar, w, cx)));
-    botoes = botoes.child(botao(format!("recm:{id}"), tr!("Recusar com motivo…").into(), false, t, move |w, cx| a3(Escolha::AbrirMotivo, w, cx)));
-    div().border_t_1().border_color(c.linha).child(corpo.child(botoes)).into_any_element()
+    let a = ao.clone();
+    botoes.push(botao(format!("rec:{id}"), tr!("Não responder").into(), false, t, move |w, cx| a(Escolha::Recusar, w, cx)).into_any_element());
+    corpo = corpo.child(rodape(botoes, c));
+    let titulo = if total == 1 { tr!("O Claude tem uma pergunta").to_string() } else { trf!("O Claude tem {n} perguntas", n = total) };
+    let direita = (total > 1).then(|| trf!("{feitas} de {total} respondidas", feitas = feitas, total = total));
+    moldura("?", titulo, direita, corpo, t, c)
 }
 
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    fn pedido_de_teste(v: serde_json::Value) -> PermissionRequestInfo {
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn duas_perguntas() -> PermissionRequestInfo {
+        let q = |i: usize, multi: bool| serde_json::json!({"index": i, "question": "?", "multiSelect": multi, "options": [{"index": 0, "label": "a"}, {"index": 1, "label": "b"}]});
+        pedido_de_teste(serde_json::json!({"id": "q", "tool": "AskUserQuestion", "questions": [q(0, false), q(1, true)]}))
+    }
+
+    #[test]
+    fn marcar_e_o_outro() {
+        let mut m = Marcadas::new();
+        marcar(&mut m, 0, 1, false);
+        marcar(&mut m, 0, 0, false);
+        assert_eq!(m[&0].opcoes, vec![0]);
+        // várias: liga e desliga; sem nada marcado, a pergunta volta a não ter resposta
+        marcar(&mut m, 1, 1, true);
+        marcar(&mut m, 1, 0, true);
+        assert_eq!(m[&1].opcoes, vec![0, 1]);
+        marcar(&mut m, 1, 0, true);
+        marcar(&mut m, 1, 1, true);
+        assert!(!m.contains_key(&1));
+        // o Outro numa pergunta de uma escolha tira a opção; marcar uma opção tira o Outro
+        escrever_outro(&mut m, 0, "  meu  ", false);
+        assert_eq!((m[&0].opcoes.clone(), m[&0].outro.as_deref()), (vec![], Some("meu")));
+        marcar(&mut m, 0, 1, false);
+        assert_eq!((m[&0].opcoes.clone(), m[&0].outro.clone()), (vec![1], None));
+        // de várias: o Outro soma; texto vazio tira
+        escrever_outro(&mut m, 1, "x", true);
+        marcar(&mut m, 1, 0, true);
+        assert_eq!((m[&1].opcoes.clone(), m[&1].outro.as_deref()), (vec![0], Some("x")));
+        escrever_outro(&mut m, 1, " ", true);
+        assert_eq!(m[&1].outro, None);
+    }
+
+    #[test]
+    fn numeros_e_respostas_das_perguntas() {
+        let p = duas_perguntas();
+        let mut m = Marcadas::new();
+        assert_eq!(pergunta_ativa(&p, &m).map(|q| q.index), Some(0));
+        assert_eq!(escolha_do_numero(&p, &m, 2), Some(Escolha::Marcar { pergunta: 0, opcao: 1, varias: false }));
+        // o último número é o Outro; além dele, nada
+        assert_eq!(escolha_do_numero(&p, &m, 3), Some(Escolha::AbrirOutro(0)));
+        assert_eq!(escolha_do_numero(&p, &m, 4), None);
+        assert_eq!(escolha_do_numero(&p, &m, 0), None);
+        assert_eq!(respostas(&p, &m), None);
+        marcar(&mut m, 0, 1, false);
+        assert_eq!(pergunta_ativa(&p, &m).map(|q| q.index), Some(1));
+        assert_eq!(escolha_do_numero(&p, &m, 1), Some(Escolha::Marcar { pergunta: 1, opcao: 0, varias: true }));
+        marcar(&mut m, 1, 0, true);
+        // todas respondidas: os números ficam na última; as respostas vão na ordem das perguntas
+        assert_eq!(pergunta_ativa(&p, &m).map(|q| q.index), Some(1));
+        let r = respostas(&p, &m).unwrap();
+        assert_eq!(r.iter().map(|r| (r.pergunta, r.opcoes.clone())).collect::<Vec<_>>(), vec![(0, vec![1]), (1, vec![0])]);
+        // uma pergunta só, de uma escolha: o número já responde
+        let uma = pedido_de_teste(serde_json::json!({"id": "u", "tool": "AskUserQuestion", "questions": [{"index": 0, "question": "?", "options": [{"index": 0, "label": "a"}]}]}));
+        assert_eq!(escolha_do_numero(&uma, &Marcadas::new(), 1), Some(Escolha::Responder(vec![sessoes::Resposta { pergunta: 0, opcoes: vec![0], outro: None }])));
+    }
+
+    #[test]
+    fn numeros_da_permissao_e_do_plano() {
+        let p = pedido_de_teste(serde_json::json!({"id": "p", "tool": "Bash", "suggestions": [
+            {"index": 0, "rules": ["Bash(npm test:*)"], "destination": "localSettings"}, {"index": 1, "mode": "acceptEdits", "destination": "session"}]}));
+        let o = opcoes_do_pedido(&p);
+        assert_eq!(o.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["ok:p", "sug:p:0", "sug:p:1", "rec:p", "recm:p"]);
+        assert_eq!(o[1].descricao.as_deref(), Some("Bash(npm test:*) (neste projeto, só para você)"));
+        let m = Marcadas::new();
+        assert_eq!(escolha_do_numero(&p, &m, 1), Some(Escolha::Aprovar(None)));
+        assert_eq!(escolha_do_numero(&p, &m, 3), Some(Escolha::Aprovar(Some(1))));
+        assert_eq!(escolha_do_numero(&p, &m, 4), Some(Escolha::Recusar));
+        assert_eq!(escolha_do_numero(&p, &m, 5), Some(Escolha::AbrirMotivo));
+        assert_eq!(escolha_do_numero(&p, &m, 6), None);
+        let plano = pedido_de_teste(serde_json::json!({"id": "x", "tool": "ExitPlanMode"}));
+        assert_eq!(escolha_do_numero(&plano, &m, 1), Some(Escolha::AprovarPlano("acceptEdits".into())));
+        assert_eq!(escolha_do_numero(&plano, &m, 3), Some(Escolha::AbrirMotivo));
+    }
 
     #[test]
     fn modos_e_modelo() {
