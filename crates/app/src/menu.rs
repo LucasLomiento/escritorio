@@ -18,10 +18,11 @@ pub enum ItemMenu {
     Sep,
 }
 
-/// O que aparece antes do texto de um item: um ícone (`icons/…` do gpui-kit, na cor dada) ou o espaço vazio de um
-/// (alinhado com os outros).
+/// O que aparece antes do texto de um item: uma bolinha de cor (a IA de cada "Nova sessão com"), um ícone (`icons/…`
+/// do gpui-kit, na cor dada) ou o espaço vazio de um (alinhado com os outros).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Simbolo {
+    Cor(gpui::Hsla),
     Icone(&'static str, gpui::Hsla),
     Vazio,
 }
@@ -122,6 +123,7 @@ impl Menu {
 fn desenhar_simbolo(s: Simbolo, t: &Tema) -> AnyElement {
     let caixa = div().flex_none().size(px(14.)).flex().items_center().justify_center();
     match s {
+        Simbolo::Cor(c) => caixa.child(div().size(px(10.)).rounded_full().bg(c)).into_any_element(),
         Simbolo::Icone(caminho, c) => caixa.child(gpui::svg().path(caminho).size(px(14.)).text_color(c)).into_any_element(),
         Simbolo::Vazio => caixa.child(div().size(px(10.)).rounded_full().border_1().border_color(t.linha_forte)).into_any_element(),
     }

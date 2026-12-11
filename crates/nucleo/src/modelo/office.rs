@@ -618,6 +618,7 @@ impl Office {
             guardado: false,
             project: None,
             can_message: false,
+            outra_ia: None,
         };
         if let Some(c) = &chosen {
             info.custom = true;
@@ -956,6 +957,7 @@ impl Office {
             guardado: false,
             project: None,
             can_message: false,
+            outra_ia: None,
         };
         let mut rec = AgentRecord::new(info);
         rec.turn_start = Some(now);
@@ -1210,7 +1212,7 @@ impl Office {
         let mut novos = Vec::new();
         for r in self.agents.values() {
             let info = &r.info;
-            if info.kind != AgentKind::Main || info.guardado || info.provider.is_some_and(|p| p != Provider::Claude) {
+            if info.kind != AgentKind::Main || info.guardado || info.provider.is_some_and(|p| p != Provider::Claude) || info.outra_ia.is_some() {
                 continue;
             }
             // sessão de fora não importada não fica parada na sala depois que acaba
@@ -1302,6 +1304,7 @@ impl Office {
             guardado: true,
             project: None,
             can_message: false,
+            outra_ia: None,
         };
         self.agents.insert(id, AgentRecord::new(info));
         self.mark_dirty();
@@ -1542,7 +1545,8 @@ impl Office {
             return false;
         }
         let Some(main) = self.principal_de(info) else { return false };
-        if main.guardado || is_demo_id(&main.id) || v.daqui.contains(&main.id) {
+        // a sessão de outra IA só existe aberta aqui
+        if main.outra_ia.is_some() || main.guardado || is_demo_id(&main.id) || v.daqui.contains(&main.id) {
             return false;
         }
         !v.fora.importada(&main.account, &main.session_id)
@@ -1913,6 +1917,10 @@ impl Office {
         });
     }
 }
+
+// as sessões de outras IAs (o ChatGPT, o Gemini, o Nemotron num terminal daqui) como agentes do outro time
+mod outras_ias;
+pub use outras_ias::{SessaoDeOutraIa, pecas_da_ia};
 
 #[cfg(test)]
 mod testes;

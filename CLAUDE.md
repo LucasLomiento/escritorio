@@ -9,14 +9,14 @@ Regras:
 
 - **`~/.claude` só é lido.** Nunca escrever nem apagar nada lá; o app não instala hook no Claude Code (os plugins de
   `plugins/` são opcionais e o instalador só os oferece).
-- **Nada sai do computador.** Sem chamadas a serviços externos, telemetria, checagem de versão nem login. Exceção:
-  o git com o remoto do usuário (clonar, push, pull, fetch, publicar branch) e o `gh` do usuário (pull requests, issues,
+- **Nada sai do computador.** Sem chamadas a serviços externos, telemetria, checagem de versão nem login. Exceção: o git
+  com o remoto do usuário (clonar, push, pull, fetch, publicar branch) e o `gh` do usuário (pull requests, issues,
   checks do CI; o programa e a conta dele, se estiver instalado) quando ele pede, com um clique; nunca sozinho em
-  segundo plano. O app não guarda token nem faz login: quem autentica é o git e o `gh` do usuário. Outras IAs (o
-  Codex CLI e o Antigravity CLI (ou o Gemini CLI) do usuário, e o Nemotron da NVIDIA pelo Codex CLI do usuário, com a
-  chave dele numa variável de ambiente que o app não lê nem guarda, se instalados e ligados nas Configurações) só
-  pelas ferramentas que o app oferece ao Claude Code: cada chamada passa pela permissão do Claude Code, com os
-  programas e as contas do usuário.
+  segundo plano. O app não guarda token nem faz login: quem autentica é o git e o `gh` do usuário. Outras IAs (o Codex
+  CLI e o Antigravity CLI (ou o Gemini CLI) do usuário, e o Nemotron da NVIDIA e as IAs que o usuário cadastrar, pelo
+  Codex CLI dele, com a chave numa variável de ambiente que o app não lê nem guarda, se instalados e ligados nas
+  Configurações) só pelas ferramentas que o app oferece ao Claude Code (cada chamada passa pela permissão do Claude
+  Code) ou numa sessão que o usuário abre com o programa dela; sempre com os programas e as contas do usuário.
 - Dados do app em `~/.local/share/escritorio-rs` e `$XDG_RUNTIME_DIR/escritorio-rs`; nos testes, uma pasta de dados
   separada (`XDG_DATA_HOME=target/teste/...`).
 - Processo se encerra só pelo PID, nunca por nome ou padrão de texto.

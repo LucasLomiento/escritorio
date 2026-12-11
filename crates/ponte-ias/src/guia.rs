@@ -29,18 +29,19 @@ pub fn montar(texto: &str, ligadas: &[(Ia, Modo)], s: &Situacao, rotas: &[Rota])
         return g;
     }
     g.push_str("\n\n");
-    g.push_str(&roteamento::guia_da_tabela(rotas));
+    g.push_str(&roteamento::guia_da_tabela(rotas, s));
     g.push_str("\n\nThe other AIs on this user's plans:\n");
-    let sobre: Vec<String> = ligadas.iter().map(|(ia, _)| format!("- {} ({}): {}", ia.nome(), ia.ferramenta(), roteamento::sobre_a_ia(*ia, s))).collect();
+    let sobre: Vec<String> = ligadas.iter().map(|(ia, _)| format!("- {} ({}): {}", s.nome(*ia), ia.ferramenta(), roteamento::sobre_a_ia(*ia, s))).collect();
     g.push_str(&sobre.join("\n"));
     let regras: Vec<String> = ligadas
         .iter()
         .map(|(ia, modo)| {
             let quando = match modo {
-                Modo::Pedir => format!("call it only when the user explicitly asks for {}", ia.nome()),
+                Modo::Pedir => format!("call it only when the user explicitly asks for {}", s.nome(*ia)),
+                _ if !ia.embutida() => "you may call it on your own when it clearly helps, but only for what the user added it for".to_string(),
                 _ => "you may call it on your own when it clearly helps".to_string(),
             };
-            format!("- {} ({}): {quando}.", ia.ferramenta_mcp(), ia.nome())
+            format!("- {} ({}): {quando}.", ia.ferramenta_mcp(), s.nome(*ia))
         })
         .collect();
     g.push_str("\n\nRules set by the user in Crew for this session:\n");
@@ -51,14 +52,20 @@ pub fn montar(texto: &str, ligadas: &[(Ia, Modo)], s: &Situacao, rotas: &[Rota])
 /// O parágrafo das ferramentas de imagem locais (vai quando elas estão ligadas; a pessoa não edita).
 pub const GUIA_IMAGENS: &str = "Local image tools: the crew tools pixelizar_imagem and comparar_imagens run on this computer, with no AI and no daily limit. After generating or receiving an image meant to be pixel art (a sprite or a tile), use pixelizar_imagem to snap it to a clean grid and palette (and a transparent background) and check the preview it returns. For a visual check between two screenshots (before/after), use comparar_imagens first and then interpret the changed regions it lists yourself.";
 
-/// O guia inteiro: o das IAs ([`montar`]) se houver alguma ligada, e o das ferramentas de imagem se ligadas.
-pub fn completo(texto: &str, ligadas: &[(Ia, Modo)], s: &Situacao, rotas: &[Rota], imagens: bool) -> String {
+/// O parágrafo do controle do computador (vai quando ele está ligado; a pessoa não edita).
+pub const GUIA_COMPUTADOR: &str = "Computer control: the crew tools computer_screenshot, computer_click, computer_move, computer_drag, computer_scroll, computer_type, computer_key and computer_wait see and drive this computer's screen, mouse and keyboard, so you can use any desktop program (open apps, click buttons, fill forms, check how something looks). Prefer the command line, files and APIs when they can do the job; use the screen for what only works through a graphical interface, or when the user asks you to. Take a screenshot first, act with the coordinates of the latest screenshot, and check the screenshot each action returns before the next one. Never type passwords or confirm payments or purchases without the user's explicit request in this conversation.";
+
+/// O guia inteiro: o das IAs ([`montar`]) se houver alguma ligada, o das ferramentas de imagem e o do controle do
+/// computador, se ligados.
+pub fn completo(texto: &str, ligadas: &[(Ia, Modo)], s: &Situacao, rotas: &[Rota], imagens: bool, computador: bool) -> String {
     let mut g = if ligadas.is_empty() { String::new() } else { montar(texto, ligadas, s, rotas) };
-    if imagens {
-        if !g.is_empty() {
-            g.push_str("\n\n");
+    for (ligado, paragrafo) in [(imagens, GUIA_IMAGENS), (computador, GUIA_COMPUTADOR)] {
+        if ligado {
+            if !g.is_empty() {
+                g.push_str("\n\n");
+            }
+            g.push_str(paragrafo);
         }
-        g.push_str(GUIA_IMAGENS);
     }
     g
 }
@@ -69,7 +76,7 @@ mod testes {
     use crate::roteamento::{Escolhas, PlanoChatgpt, PlanoGoogle, Planos, tabela};
 
     fn situacao(chatgpt: PlanoChatgpt, google: PlanoGoogle, prontas: &[Ia]) -> Situacao {
-        Situacao { planos: Planos { chatgpt, google }, prontas: prontas.to_vec(), modelo_nemotron: crate::ajustes::MODELO_NEMOTRON_PADRAO.into(), gemini_pelo_agy: true }
+        Situacao { planos: Planos { chatgpt, google }, prontas: prontas.to_vec(), modelo_nemotron: crate::ajustes::MODELO_NEMOTRON_PADRAO.into(), gemini_pelo_agy: true, ..Default::default() }
     }
 
     fn guia(texto: &str, ligadas: &[(Ia, Modo)], s: &Situacao) -> String {
@@ -80,12 +87,24 @@ mod testes {
     fn o_paragrafo_das_imagens_so_quando_ligadas() {
         let s = situacao(PlanoChatgpt::Go, PlanoGoogle::Gratuito, &[Ia::Gemini]);
         let r = tabela(&s, &Escolhas::new());
-        assert_eq!(completo("x", &[], &s, &r, true), GUIA_IMAGENS);
+        assert_eq!(completo("x", &[], &s, &r, true, false), GUIA_IMAGENS);
         let um = [(Ia::Gemini, Modo::Auto)];
-        assert_eq!(completo("x", &um, &s, &r, false), montar("x", &um, &s, &r));
-        let g = completo("", &um, &s, &r, true);
+        assert_eq!(completo("x", &um, &s, &r, false, false), montar("x", &um, &s, &r));
+        let g = completo("", &um, &s, &r, true, false);
         assert!(g.starts_with(GUIA_PADRAO) && g.ends_with(GUIA_IMAGENS));
         assert!(GUIA_IMAGENS.contains("pixelizar_imagem") && GUIA_IMAGENS.contains("comparar_imagens"));
+    }
+
+    #[test]
+    fn o_paragrafo_do_computador_so_quando_ligado() {
+        let s = situacao(PlanoChatgpt::Go, PlanoGoogle::Gratuito, &[]);
+        let r = tabela(&s, &Escolhas::new());
+        assert_eq!(completo("x", &[], &s, &r, false, true), GUIA_COMPUTADOR);
+        assert_eq!(completo("x", &[], &s, &r, true, true), format!("{GUIA_IMAGENS}\n\n{GUIA_COMPUTADOR}"));
+        assert_eq!(completo("x", &[], &s, &r, false, false), "");
+        for f in crate::computador::FERRAMENTAS {
+            assert!(GUIA_COMPUTADOR.contains(f), "o guia não cita {f}");
+        }
     }
 
     #[test]
@@ -109,5 +128,21 @@ mod testes {
         assert!(g.contains("- Nemotron (pedir_ao_nemotron): It runs nvidia/nemotron-3.5-super-vl-120b-a12b on NVIDIA's free API"), "{g}");
         assert!(g.contains("- mcp__crew__pedir_ao_nemotron (Nemotron): call it only when the user explicitly asks for Nemotron."));
         assert!(g.contains("High-volume mechanical work (translation, extraction, classification, boilerplate, commit message drafts): pedir_ao_nemotron (Nemotron)."), "{g}");
+    }
+
+    #[test]
+    fn a_cadastrada_no_guia_com_o_para_que_serve_e_a_regra_do_modo() {
+        use crate::roteamento::SobrePropria;
+        let ia = Ia::da_chave("exemplo_gu").unwrap();
+        let mut s = situacao(PlanoChatgpt::Go, PlanoGoogle::Gratuito, &[Ia::Gemini, ia]);
+        s.proprias.push(SobrePropria { ia, nome: "Exemplo IA".into(), modelo: "exemplo-chat-v2".into(), servidor: "api.exemplo.com".into(), imagens: false, para_que: "traduzir textos".into() });
+        let g = guia("", &[(Ia::Gemini, Modo::Auto), (ia, Modo::Pedir)], &s);
+        assert!(g.contains("- Exemplo IA (pedir_ao_exemplo_gu): A service the user added in Crew: it runs exemplo-chat-v2 on api.exemplo.com"), "{g}");
+        assert!(g.contains("The user added it for: \"traduzir textos\"."), "{g}");
+        assert!(g.contains("- mcp__crew__pedir_ao_exemplo_gu (Exemplo IA): call it only when the user explicitly asks for Exemplo IA."), "{g}");
+        // na tabela, só escolhida: a recomendada não a cita
+        assert!(!g.contains("pedir_ao_exemplo_gu (Exemplo IA), then") && !g.contains("then pedir_ao_exemplo_gu"), "{g}");
+        let g = guia("", &[(ia, Modo::Auto)], &s);
+        assert!(g.contains("- mcp__crew__pedir_ao_exemplo_gu (Exemplo IA): you may call it on your own when it clearly helps, but only for what the user added it for."), "{g}");
     }
 }

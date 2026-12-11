@@ -788,6 +788,8 @@ impl Ide {
                 .font_family(SharedString::from(t.fontes.editor.clone()))
                 .text_size(px(t.fontes.editor_tamanho))
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| this.menu_editor(f32::from(ev.position.x), f32::from(ev.position.y), cx)))
+                // os comandos de edição do VS Code (Ctrl+/, Alt+↑/↓, Ctrl+D…) e a seleção em coluna com o botão do meio
+                .map(|d| self.comandos_no_editor(d, ed, &a.caminho, a.diff.is_none(), cx))
                 .child(
                     Editor::new(ed)
                         .appearance(false)
@@ -933,7 +935,19 @@ impl Ide {
                                 .overflow_y_scroll()
                                 .p(px(4.))
                                 .when(carregando, |d| d.child(div().px(px(14.)).py(px(12.)).text_color(t.apagado).child("…")))
-                                .when(!carregando && achados.is_empty(), |d| d.child(div().px(px(14.)).py(px(12.)).text_color(t.apagado).child(tr!("Nenhum arquivo com esse nome."))))
+                                .when(!carregando && achados.is_empty(), |d| {
+                                    // ":42" (o Ctrl+G): ir para a linha no editor ativo
+                                    let q = campo.read(cx).value().trim().to_string();
+                                    let aviso = if q.starts_with(':') {
+                                        match super::comandos_editor::linha_e_coluna(&q) {
+                                            Some((l, _)) => trf!("Ir para a linha {linha} (Enter)", linha = l),
+                                            None => tr!("Digite o número da linha (e :coluna, se quiser)").to_string(),
+                                        }
+                                    } else {
+                                        tr!("Nenhum arquivo com esse nome.").to_string()
+                                    };
+                                    d.child(div().px(px(14.)).py(px(12.)).text_color(t.apagado).child(aviso))
+                                })
                                 .children(achados.into_iter().enumerate().map(|(i, f)| {
                                     let (pasta, nome) = match f.rsplit_once('/') {
                                         Some((p, n)) => (p.to_string(), n.to_string()),

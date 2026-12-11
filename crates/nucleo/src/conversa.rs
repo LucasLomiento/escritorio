@@ -344,16 +344,46 @@ fn task_status(st: &str) -> &str {
     }
 }
 
+/// Os nomes das IAs que a pessoa cadastrou nas Configurações (o id → o nome), postos pelo app a cada mudança
+/// ([`definir_nomes_das_ias`]): o núcleo não lê as Configurações.
+static NOMES_DAS_IAS: std::sync::RwLock<Vec<(String, String)>> = std::sync::RwLock::new(Vec::new());
+
+/// Guarda os nomes das IAs cadastradas (o id e o nome), para os cartões, a atividade e as permissões.
+pub fn definir_nomes_das_ias(nomes: Vec<(String, String)>) {
+    *NOMES_DAS_IAS.write().unwrap_or_else(|e| e.into_inner()) = nomes;
+}
+
 /// O nome amigável das ferramentas das outras IAs do app (o servidor MCP `crew` do crate `ponte-ias`):
 /// `mcp__crew__pedir_ao_gemini` → "Gemini", `mcp__crew__pedir_ao_chatgpt` → "ChatGPT",
-/// `mcp__crew__pedir_ao_nemotron` → "Nemotron".
-pub fn outra_ia(name: &str) -> Option<&'static str> {
-    match name.strip_prefix("mcp__crew__")? {
-        "pedir_ao_gemini" => Some("Gemini"),
-        "pedir_ao_chatgpt" => Some("ChatGPT"),
-        "pedir_ao_nemotron" => Some("Nemotron"),
-        _ => None,
+/// `mcp__crew__pedir_ao_nemotron` → "Nemotron"; uma IA cadastrada (`mcp__crew__pedir_ao_<id>`) → o nome que a
+/// pessoa deu ([`definir_nomes_das_ias`]) ou, sem ele (cadastrada numa sessão e removida depois), o id com
+/// maiúsculas (`deep_seek` → "Deep Seek").
+pub fn outra_ia(name: &str) -> Option<String> {
+    let ferramenta = name.strip_prefix("mcp__crew__")?;
+    match ferramenta {
+        "pedir_ao_gemini" => return Some("Gemini".into()),
+        "pedir_ao_chatgpt" => return Some("ChatGPT".into()),
+        "pedir_ao_nemotron" => return Some("Nemotron".into()),
+        _ => {}
     }
+    let id = ferramenta.strip_prefix("pedir_ao_")?;
+    let valido = id.len() <= 24 && id.starts_with(|c: char| c.is_ascii_lowercase()) && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if !valido {
+        return None;
+    }
+    let nomes = NOMES_DAS_IAS.read().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, nome)) = nomes.iter().find(|(i, n)| i == id && !n.trim().is_empty()) {
+        return Some(nome.trim().to_string());
+    }
+    let titulo: Vec<String> = id
+        .split('_')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let mut c = p.chars();
+            c.next().map(|x| x.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
+        })
+        .collect();
+    Some(titulo.join(" "))
 }
 
 /// As ferramentas de imagem do app (o servidor MCP `crew`): o nome amigável e o argumento que vai no título.
@@ -453,7 +483,7 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> T
         _ => {}
     }
     if let Some(ia) = outra_ia(name) {
-        return v(titled(ia, g("prompt")), text_input(Some(&pedido_a_outra_ia(input)), InputKind::Text));
+        return v(titled(&ia, g("prompt")), text_input(Some(&pedido_a_outra_ia(input)), InputKind::Text));
     }
     if let Some((nome, chave)) = ferramenta_de_imagem(name) {
         let omit: &[&str] = if g(chave).is_some_and(fits_title) { &[chave] } else { &[] };

@@ -355,8 +355,9 @@ impl Principal {
             }
         }
         let snap = self.escritorio.read(cx).snapshot.clone();
-        // a menção é relativa à pasta da IDE: vai para uma sessão que roda nela (levada para outro projeto ou não)
-        let vivo = snap.ptys.iter().filter(|p| !p.shell && p.exited_at.is_none()).find(|p| snap.agents.iter().any(|a| a.id == p.agent_id && modelo::pasta_do_agente(a) == sala_id));
+        // a menção é relativa à pasta da IDE: vai para uma sessão que roda nela (levada para outro projeto ou não); a
+        // menção (`@arquivo`) é do Claude Code: as sessões de outras IAs ficam de fora
+        let vivo = snap.ptys.iter().filter(|p| !p.shell && p.outra_ia.is_none() && p.exited_at.is_none()).find(|p| snap.agents.iter().any(|a| a.id == p.agent_id && modelo::pasta_do_agente(a) == sala_id));
         let Some(p) = vivo else { return false };
         let id = p.agent_id.clone();
         let eu = self.eu.clone();

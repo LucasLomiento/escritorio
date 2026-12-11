@@ -147,6 +147,8 @@ pub struct EstadoSessao {
     pub outras: bool,
     /// "Encerrar sessão" já foi clicado uma vez (o menu volta pedindo a confirmação).
     pub confirmando: bool,
+    /// Sessão de outra IA (o programa dela no terminal, no lugar do Claude Code): das ações de sessão, só Encerrar.
+    pub outra_ia: bool,
 }
 
 /// O menu da aba de uma sessão do Claude: Mover para, a troca de modo, Renomear sessão…, Bifurcar, Continuar (só
@@ -172,6 +174,9 @@ pub fn opcoes_da_sessao(e: &EstadoSessao) -> Vec<Opcao> {
     if e.claude {
         v.push(Bifurcar);
         v.push(if e.parado { Continuar } else { Encerrar { confirmando: e.confirmando } });
+        v.push(Sep);
+    } else if e.outra_ia && !e.parado {
+        v.push(Encerrar { confirmando: e.confirmando });
         v.push(Sep);
     }
     if e.com_id {
@@ -382,6 +387,11 @@ mod testes {
         // um subagente ou o Codex: só mudar de lugar, o id e fechar
         let v = opcoes_da_sessao(&EstadoSessao { claude: false, mover: false, revelar: false, ..sessao() });
         assert_eq!(v, vec![CopiarId, Sep, FecharAba, FecharOutrasAbas]);
+        // a sessão de outra IA: mudar de lugar e Encerrar (sem troca de modo, renomear, bifurcar, continuar nem id)
+        let v = opcoes_da_sessao(&EstadoSessao { claude: false, outra_ia: true, com_id: false, ..sessao() });
+        assert_eq!(v, vec![MoverPara(Lugar::Editor), MoverPara(Lugar::Janela), Sep, Encerrar { confirmando: false }, Sep, Revelar, Sep, FecharAba, FecharOutrasAbas]);
+        let v = opcoes_da_sessao(&EstadoSessao { claude: false, outra_ia: true, com_id: false, parado: true, ..sessao() });
+        assert!(!v.iter().any(|o| matches!(o, Encerrar { .. } | Continuar | Bifurcar)));
     }
 
     fn sessao() -> EstadoSessao {
@@ -397,6 +407,7 @@ mod testes {
             revelar: true,
             outras: true,
             confirmando: false,
+            outra_ia: false,
         }
     }
 

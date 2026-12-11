@@ -1,6 +1,8 @@
 //! Outras IAs no Claude Code: o ChatGPT (o Codex CLI do usuário), o Gemini (o Antigravity CLI do usuário ou, sem ele, o
-//! Gemini CLI) e o Nemotron da NVIDIA (o Codex CLI do usuário apontado para a API da NVIDIA, com a chave dele numa
-//! variável de ambiente), pelas ferramentas de um servidor MCP do próprio app.
+//! Gemini CLI), o Nemotron da NVIDIA e as IAs que a pessoa cadastrar (o Codex CLI do usuário apontado para a API da
+//! NVIDIA ou para um serviço com o Responses API, com a chave dele numa variável de ambiente), pelas ferramentas de um
+//! servidor MCP do próprio app. O modelo do ChatGPT e do Gemini pode ser escolhido (o `-m` do Codex, o `--model` do
+//! `agy`).
 //!
 //! - [`servidor`]: o servidor MCP (stdio, JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`), o binário
 //!   `escritorio-ias`. O Claude Code o abre a cada sessão e cada chamada passa pela permissão dele;
@@ -14,8 +16,11 @@
 //!   da pessoa ou escolhida por ela; o guia e a `gerar_imagem` seguem a tabela;
 //! - [`gerar`]: a ferramenta `gerar_imagem` (o ChatGPT pelo Codex CLI ou o Gemini pelo Antigravity CLI, na ordem da
 //!   tabela; a imagem copiada em PNG para a pasta da sessão);
+//! - [`sessao`]: as sessões de outras IAs no terminal do app (o programa interativo da IA no lugar do Claude Code);
 //! - [`imagens`]: as ferramentas de imagem locais (`pixelizar_imagem` e `comparar_imagens`), sem IA nenhuma; ligadas, o
-//!   servidor vai às sessões mesmo sem nenhuma IA ligada.
+//!   servidor vai às sessões mesmo sem nenhuma IA ligada;
+//! - [`computador`]: o controle do computador (`computer_*`: ver a tela, o mouse e o teclado), só neste computador e
+//!   pela permissão do Claude Code; ligado, o servidor também vai às sessões sem nenhuma IA.
 //!
 //! Nada aqui fala com a rede: quem fala é o programa do usuário, com a conta dele, quando o Claude Code chama.
 
@@ -24,6 +29,7 @@
 extern crate traducao;
 
 pub mod ajustes;
+pub mod computador;
 pub mod config;
 pub mod contagem;
 pub mod executor;
@@ -33,6 +39,7 @@ pub mod imagens;
 pub mod registro;
 pub mod roteamento;
 pub mod servidor;
+pub mod sessao;
 
 pub use ajustes::{Ajustes, AjustesIa, Ia, Modo};
 

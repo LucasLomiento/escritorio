@@ -41,6 +41,15 @@ pub struct Preferencias {
     /// Claude Code (sem `--permission-mode`), ou "auto", "default", "acceptEdits", "plan". As conversas retomadas voltam
     /// no modo que tinham (`sessoes::memoria`).
     pub modo_inicial: String,
+    /// O modelo das conversas novas: vazio = o padrão do Claude Code (sem `--model`), ou um dos [`MODELOS_INICIAIS`]
+    /// (os apelidos do Claude Code, que apontam para o modelo mais novo de cada família).
+    pub modelo_inicial: String,
+    /// O esforço das conversas novas: vazio = o padrão do Claude Code (sem `--effort`), ou um dos [`ESFORCOS_INICIAIS`].
+    pub esforco_inicial: String,
+    /// O Claude in Chrome nas sessões (o `--chrome` do Claude Code: o agente usa o Chrome da pessoa, com a extensão
+    /// dela). Sem a chave: ligado (ver [`Preferencias::chrome`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chrome: Option<bool>,
     /// Só no Windows: a pasta onde procurar instaladores novos (`Escritorio-<versão>-setup.exe`, ver `atualizacao`);
     /// vazia = desligado. O app não procura versões na internet.
     pub pasta_atualizacoes: String,
@@ -108,6 +117,10 @@ pub struct OutrasIas {
     /// [`OutrasIas::imagens_locais`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imagens_locais: Option<bool>,
+    /// O controle do computador (`computer_*`: ver a tela, o mouse e o teclado). Sem a chave: ligado (ver
+    /// [`OutrasIas::controle_do_computador`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computador: Option<bool>,
     /// O plano do ChatGPT (a chave de `ponte_ias::roteamento::PlanoChatgpt`); vazio = automático: Gratuito com o Codex
     /// instalado, Nenhum sem ele (ver [`OutrasIas::planos`]).
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -119,10 +132,69 @@ pub struct OutrasIas {
     /// recomendada (`ponte_ias::roteamento`).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub quem_faz_o_que: ponte_ias::roteamento::Escolhas,
+    /// O modelo do ChatGPT escolhido: vazio (o padrão do Codex, sem `-m`), um dos `ponte_ias::ajustes::MODELOS_CHATGPT`
+    /// ou [`MODELO_OUTRO`] (o de [`OutrasIas::modelo_chatgpt_outro`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub modelo_chatgpt: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub modelo_chatgpt_outro: String,
+    /// O modelo do Gemini escolhido: vazio (o padrão do Antigravity, sem `--model`), um dos
+    /// `ponte_ias::ajustes::MODELOS_GEMINI` ou [`MODELO_OUTRO`] (o de [`OutrasIas::modelo_gemini_outro`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub modelo_gemini: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub modelo_gemini_outro: String,
+    /// As IAs cadastradas pela pessoa (Suas IAs: um serviço com o Responses API, pelo Codex CLI dela).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub proprias: Vec<PrefPropria>,
 }
 
-/// A escolha "Outro" no modelo do Nemotron.
+/// Uma IA cadastrada nas Configurações (ver `ponte_ias::ajustes::IaPropria`; a chave fica numa variável de ambiente da
+/// pessoa, e aqui só o nome dela).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PrefPropria {
+    pub id: String,
+    pub nome: String,
+    pub url: String,
+    pub variavel: String,
+    pub modelo: String,
+    pub imagens: bool,
+    pub para_que: String,
+    /// O modo e o limite do dia.
+    #[serde(flatten)]
+    pub ia: PrefIa,
+}
+
+impl PrefPropria {
+    /// O cadastro como o servidor o recebe.
+    pub fn cadastro(&self) -> ponte_ias::ajustes::IaPropria {
+        ponte_ias::ajustes::IaPropria {
+            id: self.id.clone(),
+            nome: self.nome.trim().to_string(),
+            url: self.url.trim().to_string(),
+            variavel: self.variavel.trim().to_string(),
+            modelo: self.modelo.trim().to_string(),
+            imagens: self.imagens,
+            para_que: self.para_que.trim().to_string(),
+            ajustes: ponte_ias::AjustesIa { modo: ponte_ias::Modo::da_chave(&self.ia.modo), limite_diario: self.ia.limite_diario, programa: None },
+        }
+    }
+}
+
+/// A escolha "Outro" no modelo do Nemotron, do ChatGPT e do Gemini.
 pub const MODELO_OUTRO: &str = "outro";
+
+/// Os ajustes de uma cadastrada que não existe (mais): desligada.
+static IA_DESLIGADA: PrefIa = PrefIa { modo: String::new(), limite_diario: 0 };
+
+/// O modelo que vale numa escolha: vazio (o padrão do programa), o digitado em "Outro", ou o escolhido.
+fn modelo_escolhido(escolha: &str, outro: &str) -> String {
+    match escolha.trim() {
+        MODELO_OUTRO => outro.trim().to_string(),
+        m => m.to_string(),
+    }
+}
 
 impl OutrasIas {
     pub fn da(&self, ia: ponte_ias::Ia) -> &PrefIa {
@@ -130,15 +202,38 @@ impl OutrasIas {
             ponte_ias::Ia::Chatgpt => &self.chatgpt,
             ponte_ias::Ia::Gemini => &self.gemini,
             ponte_ias::Ia::Nemotron => &self.nemotron,
+            ponte_ias::Ia::Propria(id) => self.proprias.iter().find(|p| p.id == id.texto()).map(|p| &p.ia).unwrap_or(&IA_DESLIGADA),
         }
     }
 
-    pub fn da_mut(&mut self, ia: ponte_ias::Ia) -> &mut PrefIa {
+    /// Os ajustes de uma IA para mudar (`None`: uma cadastrada que não existe mais).
+    pub fn da_mut(&mut self, ia: ponte_ias::Ia) -> Option<&mut PrefIa> {
         match ia {
-            ponte_ias::Ia::Chatgpt => &mut self.chatgpt,
-            ponte_ias::Ia::Gemini => &mut self.gemini,
-            ponte_ias::Ia::Nemotron => &mut self.nemotron,
+            ponte_ias::Ia::Chatgpt => Some(&mut self.chatgpt),
+            ponte_ias::Ia::Gemini => Some(&mut self.gemini),
+            ponte_ias::Ia::Nemotron => Some(&mut self.nemotron),
+            ponte_ias::Ia::Propria(id) => self.proprias.iter_mut().find(|p| p.id == id.texto()).map(|p| &mut p.ia),
         }
+    }
+
+    /// O cadastro de uma IA cadastrada, pelo id.
+    pub fn propria(&self, id: &str) -> Option<&PrefPropria> {
+        self.proprias.iter().find(|p| p.id == id)
+    }
+
+    /// Os nomes das cadastradas (o id e o nome), para o núcleo (os cartões, a atividade e as permissões).
+    pub fn nomes_das_ias(&self) -> Vec<(String, String)> {
+        self.proprias.iter().map(|p| (p.id.clone(), p.nome.trim().to_string())).collect()
+    }
+
+    /// O modelo do ChatGPT que vai ao servidor (vazio: o padrão do Codex).
+    pub fn modelo_chatgpt(&self) -> String {
+        modelo_escolhido(&self.modelo_chatgpt, &self.modelo_chatgpt_outro)
+    }
+
+    /// O modelo do Gemini que vai ao servidor (vazio: o padrão do Antigravity).
+    pub fn modelo_gemini(&self) -> String {
+        modelo_escolhido(&self.modelo_gemini, &self.modelo_gemini_outro)
     }
 
     /// A escolha do modelo do Nemotron nas Configurações (vazio vira o padrão).
@@ -165,6 +260,11 @@ impl OutrasIas {
     /// do app e o guia no prompt.)
     pub fn imagens_locais(&self) -> bool {
         self.imagens_locais.unwrap_or(false)
+    }
+
+    /// O controle do computador está ligado? (Ligado por padrão; só vale onde há como, ver `ponte_ias::computador`.)
+    pub fn controle_do_computador(&self) -> bool {
+        self.computador.unwrap_or(true)
     }
 
     /// O guia como aparece para editar: o gravado, ou o padrão.
@@ -198,8 +298,12 @@ impl OutrasIas {
             modelo_nemotron: self.modelo_nemotron(),
             tempo_maximo_s: 0,
             ferramentas_de_imagem: self.imagens_locais(),
+            controle_do_computador: self.controle_do_computador(),
             planos,
             escolhas: self.quem_faz_o_que.clone(),
+            modelo_chatgpt: self.modelo_chatgpt(),
+            modelo_gemini: self.modelo_gemini(),
+            proprias: self.proprias.iter().map(PrefPropria::cadastro).collect(),
         }
     }
 }
@@ -207,7 +311,7 @@ impl OutrasIas {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, estilo_agentes: "pessoas".into(), icones_arquivos: "zed".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), modelo_inicial: String::new(), esforco_inicial: String::new(), chrome: None, pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, estilo_agentes: "pessoas".into(), icones_arquivos: "zed".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
     }
 }
 
@@ -215,6 +319,12 @@ impl Global for Preferencias {}
 
 /// Os modos da preferência "Modo de permissão inicial" (vazio = o padrão do Claude Code; o bypass não entra).
 pub const MODOS_INICIAIS: [&str; 5] = ["", "auto", "default", "acceptEdits", "plan"];
+
+/// Os modelos oferecidos para as conversas novas (vazio: o padrão do Claude Code).
+pub const MODELOS_INICIAIS: [&str; 7] = ["", "fable", "opus", "opus[1m]", "sonnet", "sonnet[1m]", "haiku"];
+
+/// Os esforços oferecidos para as conversas novas (vazio: o padrão do Claude Code).
+pub const ESFORCOS_INICIAIS: [&str; 6] = ["", "low", "medium", "high", "xhigh", "max"];
 
 fn arquivo() -> std::path::PathBuf {
     nucleo::Config::padrao().dados.join("preferencias.json")
@@ -244,6 +354,21 @@ impl Preferencias {
     /// O modo de permissão das conversas novas, se é um dos oferecidos (senão, o padrão do Claude Code: vazio).
     pub fn modo_inicial(&self) -> &str {
         if MODOS_INICIAIS.contains(&self.modo_inicial.as_str()) { &self.modo_inicial } else { "" }
+    }
+
+    /// O modelo das conversas novas, se é um dos oferecidos (senão, o padrão do Claude Code: vazio).
+    pub fn modelo_inicial(&self) -> &str {
+        if MODELOS_INICIAIS.contains(&self.modelo_inicial.as_str()) { &self.modelo_inicial } else { "" }
+    }
+
+    /// O Claude in Chrome vai às sessões? (Ligado por padrão.)
+    pub fn chrome(&self) -> bool {
+        self.chrome.unwrap_or(true)
+    }
+
+    /// O esforço das conversas novas, se é um dos oferecidos (senão, o padrão do Claude Code: vazio).
+    pub fn esforco_inicial(&self) -> &str {
+        if ESFORCOS_INICIAIS.contains(&self.esforco_inicial.as_str()) { &self.esforco_inicial } else { "" }
     }
 
     /// Onde a conversa fica (com as preferências de antes, o que dizia o `terminal_embaixo`).
@@ -279,6 +404,7 @@ impl Preferencias {
         p.gravar();
         let mudou_idioma = p.idioma != idioma;
         let mudou_estilo = p.jogadores() != jogadores || p.icones_do_vscode() != icones;
+        nucleo::conversa::definir_nomes_das_ias(p.outras_ias.nomes_das_ias());
         cx.set_global(p);
         if mudou_idioma {
             aplicar_idioma(cx);
@@ -326,6 +452,18 @@ mod testes {
         // uma chave que esta versão não conhece não estraga as outras preferências
         let futura: Preferencias = serde_json::from_str(r#"{"lugarConversa": "lateral", "terminalEmbaixo": true, "volume": 10}"#).unwrap();
         assert_eq!((futura.lugar(), futura.volume), (Lugar::Embaixo, 10));
+    }
+
+    #[test]
+    fn modelo_e_esforco_iniciais_padrao_do_claude_code_e_so_os_oferecidos() {
+        let p = Preferencias::default();
+        assert_eq!((p.modelo_inicial(), p.esforco_inicial()), ("", ""));
+        let antigas: Preferencias = serde_json::from_str(r#"{"modo_inicial": "auto"}"#).unwrap();
+        assert_eq!((antigas.modelo_inicial(), antigas.esforco_inicial()), ("", ""));
+        let p = Preferencias { modelo_inicial: "sonnet[1m]".into(), esforco_inicial: "xhigh".into(), ..Preferencias::default() };
+        assert_eq!((p.modelo_inicial(), p.esforco_inicial()), ("sonnet[1m]", "xhigh"));
+        let ruim = Preferencias { modelo_inicial: "x --y".into(), esforco_inicial: "ultra".into(), ..Preferencias::default() };
+        assert_eq!((ruim.modelo_inicial(), ruim.esforco_inicial()), ("", ""));
     }
 
     #[test]
@@ -407,6 +545,12 @@ mod testes {
         let com: Preferencias = serde_json::from_str(r#"{"outrasIas": {"imagensLocais": true}}"#).unwrap();
         assert!(com.outras_ias.imagens_locais());
         assert!(com.outras_ias.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default()).ferramentas_de_imagem);
+        // o controle do computador e o Claude in Chrome: ligados sem a chave; desligados, vão desligados
+        assert!(p.outras_ias.controle_do_computador() && a.controle_do_computador && p.chrome());
+        assert!(!j["outrasIas"].as_object().unwrap().contains_key("computador"));
+        let sem: Preferencias = serde_json::from_str(r#"{"chrome": false, "outrasIas": {"computador": false}}"#).unwrap();
+        assert!(!sem.chrome() && !sem.outras_ias.controle_do_computador());
+        assert!(!sem.outras_ias.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default()).controle_do_computador);
         assert_eq!((a.nemotron.modo, a.nemotron.limite_diario), (Modo::Desligado, 20));
         assert_eq!(a.modelo_nemotron, ponte_ias::ajustes::MODELO_NEMOTRON_PADRAO);
     }
@@ -476,5 +620,51 @@ mod testes {
         assert!(antigas.confirmar_arrastar);
         let desligado: Preferencias = serde_json::from_str(r#"{"confirmarArrastar": false}"#).unwrap();
         assert!(!desligado.confirmar_arrastar);
+    }
+
+    #[test]
+    fn os_modelos_do_chatgpt_e_do_gemini_e_as_ias_cadastradas() {
+        use ponte_ias::{Ia, Modo};
+        let mut o = OutrasIas::default();
+        let a = o.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default());
+        assert_eq!((a.modelo_chatgpt(), a.modelo_gemini()), (None, None));
+        o.modelo_chatgpt = "gpt-6.2-sol".into();
+        o.modelo_gemini = MODELO_OUTRO.into();
+        o.modelo_gemini_outro = " gemini-4-carbon-high ".into();
+        let a = o.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default());
+        assert_eq!((a.modelo_chatgpt(), a.modelo_gemini()), (Some("gpt-6.2-sol"), Some("gemini-4-carbon-high")));
+        // o "Outro" vazio: o padrão
+        o.modelo_gemini_outro.clear();
+        assert_eq!(o.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default()).modelo_gemini(), None);
+        // uma cadastrada: o modo em texto (um valor desconhecido não estraga nada), de ida e volta
+        o.proprias.push(PrefPropria {
+            id: "exemplo_pref".into(),
+            nome: " Exemplo IA ".into(),
+            url: "https://api.exemplo.com/v1".into(),
+            variavel: "EXEMPLO_API_KEY".into(),
+            modelo: "exemplo-chat-v2".into(),
+            imagens: true,
+            para_que: "resumos".into(),
+            ia: PrefIa { modo: "pedir".into(), limite_diario: 5 },
+        });
+        let ia = Ia::da_chave("exemplo_pref").unwrap();
+        assert_eq!((o.modo(ia), o.da(ia).limite_diario), (Modo::Pedir, 5));
+        o.da_mut(ia).unwrap().modo = "auto".into();
+        let j = serde_json::to_value(&o).unwrap();
+        assert_eq!(j["proprias"][0]["modo"], "auto");
+        assert_eq!(j["proprias"][0]["limiteDiario"], 5);
+        assert_eq!(serde_json::from_value::<OutrasIas>(j).unwrap(), o);
+        let estranha: OutrasIas = serde_json::from_str(r#"{"proprias": [{"id": "x_y", "modo": "sempre"}]}"#).unwrap();
+        assert_eq!(estranha.modo(Ia::da_chave("x_y").unwrap()), Modo::Desligado);
+        // nos ajustes do servidor: o cadastro aparado, o modo e o limite
+        let a = o.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default());
+        let p = a.propria(ia).unwrap();
+        assert_eq!((p.nome.as_str(), p.imagens, p.ajustes.modo, p.ajustes.limite_diario), ("Exemplo IA", true, Modo::Auto, 5));
+        assert_eq!(a.todas().last(), Some(&ia));
+        assert_eq!(o.nomes_das_ias(), [("exemplo_pref".to_string(), "Exemplo IA".to_string())]);
+        // removida: desligada
+        o.proprias.clear();
+        assert_eq!(o.modo(ia), Modo::Desligado);
+        assert!(o.da_mut(ia).is_none());
     }
 }

@@ -109,8 +109,10 @@ impl Conversa {
         let snap = self.escritorio.as_ref().map(|e| &e.read(cx).snapshot);
         let ag = snap.and_then(|s| s.agents.iter().find(|a| a.id == agente)).or(self.agente.as_ref().filter(|a| a.id == agente));
         let pty = snap.and_then(|s| s.ptys.iter().find(|p| p.agent_id == agente && !p.shell && p.exited_at.is_none()));
-        let claude = ag.is_some_and(|a| a.kind == nucleo::tipos::AgentKind::Main && a.provider != Some(nucleo::tipos::Provider::Codex));
-        let sessao = ag.map(|a| a.session_id.clone()).filter(|s| !s.is_empty());
+        let claude = ag.is_some_and(|a| a.kind == nucleo::tipos::AgentKind::Main && a.do_claude()) && !nucleo::tipos::e_de_outra_ia(agente);
+        let outra_ia = nucleo::tipos::e_de_outra_ia(agente);
+        // a sessão de outra IA não tem id do Claude Code para copiar
+        let sessao = ag.map(|a| a.session_id.clone()).filter(|s| !s.is_empty() && !outra_ia);
         let e = EstadoSessao {
             lugar: self.lugar,
             mover: self.fora.is_none() && self.ao_mover.is_some(),
@@ -123,6 +125,7 @@ impl Conversa {
             revelar: self.fora.is_none() && self.ao_revelar.is_some(),
             outras,
             confirmando,
+            outra_ia,
         };
         (e, sessao)
     }

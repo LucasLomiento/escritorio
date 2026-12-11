@@ -1,5 +1,5 @@
-//! Roda o programa de uma IA na pasta da sessão: o `codex exec` (o sandbox read-only do Codex; no Nemotron, o mesmo
-//! `codex exec` com o provedor da NVIDIA nas opções `-c` desta chamada), o `agy -p` do
+//! Roda o programa de uma IA na pasta da sessão: o `codex exec` (o sandbox read-only do Codex; no Nemotron e nas IAs
+//! cadastradas, o mesmo `codex exec` com o provedor da API nas opções `-c` desta chamada), o `agy -p` do
 //! Antigravity CLI (o modo `plan`, só de busca e leitura) ou o `gemini -p` do Gemini CLI (o modo de aprovação padrão,
 //! que fora do modo interativo não deixa editar nem rodar comandos). Os argumentos vão numa lista, sem shell. O pedido
 //! vai pela entrada padrão (o `.cmd` do npm passa pelo cmd.exe, que não aceita quebra de linha num argumento); no `agy`,
@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::Ia;
-use crate::ajustes::{self, Cli};
+use crate::ajustes::{self, Cli, Provedor};
+use crate::{Ajustes, Ia};
 
 /// O tamanho máximo da resposta devolvida ao Claude, em caracteres (passando, vai cortada e com aviso).
 pub const MAX_RESPOSTA: usize = 40_000;
@@ -63,8 +63,44 @@ pub struct Comando {
     pub formato: Formato,
     /// O arquivo das regras do `agy` desta chamada (o `--settings`), apagado no fim.
     pub regras: Option<PathBuf>,
-    /// O modelo pedido (o `-m` do Codex, no Nemotron): entra na mensagem de modelo não achado.
+    /// O modelo pedido (o `-m` do Codex, o `--model` do `agy`; `None`: o padrão do programa): entra na mensagem de
+    /// modelo não achado.
     pub modelo: Option<String>,
+    /// A API da chamada (o Nemotron e as cadastradas): o Codex apontado para ela; os erros são os dela.
+    pub api: Option<Api>,
+}
+
+/// A API de uma IA pelo Codex CLI (o Nemotron e as cadastradas): o provedor e o que as mensagens dizem dela.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Api {
+    /// O id do provedor no Codex (`nvidia`, ou o id da cadastrada).
+    pub id: String,
+    /// O nome que vai ao Codex (sem espaço nem aspas).
+    pub nome_do_codex: String,
+    /// O nome que aparece nas mensagens ("NVIDIA", "DeepSeek").
+    pub nome: String,
+    pub url: String,
+    /// A variável de ambiente da chave (só o nome: o valor o Codex lê do ambiente herdado).
+    pub variavel: String,
+    /// As imagens dadas vão anexadas (`--image`).
+    pub imagens: bool,
+}
+
+impl Api {
+    /// A da NVIDIA (o Nemotron).
+    pub fn nvidia() -> Api {
+        let p = ajustes::PROVEDOR_NVIDIA;
+        Api { id: p.id.into(), nome_do_codex: p.nome.into(), nome: p.nome.into(), url: p.url.into(), variavel: p.variavel.into(), imagens: true }
+    }
+
+    /// A de uma IA cadastrada.
+    pub fn da_propria(p: &ajustes::IaPropria, nome: &str) -> Api {
+        Api { id: p.id.clone(), nome_do_codex: p.nome_do_codex(), nome: nome.to_string(), url: p.url.trim().to_string(), variavel: p.variavel.trim().to_string(), imagens: p.imagens }
+    }
+
+    pub fn provedor(&self) -> Provedor<'_> {
+        Provedor { id: &self.id, nome: &self.nome_do_codex, url: &self.url, variavel: &self.variavel }
+    }
 }
 
 /// Como a resposta vem na saída padrão.
@@ -149,13 +185,13 @@ pub fn config_do_codex(chave: &str, valor: &str) -> String {
     format!("{chave}=\"{v}\"")
 }
 
-/// As opções do Codex que o apontam para a API da NVIDIA ([`ajustes::PROVEDOR_NVIDIA`], cada uma num `-c`) e o modelo
-/// (`-m`). Cada opção e cada valor é um argumento separado (sem shell).
-pub fn args_da_nvidia(modelo: &str) -> Vec<String> {
+/// As opções do Codex que o apontam para uma API ([`Provedor::opcoes`], cada uma num `-c`) e o modelo (`-m`). Cada
+/// opção e cada valor é um argumento separado (sem shell).
+pub fn args_do_provedor(p: &Provedor, modelo: &str) -> Vec<String> {
     let mut a = Vec::new();
-    for (k, v) in ajustes::PROVEDOR_NVIDIA {
+    for (k, v) in p.opcoes() {
         a.push("-c".to_string());
-        a.push(config_do_codex(k, v));
+        a.push(config_do_codex(&k, &v));
     }
     a.extend(["-m".to_string(), modelo.to_string()]);
     a
@@ -184,25 +220,30 @@ pub fn codex_nativo(programa: &Path) -> Option<(PathBuf, PathBuf)> {
         .map(|f| (f, raiz))
 }
 
-/// Monta o comando de uma chamada (`tempo_maximo`: o da chamada, que o `agy` também recebe, um pouco menor; `modelo`:
-/// o do Nemotron, vazio = o padrão; as outras IAs não usam). Os caminhos que não existem são recusados (o Claude pode
+/// Monta o comando de uma chamada (`tempo_maximo`: o da chamada, que o `agy` também recebe, um pouco menor). Dos
+/// `ajustes` vêm o modelo escolhido de cada IA (o `-m` do Codex no ChatGPT, o `--model` do `agy` no Gemini; sem
+/// escolha, nenhum) e, no Nemotron e nas cadastradas, a API. Os caminhos que não existem são recusados (o Claude pode
 /// corrigir).
-pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path, tempo_maximo: Duration, modelo: &str) -> Result<Comando, String> {
+pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path, tempo_maximo: Duration, ajustes: &Ajustes) -> Result<Comando, String> {
     let prompt = pedido.prompt.trim();
     if prompt.is_empty() {
         return Err(tr!("o pedido (prompt) está vazio").into());
     }
-    let modelo = match ia {
-        Ia::Nemotron => {
-            let m = modelo.trim();
-            let m = if m.is_empty() { ajustes::MODELO_NEMOTRON_PADRAO } else { m };
-            if !ajustes::modelo_valido(m) {
-                return Err(trf!("o modelo do Nemotron não é válido: {modelo}. Para mudar: Configurações > Outras IAs > Nemotron, no Crew.", modelo = m));
-            }
-            Some(m.to_string())
+    let (modelo, api) = match ia {
+        Ia::Chatgpt => (ajustes.modelo_chatgpt().map(String::from), None),
+        Ia::Gemini => (ajustes.modelo_gemini().map(String::from), None),
+        Ia::Nemotron => (Some(ajustes.modelo_nemotron().to_string()), Some(Api::nvidia())),
+        Ia::Propria(_) => {
+            let p = ajustes.propria(ia).ok_or_else(|| trf!("a IA {ia} não está mais cadastrada no Crew", ia = ia.chave()))?;
+            p.conferir().map_err(|e| trf!("o cadastro de {ia} não vale: {e}. Para mudar: Configurações > Outras IAs > Suas IAs, no Crew.", ia = ajustes.nome(ia), e))?;
+            (Some(p.modelo.trim().to_string()), Some(Api::da_propria(p, ajustes.nome(ia))))
         }
-        Ia::Chatgpt | Ia::Gemini => None,
     };
+    if let Some(m) = &modelo
+        && !ajustes::modelo_valido(m)
+    {
+        return Err(trf!("o modelo do {ia} não é válido: {modelo}. Para mudar: Configurações > Outras IAs > {ia}, no Crew.", ia = ajustes.nome(ia), modelo = m));
+    }
     let mut caminhos: Vec<PathBuf> = Vec::new();
     for c in pedido.caminhos.iter().map(|c| c.trim()).filter(|c| !c.is_empty()) {
         let p = Path::new(c);
@@ -239,23 +280,31 @@ pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path
         v
     };
     let cli = Cli::do_caminho(ia, programa);
-    let mut c = Comando { ia, programa: programa.to_path_buf(), cli, args: Vec::new(), entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Texto, regras: None, modelo };
+    let mut c = Comando { ia, programa: programa.to_path_buf(), cli, args: Vec::new(), entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Texto, regras: None, modelo, api };
     match cli {
         Cli::Codex => {
             static SEQ: AtomicU64 = AtomicU64::new(0);
             let _ = std::fs::create_dir_all(tmp);
             let saida = tmp.join(format!("codex-{}-{}.txt", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
             let mut a = vec!["exec".to_string()];
-            // as imagens vão anexadas; o --image aceita vários valores, então vem antes das outras opções
-            for img in caminhos.iter().filter(|c| eh_imagem(c)) {
-                a.extend(["--image".to_string(), texto(img)]);
+            // as imagens vão anexadas (numa API, só se o modelo entende imagens); o --image aceita vários valores, então
+            // vem antes das outras opções
+            if c.api.as_ref().is_none_or(|api| api.imagens) {
+                for img in caminhos.iter().filter(|c| eh_imagem(c)) {
+                    a.extend(["--image".to_string(), texto(img)]);
+                }
             }
             a.extend(["--sandbox", "read-only", "--skip-git-repo-check"].map(String::from));
-            // o Nemotron: o mesmo Codex, sem guardar a sessão em disco, com o provedor da NVIDIA e o modelo só desta
-            // chamada
-            if let Some(m) = &c.modelo {
-                a.push("--ephemeral".to_string());
-                a.extend(args_da_nvidia(m));
+            match (&c.api, &c.modelo) {
+                // o Nemotron e as cadastradas: o mesmo Codex, sem guardar a sessão em disco, com o provedor da API e o
+                // modelo só desta chamada
+                (Some(api), Some(m)) => {
+                    a.push("--ephemeral".to_string());
+                    a.extend(args_do_provedor(&api.provedor(), m));
+                }
+                // o ChatGPT com um modelo escolhido
+                (None, Some(m)) => a.extend(["-m".to_string(), m.clone()]),
+                _ => {}
             }
             // o codex.cmd do npm: o codex.exe dele direto, com o que o codex.js passaria no ambiente
             if let Some((exe, raiz)) = codex_nativo(programa) {
@@ -289,6 +338,10 @@ pub fn montar(ia: Ia, programa: &Path, pedido: &Pedido, pasta: &Path, tmp: &Path
             std::fs::write(&regras, permissoes_do_agy().to_string()).map_err(|e| trf!("não consegui gravar as regras do agy: {e}", e))?;
             c.args.extend(["--mode", "plan", "--sandbox", "--settings"].map(String::from));
             c.args.push(texto(&regras));
+            // o modelo escolhido (o esforço faz parte do id)
+            if let Some(m) = &c.modelo {
+                c.args.extend(["--model".to_string(), m.clone()]);
+            }
             c.args.push("--print-timeout".to_string());
             c.args.push(format!("{}s", tempo_do_agy(tempo_maximo)));
             entrada = entrada.replacen(PREAMBULO, &format!("{PREAMBULO} {PREAMBULO_AGY}"), 1);
@@ -468,21 +521,30 @@ pub fn interpretar(c: &Comando, s: &Saidas) -> Fim {
     // a saída em JSON pode repetir o pedido (que pode falar de login): só o erro que o programa deu e o stderr
     let texto_da_saida = if c.formato == Formato::Texto { stdout.as_str() } else { "" };
     let tudo = format!("{}\n{texto_da_saida}\n{stderr}", erro_do_programa.as_deref().unwrap_or(""));
-    if c.ia == Ia::Nemotron {
-        // a API da NVIDIA pelo Codex: a chave, o modelo ou o limite (o login do Codex não conta aqui)
+    if let Some(api) = &c.api {
+        // a API pelo Codex: a chave, o modelo ou o limite (o login do Codex não conta aqui)
         let modelo = c.modelo.as_deref().unwrap_or(ajustes::MODELO_NEMOTRON_PADRAO);
-        match erro_da_nvidia(&tudo) {
-            Some(ErroNvidia::Chave) => return Fim::SemLogin,
-            Some(ErroNvidia::Modelo) => {
+        let nvidia = c.ia == Ia::Nemotron;
+        match erro_da_api(&tudo) {
+            Some(ErroApi::Chave) => return Fim::SemLogin,
+            Some(ErroApi::Modelo) if nvidia => {
                 return Fim::Erro(trf!("a NVIDIA não achou o modelo {modelo} (ou não aceitou o pedido do Codex, que usa o Responses API). Confira o modelo em Configurações > Outras IAs > Nemotron, no Crew.", modelo));
             }
-            Some(ErroNvidia::Limite) => return Fim::Erro(tr!("a API da NVIDIA recusou por excesso de pedidos (429: o limite da sua conta). Espere um pouco e tente de novo.").to_string()),
+            Some(ErroApi::Modelo) => {
+                return Fim::Erro(trf!(
+                    "o {servico} não achou o modelo {modelo} ou não oferece a Responses API, que o Codex usa (404). Confira o endereço e o modelo em Configurações > Outras IAs > Suas IAs, no Crew.",
+                    servico = api.nome,
+                    modelo
+                ));
+            }
+            Some(ErroApi::Limite) if nvidia => return Fim::Erro(tr!("a API da NVIDIA recusou por excesso de pedidos (429: o limite da sua conta). Espere um pouco e tente de novo.").to_string()),
+            Some(ErroApi::Limite) => return Fim::Erro(trf!("o {servico} recusou por excesso de pedidos (429: o limite da sua conta). Espere um pouco e tente de novo.", servico = api.nome)),
             None => {}
         }
     } else if parece_sem_login(c.cli, &tudo) {
         return Fim::SemLogin;
     }
-    // o detalhe vai ao Claude e ao registro: nada que pareça uma chave da NVIDIA
+    // o detalhe vai ao Claude e ao registro: nada que pareça uma chave
     let stderr = esconder_chaves(stderr);
     let stdout = esconder_chaves(stdout);
     let erro_do_programa = erro_do_programa.map(|e| esconder_chaves(&e));
@@ -659,12 +721,12 @@ pub fn parece_sem_login(cli: Cli, texto: &str) -> bool {
     comuns.iter().chain(proprios).any(|a| t.contains(a))
 }
 
-/// O que deu errado na API da NVIDIA (lido no texto que o Codex escreveu quando falhou).
+/// O que deu errado na API (da NVIDIA ou de uma cadastrada), lido no texto que o Codex escreveu quando falhou.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ErroNvidia {
+pub enum ErroApi {
     /// 401/403, chave que falta ou não vale.
     Chave,
-    /// 404: o modelo não existe (ou a URL não tem o que o Codex pede).
+    /// 404: o modelo não existe (ou a URL não tem o que o Codex pede: o Responses API).
     Modelo,
     /// 429: excesso de pedidos.
     Limite,
@@ -679,37 +741,62 @@ pub(crate) fn tem_numero(t: &str, n: &str) -> bool {
     })
 }
 
-/// O erro da API da NVIDIA no texto (sem diferença de maiúsculas): a chave (401, 403, "unauthorized", "invalid api
-/// key", a variável que falta), o modelo (404, "model not found") ou o limite (429, "rate limit", "too many requests").
-/// Só olhado quando a chamada falhou.
-pub fn erro_da_nvidia(texto: &str) -> Option<ErroNvidia> {
+/// O erro da API no texto (sem diferença de maiúsculas): a chave (401, 403, "unauthorized", "invalid api key", a
+/// variável que falta), o modelo (404, "model not found") ou o limite (429, "rate limit", "too many requests"). Só
+/// olhado quando a chamada falhou.
+pub fn erro_da_api(texto: &str) -> Option<ErroApi> {
     let t = texto.to_lowercase();
     let algum = |v: &[&str]| v.iter().any(|a| t.contains(a));
     if tem_numero(&t, "401")
         || tem_numero(&t, "403")
-        || algum(&["unauthorized", "forbidden", "invalid api key", "invalid_api_key", "incorrect api key", "api key is invalid", "authentication failed", "not authenticated", "unauthenticated", "nvidia_api_key"])
+        || algum(&[
+            "unauthorized",
+            "forbidden",
+            "invalid api key",
+            "invalid_api_key",
+            "incorrect api key",
+            "api key is invalid",
+            "authentication failed",
+            "not authenticated",
+            "unauthenticated",
+            "nvidia_api_key",
+            "missing environment variable",
+        ])
     {
-        return Some(ErroNvidia::Chave);
+        return Some(ErroApi::Chave);
     }
     if tem_numero(&t, "404") || algum(&["model not found", "model_not_found", "unknown model"]) {
-        return Some(ErroNvidia::Modelo);
+        return Some(ErroApi::Modelo);
     }
     if tem_numero(&t, "429") || algum(&["rate limit", "rate_limit", "too many requests"]) {
-        return Some(ErroNvidia::Limite);
+        return Some(ErroApi::Limite);
     }
     None
 }
 
-/// Troca o que parece uma chave da API da NVIDIA (`nvapi-…`) por `nvapi-***`: o texto de um erro vai ao Claude e ao
+/// Os começos das chaves de API que se conhecem pelo formato: o da NVIDIA (`nvapi-`) e o `sk-` de muitos serviços
+/// compatíveis com a API da OpenAI (este só no começo de uma palavra: "task-1" não é chave).
+const PREFIXOS_DE_CHAVE: [&str; 2] = ["nvapi-", "sk-"];
+
+/// Troca o que parece uma chave de API (`nvapi-…`, `sk-…`) pelo começo e `***`: o texto de um erro vai ao Claude e ao
 /// registro, e a chave nunca. (O valor da variável não é lido: é o formato das chaves.)
 pub fn esconder_chaves(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut resto = s;
-    while let Some(i) = resto.to_ascii_lowercase().find("nvapi-") {
-        out.push_str(&resto[..i]);
-        out.push_str("nvapi-***");
-        let depois = &resto[i + "nvapi-".len()..];
+    loop {
+        let baixo = resto.to_ascii_lowercase();
+        let achado = PREFIXOS_DE_CHAVE
+            .iter()
+            .filter_map(|p| {
+                baixo.match_indices(p).find(|(i, _)| *p == "nvapi-" || !resto[..*i].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')).map(|(i, _)| (i, *p))
+            })
+            .min_by_key(|(i, _)| *i);
+        let Some((i, p)) = achado else { break };
+        let depois = &resto[i + p.len()..];
         let fim = depois.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(depois.len());
+        out.push_str(&resto[..i]);
+        out.push_str(p);
+        out.push_str("***");
         resto = &depois[fim..];
     }
     out.push_str(resto);
@@ -837,7 +924,7 @@ mod testes {
         std::fs::create_dir_all(pasta.join("src")).unwrap();
         std::fs::write(pasta.join("tela.png"), "x").unwrap();
         let p = Pedido { prompt: "  Revise o diff  ".into(), caminhos: vec!["src".into(), "tela.png".into(), "src".into(), " ".into()] };
-        let c = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp"), Duration::from_secs(600), "").unwrap();
+        let c = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp"), Duration::from_secs(600), &Ajustes::default()).unwrap();
         let img = pasta.join("tela.png").to_string_lossy().into_owned();
         let saida = c.saida_em.clone().unwrap().to_string_lossy().into_owned();
         let pasta_s = pasta.to_string_lossy().into_owned();
@@ -849,7 +936,7 @@ mod testes {
         assert!(c.env.is_empty());
         assert_eq!((c.cli, c.formato), (Cli::Codex, Formato::Texto));
         // dois comandos, dois arquivos de saída
-        let d = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp"), Duration::from_secs(600), "").unwrap();
+        let d = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &dir.path().join("tmp"), Duration::from_secs(600), &Ajustes::default()).unwrap();
         assert_ne!(c.saida_em, d.saida_em);
     }
 
@@ -861,7 +948,7 @@ mod testes {
         std::fs::write(pasta.join("tela.png"), "x").unwrap();
         let p = Pedido { prompt: "Resuma o log".into(), caminhos: vec!["tela.png".into()] };
         let tmp = dir.path().join("tmp");
-        let c = montar(Ia::Nemotron, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), "").unwrap();
+        let c = montar(Ia::Nemotron, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), &Ajustes::default()).unwrap();
         let img = pasta.join("tela.png").to_string_lossy().into_owned();
         let saida = c.saida_em.clone().unwrap().to_string_lossy().into_owned();
         let pasta_s = pasta.to_string_lossy().into_owned();
@@ -902,14 +989,14 @@ mod testes {
         // a chave nunca vai nos argumentos nem no ambiente do comando (o Codex a lê da variável herdada)
         assert!(c.env.is_empty());
         // outro modelo, escolhido nas Configurações
-        let c = montar(Ia::Nemotron, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), " moonshotai/kimi-k3.1-pro ").unwrap();
+        let c = montar(Ia::Nemotron, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), &Ajustes { modelo_nemotron: " moonshotai/kimi-k3.1-pro ".into(), ..Default::default() }).unwrap();
         let i = c.args.iter().position(|a| a == "-m").unwrap();
         assert_eq!(c.args[i + 1], "moonshotai/kimi-k3.1-pro");
         // um modelo com o que o cmd.exe interpretaria: recusado antes de rodar
-        let e = montar(Ia::Nemotron, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), "a\" & calc").unwrap_err();
+        let e = montar(Ia::Nemotron, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), &Ajustes { modelo_nemotron: "a\" & calc".into(), ..Default::default() }).unwrap_err();
         assert!(e.starts_with("o modelo do Nemotron não é válido"), "{e}");
         // o ChatGPT continua sem nada disso
-        let c = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), "x").unwrap();
+        let c = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), &Ajustes::default()).unwrap();
         assert!(!c.args.iter().any(|a| a == "-c" || a == "-m" || a == "--ephemeral") && c.modelo.is_none());
     }
 
@@ -925,7 +1012,7 @@ mod testes {
         // sem o pacote nativo: fica o .cmd
         assert_eq!(codex_nativo(&cmd), None);
         let p = Pedido { prompt: "oi".into(), caminhos: vec![] };
-        let c = montar(Ia::Chatgpt, &cmd, &p, dir.path(), &dir.path().join("tmp"), Duration::from_secs(600), "").unwrap();
+        let c = montar(Ia::Chatgpt, &cmd, &p, dir.path(), &dir.path().join("tmp"), Duration::from_secs(600), &Ajustes::default()).unwrap();
         assert_eq!((c.programa.as_path(), c.env.is_empty()), (cmd.as_path(), true));
         // o arm64 sozinho também serve
         let arm = exe_de("codex-win32-arm64", "aarch64-pc-windows-msvc");
@@ -944,7 +1031,7 @@ mod testes {
         assert_eq!(codex_nativo(&npm.join("codex")), None);
         // nas duas IAs do Codex: o exe direto, com o ambiente que o codex.js passaria
         for ia in [Ia::Chatgpt, Ia::Nemotron] {
-            let c = montar(ia, &cmd, &p, dir.path(), &dir.path().join("tmp"), Duration::from_secs(600), "").unwrap();
+            let c = montar(ia, &cmd, &p, dir.path(), &dir.path().join("tmp"), Duration::from_secs(600), &Ajustes::default()).unwrap();
             assert_eq!(c.programa, esperado);
             assert_eq!(c.env, [("CODEX_MANAGED_PACKAGE_ROOT".to_string(), raiz.to_string_lossy().into_owned()), ("CODEX_MANAGED_BY_NPM".to_string(), "1".to_string())]);
         }
@@ -956,7 +1043,7 @@ mod testes {
         let mudo = falso(dir.path(), "codex", &["findstr \"^\" > nul", "exit /b 0"], &["cat > /dev/null", "exit 0"]);
         let p = Pedido { prompt: "oi".into(), caminhos: vec![] };
         for ia in [Ia::Chatgpt, Ia::Nemotron] {
-            let c = montar(ia, &mudo, &p, dir.path(), &dir.path().join("tmp"), Duration::from_secs(600), "").unwrap();
+            let c = montar(ia, &mudo, &p, dir.path(), &dir.path().join("tmp"), Duration::from_secs(600), &Ajustes::default()).unwrap();
             assert_eq!(rodar(&c, Duration::from_secs(20), &AtomicBool::new(false)), Fim::Erro("o Codex CLI terminou sem escrever nada (nem resposta nem erro)".into()));
         }
     }
@@ -976,18 +1063,18 @@ mod testes {
 
     #[test]
     fn reconhece_os_erros_da_nvidia() {
-        use ErroNvidia::*;
-        assert_eq!(erro_da_nvidia("Error: unexpected status 401 Unauthorized: Authentication failed"), Some(Chave));
-        assert_eq!(erro_da_nvidia("http 403 FORBIDDEN"), Some(Chave));
-        assert_eq!(erro_da_nvidia("Invalid API key provided"), Some(Chave));
-        assert_eq!(erro_da_nvidia("Missing environment variable: `NVIDIA_API_KEY`."), Some(Chave));
-        assert_eq!(erro_da_nvidia("unexpected status 404 Not Found: Function not found for account"), Some(Modelo));
-        assert_eq!(erro_da_nvidia("error: Model not found"), Some(Modelo));
-        assert_eq!(erro_da_nvidia("unexpected status 429 Too Many Requests"), Some(Limite));
-        assert_eq!(erro_da_nvidia("Rate limit reached, retry later"), Some(Limite));
+        use ErroApi::*;
+        assert_eq!(erro_da_api("Error: unexpected status 401 Unauthorized: Authentication failed"), Some(Chave));
+        assert_eq!(erro_da_api("http 403 FORBIDDEN"), Some(Chave));
+        assert_eq!(erro_da_api("Invalid API key provided"), Some(Chave));
+        assert_eq!(erro_da_api("Missing environment variable: `NVIDIA_API_KEY`."), Some(Chave));
+        assert_eq!(erro_da_api("unexpected status 404 Not Found: Function not found for account"), Some(Modelo));
+        assert_eq!(erro_da_api("error: Model not found"), Some(Modelo));
+        assert_eq!(erro_da_api("unexpected status 429 Too Many Requests"), Some(Limite));
+        assert_eq!(erro_da_api("Rate limit reached, retry later"), Some(Limite));
         // números colados em outros não contam
-        assert_eq!(erro_da_nvidia("linha 14010: deu ruim; 4290 tokens"), None);
-        assert_eq!(erro_da_nvidia("stream disconnected"), None);
+        assert_eq!(erro_da_api("linha 14010: deu ruim; 4290 tokens"), None);
+        assert_eq!(erro_da_api("stream disconnected"), None);
     }
 
     #[test]
@@ -995,6 +1082,135 @@ mod testes {
         assert_eq!(esconder_chaves("Bearer nvapi-AbC_123-xyz recusado"), "Bearer nvapi-*** recusado");
         assert_eq!(esconder_chaves("NVAPI-zz, nvapi-yy."), "nvapi-***, nvapi-***.");
         assert_eq!(esconder_chaves("sem chave aqui"), "sem chave aqui");
+        // o sk- dos serviços compatíveis, só no começo de uma palavra
+        assert_eq!(esconder_chaves("Incorrect API key provided: sk-abc123XYZ. e task-12 e risk-free"), "Incorrect API key provided: sk-***. e task-12 e risk-free");
+        assert_eq!(esconder_chaves("sk-a nvapi-b"), "sk-*** nvapi-***");
+    }
+
+    /// Os ajustes com uma IA cadastrada de exemplo (nada de verdade: o endereço é de exemplo).
+    fn com_propria(imagens: bool) -> (Ajustes, Ia) {
+        let mut p = crate::ajustes::testes::propria_de_teste("exemplo_ex", crate::Modo::Auto);
+        p.nome = "Exemplo Serviço".into();
+        p.imagens = imagens;
+        let a = Ajustes { proprias: vec![p], ..Default::default() };
+        (a, Ia::da_chave("exemplo_ex").unwrap())
+    }
+
+    #[test]
+    fn os_modelos_escolhidos_do_chatgpt_e_do_gemini() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Pedido { prompt: "oi".into(), caminhos: vec![] };
+        let tmp = dir.path().join("tmp");
+        let t = Duration::from_secs(600);
+        // sem escolha: nenhum -m (o padrão do Codex) e nenhum --model (o do Antigravity)
+        let c = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, dir.path(), &tmp, t, &Ajustes::default()).unwrap();
+        assert!(!c.args.iter().any(|a| a == "-m") && c.modelo.is_none());
+        let agy = dir.path().join("agy");
+        std::fs::write(&agy, "x").unwrap();
+        let c = montar(Ia::Gemini, &agy, &p, dir.path(), &tmp, t, &Ajustes::default()).unwrap();
+        assert!(!c.args.iter().any(|a| a == "--model"));
+        // escolhidos: o -m logo depois do --skip-git-repo-check, sem o provedor de nenhuma API
+        let a = Ajustes { modelo_chatgpt: "gpt-6.2-sol".into(), modelo_gemini: " gemini-4-hydrogen-high ".into(), ..Default::default() };
+        let c = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, dir.path(), &tmp, t, &a).unwrap();
+        let saida = c.saida_em.clone().unwrap().to_string_lossy().into_owned();
+        let pasta = dir.path().to_string_lossy().into_owned();
+        assert_eq!(c.args, ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-m", "gpt-6.2-sol", "--cd", &pasta, "--output-last-message", &saida, "-"]);
+        assert!(c.api.is_none());
+        let c = montar(Ia::Gemini, &agy, &p, dir.path(), &tmp, t, &a).unwrap();
+        let i = c.args.iter().position(|x| x == "--model").unwrap();
+        assert_eq!(c.args[i + 1], "gemini-4-hydrogen-high");
+        assert!(c.args[i - 2] == "--settings" && c.args[i + 2] == "--print-timeout", "{:?}", c.args);
+        // pelo Gemini CLI, não (os ids são do agy)
+        let c = montar(Ia::Gemini, Path::new("gemini"), &p, dir.path(), &tmp, t, &a).unwrap();
+        assert!(!c.args.iter().any(|x| x == "--model" || x == "-m"));
+        // um id com o que o cmd.exe interpretaria: recusado antes de rodar
+        let ruim = Ajustes { modelo_chatgpt: "gpt\" & calc".into(), modelo_gemini: "a b".into(), ..Default::default() };
+        let e = montar(Ia::Chatgpt, Path::new("/bin/codex"), &p, dir.path(), &tmp, t, &ruim).unwrap_err();
+        assert!(e.starts_with("o modelo do ChatGPT não é válido") && e.contains("Outras IAs > ChatGPT"), "{e}");
+        let e = montar(Ia::Gemini, &agy, &p, dir.path(), &tmp, t, &ruim).unwrap_err();
+        assert!(e.starts_with("o modelo do Gemini não é válido"), "{e}");
+    }
+
+    #[test]
+    fn monta_a_cadastrada_pelo_codex_com_o_provedor_dela() {
+        let dir = tempfile::tempdir().unwrap();
+        let pasta = dir.path().join("proj");
+        std::fs::create_dir_all(&pasta).unwrap();
+        std::fs::write(pasta.join("tela.png"), "x").unwrap();
+        let p = Pedido { prompt: "Resuma".into(), caminhos: vec!["tela.png".into()] };
+        let tmp = dir.path().join("tmp");
+        let (a, ia) = com_propria(false);
+        let c = montar(ia, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), &a).unwrap();
+        let saida = c.saida_em.clone().unwrap().to_string_lossy().into_owned();
+        let pasta_s = pasta.to_string_lossy().into_owned();
+        // sem entender imagens: a imagem não vai anexada (só o caminho no pedido)
+        assert_eq!(
+            c.args,
+            [
+                "exec",
+                "--sandbox",
+                "read-only",
+                "--skip-git-repo-check",
+                "--ephemeral",
+                "-c",
+                "model_provider=exemplo_ex",
+                "-c",
+                "model_providers.exemplo_ex.name=Exemplo-Servi-o",
+                "-c",
+                "model_providers.exemplo_ex.base_url=https://api.exemplo.com/v1",
+                "-c",
+                "model_providers.exemplo_ex.env_key=EXEMPLO_API_KEY",
+                "-c",
+                "model_providers.exemplo_ex.wire_api=responses",
+                "-c",
+                "web_search=disabled",
+                "-m",
+                "exemplo-chat-v2",
+                "--cd",
+                &pasta_s,
+                "--output-last-message",
+                &saida,
+                "-"
+            ]
+        );
+        assert!(c.entrada.as_deref().unwrap().contains("tela.png"));
+        assert_eq!(c.api.as_ref().map(|x| x.nome.as_str()), Some("Exemplo Serviço"));
+        assert!(c.env.is_empty());
+        // entendendo imagens: --image
+        let (a, ia) = com_propria(true);
+        let c = montar(ia, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), &a).unwrap();
+        assert_eq!(&c.args[..3], ["exec", "--image", &pasta.join("tela.png").to_string_lossy()]);
+        // o cadastro que não vale (ou que sumiu): recusado antes de rodar
+        let mut ruim = a.clone();
+        ruim.proprias[0].url = "https://chave@api.exemplo.com".into();
+        let e = montar(ia, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), &ruim).unwrap_err();
+        assert!(e.starts_with("o cadastro de Exemplo Serviço não vale"), "{e}");
+        let e = montar(ia, Path::new("/bin/codex"), &p, &pasta, &tmp, Duration::from_secs(600), &Ajustes::default()).unwrap_err();
+        assert!(e.contains("não está mais cadastrada"), "{e}");
+    }
+
+    #[test]
+    fn roda_a_cadastrada_e_traduz_os_erros_da_api_dela() {
+        let dir = tempfile::tempdir().unwrap();
+        let nao = AtomicBool::new(false);
+        let t = Duration::from_secs(20);
+        let p = Pedido { prompt: "oi".into(), caminhos: vec![] };
+        let (a, ia) = com_propria(false);
+        let comando = |nome: &str, linha_cmd: &str, linha_sh: &str| {
+            let prog = falso(dir.path(), nome, &["findstr \"^\" > nul", linha_cmd, "exit /b 1"], &["cat > /dev/null", linha_sh, "exit 1"]);
+            montar(ia, &prog, &p, dir.path(), &dir.path().join("tmp"), t, &a).unwrap()
+        };
+        let c = comando("p401", "echo Error: unexpected status 401 Unauthorized 1>&2", "echo 'Error: unexpected status 401 Unauthorized' >&2");
+        assert_eq!(rodar(&c, t, &nao), Fim::SemLogin);
+        let c = comando("p404", "echo Error: unexpected status 404 Not Found 1>&2", "echo 'Error: unexpected status 404 Not Found' >&2");
+        let Fim::Erro(e) = rodar(&c, t, &nao) else { panic!("devia ser erro") };
+        assert!(e.contains("Exemplo Serviço") && e.contains("exemplo-chat-v2") && e.contains("Responses API") && e.contains("Suas IAs"), "{e}");
+        let c = comando("p429", "echo Error: 429 Too Many Requests 1>&2", "echo 'Error: 429 Too Many Requests' >&2");
+        let Fim::Erro(e) = rodar(&c, t, &nao) else { panic!("devia ser erro") };
+        assert!(e.starts_with("o Exemplo Serviço recusou por excesso de pedidos (429"), "{e}");
+        let c = comando("pout", "echo falhou com sk-segredo123 1>&2", "echo 'falhou com sk-segredo123' >&2");
+        let Fim::Erro(e) = rodar(&c, t, &nao) else { panic!("devia ser erro") };
+        assert!(e.contains("sk-***") && !e.contains("segredo123"), "{e}");
     }
 
     #[test]
@@ -1005,7 +1221,7 @@ mod testes {
         let p = Pedido { prompt: "oi".into(), caminhos: vec![] };
         let comando = |nome: &str, linha_cmd: &str, linha_sh: &str| {
             let prog = falso(dir.path(), nome, &["findstr \"^\" > nul", linha_cmd, "exit /b 1"], &["cat > /dev/null", linha_sh, "exit 1"]);
-            montar(Ia::Nemotron, &prog, &p, dir.path(), &dir.path().join("tmp"), t, "nvidia/teste-1").unwrap()
+            montar(Ia::Nemotron, &prog, &p, dir.path(), &dir.path().join("tmp"), t, &Ajustes { modelo_nemotron: "nvidia/teste-1".into(), ..Default::default() }).unwrap()
         };
         // a chave: como a falta de login (o servidor diz o que fazer e tira a ferramenta da lista)
         let c = comando("n401", "echo Error: unexpected status 401 Unauthorized 1>&2", "echo 'Error: unexpected status 401 Unauthorized' >&2");
@@ -1037,7 +1253,7 @@ mod testes {
         std::fs::write(fora.join("a.log"), "x").unwrap();
         std::fs::write(fora.join("b.log"), "x").unwrap();
         let p = Pedido { prompt: "Resuma".into(), caminhos: vec!["docs".into(), fora.join("a.log").to_string_lossy().into(), fora.join("b.log").to_string_lossy().into()] };
-        let c = montar(Ia::Gemini, Path::new("gemini"), &p, &pasta, dir.path(), Duration::from_secs(600), "").unwrap();
+        let c = montar(Ia::Gemini, Path::new("gemini"), &p, &pasta, dir.path(), Duration::from_secs(600), &Ajustes::default()).unwrap();
         let fora_s = fora.to_string_lossy().into_owned();
         assert_eq!(c.cli, Cli::GeminiCli);
         assert_eq!(c.args, ["--include-directories", &fora_s, "--approval-mode", "default", "-p", PROMPT_GEMINI]);
@@ -1063,7 +1279,7 @@ mod testes {
         let agy = dir.path().join(if cfg!(windows) { "agy.exe" } else { "agy" });
         let prompt = pedido_dificil(3);
         let p = Pedido { prompt: prompt.clone(), caminhos: vec!["docs".into(), fora.join("a.log").to_string_lossy().into()] };
-        let c = montar(Ia::Gemini, &agy, &p, &pasta, dir.path(), Duration::from_secs(600), "").unwrap();
+        let c = montar(Ia::Gemini, &agy, &p, &pasta, dir.path(), Duration::from_secs(600), &Ajustes::default()).unwrap();
         let fora_s = fora.to_string_lossy().into_owned();
         assert_eq!((c.cli, c.formato), (Cli::Antigravity, Formato::Json));
         let regras = c.regras.clone().expect("as regras do agy");
@@ -1091,7 +1307,7 @@ mod testes {
         let dir = tempfile::tempdir().unwrap();
         let agy = dir.path().join(if cfg!(windows) { "agy.exe" } else { "agy" });
         // um pouco abaixo do limite cabe; acima, vai pela entrada
-        let caber = |n: usize| montar(Ia::Gemini, &agy, &Pedido { prompt: pedido_dificil(n), caminhos: vec![] }, dir.path(), dir.path(), Duration::from_secs(600), "").unwrap();
+        let caber = |n: usize| montar(Ia::Gemini, &agy, &Pedido { prompt: pedido_dificil(n), caminhos: vec![] }, dir.path(), dir.path(), Duration::from_secs(600), &Ajustes::default()).unwrap();
         let unidades = pedido_dificil(1).encode_utf16().count() + 3;
         assert_eq!(caber(MAX_LINHA_DE_COMANDO / unidades / 2).formato, Formato::Json);
         let c = caber(MAX_LINHA_DE_COMANDO / unidades + 1);
@@ -1108,7 +1324,7 @@ mod testes {
         assert!(texto.starts_with(PREAMBULO) && texto.contains(pedido_dificil(2).trim()));
         // um programa que passa pelo cmd.exe ou pelo PowerShell: sempre pela entrada (o .cmd não aceita quebra de linha)
         for nome in ["agy.cmd", "agy.BAT", "agy.ps1"] {
-            let c = montar(Ia::Gemini, &dir.path().join(nome), &Pedido { prompt: "curto".into(), caminhos: vec![] }, dir.path(), dir.path(), Duration::from_secs(600), "").unwrap();
+            let c = montar(Ia::Gemini, &dir.path().join(nome), &Pedido { prompt: "curto".into(), caminhos: vec![] }, dir.path(), dir.path(), Duration::from_secs(600), &Ajustes::default()).unwrap();
             assert_eq!((c.cli, c.formato), (Cli::Antigravity, Formato::StreamJson), "{nome}");
         }
     }
@@ -1181,8 +1397,8 @@ mod testes {
     fn recusa_pedido_vazio_e_caminho_que_nao_existe() {
         let dir = tempfile::tempdir().unwrap();
         let t = Duration::from_secs(600);
-        assert_eq!(montar(Ia::Gemini, Path::new("agy"), &Pedido { prompt: " \n".into(), caminhos: vec![] }, dir.path(), dir.path(), t, "").unwrap_err(), "o pedido (prompt) está vazio");
-        let e = montar(Ia::Gemini, Path::new("g"), &Pedido { prompt: "x".into(), caminhos: vec!["nao-existe.pdf".into()] }, dir.path(), dir.path(), t, "").unwrap_err();
+        assert_eq!(montar(Ia::Gemini, Path::new("agy"), &Pedido { prompt: " \n".into(), caminhos: vec![] }, dir.path(), dir.path(), t, &Ajustes::default()).unwrap_err(), "o pedido (prompt) está vazio");
+        let e = montar(Ia::Gemini, Path::new("g"), &Pedido { prompt: "x".into(), caminhos: vec!["nao-existe.pdf".into()] }, dir.path(), dir.path(), t, &Ajustes::default()).unwrap_err();
         assert!(e.starts_with("não achei o caminho ") && e.ends_with("nao-existe.pdf"), "{e}");
     }
 
@@ -1202,7 +1418,7 @@ mod testes {
     /// O comando do `agy -p` (o formato JSON e a entrada fechada) com um programa qualquer no lugar.
     fn agy_com_p(programa: PathBuf, pasta: &Path) -> Comando {
         let args = ["--mode", "plan", "--output-format", "json", "-p", "curto"].map(String::from).to_vec();
-        Comando { ia: Ia::Gemini, programa, cli: Cli::Antigravity, args, entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Json, regras: None, modelo: None }
+        Comando { ia: Ia::Gemini, programa, cli: Cli::Antigravity, args, entrada: None, pasta: pasta.to_path_buf(), env: Vec::new(), saida_em: None, formato: Formato::Json, regras: None, modelo: None, api: None }
     }
 
     #[test]

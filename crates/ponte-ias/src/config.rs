@@ -82,12 +82,13 @@ fn copiar(servidor: &Path, dados: &Path) -> io::Result<PathBuf> {
 }
 
 /// As IAs ligadas com o programa instalado (o programa achado fica nos ajustes, para o servidor não procurar de novo) e,
-/// no Nemotron, com a chave da NVIDIA no ambiente (`tem_chave`, ver [`crate::ajustes::tem_chave_nvidia`]).
-pub fn ligadas(ajustes: &mut Ajustes, path: Option<&OsStr>, tem_chave: bool) -> Vec<(Ia, Modo)> {
+/// no Nemotron e nas cadastradas, com a variável da chave no ambiente (`tem_variavel`, ver
+/// [`crate::ajustes::tem_variavel`]).
+pub fn ligadas(ajustes: &mut Ajustes, path: Option<&OsStr>, tem_variavel: &dyn Fn(&str) -> bool) -> Vec<(Ia, Modo)> {
     let mut v = Vec::new();
-    for ia in Ia::TODAS {
-        let programa = ajustes.pronta(ia, path, tem_chave);
-        let a = ajustes.da_mut(ia);
+    for ia in ajustes.todas() {
+        let programa = ajustes.pronta(ia, path, tem_variavel);
+        let Some(a) = ajustes.da_mut(ia) else { continue };
         a.programa = programa;
         if a.programa.is_some() && a.modo.ligado() {
             v.push((ia, a.modo));
@@ -99,18 +100,19 @@ pub fn ligadas(ajustes: &mut Ajustes, path: Option<&OsStr>, tem_chave: bool) -> 
 /// Os argumentos do `claude` para uma sessão: vazio sem nenhuma IA ligada e instalada (e sem as ferramentas de imagem
 /// locais) ou sem o servidor; senão grava o
 /// arquivo do `--mcp-config` e devolve `--mcp-config=<arquivo>` e `--append-system-prompt <guia>`. O `=` deixa o
-/// `--mcp-config` (que aceita vários arquivos) com um só, qualquer que seja o argumento seguinte. O Nemotron conta só
-/// com a variável da chave da NVIDIA no ambiente do app (que o Claude Code e o servidor herdam).
+/// `--mcp-config` (que aceita vários arquivos) com um só, qualquer que seja o argumento seguinte. O Nemotron e as
+/// cadastradas contam só com a variável da chave no ambiente do app (que o Claude Code e o servidor herdam).
 pub fn args_do_claude(ajustes: Ajustes, texto_do_guia: &str, servidor: Option<&Path>, path: Option<&OsStr>) -> Vec<String> {
-    args_do_claude_com(ajustes, texto_do_guia, servidor, path, crate::ajustes::tem_chave_nvidia())
+    args_do_claude_com(ajustes, texto_do_guia, servidor, path, &crate::ajustes::tem_variavel)
 }
 
-/// O [`args_do_claude`] com a presença da chave da NVIDIA dada (os testes não mexem no ambiente).
-pub fn args_do_claude_com(mut ajustes: Ajustes, texto_do_guia: &str, servidor: Option<&Path>, path: Option<&OsStr>, tem_chave: bool) -> Vec<String> {
-    let ligadas = ligadas(&mut ajustes, path, tem_chave);
+/// O [`args_do_claude`] com a presença das variáveis das chaves dada (os testes não mexem no ambiente).
+pub fn args_do_claude_com(mut ajustes: Ajustes, texto_do_guia: &str, servidor: Option<&Path>, path: Option<&OsStr>, tem_variavel: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let ligadas = ligadas(&mut ajustes, path, tem_variavel);
     let Some(servidor) = servidor.filter(|s| s.is_file()) else { return Vec::new() };
-    // as ferramentas de imagem locais também precisam do servidor, mesmo sem nenhuma IA
-    if ligadas.is_empty() && !ajustes.ferramentas_de_imagem {
+    // as ferramentas de imagem locais e o controle do computador também precisam do servidor, mesmo sem nenhuma IA
+    let computador = ajustes.controle_do_computador && crate::computador::disponivel();
+    if ligadas.is_empty() && !ajustes.ferramentas_de_imagem && !computador {
         return Vec::new();
     }
     let servidor = copia_do_servidor(servidor, &ajustes.dados);
@@ -122,7 +124,7 @@ pub fn args_do_claude_com(mut ajustes: Ajustes, texto_do_guia: &str, servidor: O
         Ok(arq) => vec![
             format!("--mcp-config={}", arq.display()),
             "--append-system-prompt".to_string(),
-            guia::completo(texto_do_guia, &ligadas, &situacao, &rotas, ajustes.ferramentas_de_imagem),
+            guia::completo(texto_do_guia, &ligadas, &situacao, &rotas, ajustes.ferramentas_de_imagem, computador),
         ],
         Err(e) => {
             eprintln!("escritorio-ias: não consegui gravar {}: {e}", arquivo(&ajustes.dados).display());
@@ -222,10 +224,10 @@ mod testes {
         a.nemotron = AjustesIa { modo: Modo::Auto, limite_diario: 20, programa: None };
         a.modelo_nemotron = "nvidia/nemotron-3-ultra-550b-a55b".into();
         // o Codex instalado, mas sem a chave: nada
-        assert!(args_do_claude_com(a.clone(), "", Some(&servidor), Some(&path), false).is_empty());
+        assert!(args_do_claude_com(a.clone(), "", Some(&servidor), Some(&path), &|_| false).is_empty());
         assert!(!arquivo(&dados).exists());
         // com a chave: o servidor, o guia do Nemotron e o modelo nos ajustes (a chave, não: o Codex a lê do ambiente)
-        let args = args_do_claude_com(a, "", Some(&servidor), Some(&path), true);
+        let args = args_do_claude_com(a, "", Some(&servidor), Some(&path), &|_| true);
         assert_eq!(args.len(), 3);
         assert!(args[2].contains("- Nemotron (pedir_ao_nemotron): It runs nvidia/nemotron-3-ultra-550b-a55b") && args[2].contains("pedir_ao_nemotron (Nemotron): you may call it"), "{}", args[2]);
         let bruto = fs::read_to_string(arquivo(&dados)).unwrap();
@@ -234,6 +236,31 @@ mod testes {
         let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["crew"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
         assert_eq!(lidos.nemotron.programa.as_deref(), Some(codex.as_path()));
         assert_eq!(lidos.modelo_nemotron(), "nvidia/nemotron-3-ultra-550b-a55b");
+    }
+
+    #[test]
+    fn a_cadastrada_so_entra_com_a_variavel_dela() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let codex = programa_falso(&bin, "codex");
+        let servidor = programa_falso(dir.path(), "escritorio-ias");
+        let path = std::env::join_paths([&bin]).unwrap();
+        let dados = dir.path().join("dados");
+        let mut a = Ajustes { dados: dados.clone(), ..Default::default() };
+        a.proprias.push(crate::ajustes::testes::propria_de_teste("exemplo_cf", Modo::Auto));
+        let ia = Ia::da_chave("exemplo_cf").unwrap();
+        // sem a variável dela (só a da NVIDIA): nada
+        assert!(args_do_claude_com(a.clone(), "", Some(&servidor), Some(&path), &|v| v == "NVIDIA_API_KEY").is_empty());
+        // com ela: a ferramenta dela no guia, com o nome e o "para que serve"
+        let args = args_do_claude_com(a, "", Some(&servidor), Some(&path), &|v| v == "EXEMPLO_API_KEY");
+        assert_eq!(args.len(), 3);
+        assert!(args[2].contains("- Exemplo IA (pedir_ao_exemplo_cf):") && args[2].contains("\"cheap summaries\""), "{}", args[2]);
+        let bruto = fs::read_to_string(arquivo(&dados)).unwrap();
+        let mcp: serde_json::Value = serde_json::from_str(&bruto).unwrap();
+        let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["crew"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
+        assert_eq!(lidos.da(ia).programa.as_deref(), Some(codex.as_path()));
+        assert_eq!(lidos.propria(ia).unwrap().variavel, "EXEMPLO_API_KEY");
     }
 
     #[test]
@@ -249,9 +276,9 @@ mod testes {
         // ChatGPT Go, Google gratuito e a chave da NVIDIA: as três no automático, as ferramentas de imagem ligadas
         let mut a = Ajustes { dados: dir.path().join("dados"), ferramentas_de_imagem: true, planos: Planos { chatgpt: PlanoChatgpt::Go, google: PlanoGoogle::Gratuito }, ..Default::default() };
         for ia in Ia::TODAS {
-            a.da_mut(ia).modo = Modo::Auto;
+            a.da_mut(ia).unwrap().modo = Modo::Auto;
         }
-        let args = args_do_claude_com(a.clone(), "", Some(&servidor), Some(&path), true);
+        let args = args_do_claude_com(a.clone(), "", Some(&servidor), Some(&path), &|_| true);
         let g = &args[2];
         assert!(g.starts_with(guia::GUIA_PADRAO) && g.ends_with(guia::GUIA_IMAGENS), "{g}");
         assert!(g.contains("a hard decision: pedir_ao_gemini (Gemini), then pedir_ao_chatgpt (ChatGPT)."), "{g}");
@@ -261,7 +288,7 @@ mod testes {
         // uma escolha da pessoa muda a linha; os planos fortes mudam a ordem
         a.escolhas.insert("volume".into(), Escolha { principal: Some(Ia::Chatgpt), alternativa: None });
         a.planos = Planos { chatgpt: PlanoChatgpt::Plus, google: PlanoGoogle::AiPro };
-        let g = args_do_claude_com(a, "", Some(&servidor), Some(&path), true).remove(2);
+        let g = args_do_claude_com(a, "", Some(&servidor), Some(&path), &|_| true).remove(2);
         assert!(g.contains("commit message drafts): pedir_ao_chatgpt (ChatGPT)."), "{g}");
         assert!(g.contains("a hard decision: pedir_ao_chatgpt (ChatGPT), then pedir_ao_gemini (Gemini)."), "{g}");
         assert!(g.contains("call gerar_imagem (it uses ChatGPT, then Gemini if that fails)"), "{g}");
@@ -291,6 +318,27 @@ mod testes {
         // sem o servidor, nada
         let a = Ajustes { dados, ferramentas_de_imagem: true, ..Default::default() };
         assert!(args_do_claude(a, "", None, Some(&path)).is_empty());
+    }
+
+    #[test]
+    fn so_o_controle_do_computador_tambem_passa_o_servidor() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let servidor = programa_falso(dir.path(), "escritorio-ias");
+        let path = std::env::join_paths([&bin]).unwrap();
+        let dados = dir.path().join("dados");
+        let a = Ajustes { dados: dados.clone(), controle_do_computador: true, ..Default::default() };
+        let args = args_do_claude(a, "texto da pessoa", Some(&servidor), Some(&path));
+        if crate::computador::disponivel() {
+            assert_eq!(args.len(), 3);
+            assert_eq!(args[2], guia::GUIA_COMPUTADOR);
+            let mcp: serde_json::Value = serde_json::from_slice(&fs::read(arquivo(&dados)).unwrap()).unwrap();
+            let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["crew"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
+            assert!(lidos.controle_do_computador);
+        } else {
+            assert!(args.is_empty());
+        }
     }
 
     #[cfg(windows)]

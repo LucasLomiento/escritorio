@@ -583,8 +583,8 @@ pub struct Conversa {
     erro: Option<String>,
     /// Quantas linhas a lista tinha com a resposta ao vivo (para recontar quando ela aparece ou some).
     com_ao_vivo: bool,
-    /// As opções marcadas no cartão de perguntas (pedido, pergunta → opção).
-    marcadas: (String, HashMap<usize, usize>),
+    /// As respostas marcadas no cartão de perguntas (o id do pedido e as respostas por pergunta).
+    marcadas: (String, crate::nativo_ui::Marcadas),
     // ---- terminais
     /// A pasta e a conta do agente.
     pub cwd: Option<String>,
@@ -654,6 +654,8 @@ pub struct Conversa {
     /// O campo do motivo aberto no cartão do pedido (recusar com motivo; no plano, continuar planejando): o id do
     /// pedido, o campo e o Enter dele.
     recusa: Option<(String, Entity<gpui_kit::component::input::InputState>, Subscription)>,
+    /// O campo do "Outro" aberto no cartão de perguntas: o id do pedido, a pergunta, o campo e o Enter dele.
+    campo_outro: Option<(String, usize, Entity<gpui_kit::component::input::InputState>, Subscription)>,
     /// As sugestões abertas na caixa ("/" comandos, "@" arquivos) e a rolagem delas (a escolhida fica à vista).
     sug: Option<Sugestoes>,
     /// A sugestão de próximo pedido que você dispensou mandando outra coisa (`conversa/proximo_pedido.rs`).
@@ -1011,6 +1013,7 @@ impl Conversa {
             endereco_hypr: None,
             colar_pendente: Vec::new(),
             recusa: None,
+            campo_outro: None,
             sug: None,
             sugestao_dispensada: None,
             rolagem_sug: gpui::ScrollHandle::new(),
@@ -1068,6 +1071,10 @@ impl Conversa {
         self.sincronizar(cx);
         cx.notify();
         let Some(esc) = self.escritorio.clone() else { return };
+        // a sessão de outra IA não tem transcript do Claude Code: só o terminal
+        if nucleo::tipos::e_de_outra_ia(&id) {
+            return;
+        }
         let segue = move |c: &mut Conversa| c.seguindo && c.geracao == geracao;
         match esc.read(cx).fonte.clone() {
             // ao vivo: o transcript do agente, o fim dele ao abrir e o que for novo a cada 400 ms
@@ -1387,7 +1394,7 @@ impl Conversa {
         let s = self.sessoes.clone()?;
         if self.term_rodape.as_ref().is_none_or(|(id, _)| *id != p.id) {
             let vista = crate::terminal_ui::abrir(s, p.id.clone(), Some(p.cwd.clone()).filter(|c| !c.is_empty()).or_else(|| self.cwd.clone()), cx);
-            let so_viva = self.filtro != Filtro::Tudo;
+            let so_viva = self.filtro_efetivo() != Filtro::Tudo;
             vista.update(cx, |v, cx| v.so_parte_viva(so_viva, cx));
             self._sub_viva = Some(cx.subscribe(&vista, |this, vista, ev: &terminal::EventoTerminal, cx| {
                 if let terminal::EventoTerminal::ParteViva(_) = ev {
@@ -1410,6 +1417,17 @@ impl Conversa {
         self.term_rodape = Some((id, vista));
     }
 
+    /// A sessão à vista é de outra IA (o Codex CLI, o `agy`... no lugar do Claude Code)? Dela só vale o terminal: sem
+    /// os filtros (a conversa lida do transcript), o histórico da pasta, retomar, bifurcar, assumir e trocar de modo.
+    pub(crate) fn de_outra_ia(&self) -> Option<&nucleo::tipos::OutraIa> {
+        self.pty.as_ref().and_then(|p| p.outra_ia.as_ref()).or_else(|| self.agente.as_ref().and_then(|a| a.outra_ia.as_ref()))
+    }
+
+    /// O filtro que vale: numa sessão de outra IA, sempre "Tudo" (a tela inteira dela).
+    pub(crate) fn filtro_efetivo(&self) -> Filtro {
+        if self.de_outra_ia().is_some() { Filtro::Tudo } else { self.filtro }
+    }
+
     /// A tela do Claude (um terminal daqui, vivo) está à vista no lugar da conversa lida?
     fn claude_na_tela(&self) -> bool {
         self.term_rodape.is_some() && self.pty.as_ref().is_some_and(|p| !p.nativo && !p.shell && p.exited_at.is_none())
@@ -1418,7 +1436,7 @@ impl Conversa {
     /// Com um filtro ligado, a tela do Claude mostra só a parte viva (a caixa de digitar e o que vem com ela) e a
     /// conversa filtrada, lida do transcript, aparece em cima dela; em "Tudo", a tela inteira do Claude.
     fn aplicar_filtro_no_claude(&mut self, cx: &mut Context<Self>) {
-        let so_viva = self.filtro != Filtro::Tudo;
+        let so_viva = self.filtro_efetivo() != Filtro::Tudo;
         if let Some((_, v)) = &self.term_rodape {
             v.update(cx, |v, cx| v.so_parte_viva(so_viva, cx));
         }
@@ -1954,6 +1972,9 @@ impl Conversa {
                 _ => {}
             }
         }
+        if self.numero_do_cartao(k, window, cx) {
+            return true;
+        }
         // o Tab com a sugestão de próximo pedido à vista (a caixa vazia): ela vai para a caixa
         if self.aceitar_proximo_pedido(k, window, cx) {
             return true;
@@ -2105,18 +2126,20 @@ impl Conversa {
     fn escolher(&mut self, pedido: String, escolha: crate::nativo_ui::Escolha, window: &mut Window, cx: &mut Context<Self>) {
         use crate::nativo_ui::Escolha;
         match escolha {
-            Escolha::Marcar { pergunta, opcao } => {
-                if self.marcadas.0 != pedido {
-                    self.marcadas = (pedido, HashMap::new());
-                }
-                self.marcadas.1.insert(pergunta, opcao);
+            Escolha::Marcar { pergunta, opcao, varias } => {
+                self.marcadas_de(&pedido);
+                crate::nativo_ui::marcar(&mut self.marcadas.1, pergunta, opcao, varias);
                 cx.notify();
                 return;
             }
+            Escolha::AbrirOutro(pergunta) => return self.abrir_outro(pedido, pergunta, window, cx),
+            Escolha::FecharOutro => return self.fechar_outro(window, cx),
+            Escolha::UsarOutro => return self.usar_outro(pedido, window, cx),
             Escolha::AbrirMotivo => return self.abrir_motivo(pedido, window, cx),
             Escolha::FecharMotivo => return self.fechar_motivo(window, cx),
             _ => {}
         }
+        self.campo_outro = None;
         // o texto do campo do motivo (vazio: sem motivo); qualquer decisão fecha o campo
         let motivo = self.recusa.take().filter(|(i, _, _)| *i == pedido).map(|(_, c, _)| c.read(cx).value().to_string()).filter(|m| !m.trim().is_empty());
         let Some((_, s)) = self.nativa() else { return };
@@ -2140,7 +2163,7 @@ impl Conversa {
                     Escolha::AprovarPlano(modo) => {
                         s.responder(&pedido, sessoes::Decisao::AprovarPlano { modo });
                     }
-                    Escolha::Marcar { .. } | Escolha::AbrirMotivo | Escolha::FecharMotivo => {}
+                    Escolha::Marcar { .. } | Escolha::AbrirOutro(_) | Escolha::UsarOutro | Escolha::FecharOutro | Escolha::AbrirMotivo | Escolha::FecharMotivo => {}
                 }
             })
             .detach();
@@ -2149,6 +2172,7 @@ impl Conversa {
 
     /// Abre o campo do motivo no cartão do pedido (o teclado vai para ele; Enter manda, Esc desiste).
     fn abrir_motivo(&mut self, pedido: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.campo_outro = None;
         let plano = self.agente.as_ref().and_then(|a| a.permission.as_ref()).is_some_and(|p| p.id == pedido && p.tool == "ExitPlanMode");
         let dica = if plano { tr!("O que mudar no plano (o Claude vê e continua planejando)") } else { tr!("Por que recusar (o Claude vê)") };
         let campo = cx.new(|cx| {
@@ -2164,6 +2188,82 @@ impl Conversa {
         });
         self.recusa = Some((pedido, campo, sub));
         cx.notify();
+    }
+
+    /// As respostas marcadas passam a ser as deste pedido (as de um pedido que já saiu vão embora).
+    fn marcadas_de(&mut self, pedido: &str) {
+        if self.marcadas.0 != pedido {
+            self.marcadas = (pedido.to_string(), HashMap::new());
+        }
+    }
+
+    /// Abre o campo do "Outro" da pergunta, com o texto já escrito nela (o teclado vai para ele; Enter usa, Esc desiste).
+    fn abrir_outro(&mut self, pedido: String, pergunta: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.recusa = None;
+        let escrito = if self.marcadas.0 == pedido { self.marcadas.1.get(&pergunta).and_then(|r| r.outro.clone()) } else { None };
+        let campo = cx.new(|cx| {
+            let mut c = gpui_kit::component::input::InputState::new(window, cx).placeholder(tr!("A sua resposta (o Claude vê)"));
+            if let Some(t) = escrito {
+                c.set_value(t, window, cx);
+            }
+            c.focus(window, cx);
+            c
+        });
+        let id = pedido.clone();
+        let sub = cx.subscribe_in(&campo, window, move |this: &mut Conversa, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                this.escolher(id.clone(), crate::nativo_ui::Escolha::UsarOutro, window, cx);
+            }
+        });
+        self.campo_outro = Some((pedido, pergunta, campo, sub));
+        cx.notify();
+    }
+
+    /// O texto do campo do "Outro" vira a resposta da pergunta. Numa pergunta só, de uma escolha só, ele já responde.
+    fn usar_outro(&mut self, pedido: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((i, pergunta, campo, _)) = self.campo_outro.as_ref() else { return };
+        if *i != pedido {
+            return;
+        }
+        let (pergunta, texto) = (*pergunta, campo.read(cx).value().trim().to_string());
+        let Some(p) = self.agente.as_ref().and_then(|a| a.permission.clone()).filter(|p| p.id == pedido) else { return self.fechar_outro(window, cx) };
+        let Some(q) = p.questions.iter().find(|q| q.index == pergunta) else { return self.fechar_outro(window, cx) };
+        if crate::nativo_ui::responde_na_hora(&p, q) && !texto.is_empty() {
+            let r = sessoes::Resposta { pergunta, opcoes: vec![], outro: Some(texto) };
+            return self.escolher(pedido, crate::nativo_ui::Escolha::Responder(vec![r]), window, cx);
+        }
+        self.marcadas_de(&pedido);
+        crate::nativo_ui::escrever_outro(&mut self.marcadas.1, pergunta, &texto, q.multi_select);
+        self.fechar_outro(window, cx);
+    }
+
+    /// Fecha o campo do "Outro" (o teclado volta à caixa).
+    fn fechar_outro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.campo_outro.take().is_some()
+            && let Some(caixa) = &self.caixa
+        {
+            caixa.update(cx, |c, cx| c.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Com a caixa de mensagem vazia e um pedido no cartão, os números 1–9 escolhem a opção, como no Claude Code (nas
+    /// perguntas, a da primeira pergunta ainda sem resposta).
+    fn numero_do_cartao(&mut self, k: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let m = &k.modifiers;
+        if m.control || m.alt || m.platform || m.function || m.shift {
+            return false;
+        }
+        let Some(n) = k.key.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) else { return false };
+        if self.recusa.is_some() || self.campo_outro.is_some() || self.caixa.as_ref().is_none_or(|c| !c.read(cx).value().is_empty()) {
+            return false;
+        }
+        let Some(p) = self.agente.as_ref().and_then(|a| a.permission.clone()).filter(|p| p.nativo) else { return false };
+        let vazias = HashMap::new();
+        let marcadas = if self.marcadas.0 == p.id { &self.marcadas.1 } else { &vazias };
+        let Some(e) = crate::nativo_ui::escolha_do_numero(&p, marcadas, n) else { return false };
+        self.escolher(p.id.clone(), e, window, cx);
+        true
     }
 
     /// Fecha o campo do motivo sem decidir (o teclado volta à caixa).
@@ -2283,7 +2383,7 @@ impl Conversa {
             None => self.agente.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
         };
         // as ações valem para o agente principal do Claude; Assumir só quando a sessão não roda aqui
-        let principal_claude = self.agente.as_ref().is_some_and(|a| a.kind == nucleo::tipos::AgentKind::Main && a.provider != Some(nucleo::tipos::Provider::Codex));
+        let principal_claude = self.de_outra_ia().is_none() && self.agente.as_ref().is_some_and(|a| a.kind == nucleo::tipos::AgentKind::Main && a.do_claude());
         let parado = self.agente.as_ref().is_some_and(|a| a.status == AgentStatus::Offline);
         let daqui = self.pty.is_some();
         let confirma = self.confirmar.filter(|(_, ate)| std::time::Instant::now() < *ate).map(|(q, _)| q);
@@ -2612,7 +2712,7 @@ impl Conversa {
             .border_color(t.linha)
             .child(alca)
             // o histórico de conversas da pasta (o relógio da extensão do VS Code): retomar uma fechada
-            .when(hist.is_none() && self.cwd.is_some() && self.agente.is_some(), |d| {
+            .when(hist.is_none() && self.de_outra_ia().is_none() && self.cwd.is_some() && self.agente.is_some(), |d| {
                 d.child(
                     icone_btn("historico-pasta", "rotate-ccw-clock")
                         .debug_selector(|| "conversa-historico-pasta".into())
@@ -2798,6 +2898,8 @@ impl Conversa {
 
     fn ferramentas(&self, t: &Tema, com_claude: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let _ = com_claude;
+        // numa sessão de outra IA, no lugar dos filtros: de quem é o terminal e a pasta
+        let outra = self.de_outra_ia().map(|ia| trf!("{ia} no terminal, em {pasta}", ia = ia.nome, pasta = self.pty.as_ref().map(|p| p.cwd.clone()).or_else(|| self.cwd.clone()).unwrap_or_default()));
         div()
             .flex()
             .flex_none()
@@ -2808,7 +2910,8 @@ impl Conversa {
             .bg(t.tinta(0.016))
             .border_b_1()
             .border_color(t.linha)
-            .child(
+            .when_some(outra.clone(), |d, o| d.child(div().text_size(px(11.5)).text_color(t.apagado).truncate().child(o)))
+            .when(outra.is_none(), |d| d.child(
                 div().flex().p(px(2.)).gap(px(2.)).rounded(px(6.)).border_1().border_color(t.linha).children(FILTROS.iter().map(|(f, rotulo, _dica)| {
                     let ativo = *f == self.filtro;
                     let f = *f;
@@ -2841,7 +2944,7 @@ impl Conversa {
                         }))
                         .child(traducao::traduzir(rotulo))
                 })),
-            )
+            ))
     }
 
     /// O rodapé da conversa nativa: o pedido, o erro, a fila, a caixa de mensagem e a barra (modo, modelo, contexto).
@@ -2924,17 +3027,23 @@ impl Conversa {
         if self.recusa.as_ref().is_some_and(|(i, _, _)| pedido.as_ref().is_none_or(|p| p.id != *i)) {
             self.recusa = None;
         }
+        if self.campo_outro.as_ref().is_some_and(|(i, _, _, _)| pedido.as_ref().is_none_or(|p| p.id != *i)) {
+            self.campo_outro = None;
+        }
         let fraca = cx.entity().downgrade();
         let cartao = pedido.map(|p| {
             let pid = p.id.clone();
             let f = fraca.clone();
             let vazias = HashMap::new();
             let marcadas = if self.marcadas.0 == p.id { &self.marcadas.1 } else { &vazias };
-            let motivo = self.recusa.as_ref().map(|(_, campo, _)| campo);
+            let estado = nu::EstadoDoCartao {
+                marcadas,
+                motivo: self.recusa.as_ref().map(|(_, campo, _)| campo),
+                outro: self.campo_outro.as_ref().map(|(_, q, campo, _)| (*q, campo)),
+            };
             let el = nu::cartao(
                 &p,
-                marcadas,
-                motivo,
+                estado,
                 t,
                 c,
                 Rc::new(move |escolha, window, cx| {
@@ -2942,12 +3051,18 @@ impl Conversa {
                     let _ = f.update(cx, |this: &mut Conversa, cx| this.escolher(pid, escolha, window, cx));
                 }),
             );
-            // Esc no campo do motivo: desiste (antes de o campo ver a tecla)
+            // Esc no campo do motivo ou do "Outro": desiste (antes de o campo ver a tecla)
             div()
                 .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-                    if this.recusa.is_some() && e.keystroke.key == "escape" {
+                    if e.keystroke.key != "escape" {
+                        return;
+                    }
+                    if this.recusa.is_some() {
                         cx.stop_propagation();
                         this.fechar_motivo(window, cx);
+                    } else if this.campo_outro.is_some() {
+                        cx.stop_propagation();
+                        this.fechar_outro(window, cx);
                     }
                 }))
                 .child(el)
@@ -3283,7 +3398,7 @@ impl Conversa {
             )
             .child({
                 // parado (a sessão acabou): a caixa vira o "Continuar conversa", que reabre o Claude Code aqui
-                let parado = self.agente.as_ref().is_some_and(|a| a.status == AgentStatus::Offline && a.kind == nucleo::tipos::AgentKind::Main && a.provider != Some(nucleo::tipos::Provider::Codex));
+                let parado = self.agente.as_ref().is_some_and(|a| a.status == AgentStatus::Offline && a.kind == nucleo::tipos::AgentKind::Main && a.do_claude());
                 div()
                     .id("pe-caixa")
                     .flex()
@@ -3991,7 +4106,7 @@ impl Render for Conversa {
         }
         // com um filtro ligado: a conversa filtrada em cima da parte viva do Claude (sem parte viva, como num painel de
         // tela cheia do /config, a tela dele aparece inteira)
-        let altura_viva = claude.as_ref().filter(|_| tela_do_claude && self.filtro != Filtro::Tudo).and_then(|v| v.read(cx).altura_viva());
+        let altura_viva = claude.as_ref().filter(|_| tela_do_claude && self.filtro_efetivo() != Filtro::Tudo).and_then(|v| v.read(cx).altura_viva());
         // a tela do Claude que acaba de aparecer recebe o foco: o que você digitar vai para ele
         if tela_do_claude {
             let id = self.term_rodape.as_ref().map(|(id, _)| id.clone());
@@ -4074,7 +4189,7 @@ impl Render for Conversa {
                 if crate::atalhos::bate(cx, crate::atalhos::Acao::ConversaBuscar, k) {
                     // a tela inteira do Claude em "Tudo" tem a busca dele: com o foco nela, ela mesma a abre e a tecla nem
                     // chega aqui. A conversa lida, ou a filtrada por cima do Claude, busca aqui
-                    let terminal = this.term_rodape.as_ref().filter(|_| this.claude_na_tela() && this.filtro == Filtro::Tudo).map(|(_, v)| v.clone());
+                    let terminal = this.term_rodape.as_ref().filter(|_| this.claude_na_tela() && this.filtro_efetivo() == Filtro::Tudo).map(|(_, v)| v.clone());
                     match terminal {
                         Some(v) => v.update(cx, |v, cx| v.abrir_busca(window, cx)),
                         None => this.abrir_busca(window, cx),

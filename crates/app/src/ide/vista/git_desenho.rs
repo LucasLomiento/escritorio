@@ -119,11 +119,11 @@ impl Ide {
             // de volta à branch onde as alterações ficaram (`git_trocar.rs`)
             .children(self.deixadas_el(t, cx))
             .children(self.operacao_el(t, &g, info.as_ref(), cx));
-        // ---------------------------------------------------------------- o meio: o seletor ou a lista
-        let meio = if seletor { self.seletor_el(t, cx) } else { self.lista_el(t, &mudancas, ocupado, cx) };
-        // ---------------------------------------------------------------- embaixo: o commit
+        // ---------------------------------------------------------------- o commit (antes da lista, como no VS Code)
         let commit = self.caixa_commit_el(t, &g, info.as_ref(), cx);
-        div().size_full().flex().flex_col().child(topo).child(meio).children((!seletor).then_some(commit)).into_any_element()
+        // ---------------------------------------------------------------- embaixo: o seletor ou a lista
+        let meio = if seletor { self.seletor_el(t, cx) } else { self.lista_el(t, &mudancas, ocupado, cx) };
+        div().size_full().flex().flex_col().child(topo).children((!seletor).then_some(commit)).child(meio).into_any_element()
     }
 
     /// A operação em andamento (o rótulo vazio é uma operação sem aviso, como incluir no commit).
@@ -570,7 +570,7 @@ impl Ide {
                                     .text_color(t.texto)
                                     .when(ocupado || !tem_head, |d| d.opacity(0.6))
                                     .when(!ocupado && tem_head, |d| d.on_click(cx.listener(|this, _, window, cx| this.pedir_nova_branch(None, window, cx))))
-                                    .child(ico("plus").size(px(13.)))
+                                    .child(ico("plus").size(px(13.)).text_color(t.texto))
                                     .child(tr!("Nova branch…")),
                             )
                             .when_some(atual, |d, a| {
@@ -580,7 +580,7 @@ impl Ide {
                                         .text_color(t.texto)
                                         .tooltip(crate::dica::dica(trf!("Renomear {a}", a)))
                                         .when(!ocupado, |d| d.on_click(cx.listener(move |this, _, window, cx| this.pedir_renomear_branch(a2.clone(), window, cx))))
-                                        .child(ico("pencil").size(px(13.))),
+                                        .child(ico("pencil").size(px(13.)).text_color(t.texto)),
                                 )
                             }),
                     ),
@@ -589,7 +589,7 @@ impl Ide {
             .into_any_element()
     }
 
-    /// A caixa de commit (embaixo): resumo, descrição, amend, autor, o botão e o "Desfazer".
+    /// A caixa de commit (entre o topo e a lista): resumo, descrição, amend, autor, o botão e o "Desfazer".
     fn caixa_commit_el(&self, t: &Tema, g: &git::Status, info: Option<&crate::ide::git_acoes::Info>, cx: &mut Context<Self>) -> AnyElement {
         let pequeno = px(t.fontes.ui_tamanho * 0.75);
         let pode = self.pode_commitar(cx);
@@ -616,7 +616,7 @@ impl Ide {
             .flex_none()
             .gap(px(6.))
             .p(px(8.))
-            .border_t_1()
+            .border_b_1()
             .border_color(t.linha)
             .bg(t.painel)
             .children(resumo.map(|r| div().debug_selector(|| "git-resumo".into()).child(Input::new(&r).with_size(Size::Small))))

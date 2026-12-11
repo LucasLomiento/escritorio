@@ -17,6 +17,10 @@ mod testes_larguras;
 #[cfg(test)]
 mod testes_jogadores;
 #[cfg(test)]
+mod testes_subagentes;
+#[cfg(test)]
+mod testes_ordem;
+#[cfg(test)]
 mod testes_atalhos;
 #[cfg(test)]
 mod testes_historico_pasta;
@@ -49,6 +53,10 @@ mod meu_dia_ui;
 mod tarefas_ui;
 mod personagem_ui;
 mod vazios;
+// as sessões de outras IAs (Nova sessão com o ChatGPT, o Gemini, o Nemotron) e o "+" e o "⋯" do cabeçalho do projeto
+mod outras_ias_ui;
+#[cfg(test)]
+mod testes_outras_ias;
 
 use crate::escritorio::Escritorio;
 use crate::janela_movel::Caixa;
@@ -171,6 +179,8 @@ struct Interface {
     /// A largura da barra lateral e a do painel da esquerda da IDE (a mesma em todos os projetos), puxadas pela borda.
     largura_lateral: Option<f32>,
     largura_arvore: Option<f32>,
+    /// A ordem das conversas de cada projeto, dada arrastando na barra lateral (`ordem_lateral`).
+    ordem_agentes: Vec<String>,
 }
 
 pub struct Principal {
@@ -178,6 +188,9 @@ pub struct Principal {
     busca: Entity<InputState>,
     consulta: String,
     recolhidas: HashSet<String>,
+    /// Os subagentes de cada agente abertos (`true`) ou fechados (`false`) com um clique na legenda; sem escolha, ver
+    /// [`Principal::subs_abertos`]. Só enquanto o app está aberto.
+    subs_escolhidos: std::collections::HashMap<String, bool>,
     /// Os subprojetos mostrados como projeto separado (no primeiro nível, mesmo com a pasta dentro da de outro projeto;
     /// `salasSoltas` no interface.json).
     soltas: HashSet<String>,
@@ -242,6 +255,11 @@ pub struct Principal {
     x_apertou_lateral: f32,
     largura_janela: f32,
     largura_arvore: Option<f32>,
+    /// A ordem das conversas de cada projeto, dada arrastando na barra lateral (`ordem_lateral`).
+    ordem_agentes: Vec<String>,
+    /// A mãe de cada projeto na barra lateral do último desenho (`""` no primeiro nível): só troca de lugar quem tem a
+    /// mesma.
+    maes_lateral: std::cell::RefCell<std::rc::Rc<std::collections::HashMap<String, String>>>,
     /// Onde a interface fica guardada (`<dados>/interface.json`; nos testes, uma pasta temporária).
     arquivo_interface: std::path::PathBuf,
     /// O painel do agente à direita (id do agente) e o estado dele.
@@ -250,6 +268,9 @@ pub struct Principal {
     /// O painel da sala (id da sala) e o último erro de "Nova sessão"/"Continuar conversa".
     gaveta_sala: Option<String>,
     erro_sala: Option<String>,
+    /// A IA do botão "Nova sessão" do painel do projeto (`None`: o Claude Code, o padrão a cada abertura do app),
+    /// trocada pela setinha dele.
+    ia_da_nova_sessao: Option<ponte_ias::Ia>,
     /// O popover das sessões de fora (ícone de importar) aberto.
     externos_aberto: bool,
     /// O foco da janela (os atalhos de uma tecla só valem fora dos campos de texto e do terminal).
@@ -307,8 +328,13 @@ pub struct Principal {
     notificadas: std::collections::HashMap<String, crate::notificacoes::Tipo>,
     titulo: String,
     /// As pastas que iriam para as salas fixas (os testes não têm núcleo).
+    /// O cabeçalho de projeto com o mouse em cima (o "+" e o "⋯" dele aparecem).
+    sala_com_mouse: Option<String>,
     #[cfg(test)]
     fixadas_no_teste: Vec<String>,
+    /// As sessões pedidas nos testes (sem sessões de verdade): a sala e a IA.
+    #[cfg(test)]
+    sessoes_pedidas_no_teste: Vec<outras_ias_ui::PedidoDeSessao>,
     _subs: Vec<Subscription>,
 }
 
@@ -418,6 +444,7 @@ impl Principal {
             busca,
             consulta: String::new(),
             recolhidas,
+            subs_escolhidos: std::collections::HashMap::new(),
             soltas,
             dentro,
             raizes_git: Default::default(),
@@ -445,6 +472,8 @@ impl Principal {
             x_apertou_lateral: 0.,
             largura_janela: f32::from(window.viewport_size().width),
             largura_arvore: interface.largura_arvore,
+            ordem_agentes: interface.ordem_agentes.clone(),
+            maes_lateral: Default::default(),
             arquivo_interface: Self::arquivo_interface_padrao(),
             projeto_ativo: None,
             personagem: None,
@@ -459,6 +488,7 @@ impl Principal {
             estado_gaveta: Default::default(),
             gaveta_sala: None,
             erro_sala: None,
+            ia_da_nova_sessao: None,
             externos_aberto: false,
             foco: cx.focus_handle(),
             ajuda_aberta: false,
@@ -493,8 +523,11 @@ impl Principal {
             limite_notificacoes: Default::default(),
             notificadas: Default::default(),
             titulo: String::new(),
+            sala_com_mouse: None,
             #[cfg(test)]
             fixadas_no_teste: Vec::new(),
+            #[cfg(test)]
+            sessoes_pedidas_no_teste: Vec::new(),
             _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs.push(sub_config_busca); subs.push(sub_teclas); subs.extend(subs_outras_ias); subs },
         };
         p.vigiar_tarefas(cx);
@@ -915,6 +948,7 @@ impl Principal {
         let filtro = modelo::Filtro { consulta: self.consulta.clone(), ..Default::default() };
         // os subprojetos (as salas com a pasta dentro da de outra) ficam dentro dela; os projetos vazios em cima
         let itens = self.itens_da_lateral(snap, &filtro);
+        *self.maes_lateral.borrow_mut() = std::rc::Rc::new(crate::ordem_lateral::maes(&itens));
         let salas: Vec<AnyElement> = itens.iter().map(|i| self.item_da_lateral(i, snap, agora, cx)).collect();
         div()
             .flex()
@@ -1307,7 +1341,10 @@ impl Principal {
         }
         let (alternar, alternar2) = (id.clone(), id.clone());
         let (menu_sala, novo_proj) = (id.clone(), id.clone());
+        let (nova_conversa, menu_mais, sob_mouse) = (id.clone(), id.clone(), id.clone());
+        let com_mouse = self.sala_com_mouse.as_deref() == Some(id.as_str());
         let (arrasto, nome_arrasto) = (vazios::ArrastoSala { id: id.clone() }, g.sala.name.clone());
+        let maes = self.maes_lateral.borrow().clone();
         let grupo = SharedString::from(format!("sala-g:{id}"));
         let (sala_a, sala_b, sala_o, sala_r) = (id.clone(), id.clone(), id.clone(), id.clone());
         let ordem_o = Rc::new(self.salas_em_ordem(snap));
@@ -1323,8 +1360,9 @@ impl Principal {
                     this.mover_para_sala(a.id.clone(), sala_b.clone(), None, cx);
                 }
             }))
-            // o projeto arrastado vai para o lugar deste (entre irmãos: no mesmo projeto vazio ou fora deles)
-            .drag_over::<vazios::ArrastoSala>(move |s, a, _, _| linha_de_soltar(s, &ordem_o, &a.id, &sala_o, true, t.destaque))
+            // o projeto arrastado vai para o lugar deste (entre irmãos: os subprojetos do mesmo projeto, os do mesmo projeto
+            // vazio ou os de fora deles)
+            .drag_over::<vazios::ArrastoSala>(move |s, a, _, _| linha_de_soltar(s, &ordem_o, &a.id, &sala_o, maes.get(&a.id) == maes.get(&sala_o), t.destaque))
             .on_drop(cx.listener(move |this, a: &vazios::ArrastoSala, _, cx| this.reordenar_sala(&a.id, &sala_r, cx)))
             .child(
                 div()
@@ -1339,7 +1377,8 @@ impl Principal {
                     .pr(px(8.))
                     .rounded(px(6.))
                     .hover(|d| d.bg(t.hover))
-                    // arrastar o cabeçalho leva o projeto para dentro de um projeto vazio (`vazios.rs`)
+                    // arrastar o cabeçalho leva o projeto para dentro de um projeto vazio (`vazios.rs`) ou, solto noutro
+                    // do mesmo nível, muda a ordem (o bloco da sala, acima)
                     .on_drag(arrasto, move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome_arrasto.clone() }))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                         if ev.click_count() >= 2 {
@@ -1352,13 +1391,63 @@ impl Principal {
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                         this.menu_da_sala(&menu_sala, f32::from(e.position.x), f32::from(e.position.y), cx);
                     }))
-                    // "Novo grupo neste projeto": à direita do nome, aparece com o mouse em cima do cabeçalho
+                    .on_hover(cx.listener(move |this, sim: &bool, _, cx| {
+                        let agora = sim.then(|| sob_mouse.clone());
+                        if *sim || this.sala_com_mouse.as_deref() == Some(sob_mouse.as_str()) {
+                            this.sala_com_mouse = agora;
+                            cx.notify();
+                        }
+                    }))
+                    // à direita do nome, aparecem com o mouse em cima do cabeçalho: "Novo grupo neste projeto", o "+" (Nova
+                    // conversa: o Claude Code na pasta) e o "⋯" (o mesmo menu do botão direito)
+                    .when(com_mouse, |d| d.child(
+                        div()
+                            .id(SharedString::from(format!("sala-mais:{id}")))
+                            .debug_selector(|| format!("sala-mais:{id}"))
+                            .absolute()
+                            .top(px(4.))
+                            .right(px(4.))
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(5.))
+                            .hover(|d| d.bg(t.el_hover))
+                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                let p = e.position();
+                                this.menu_da_sala(&menu_mais, f32::from(p.x), f32::from(p.y) + 10., cx);
+                            }))
+                            .tooltip(crate::dica::dica(tr!("Mais ações do projeto")))
+                            .child(icone("ellipsis").size(px(14.)).text_color(t.apagado)),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("sala-nova-conversa:{id}")))
+                            .debug_selector(|| format!("sala-nova-conversa:{id}"))
+                            .absolute()
+                            .top(px(4.))
+                            .right(px(30.))
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(5.))
+                            .hover(|d| d.bg(t.el_hover))
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.nova_conversa_na_sala(nova_conversa.clone(), cx);
+                                cx.notify();
+                            }))
+                            .tooltip(crate::dica::dica(tr!("Nova conversa neste projeto")))
+                            .child(icone("plus").size(px(14.)).text_color(t.apagado)),
+                    ))
                     .child(
                         div()
                             .id(SharedString::from(format!("sala-novo-proj:{id}")))
                             .absolute()
                             .top(px(4.))
-                            .right(px(4.))
+                            .right(px(56.))
                             .size(px(24.))
                             .flex()
                             .items_center()
@@ -1524,6 +1613,11 @@ impl Principal {
 
     /// A sala `de` vai para o lugar de `para` (vinda de cima, fica depois dela; de baixo, antes).
     fn reordenar_sala(&mut self, de: &str, para: &str, cx: &mut Context<Self>) {
+        // só entre irmãos: um subprojeto solto num projeto de outro nível não muda nada
+        let maes = self.maes_lateral.borrow().clone();
+        if maes.get(de) != maes.get(para) {
+            return;
+        }
         let snap = self.escritorio.read(cx).snapshot.clone();
         if let Some(ordem) = mover_na_lista(self.salas_em_ordem(&snap), de, para) {
             self.ordem_salas = ordem;
@@ -1542,6 +1636,18 @@ impl Principal {
             self.gravar_interface();
             cx.notify();
         }
+    }
+
+    /// Os subagentes de um agente aparecem? Buscando, sempre; com um clique na legenda, como a pessoa deixou; sem isso,
+    /// só se algum está trabalhando, precisa de você ou está selecionado (os entregues ficam recolhidos).
+    fn subs_abertos(&self, no: &No) -> bool {
+        if !self.consulta.trim().is_empty() {
+            return true;
+        }
+        if let Some(&v) = self.subs_escolhidos.get(&no.agente.id) {
+            return v;
+        }
+        no.subs.iter().any(|s| matches!(s.status, AgentStatus::Working | AgentStatus::Shell | AgentStatus::Waiting) || self.selecionado.as_deref() == Some(s.id.as_str()))
     }
 
     fn alternar_sala(&mut self, id: &str) {
@@ -1575,6 +1681,7 @@ impl Principal {
             "painel": self.painel_salvo,
             "larguraLateral": self.largura_lateral,
             "larguraArvore": self.largura_arvore,
+            "ordemAgentes": self.ordem_agentes,
         });
         let arq = &self.arquivo_interface;
         if let Some(d) = arq.parent() {
@@ -1602,6 +1709,7 @@ impl Principal {
 
     fn ler_interface(arq: &std::path::Path) -> Interface {
         let v: serde_json::Value = std::fs::read_to_string(arq).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let lista_em_ordem = |k: &str| -> Vec<String> { v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
         let lista = |k: &str| -> HashSet<String> { v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
         Interface {
             recolhidas: lista("salasRecolhidas"),
@@ -1611,13 +1719,15 @@ impl Principal {
             feed_aberto: v.get("feedAberto").and_then(|x| x.as_bool()).unwrap_or(false),
             terminal_separado: v.get("terminalSeparado").and_then(|x| x.as_bool()).unwrap_or(false),
             caixa_terminal: v.get("caixaTerminal").and_then(|x| serde_json::from_value(x.clone()).ok()),
-            ordem_salas: v.get("ordemDasSalas").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
+            // a do branch do Windows (`ordemLateral`, com os projetos vazios junto) serve quando não há a daqui
+            ordem_salas: v.get("ordemDasSalas").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_else(|| lista_em_ordem("ordemLateral")),
             ordem_projetos: v.get("ordemDosProjetos").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default(),
             altura_painel: v.get("alturaPainel").and_then(|x| x.as_f64()).map(|x| x as f32),
             // os terminais comuns das versões que os tinham saem; as sessões ficam
             painel: v.get("painel").map(crate::painel::abas_guardadas).unwrap_or_default(),
             largura_lateral: v.get("larguraLateral").and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite()),
             largura_arvore: v.get("larguraArvore").and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite()),
+            ordem_agentes: lista_em_ordem("ordemAgentes"),
         }
     }
 
@@ -1640,14 +1750,47 @@ impl Principal {
                         .into_any_element()
                 })
                 .collect();
+            let aberto = self.subs_abertos(no);
             let legenda = trn!(no.sub_total, "{n} subagente", "{n} subagentes");
+            // fechados: quantos trabalham e quantos precisam de você, para não sumir o que importa
+            let trabalhando = no.subs.iter().filter(|s| matches!(s.status, AgentStatus::Working | AgentStatus::Shell)).count();
+            let precisam = no.subs.iter().filter(|s| s.status == AgentStatus::Waiting).count();
+            let id = no.agente.id.clone();
             el = el.child(
                 div()
                     .flex()
                     .flex_col()
                     .pl(px(36.))
-                    .child(div().pt(px(1.)).pb(px(2.)).pl(px(2.)).text_size(px(11.5)).text_color(t.apagado).child(legenda))
-                    .child(div().flex().flex_col().children(subs)),
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("subs:{}", no.agente.id)))
+                            .debug_selector({
+                                let id = no.agente.id.clone();
+                                move || format!("subs:{id}")
+                            })
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .pt(px(1.))
+                            .pb(px(2.))
+                            .pl(px(2.))
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .hover(|d| d.text_color(t.texto))
+                            .text_size(px(11.5))
+                            .text_color(t.apagado)
+                            .tooltip(crate::dica::dica(if aberto { tr!("Recolher os subagentes") } else { tr!("Mostrar os subagentes") }))
+                            // o contrário do que aparece agora
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.subs_escolhidos.insert(id.clone(), !aberto);
+                                cx.notify();
+                            }))
+                            .child(icone(if aberto { "chevron-down" } else { "chevron-right" }).size(px(12.)).text_color(t.apagado))
+                            .child(legenda)
+                            .when(!aberto && trabalhando > 0, |d| d.child(div().text_color(t.st_trabalhando).child(trf!("· {n} trabalhando", n = trabalhando))))
+                            .when(!aberto && precisam > 0, |d| d.child(div().text_color(t.st_esperando).child(trn!(precisam, "· {n} precisa de você", "· {n} precisam de você")))),
+                    )
+                    .when(aberto, |d| d.child(div().flex().flex_col().children(subs))),
             );
         }
         el
@@ -1797,6 +1940,16 @@ impl Principal {
             .debug_selector(|| format!("agente:{}", a.id))
             .group(grupo.clone())
             .when(!sub, |d| d.on_drag(arrasto, move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome_arrasto.clone() })))
+            // soltar outra conversa da mesma sala aqui muda a ordem (e, de outro grupo, a põe no grupo desta)
+            .when(!sub, |d| {
+                let (sala_a, id_a, sala_b, id_b, proj) = (a.room_id.clone(), a.id.clone(), a.room_id.clone(), a.id.clone(), a.project.clone());
+                d.drag_over::<ArrastoAgente>(move |s, x, _, _| if x.sala == sala_a && x.id != id_a { s.bg(t.selecionado) } else { s })
+                    .on_drop(cx.listener(move |this, x: &ArrastoAgente, _, cx| {
+                        if x.sala == sala_b && x.id != id_b {
+                            this.reordenar_agente(&x.id, &id_b, &sala_b, proj.clone(), cx);
+                        }
+                    }))
+            })
             .relative()
             .flex()
             .items_center()
@@ -1821,19 +1974,21 @@ impl Principal {
             }))
             .when(esperando, |d| d.child(div().absolute().left_0().top(px(7.)).bottom(px(7.)).w(px(2.)).rounded(px(1.)).bg(t.st_esperando)))
             .child({
-                // 2 px de tela por pixel do boneco: imagem de 40x40 recortada pela moldura
-                let escala = (2.0 * self.escala_tela).round() as u32;
+                // o boneco de corpo inteiro na ação do estado (sentado, digitando, rebatendo…), no maior tamanho nítido que
+                // cabe na moldura; nos subagentes (moldura menor) os pés ficam de fora
+                let (escala, w, h) = crate::avatar::escala_do_corpo(36.0, self.escala_tela);
                 div()
                     .flex_none()
                     .size(px(tamanho_avatar))
                     .rounded(px(6.))
                     .overflow_hidden()
                     .flex()
-                    .items_end()
+                    .when(sub, |d| d.items_start())
+                    .when(!sub, |d| d.items_end())
                     .justify_center()
                     .bg(t.el_fundo)
                     .when(apagado, |d| d.opacity(0.6))
-                    .child(img(self.avatares.no_estado(a, status, escala)).flex_none().size(px(40.)))
+                    .child(img(self.avatares.pose(a, status, escala)).flex_none().w(px(w)).h(px(h)))
             })
             .child(
                 div()
@@ -2024,6 +2179,16 @@ impl Principal {
         self.projeto_ativo = None;
         let sala = sala.clone();
         self.garantir_ide(&sala, &snap, cx);
+        // a IDE (os arquivos do projeto) fica à vista: a conversa maximizada, no painel de baixo ou na janela, volta ao
+        // tamanho dela (sem isso, o clique no projeto não mostrava nada)
+        for c in [self.painel.clone(), self.solta.clone()] {
+            c.update(cx, |c, cx| {
+                if c.max {
+                    c.max = false;
+                    cx.notify();
+                }
+            });
+        }
         // a sala escolhida pelo nome: a sala inteira
         if let Some((_, ide)) = &self.ide {
             ide.update(cx, |i, _| i.focar(None));
@@ -2263,7 +2428,7 @@ impl Principal {
             let sala = snap.rooms.iter().find(|r| &r.id == sid)?;
             let t = Tema::global(cx).clone();
             let fraca = cx.entity().downgrade();
-            let (f1, f2, f3, f4) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca);
+            let (f1, f2, f3, f4, f5) = (fraca.clone(), fraca.clone(), fraca.clone(), fraca.clone(), fraca);
             let (s2, s3, s4) = (sid.clone(), sid.clone(), sid.clone());
             return Some(crate::gaveta::render_sala(
                 sala,
@@ -2285,11 +2450,16 @@ impl Principal {
                 },
                 move |_, cx| {
                     let s3 = s3.clone();
-                    let _ = f3.update(cx, |this: &mut Principal, cx| this.sessao_na_sala(s3, false, cx));
+                    let _ = f3.update(cx, |this: &mut Principal, cx| this.nova_sessao_escolhida(s3, cx));
                 },
                 move |pos, w, cx| {
                     let s4 = s4.clone();
                     let _ = f4.update(cx, |this: &mut Principal, cx| this.alternar_historico_pasta(&s4, pos, w, cx));
+                },
+                self.ia_escolhida(),
+                !crate::outras_ias::sessoes_prontas().is_empty(),
+                move |(x, y), _, cx| {
+                    let _ = f5.update(cx, |this: &mut Principal, cx| this.escolher_ia_da_nova_sessao(x, y, cx));
                 },
             ));
         }
@@ -2408,9 +2578,10 @@ impl Principal {
             .into_iter()
             .filter_map(|id| snap.rooms.iter().find(|r| r.id == id))
             .map(|r| {
-                let id = r.id.clone();
+                let (seletor, id) = (format!("centro-sala:{}", r.id), r.id.clone());
                 div()
-                    .id(SharedString::from(format!("vazio:{}", r.id)))
+                    .id(SharedString::from(seletor.clone()))
+                    .debug_selector(move || seletor)
                     .flex()
                     .items_center()
                     .gap(px(12.))

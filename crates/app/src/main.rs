@@ -42,6 +42,7 @@ mod nativo_ui;
 mod personagem;
 mod plugins;
 mod notificacoes;
+mod ordem_lateral;
 mod outras_ias;
 mod novo_agente;
 mod lugar_conversa;
@@ -145,7 +146,10 @@ fn main() {
         // os atalhos de teclado (os trocados em Configurações > Atalhos de teclado, de <dados>/atalhos.json)
         atalhos::iniciar(cx);
         fontes::carregar(cx);
-        cx.set_global(preferencias::Preferencias::carregar());
+        let preferencias = preferencias::Preferencias::carregar();
+        // os nomes das IAs cadastradas, para os cartões, a atividade e as permissões (o núcleo não lê as Configurações)
+        nucleo::conversa::definir_nomes_das_ias(preferencias.outras_ias.nomes_das_ias());
+        cx.set_global(preferencias);
         // o idioma da interface (o do app e o dos componentes do gpui-kit), antes de abrir qualquer janela
         preferencias::aplicar_idioma(cx);
         tema::carregar(cx);
@@ -172,7 +176,9 @@ fn main() {
 pub(crate) fn abrir_principal(escritorio: Entity<escritorio::Escritorio>, cx: &mut App) -> Option<AnyWindowHandle> {
     let tamanho = size(px(1600.), px(1000.));
     let opcoes = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, tamanho, cx))),
+        // no Windows abre maximizada (a tela toda, com a barra de tarefas; restaurada, volta a 1600x1000 no meio); no
+        // Linux, do tamanho de sempre (num gerenciador lado a lado, maximizar cobre os vizinhos)
+        window_bounds: Some(if cfg!(windows) { WindowBounds::Maximized(Bounds::centered(None, tamanho, cx)) } else { WindowBounds::Windowed(Bounds::centered(None, tamanho, cx)) }),
         titlebar: Some(TitlebarOptions { title: Some("Crew".into()), ..Default::default() }),
         window_background: WindowBackgroundAppearance::Transparent,
         app_id: Some("escritorio-rs".into()),

@@ -38,6 +38,11 @@
 "Novo grupo neste projeto" = "New group in this project"
 "{n} subagente" = "{n} subagent"
 "{n} subagentes" = "{n} subagents"
+"Recolher os subagentes" = "Collapse subagents"
+"Mostrar os subagentes" = "Show subagents"
+"· {n} trabalhando" = "· {n} working"
+"· {n} precisa de você" = "· {n} needs you"
+"· {n} precisam de você" = "· {n} need you"
 "Terminal: precisa de você" = "Terminal: needs you"
 "Espere o ditado terminar." = "Wait for the dictation to finish."
 "Escolha o projeto." = "Choose the project."
@@ -149,7 +154,6 @@
 "O grupo está vazio. Nenhuma conversa é apagada." = "The group is empty. No conversation is deleted."
 "Apagar o grupo {nome}?" = "Delete the group {nome}?"
 
-"Nova sessão no projeto" = "New session in project"
 "Mover para outro projeto…" = "Move to another project…"
 "Voltar para {nome}" = "Back to {nome}"
 

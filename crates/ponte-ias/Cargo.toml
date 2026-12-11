@@ -5,8 +5,8 @@ edition.workspace = true
 publish.workspace = true
 
 # O servidor MCP do app (stdio, JSON-RPC 2.0) que dá ao Claude Code as ferramentas pedir_ao_chatgpt (o Codex CLI do
-# usuário), pedir_ao_gemini (o Antigravity CLI do usuário, ou o Gemini CLI) e pedir_ao_nemotron (o Codex CLI do
-# usuário com a API da NVIDIA), e gerar_imagem (o Codex ou o Antigravity CLI, conforme os planos). Um programa pequeno, sem a interface: o
+# usuário), pedir_ao_gemini (o Antigravity CLI do usuário, ou o Gemini CLI), pedir_ao_nemotron (o Codex CLI do
+# usuário com a API da NVIDIA) e uma pedir_ao_<id> para cada IA cadastrada (o Codex CLI com a API dela), e gerar_imagem (o Codex ou o Antigravity CLI, conforme os planos). Um programa pequeno, sem a interface: o
 # Claude Code o abre a cada sessão. A biblioteca também monta, para o app, o arquivo --mcp-config e o guia do
 # --append-system-prompt.
 [lib]
@@ -32,7 +32,8 @@ libc = "0.2"
 # o Job Object que junta o programa e os filhos dele (o .cmd do npm abre o node, que abre o codex): o tempo esgotado
 # encerra todos
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
+# e o controle do computador (computador/windows.rs): a captura pelo GDI e o mouse e o teclado pelo SendInput
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tempfile = "3"

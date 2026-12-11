@@ -32,6 +32,10 @@ use crate::processo::{Abridor, DoProcesso, Erro, Processo};
 use crate::tela::Tela;
 use crate::ultima::{conversa_gravada, e_id_de_sessao, modo_gravado, ultima_conversa};
 
+// as sessões de outras IAs (o programa interativo da IA no lugar do Claude Code, num terminal daqui)
+pub mod outras_ias;
+pub use outras_ias::{ProgramaDeOutraIa, ProgramaDeOutraIaFn};
+
 /// Terminais encerrados continuam na lista por um tempo, para a tela final ainda poder ser vista.
 const EXITED_KEEP_MS: Ms = 10 * 60_000;
 pub const MAX_PTYS: usize = 12;
@@ -184,6 +188,12 @@ pub struct Config {
     /// extensão do VS Code), perguntado a cada abertura: vazio (ou sem a função) = o padrão do Claude Code, sem
     /// `--permission-mode`. As conversas retomadas voltam no modo que tinham ([`Config::memoria`]).
     pub modo_inicial: Option<Fn0<String>>,
+    /// O modelo das conversas novas (a preferência "Modelo inicial": `fable`, `opus`, `sonnet[1m]`…), perguntado a cada
+    /// abertura: vazio (ou sem a função) = o padrão do Claude Code, sem `--model`. As retomadas voltam com o que tinham.
+    pub modelo_inicial: Option<Fn0<String>>,
+    /// O esforço das conversas novas (a preferência "Esforço inicial": `low` … `max`), como o [`Config::modelo_inicial`]
+    /// (`--effort`).
+    pub esforco_inicial: Option<Fn0<String>>,
     /// O arquivo onde ficam o modo, o Remote Control, o modelo e o esforço de cada conversa ([`crate::memoria`]), na
     /// pasta de dados do app. `None` = só na memória (testes).
     pub memoria: Option<PathBuf>,
@@ -200,6 +210,12 @@ pub struct Config {
     pub abridor: Option<Abridor>,
     /// Relógio (testes).
     pub agora: Option<Fn0<Ms>>,
+    /// As sessões de outras IAs (o programa interativo da IA no lugar do Claude Code; ver [`outras_ias`]): o programa
+    /// de cada tipo, pronto para abrir, perguntado a cada abertura e ao restaurar (`None` = não está pronta).
+    pub programa_de_outra_ia: Option<ProgramaDeOutraIaFn>,
+    /// O arquivo onde ficam as sessões de outras IAs abertas (o tipo, a pasta e a conta), para voltarem novas depois de
+    /// o computador reiniciar ([`Sessoes::restaurar_outras_ias`]). `None` = não guarda.
+    pub outras_ias_guardadas: Option<PathBuf>,
 }
 
 impl Config {
@@ -233,6 +249,8 @@ impl Config {
             nome_remoto: None,
             prefixo_remoto: None,
             modo_inicial: None,
+            modelo_inicial: None,
+            esforco_inicial: None,
             memoria: None,
             escolha_de_shell: None,
             agente: None,
@@ -240,6 +258,8 @@ impl Config {
             subagente_visivel: None,
             abridor: None,
             agora: None,
+            programa_de_outra_ia: None,
+            outras_ias_guardadas: None,
         }
     }
 }
@@ -270,6 +290,10 @@ struct Pty {
     /// transcript dizia da primeira vez (a sessão, o modo e o modelo; uma mudança depois disso é sua).
     abertura: Option<AjustesDaConversa>,
     visto: Option<(String, Option<String>, Option<String>)>,
+    /// Sessão de outra IA: quando saiu algo no terminal que não foi eco do que a pessoa digitou (o "trabalhando") e
+    /// quando a pessoa mexeu nele por último (teclas, tamanho).
+    saida_em: Ms,
+    entrada_em: Ms,
 }
 
 #[derive(Default)]
@@ -328,6 +352,10 @@ struct Interno {
     tomadas: Mutex<HashMap<String, Arc<Tomada>>>,
     agora: Fn0<Ms>,
     memoria: Arc<Memoria>,
+    /// As sessões de outras IAs guardadas já voltaram ([`Sessoes::restaurar_outras_ias`]): o arquivo pode ser regravado.
+    outras_prontas: std::sync::atomic::AtomicBool,
+    /// O que foi gravado por último no arquivo das sessões de outras IAs.
+    outras_gravadas: Mutex<Option<String>>,
 }
 
 /// As sessões vivas. Barato de clonar (todas as cópias são o mesmo gerente).
@@ -395,6 +423,8 @@ impl Sessoes {
                 tomadas: Mutex::new(HashMap::new()),
                 agora,
                 memoria: Arc::new(Memoria::nova(cfg_memoria)),
+                outras_prontas: std::sync::atomic::AtomicBool::new(false),
+                outras_gravadas: Mutex::new(None),
             }),
         }
     }
@@ -413,15 +443,19 @@ impl Sessoes {
     /// As sessões abertas (e as encerradas há menos de 10 min), na ordem em que abriram.
     pub fn listar(&self) -> Vec<PtyInfo> {
         let agora = self.agora();
-        let mut l = trava(&self.int.lista);
-        let mut velhos = Vec::new();
-        for (id, p) in &l.ptys {
-            if trava(p).info.exited_at.is_some_and(|t| agora - t > EXITED_KEEP_MS) {
-                velhos.push(id.clone());
+        let lista: Vec<PtyInfo> = {
+            let mut l = trava(&self.int.lista);
+            let mut velhos = Vec::new();
+            for (id, p) in &l.ptys {
+                if trava(p).info.exited_at.is_some_and(|t| agora - t > EXITED_KEEP_MS) {
+                    velhos.push(id.clone());
+                }
             }
-        }
-        l.ptys.retain(|(id, _)| !velhos.contains(id));
-        l.ptys.iter().map(|(_, p)| trava(p).info.clone()).collect()
+            l.ptys.retain(|(id, _)| !velhos.contains(id));
+            l.ptys.iter().map(|(_, p)| trava(p).info.clone()).collect()
+        };
+        self.guardar_outras_ias(&lista);
+        lista
     }
 
     fn achar(&self, id: &str) -> Result<Arc<Mutex<Pty>>, Erro> {
@@ -534,6 +568,7 @@ impl Sessoes {
             started_at: self.agora(),
             exited_at: None,
             exit_code: None,
+            outra_ia: None,
         };
         self.inserir_terminal(info.clone(), proc, plano.cols, plano.rows);
         self.int.eventos.emitir(Evento::Lista);
@@ -656,6 +691,11 @@ impl Sessoes {
         if !e_executavel(bin) {
             return Err(Erro::novo(503, trf!("o executável do Claude Code não roda: {bin} (confira o ESCRITORIO_CLAUDE_BIN)", bin = bin.display())));
         }
+        self.planejar_pasta(cwd, conta, cols, rows)
+    }
+
+    /// [`Sessoes::planejar`] sem o Claude Code (uma sessão de outra IA não precisa dele).
+    fn planejar_pasta(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>) -> Result<(Plano, Vaga), Erro> {
         let p = Path::new(cwd);
         if cwd.is_empty() || !p.is_absolute() {
             return Err(Erro::novo(400, tr!("informe a pasta do projeto (caminho absoluto)")));
@@ -810,8 +850,15 @@ impl Sessoes {
                 (None, Some(_)) => None,
             };
         }
+        // a conversa nova: o modelo e o esforço das Configurações (as retomadas e as derivadas voltam com o que tinham)
+        if p.resume.is_none() && origem.is_none() {
+            let pref = |f: &Option<Fn0<String>>| f.as_ref().map(|f| f().trim().to_string()).filter(|v| !v.is_empty());
+            a.modelo = a.modelo.or_else(|| pref(&self.int.cfg.modelo_inicial));
+            a.esforco = a.esforco.or_else(|| pref(&self.int.cfg.esforco_inicial));
+        }
         a.modo = a.modo.as_deref().and_then(modo_valido).map(String::from);
         a.modelo = a.modelo.filter(|m| modelo_valido(m));
+        a.esforco = a.esforco.filter(|e| crate::nativo::protocolo::ESFORCOS.contains(&e.as_str()));
         a.remoto = Some(p.remoto.or(a.remoto).unwrap_or_else(|| self.int.cfg.controle_remoto.as_ref().is_some_and(|f| f())));
         a.em = 0;
         a
@@ -911,11 +958,12 @@ impl Sessoes {
             started_at: self.agora(),
             exited_at: None,
             exit_code: None,
+            outra_ia: None,
         }
     }
 
     fn inserir_terminal(&self, info: PtyInfo, proc: Arc<dyn Processo>, cols: u16, rows: u16) -> Arc<Mutex<Pty>> {
-        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: Some(Tela::nova(cols, rows)), assinantes: Vec::new(), nativa: None, abertura: None, visto: None }));
+        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: Some(Tela::nova(cols, rows)), assinantes: Vec::new(), nativa: None, abertura: None, visto: None, saida_em: 0, entrada_em: 0 }));
         trava(&self.int.lista).ptys.push((info.id.clone(), pty.clone()));
         // terminal guardado: o guardião guarda o PtyInfo para reconectar com o mesmo id
         proc.registrar(&info);
@@ -935,7 +983,7 @@ impl Sessoes {
             self.int.memoria.clone(),
             abertura,
         );
-        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: None, assinantes: Vec::new(), nativa: Some(nativa), abertura: None, visto: None }));
+        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: None, assinantes: Vec::new(), nativa: Some(nativa), abertura: None, visto: None, saida_em: 0, entrada_em: 0 }));
         trava(&self.int.lista).ptys.push((info.id.clone(), pty.clone()));
         proc.registrar(&info);
         self.ligar(&pty, &proc);
@@ -959,6 +1007,12 @@ impl Sessoes {
                     }
                     if let Some(t) = p.tela.as_mut() {
                         t.escrever(d.as_bytes());
+                    }
+                    if p.info.outra_ia.is_some() {
+                        let t = agora();
+                        if t - p.entrada_em > outras_ias::ECO_MS {
+                            p.saida_em = t;
+                        }
                     }
                     p.assinantes.retain(|tx| tx.send(Saida::Dados(d.clone())).is_ok());
                 }
@@ -1022,10 +1076,11 @@ impl Sessoes {
             return Err(Erro::novo(400, tr!("entrada inválida")));
         }
         let p = self.rodando(id)?;
-        let p = trava(&p);
+        let mut p = trava(&p);
         if p.nativa.is_some() {
             return Err(Erro::novo(409, tr!("sessão nativa: mande pela caixa de mensagem")));
         }
+        p.entrada_em = self.agora();
         p.proc.escrever(dados);
         Ok(())
     }
@@ -1038,6 +1093,8 @@ impl Sessoes {
         }
         let c = clamp(Some(cols), 20, 400, 100);
         let r = clamp(Some(rows), 5, 200, 30);
+        // o programa redesenha a tela: não é ele trabalhando
+        p.entrada_em = self.agora();
         p.proc.redimensionar(c, r);
         if let Some(t) = p.tela.as_mut() {
             t.redimensionar(c, r);
@@ -1078,6 +1135,8 @@ impl Sessoes {
 
     /// App fechando: larga os guardiões sem encerrar as sessões (elas voltam com [`Sessoes::adotar`]).
     pub fn soltar(&self) {
+        // a lista fica vazia daqui em diante: o arquivo das sessões de outras IAs fica como estava (elas voltam)
+        self.int.outras_prontas.store(false, std::sync::atomic::Ordering::SeqCst);
         let ptys: Vec<Arc<Mutex<Pty>>> = std::mem::take(&mut trava(&self.int.lista).ptys).into_iter().map(|(_, p)| p).collect();
         for p in ptys {
             let mut p = trava(&p);
@@ -1169,6 +1228,9 @@ impl Sessoes {
     /// que só existe lá) ou de volta. Encerra o processo atual, espera ele sair e retoma (`--resume`) no outro modo.
     pub fn trocar_modo(&self, id: &str, a: Abrir) -> Result<PtyInfo, Erro> {
         let pty = self.rodando(id)?;
+        if trava(&pty).info.outra_ia.is_some() {
+            return Err(Erro::novo(409, tr!("a sessão de outra IA só abre no terminal")));
+        }
         let (nativo, sessao, info) = {
             let p = trava(&pty);
             let nativo = p.nativa.is_none();

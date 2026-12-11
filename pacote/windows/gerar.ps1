@@ -1,4 +1,5 @@
-﻿# Gera o instalador do Crew para Windows: target\pacote\Escritorio-<versão>-setup.exe (+ .sha256).
+﻿# Gera o instalador do Crew para Windows: target\pacote\Escritorio-<versão>-setup.exe (+ .sha256). Fica só o
+# instalador mais novo: os das outras versões (e os .sha256 deles) são apagados depois que o novo sai.
 #
 #   powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1               compila e gera o instalador
 #   powershell -ExecutionPolicy Bypass -File pacote\windows\gerar.ps1 -SemCompilar  usa o executável já compilado
@@ -130,3 +131,8 @@ $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
 [System.IO.File]::WriteAllText("$setup.sha256", "$hash  $(Split-Path -Leaf $setup)`n")
 Write-Host "Pronto: $setup" -ForegroundColor Green
 Write-Host "sha256: $hash"
+
+# só o mais novo fica: os instaladores das outras versões saem (só os deste script, pelo nome)
+$antigos = Get-ChildItem $saida -File | Where-Object { $_.Name -match '^Escritorio-.+-setup\.exe(\.sha256)?$' -and $_.Name -ne (Split-Path -Leaf $setup) -and $_.Name -ne "$(Split-Path -Leaf $setup).sha256" }
+foreach ($a in $antigos) { Remove-Item -LiteralPath $a.FullName -Force }
+if ($antigos) { Write-Host "Apagados os instaladores antigos: $(($antigos | ForEach-Object Name) -join ', ')" }

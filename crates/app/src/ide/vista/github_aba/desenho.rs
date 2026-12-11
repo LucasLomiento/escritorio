@@ -74,7 +74,7 @@ impl Ide {
                     .debug_selector(|| "gh-instalar".into())
                     .text_color(t.texto)
                     .on_click(cx.listener(|this, _, _, cx| this.abrir_no_navegador(gh::PAGINA_DO_GH, cx)))
-                    .child(ico("external-link").size(px(13.)))
+                    .child(ico("external-link").size(px(13.)).text_color(t.texto))
                     .child("cli.github.com"),
             )
             .into_any_element()
@@ -126,7 +126,7 @@ impl Ide {
                     .text_color(t.texto)
                     .tooltip(crate::dica::dica(tr!("Busca de novo no GitHub (gh). Nada é buscado sozinho.")))
                     .on_click(cx.listener(|this, _, _, cx| this.atualizar_github(cx)))
-                    .child(ico("refresh-cw").size(px(13.)))
+                    .child(ico("refresh-cw").size(px(13.)).text_color(t.texto))
                     .child(tr!("Atualizar")),
             )
             .child(
@@ -134,7 +134,7 @@ impl Ide {
                     .text_color(t.texto)
                     .tooltip(crate::dica::dica(tr!("Abrir no GitHub")))
                     .on_click(cx.listener(move |this, _, _, cx| this.abrir_no_navegador(&url, cx)))
-                    .child(ico("external-link").size(px(13.))),
+                    .child(ico("external-link").size(px(13.)).text_color(t.texto)),
             );
         div()
             .size_full()
@@ -206,7 +206,7 @@ impl Ide {
                         .text_size(pequeno)
                         .text_color(t.texto)
                         .on_click(cx.listener(|this, _, _, cx| this.nova_issue(cx)))
-                        .child(ico("plus").size(px(12.)))
+                        .child(ico("plus").size(px(12.)).text_color(t.texto))
                         .child(tr!("Nova issue")),
                 );
                 match self.gh.issues.get(&self.gh.filtro_issue) {
@@ -335,8 +335,8 @@ impl Ide {
         let url = if p.url.is_empty() { self.repo_github().map(|r| r.url_pr(n)).unwrap_or_default() } else { p.url.clone() };
         let acao = |id: &'static str| botao(id, t).debug_selector(move || id.into()).text_color(t.texto).when(ocupado, |d| d.opacity(0.6));
         let mut acoes = div().flex().flex_wrap().gap(px(6.));
-        acoes = acoes.child(acao("gh-checkout").when(!ocupado, |d| d.on_click(cx.listener(move |this, _, _, cx| this.checkout_do_pr(n, cx)))).child(ico("git-branch").size(px(13.))).child(tr!("Trocar para esta branch")));
-        acoes = acoes.child(acao("gh-abrir-site").on_click(cx.listener(move |this, _, _, cx| this.abrir_no_navegador(&url, cx))).child(ico("external-link").size(px(13.))).child(tr!("Abrir no GitHub")));
+        acoes = acoes.child(acao("gh-checkout").when(!ocupado, |d| d.on_click(cx.listener(move |this, _, _, cx| this.checkout_do_pr(n, cx)))).child(ico("git-branch").size(px(13.)).text_color(t.texto)).child(tr!("Trocar para esta branch")));
+        acoes = acoes.child(acao("gh-abrir-site").on_click(cx.listener(move |this, _, _, cx| this.abrir_no_navegador(&url, cx))).child(ico("external-link").size(px(13.)).text_color(t.texto)).child(tr!("Abrir no GitHub")));
         if p.aberto() && p.rascunho {
             acoes = acoes.child(acao("gh-pronto").when(!ocupado, |d| d.on_click(cx.listener(move |this, _, _, cx| this.marcar_pronto(n, cx)))).child(tr!("Marcar como pronto")));
         }
@@ -349,9 +349,9 @@ impl Ide {
                             cx.stop_propagation();
                         }))
                     })
-                    .child(ico("git-merge").size(px(13.)))
+                    .child(ico("git-merge").size(px(13.)).text_color(t.texto))
                     .child(tr!("Merge…"))
-                    .child(ico("chevron-down").size(px(12.))),
+                    .child(ico("chevron-down").size(px(12.)).text_color(t.texto)),
             );
             acoes = acoes.child(acao("gh-fechar").when(!ocupado, |d| d.on_click(cx.listener(move |this, _, _, cx| this.fechar_ou_reabrir(TipoItem::Pr, n, true, cx)))).child(tr!("Fechar")));
         } else if !p.mesclado() {
@@ -500,7 +500,7 @@ impl Ide {
         if tipo == TipoItem::Pr {
             botoes = botoes
                 .child(b("gh-pedir-mudancas", tem_texto).when(tem_texto && !ocupado, |d| d.on_click(cx.listener(move |this, _, _, cx| this.revisar(n, TipoRevisao::PedirMudancas, cx)))).child(tr!("Pedir mudanças")))
-                .child(b("gh-aprovar", true).when(!ocupado, |d| d.on_click(cx.listener(move |this, _, _, cx| this.revisar(n, TipoRevisao::Aprovar, cx)))).child(ico("check").size(px(13.))).child(tr!("Aprovar")));
+                .child(b("gh-aprovar", true).when(!ocupado, |d| d.on_click(cx.listener(move |this, _, _, cx| this.revisar(n, TipoRevisao::Aprovar, cx)))).child(ico("check").size(px(13.)).text_color(t.texto)).child(tr!("Aprovar")));
         }
         botoes = botoes.child(b("gh-comentar", tem_texto).when(tem_texto && !ocupado, |d| d.on_click(cx.listener(move |this, _, _, cx| this.comentar(tipo, n, cx)))).child(tr!("Comentar")));
         div()
@@ -535,8 +535,8 @@ impl Ide {
             .flex()
             .flex_wrap()
             .gap(px(6.))
-            .child(acao("gh-trabalhar").tooltip(crate::dica::dica(trf!("Cria a branch {nome} e troca para ela", nome = gh::branch_da_issue(n, &i.titulo)))).when(!ocupado, |d| d.on_click(cx.listener(move |this, _, _, cx| this.trabalhar_na_issue(n, titulo.clone(), cx)))).child(ico("git-branch").size(px(13.))).child(tr!("Trabalhar nesta issue")))
-            .child(acao("gh-abrir-site").on_click(cx.listener(move |this, _, _, cx| this.abrir_no_navegador(&url, cx))).child(ico("external-link").size(px(13.))).child(tr!("Abrir no GitHub")))
+            .child(acao("gh-trabalhar").tooltip(crate::dica::dica(trf!("Cria a branch {nome} e troca para ela", nome = gh::branch_da_issue(n, &i.titulo)))).when(!ocupado, |d| d.on_click(cx.listener(move |this, _, _, cx| this.trabalhar_na_issue(n, titulo.clone(), cx)))).child(ico("git-branch").size(px(13.)).text_color(t.texto)).child(tr!("Trabalhar nesta issue")))
+            .child(acao("gh-abrir-site").on_click(cx.listener(move |this, _, _, cx| this.abrir_no_navegador(&url, cx))).child(ico("external-link").size(px(13.)).text_color(t.texto)).child(tr!("Abrir no GitHub")))
             .child(if aberta {
                 acao("gh-fechar").when(!ocupado, |d| d.on_click(cx.listener(move |this, _, _, cx| this.fechar_ou_reabrir(TipoItem::Issue, n, true, cx)))).child(tr!("Fechar"))
             } else {

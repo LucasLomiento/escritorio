@@ -414,7 +414,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
     let mut v = vec![Item::novo(
         Categoria::OutrasIas,
         tr!("Como funciona"),
-        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt, pedir_ao_gemini, pedir_ao_nemotron e gerar_imagem, de um servidor do Crew. Elas rodam os programas instalados neste computador, com as suas contas: o Crew não guarda senha nem chave e não fala com nenhum serviço (a chave da NVIDIA fica numa variável de ambiente sua, que só o Codex CLI lê). Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam."),
+        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt, pedir_ao_gemini, pedir_ao_nemotron e gerar_imagem (e uma pedir_ao_… para cada IA que você cadastrar em Suas IAs), de um servidor do Crew. Elas rodam os programas instalados neste computador, com as suas contas: o Crew não guarda senha nem chave e não fala com nenhum serviço (as chaves da NVIDIA e das suas IAs ficam em variáveis de ambiente suas, que só o Codex CLI lê). Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam."),
         pequeno(t, trf!("Cada chamada fica anotada em {arquivo}.", arquivo = registro.display())),
     )];
     v.push(item_planos(t, p));
@@ -422,10 +422,10 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
         let descricao = match ia {
             Ia::Chatgpt => tr!("Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar, e gerar imagem (do plano Go para cima). O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only); a imagem fica na pasta do Codex e o Crew a copia para a pasta da sessão."),
             Ia::Gemini => tr!("Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender PDF, vídeo e áudio, buscar informação atual na web e gerar imagem. O Claude Code chama o agy -p do seu Antigravity CLI, com a sua conta do Google, no modo plan (só lendo: sem editar arquivos nem rodar comandos); para gerar imagem, sem o plan, mas com a escrita de arquivos, os comandos, a web e o MCP negados. Para entrar, rode agy uma vez no terminal. Sem o agy, vai pelo gemini -p do Gemini CLI, que hoje só funciona com uma chave da API (e não gera imagem)."),
-            Ia::Nemotron => tr!("Trabalho em volume, mecânico ou com muita entrada: resumir logs longos, a saída de testes e builds ou muitos arquivos, traduzir, extrair e classificar, rascunhar textos padrão e mensagens de commit, uma opinião extra barata. Não serve para decisões difíceis de arquitetura, bugs sutis nem código de qualidade. O Claude Code chama o codex exec do seu Codex CLI apontado para a API da NVIDIA (o sandbox read-only), com a sua chave: o pedido e os arquivos lidos vão para os servidores da NVIDIA."),
+            _ => tr!("Trabalho em volume, mecânico ou com muita entrada: resumir logs longos, a saída de testes e builds ou muitos arquivos, traduzir, extrair e classificar, rascunhar textos padrão e mensagens de commit, uma opinião extra barata. Não serve para decisões difíceis de arquitetura, bugs sutis nem código de qualidade. O Claude Code chama o codex exec do seu Codex CLI apontado para a API da NVIDIA (o sandbox read-only), com a sua chave: o pedido e os arquivos lidos vão para os servidores da NVIDIA."),
         };
         let achado = crate::outras_ias::achado(ia);
-        let falta_a_chave = !crate::outras_ias::tem_chave(ia);
+        let falta_a_chave = !crate::outras_ias::tem_chave(&p.outras_ias, ia);
         // o programa que vai rodar (sem nenhum, o principal da IA)
         let cli = achado.as_deref().map(|c| Cli::do_caminho(ia, c)).unwrap_or(ia.clis()[0]);
         let estado = match achado {
@@ -496,7 +496,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
                 .text_size(px(12.))
                 .child(div().text_color(t.aviso).child(match ia {
                     Ia::Gemini => tr!("Não instalado: não achei o agy (Antigravity CLI) no PATH nem na pasta padrão dele.").to_string(),
-                    Ia::Chatgpt | Ia::Nemotron => trf!("Não instalado: o {programa} não está no PATH.", programa = cli.programa()),
+                    _ => trf!("Não instalado: o {programa} não está no PATH.", programa = cli.programa()),
                 }))
                 .child(botao(t, &format!("instalar-{}", ia.chave()), tr!("Como instalar")).on_click(move |_, _, cx| crate::links_ui::abrir(ia.pagina_de_instalacao(), true, None, cx))),
         };
@@ -507,8 +507,10 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
             .items_center()
             .gap(px(8.))
             .child(div().flex_none().text_color(t.texto).child(tr!("Chamadas por dia")))
-            .child(div().w(px(80.)).child(Input::new(campos.limite(ia))))
+            .when_some(campos.limite(ia), |d, c| d.child(div().w(px(80.)).child(Input::new(c))))
             .child(pequeno(t, trf!("hoje: {n} · 0 = sem limite", n = crate::outras_ias::usadas_hoje(ia))));
+        // o modelo do ChatGPT e do Gemini: o padrão do programa, os conhecidos ou outro
+        let modelo_escolhido = matches!(ia, Ia::Chatgpt | Ia::Gemini).then(|| seletor_de_modelo(t, p, ia, campos, cli));
         // o modelo do Nemotron: os da NVIDIA, ou outro que a API sirva
         let modelo = (ia == Ia::Nemotron).then(|| {
             use crate::preferencias::MODELO_OUTRO;
@@ -531,6 +533,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
                         })),
                 )
                 .when(escolha == MODELO_OUTRO, |d| d.child(div().max_w(px(420.)).child(Input::new(&campos.modelo_nemotron))))
+                .when(escolha == MODELO_OUTRO && !ponte_ias::ajustes::modelo_valido(&p.outras_ias.modelo_nemotron()), |d| d.child(div().text_size(px(12.)).text_color(t.aviso).child(tr!("Esse id não vale: use só letras, números e . _ - / :"))))
                 .child(pequeno(t, trf!("Vai como {modelo}. Outro: qualquer modelo que a API da NVIDIA sirva, como aparece em build.nvidia.com (org/nome).", modelo = p.outras_ias.modelo_nemotron())))
         });
         let dica_do_modo = match modo {
@@ -549,13 +552,19 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
                 .child(estado)
                 .child(escolhas(t, &format!("outras-ias-{}", ia.chave()), &opcoes, modo.chave(), move |k, cx| {
                     let k = k.to_string();
-                    Preferencias::mudar(cx, move |p| p.outras_ias.da_mut(ia).modo = k)
+                    Preferencias::mudar(cx, move |p| {
+                        if let Some(a) = p.outras_ias.da_mut(ia) {
+                            a.modo = k;
+                        }
+                    })
                 }))
                 .child(pequeno(t, format!("{dica_do_modo} {}", tr!("Vale para as sessões abertas depois."))))
                 .when(modo.ligado(), |d| d.child(limite))
-                .when_some(modelo.filter(|_| modo.ligado()), |d, m| d.child(m)),
+                .when_some(modelo.filter(|_| modo.ligado()), |d, m| d.child(m))
+                .when_some(modelo_escolhido.filter(|_| modo.ligado()), |d, m| d.child(m)),
         ));
     }
+    v.push(item_suas_ias(t, p, campos));
     v.push(item_quem_faz_o_que(t, p));
     v.push(Item::sim_nao(
         Categoria::OutrasIas,
@@ -564,6 +573,15 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
         p.outras_ias.imagens_locais(),
         |_, cx| Preferencias::mudar(cx, |p| p.outras_ias.imagens_locais = Some(!p.outras_ias.imagens_locais())),
     ));
+    if ponte_ias::computador::disponivel() {
+        v.push(Item::sim_nao(
+            Categoria::OutrasIas,
+            tr!("Controlar o computador (tela, mouse e teclado)"),
+            tr!("O Claude Code ganha as ferramentas computer_*: vê a tela, move e clica o mouse, arrasta, rola, digita e aperta atalhos, para usar qualquer programa do computador. Cada ação passa pela permissão do Claude Code, como qualquer ferramenta (no modo que aprova sozinho, ele age sem perguntar). Roda só neste computador; nada sai dele. Vale para as sessões abertas depois."),
+            p.outras_ias.controle_do_computador(),
+            |_, cx| Preferencias::mudar(cx, |p| p.outras_ias.computador = Some(!p.outras_ias.controle_do_computador())),
+        ));
+    }
     let guia = campos.guia.clone();
     let ao_padrao = Rc::new(move |w: &mut Window, cx: &mut App| {
         guia.update(cx, |c, cx| c.set_value(ponte_ias::guia::GUIA_PADRAO, w, cx));
@@ -594,6 +612,223 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
 /// Uma linha com o rótulo à esquerda e o controle.
 fn linha_rotulada(t: &Tema, rotulo: &str, controle: impl IntoElement) -> gpui::Div {
     div().flex().items_center().gap(px(8.)).child(div().flex_none().w(px(150.)).text_color(t.texto).child(rotulo.to_string())).child(controle)
+}
+
+/// O modelo do ChatGPT ou do Gemini: o padrão do programa (sem `-m`/`--model`), os conhecidos (os que não estão no plano,
+/// marcados) e "Outro" (o campo).
+fn seletor_de_modelo(t: &Tema, p: &Preferencias, ia: ponte_ias::Ia, campos: &crate::outras_ias::Campos, cli: ponte_ias::ajustes::Cli) -> gpui::Div {
+    use crate::preferencias::MODELO_OUTRO;
+    use ponte_ias::ajustes::{Cli, MODELOS_CHATGPT, MODELOS_GEMINI};
+    use ponte_ias::roteamento::{modelo_chatgpt_no_plano, modelo_gemini_no_plano};
+    use ponte_ias::Ia;
+    let planos = crate::outras_ias::planos(&p.outras_ias);
+    let o = &p.outras_ias;
+    let (lista, escolha, valendo, padrao) = match ia {
+        Ia::Chatgpt => (&MODELOS_CHATGPT[..], o.modelo_chatgpt.trim(), o.modelo_chatgpt(), tr!("Padrão do Codex")),
+        _ => (&MODELOS_GEMINI[..], o.modelo_gemini.trim(), o.modelo_gemini(), tr!("Padrão do Antigravity")),
+    };
+    let rotulos: Vec<(String, String)> = lista
+        .iter()
+        .map(|m| {
+            let no_plano = match ia {
+                Ia::Chatgpt => modelo_chatgpt_no_plano(m.id, planos.chatgpt),
+                _ => modelo_gemini_no_plano(m.id, planos.google),
+            } != Some(false);
+            let mut n = m.nome.to_string();
+            if ia == Ia::Gemini && m.so_planos_altos {
+                n.push_str(" (AI Pro/Ultra)");
+            }
+            if !no_plano {
+                n = format!("{n} {}", tr!("(não incluído no seu plano)"));
+            }
+            (m.id.to_string(), n)
+        })
+        .collect();
+    let mut opcoes: Vec<(&str, &str)> = vec![("", padrao)];
+    opcoes.extend(rotulos.iter().map(|(k, n)| (k.as_str(), n.as_str())));
+    opcoes.push((MODELO_OUTRO, tr!("Outro")));
+    let grupo = format!("outras-ias-modelo-{}", ia.chave());
+    let vai = if valendo.is_empty() {
+        match ia {
+            Ia::Chatgpt => tr!("Sem -m: o modelo padrão do seu Codex CLI.").to_string(),
+            _ => tr!("Sem --model: o modelo padrão do seu Antigravity CLI.").to_string(),
+        }
+    } else {
+        match ia {
+            Ia::Chatgpt => trf!("Vai como codex exec -m {modelo}.", modelo = valendo),
+            _ => trf!("Vai como agy --model {modelo} (o esforço faz parte do id).", modelo = valendo),
+        }
+    };
+    let dica = match ia {
+        Ia::Chatgpt => tr!("Os ids estão na página de modelos do Codex; em Outro, qualquer id que o seu Codex aceite."),
+        _ => tr!("Para ver os ids da sua conta, rode agy models no terminal. Vale só pelo Antigravity CLI (o gerar_imagem usa a ferramenta de imagem do agy, sem este modelo)."),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div().flex().items_center().gap(px(8.)).child(div().flex_none().text_color(t.texto).child(tr!("Modelo"))).child(escolhas(t, &grupo, &opcoes, escolha, move |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| match ia {
+                    Ia::Chatgpt => p.outras_ias.modelo_chatgpt = k,
+                    _ => p.outras_ias.modelo_gemini = k,
+                })
+            })),
+        )
+        .when(escolha == MODELO_OUTRO, |d| d.when_some(campos.modelo_outro(ia), |d, c| d.child(div().max_w(px(420.)).child(Input::new(c)))))
+        .when(!valendo.is_empty() && !ponte_ias::ajustes::modelo_valido(&valendo), |d| d.child(div().text_size(px(12.)).text_color(t.aviso).child(tr!("Esse id não vale: use só letras, números e . _ - / :"))))
+        .when(ia == Ia::Gemini && cli == Cli::GeminiCli && !valendo.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(t.aviso).child(tr!("Pelo Gemini CLI o modelo escolhido não vai (os ids são do agy)."))))
+        .child(pequeno(t, format!("{vai} {dica}")))
+}
+
+/// Outras IAs > Suas IAs: as IAs cadastradas (cada uma com o estado, o modo, Editar e Remover) e o formulário de
+/// Adicionar IA (o mesmo do Editar).
+fn item_suas_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Campos) -> Item {
+    use ponte_ias::ajustes::{Cli, MAX_PROPRIAS};
+    use ponte_ias::{Ia, Modo};
+    let o = &p.outras_ias;
+    let codex = crate::outras_ias::achado(Ia::Chatgpt);
+    let rascunho = campos.rascunho.borrow().clone();
+    let opcoes_do_modo = [(Modo::Desligado.chave(), tr!("Desligado")), (Modo::Pedir.chave(), tr!("Só quando eu pedir")), (Modo::Auto.chave(), tr!("Automático"))];
+    let mut lista = div().flex().flex_col().gap(px(10.)).max_w(px(760.));
+    for x in &o.proprias {
+        let Some(ia) = Ia::da_chave(&x.id) else { continue };
+        let cadastro = x.cadastro();
+        let mut faltas: Vec<String> = Vec::new();
+        if codex.is_none() {
+            faltas.push(tr!("Codex CLI não instalado").to_string());
+        }
+        if let Err(e) = cadastro.conferir() {
+            faltas.push(e);
+        } else if !crate::outras_ias::tem_chave(o, ia) {
+            faltas.push(trf!("Falta a variável de ambiente {var}", var = cadastro.variavel));
+        }
+        let modo = o.modo(ia);
+        let estado = if faltas.is_empty() {
+            div().text_color(t.destaque).child(tr!("Pronto"))
+        } else {
+            div().text_color(t.aviso).child(faltas.join(" · "))
+        };
+        let (id_editar, id_remover) = (x.id.clone(), x.id.clone());
+        let (c_editar, c_remover) = (campos.clone(), campos.clone());
+        let editar = x.clone();
+        let detalhe = format!("{} · {} · {}{}", ia.ferramenta(), cadastro.modelo, cadastro.servidor(), if x.imagens { format!(" · {}", tr!("entende imagens")) } else { String::new() });
+        lista = lista.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .p(px(10.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(t.linha)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(x.nome.clone()))
+                        .child(div().text_size(px(12.)).child(estado))
+                        .child(div().flex_1())
+                        .child(botao(t, &format!("outras-ias-editar-{id_editar}"), tr!("Editar")).on_click(move |_, w, cx| c_editar.abrir_formulario(Some(&editar), w, cx)))
+                        .child(botao(t, &format!("outras-ias-remover-{id_remover}"), tr!("Remover")).on_click(move |_, _, cx| {
+                            let id = id_remover.clone();
+                            if c_remover.rascunho.borrow().editando.as_deref() == Some(id.as_str()) {
+                                c_remover.fechar_formulario(cx);
+                            }
+                            Preferencias::mudar(cx, move |p| crate::outras_ias::remover_propria(&mut p.outras_ias, &id));
+                        })),
+                )
+                .child(pequeno(t, detalhe))
+                .when(!x.para_que.trim().is_empty(), |d| d.child(pequeno(t, trf!("Para que serve: {texto}", texto = x.para_que.trim()))))
+                .child(escolhas(t, &format!("outras-ias-propria-{}", x.id), &opcoes_do_modo, modo.chave(), move |k, cx| {
+                    let k = k.to_string();
+                    Preferencias::mudar(cx, move |p| {
+                        if let Some(a) = p.outras_ias.da_mut(ia) {
+                            a.modo = k;
+                        }
+                    })
+                }))
+                .when(modo.ligado(), |d| {
+                    d.child(pequeno(t, trf!("hoje: {n} · limite: {limite} por dia (0 = sem limite)", n = crate::outras_ias::usadas_hoje(ia), limite = x.ia.limite_diario)))
+                }),
+        );
+    }
+    if rascunho.aberto {
+        let c = campos.clone();
+        let (c_salvar, c_cancelar, c_imagens) = (c.clone(), c.clone(), c.clone());
+        let titulo = if rascunho.editando.is_some() { tr!("Editar IA") } else { tr!("Adicionar IA") };
+        let campo = |rotulo: &str, e: &Entity<InputState>| linha_rotulada(t, rotulo, div().flex_1().max_w(px(480.)).child(Input::new(e)));
+        lista = lista.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .p(px(10.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(t.linha_forte)
+                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(titulo))
+                .child(campo(tr!("Nome"), &c.ia_nome))
+                .child(campo(tr!("Endereço da API"), &c.ia_url))
+                .child(campo(tr!("Variável da chave"), &c.ia_variavel))
+                .child(campo(tr!("Modelo"), &c.ia_modelo))
+                .child(campo(tr!("Para que serve"), &c.ia_para_que))
+                .child(campo(tr!("Chamadas por dia"), &c.ia_limite))
+                .child(
+                    div()
+                        .id("outras-ias-imagens")
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            let mut r = c_imagens.rascunho.borrow_mut();
+                            r.imagens = !r.imagens;
+                            drop(r);
+                            cx.refresh_windows();
+                        })
+                        .child(trilho(rascunho.imagens, t))
+                        .child(div().text_color(t.texto).child(tr!("Entende imagens (as imagens dadas vão anexadas)"))),
+                )
+                .when_some(rascunho.erro.clone(), |d, e| d.child(div().text_size(px(12.)).text_color(t.erro).child(e)))
+                .child(pequeno(
+                    t,
+                    tr!("O endereço é o da API do serviço, sem o /responses (por exemplo https://api.exemplo.com/v1). A variável é o nome de uma variável de ambiente sua com a chave (por exemplo DEEPSEEK_API_KEY): no Windows, rode num terminal setx DEEPSEEK_API_KEY \"sua-chave\" e reabra o Crew. O nome da ferramenta (pedir_ao_…) sai do nome e não muda depois."),
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(botao(t, "outras-ias-salvar", tr!("Salvar")).on_click(move |_, _, cx| c_salvar.salvar_formulario(cx)))
+                        .child(botao(t, "outras-ias-cancelar", tr!("Cancelar")).on_click(move |_, _, cx| c_cancelar.fechar_formulario(cx))),
+                ),
+        );
+    } else if o.proprias.len() < MAX_PROPRIAS {
+        let c = campos.clone();
+        lista = lista.child(div().flex().child(botao(t, "outras-ias-adicionar", tr!("Adicionar IA")).on_click(move |_, w, cx| c.abrir_formulario(None, w, cx))));
+    } else {
+        lista = lista.child(pequeno(t, trf!("No máximo {n} IAs cadastradas.", n = MAX_PROPRIAS)));
+    }
+    if codex.is_none() {
+        lista = lista.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .child(div().text_color(t.aviso).child(tr!("Precisa do Codex CLI instalado.")))
+                .child(botao(t, "instalar-codex-suas-ias", tr!("Como instalar")).on_click(|_, _, cx| crate::links_ui::abrir(Cli::Codex.pagina_de_instalacao(), true, None, cx))),
+        );
+    }
+    Item::novo(
+        Categoria::OutrasIas,
+        tr!("Suas IAs"),
+        tr!("Outras IAs pelo seu Codex CLI: qualquer serviço que ofereça a Responses API da OpenAI (/v1/responses), porque a chamada passa pelo Codex CLI (os que só têm o Chat Completions não funcionam). A chave fica numa variável de ambiente que você cria; o Crew só confere se ela existe, sem ler nem guardar o valor. O pedido e os arquivos lidos vão para esse serviço. Cada uma vira uma ferramenta pedir_ao_… para o Claude Code, e em Quem faz o quê só entra se você escolher. Vale para as sessões abertas depois."),
+        lista,
+    )
 }
 
 /// Outras IAs > Seus planos: o plano do ChatGPT e o do Google (sem escolha, o automático: Gratuito com o programa
@@ -639,7 +874,7 @@ fn item_quem_faz_o_que(t: &Tema, p: &Preferencias) -> Item {
     use ponte_ias::roteamento::{self, Escolha, Tarefa};
     use ponte_ias::Ia;
     let s = crate::outras_ias::situacao(&p.outras_ias);
-    let nome = |ia: Option<Ia>| ia.map(|i| i.nome().to_string()).unwrap_or_else(|| tr!("nenhuma").to_string());
+    let nome = |ia: Option<Ia>| ia.map(|i| s.nome(i).to_string()).unwrap_or_else(|| tr!("nenhuma").to_string());
     let linhas = Tarefa::TODAS.into_iter().map(|tarefa| {
         let rota = roteamento::rota(tarefa, &s, &p.outras_ias.quem_faz_o_que);
         let k = tarefa.chave();
@@ -662,10 +897,11 @@ fn item_quem_faz_o_que(t: &Tema, p: &Preferencias) -> Item {
                 .child(pequeno(t, traducao::traduzir(rota.motivo).to_string()));
         } else {
             let e = p.outras_ias.quem_faz_o_que.get(k).copied().unwrap_or_default();
-            let mut opcoes: Vec<(&str, &str)> = s.opcoes(tarefa).into_iter().map(|ia| (ia.chave(), ia.nome())).collect();
+            let mut opcoes: Vec<(&str, &str)> = s.opcoes(tarefa).into_iter().map(|ia| (ia.chave(), s.nome(ia))).collect();
             opcoes.push(("nenhuma", tr!("nenhuma")));
             let chave = |ia: Option<Ia>| ia.map(|i| i.chave()).unwrap_or("nenhuma");
-            let da_chave = |k: &str| Ia::TODAS.into_iter().find(|i| i.chave() == k);
+            // "nenhuma" é um id reservado: nunca o de uma cadastrada
+            let da_chave = |k: &str| if k == "nenhuma" { None } else { Ia::da_chave(k) };
             d = d
                 .child(linha_rotulada(t, tr!("Principal"), escolhas(t, &format!("outras-ias-principal-{k}"), &opcoes, chave(e.principal), move |c, cx| {
                     let ia = da_chave(c);
@@ -676,7 +912,7 @@ fn item_quem_faz_o_que(t: &Tema, p: &Preferencias) -> Item {
                     Preferencias::mudar(cx, move |p| p.outras_ias.quem_faz_o_que.entry(k.to_string()).or_default().alternativa = ia)
                 })))
                 .children(e.principal.into_iter().chain(e.alternativa).filter(|ia| !s.pode(*ia, tarefa)).map(|ia| {
-                    div().text_size(px(12.)).text_color(t.aviso).child(trf!("O {ia} não pode fazer isto agora (desligado, sem o programa ou fora do seu plano): vale a outra escolha.", ia = ia.nome()))
+                    div().text_size(px(12.)).text_color(t.aviso).child(trf!("O {ia} não pode fazer isto agora (desligado, sem o programa ou fora do seu plano): vale a outra escolha.", ia = s.nome(ia)))
                 }))
                 .child(div().flex().items_center().gap(px(8.)).child(pequeno(t, trf!("Vale agora: {principal} · alternativa: {alternativa}", principal = nome(rota.principal), alternativa = nome(rota.alternativa)))).child(
                     botao(t, &format!("outras-ias-recomendado-{k}"), tr!("Voltar ao recomendado")).on_click(move |_, _, cx| {
@@ -696,7 +932,7 @@ fn item_quem_faz_o_que(t: &Tema, p: &Preferencias) -> Item {
     Item::novo(
         Categoria::OutrasIas,
         tr!("Quem faz o quê"),
-        tr!("Para cada tipo de tarefa, a IA que o Claude chama primeiro e a alternativa, se a primeira falhar ou estiver sem cota, entre as ligadas e prontas. O Recomendado segue os seus planos e muda quando eles mudam; Mudar fixa a sua escolha. A tabela vai ao Claude no guia, e a ferramenta gerar_imagem segue a linha Gerar imagem. Vale para as sessões abertas depois."),
+        tr!("Para cada tipo de tarefa, a IA que o Claude chama primeiro e a alternativa, se a primeira falhar ou estiver sem cota, entre as ligadas e prontas. O Recomendado segue os seus planos e muda quando eles mudam; Mudar fixa a sua escolha. As IAs que você cadastrou só entram aqui pela sua escolha (nunca são recomendadas). A tabela vai ao Claude no guia, e a ferramenta gerar_imagem segue a linha Gerar imagem. Vale para as sessões abertas depois."),
         div().flex().flex_col().gap(px(12.)).max_w(px(760.)).children(linhas),
     )
 }
@@ -827,6 +1063,52 @@ fn itens(
                 let k = k.to_string();
                 Preferencias::mudar(cx, move |p| p.modo_inicial = k)
             }),
+        ));
+    }
+    {
+        let opcoes = [
+            ("", tr!("Padrão do Claude Code")),
+            ("fable", "Fable"),
+            ("opus", "Opus"),
+            ("opus[1m]", tr!("Opus (1M de contexto)")),
+            ("sonnet", "Sonnet"),
+            ("sonnet[1m]", tr!("Sonnet (1M de contexto)")),
+            ("haiku", "Haiku"),
+        ];
+        v.push(Item::novo(
+            C::Sessoes,
+            tr!("Modelo inicial"),
+            tr!("O modelo das conversas novas, no terminal e na conversa (o mais novo de cada família). No padrão do Claude Code, vale o model das configurações dele. Dá para trocar numa conversa aberta (/model ou o seletor da conversa); uma conversa retomada volta com o modelo que tinha."),
+            escolhas(t, "modelo-inicial", &opcoes, p.modelo_inicial(), |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.modelo_inicial = k)
+            }),
+        ));
+    }
+    {
+        let opcoes = [
+            ("", tr!("Padrão do Claude Code")),
+            ("low", tr!("Baixo")),
+            ("medium", tr!("Médio")),
+            ("high", tr!("Alto")),
+            ("xhigh", tr!("Extra alto")),
+            ("max", tr!("Máximo")),
+        ];
+        v.push(Item::novo(
+            C::Sessoes,
+            tr!("Esforço inicial"),
+            tr!("Quanto o Claude pensa nas conversas novas (o --effort do Claude Code): mais esforço, respostas mais cuidadosas e mais lentas, gastando mais do plano. Uma conversa retomada volta com o esforço que tinha."),
+            escolhas(t, "esforco-inicial", &opcoes, p.esforco_inicial(), |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.esforco_inicial = k)
+            }),
+        ));
+        v.push(Item::sim_nao(
+            C::Sessoes,
+            tr!("Claude in Chrome"),
+            tr!("As sessões abrem com o --chrome do Claude Code: o agente usa o seu Chrome (abre páginas, clica, preenche, lê o console), com a extensão Claude in Chrome instalada nele e a sua conta. Sem a extensão, nada muda. Vale para as sessões abertas depois."),
+            p.chrome(),
+            |_, cx| Preferencias::mudar(cx, |p| p.chrome = Some(!p.chrome())),
         ));
     }
     {

@@ -103,6 +103,33 @@ digitar do Claude.
   Codex 0.174 com o Responses API (`wire_api = "responses"`) e esse modelo foi conferido respondendo de verdade; os
   outros modelos, não. Com o Codex do npm, o Crew roda o `codex.exe` do pacote direto (os argumentos não passam
   pelo cmd.exe).
+- **O modelo de cada IA:** nas mesmas Configurações, o ChatGPT e o Gemini (pelo `agy`) têm um seletor de modelo:
+  "Padrão do Codex"/"Padrão do Antigravity" (o programa escolhe), os modelos da documentação de cada um (os que o seu
+  plano não inclui aparecem marcados) ou "Outro", um id livre. O escolhido vai como `-m` ao Codex e `--model` ao `agy`
+  (não ao gerar imagem) e é dito ao Claude no guia.
+- **Suas IAs (opcional):** em Configurações > Outras IAs > Suas IAs, "Adicionar IA" cadastra outro serviço que fale a
+  Responses API da OpenAI (`/v1/responses`): o nome, o endereço `https://…/v1`, a variável de ambiente com a chave, o
+  modelo, se aceita imagens e para que serve. Cada uma vira a ferramenta `pedir_ao_<id>`, que roda o seu Codex CLI
+  com o provedor só daquela chamada, como o Nemotron, e entra em Quem faz o quê só se você escolher. Guarde a chave
+  com `setx NOME "valor"` num terminal e reabra o Crew; o Crew só confere se a variável existe. O pedido e os
+  arquivos lidos vão para esse serviço. Serviços que só oferecem o Chat Completions não funcionam (o Codex não o usa
+  mais). Nenhum serviço de terceiros foi conferido de verdade por esse caminho.
+- **Uma sessão com outra IA (opcional):** no painel do projeto (a setinha do "Nova sessão" troca a IA do botão: Claude Code, ChatGPT, Gemini, Nemotron ou uma cadastrada) e no
+  menu do projeto na barra lateral, uma sessão que roda o programa da outra IA no terminal, na pasta do projeto, no
+  lugar do Claude Code: o `codex` (ChatGPT), o `agy` (Gemini), o `codex` com o provedor da NVIDIA (Nemotron) ou o
+  de uma IA que você cadastrou, cada uma com o modelo das Configurações. Só aparecem as prontas: o Codex achado, o
+  `agy` achado, o Codex e a variável da chave (`NVIDIA_API_KEY` ou a da cadastrada; o Crew só confere se ela
+  existe). É o programa de verdade, com a sua conta e as aprovações dele
+  (o Crew nunca passa opção que pule as aprovações). No escritório, o agente veste a camisa do outro time (verde do
+  ChatGPT, azul do Gemini, verde-amarelado da NVIDIA) e trabalha enquanto o terminal escreve. Fechado o app, a sessão
+  continua; depois de reiniciar o computador, volta nova, na mesma pasta,
+  sem retomar a conversa de antes. Não há nela o que é do Claude Code: filtros e transcript, histórico da pasta,
+  retomar e bifurcar, trocar de modo, a conversa nativa, a fila, os pedidos de permissão do app, o Remote Control e o
+  aviso de "concluiu".
+- **O cabeçalho do projeto na barra lateral:** com o mouse em cima, o "+" (Nova conversa neste projeto: o Claude Code
+  numa sessão nova na pasta) e o "⋯", que abre o mesmo menu do botão direito: Nova conversa, Nova sessão com (as IAs
+  prontas), Abrir na IDE, Abrir pasta no Explorador de Arquivos, Abrir terminal na pasta, Git (num repositório),
+  Copiar caminho e os de antes (recolher, renomear, grupos, fixar).
 - **Ferramentas de imagem locais:** do mesmo servidor, o Claude Code ganha `pixelizar_imagem` (deixa uma imagem, um
   rascunho gerado por IA ou um pixel art ampliado, em pixel art limpo: acha a grade sozinho ou usa o tamanho dado, fica
   com a cor dominante de cada célula, passa para uma paleta `.gpl`/`.hex`/de imagem ou reduz a N cores e tira o fundo)
@@ -121,6 +148,9 @@ digitar do Claude.
   (`/config`, `/resume`…) só existem no terminal. Depois de cada resposta, a caixa vazia mostra apagado o próximo
   pedido que o Claude Code prevê, e o Tab o põe na caixa (Configurações > Sessões > "Sugestões de próximo pedido";
   gasta um pouco da cota do plano).
+- As conversas novas abrem com o modo de permissão, o modelo e o esforço escolhidos em Configurações > Sessões ("Modo
+  de permissão inicial", "Modelo inicial" e "Esforço inicial"; no padrão, vale o do Claude Code). Uma conversa
+  retomada volta com o que tinha.
 - **Barra da sessão enxuta**: à direita ficam o histórico da pasta, a busca, o botão do terminal do sistema (abre o
   terminal do seu computador na pasta da sessão, para rodar comandos sem o Claude: no Linux o da variável `TERMINAL`
   ou o `xdg-terminal-exec`; no Windows o Windows Terminal ou o PowerShell; no macOS o Terminal) e o "⋯", com Mover
@@ -282,8 +312,8 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 - As outras IAs vêm desligadas. Ligadas, quem fala com a OpenAI e o Google são o Codex CLI e o Antigravity CLI (ou o
   Gemini CLI) instalados por você, com as suas contas, e só quando o Claude Code chama a ferramenta (com a permissão
   dele). O Nemotron também vai pelo seu Codex CLI, para a API da NVIDIA, com a chave da sua variável de ambiente
-  (que o Crew não lê nem guarda): o pedido e os arquivos lidos vão para os servidores da NVIDIA.
-  dele).
+  (que o Crew não lê nem guarda): o pedido e os arquivos lidos vão para os servidores da NVIDIA. As IAs que você
+  cadastrar em Suas IAs vão do mesmo jeito para o endereço que você deu, com a chave da variável que você escolheu.
 - As ferramentas de imagem locais (pixelizar e comparar imagens) não falam com nada: leem e gravam arquivos neste
   computador.
 

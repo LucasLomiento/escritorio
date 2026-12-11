@@ -186,6 +186,9 @@ fn tipo(m: &Value) -> String {
     if m["type"] == "user" { "user".into() } else { m["request"]["subtype"].as_str().unwrap_or("?").to_string() }
 }
 
+// as sessões de outras IAs (o programa da IA no lugar do Claude Code)
+mod outras_ias;
+
 // ---------------------------------------------------------------- abrir
 
 #[test]
@@ -493,6 +496,7 @@ fn app_reaberto_o_diario_remonta_o_estado_e_o_pedido_em_aberto_volta() {
         started_at: 1,
         exited_at: Some(5),
         exit_code: Some(1),
+        outra_ia: None,
     };
     assert_eq!(b.sessoes.adotar_processos(vec![(info.clone(), proc.clone() as Arc<dyn Processo>, 100, 30)]), 1);
     let e = b.sessoes.estado(&info.id).unwrap();
@@ -865,6 +869,39 @@ fn responder_ultimo(p: &Falso, subtipo: &str, erro: Option<&str>) {
         None => p.out(json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": {}}})),
         Some(e) => p.out(json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": e}})),
     }
+}
+
+#[test]
+fn modelo_e_esforco_iniciais_das_configuracoes_so_nas_conversas_novas() {
+    let pref = Arc::new(Mutex::new((String::new(), String::new())));
+    let (p1, p2) = (pref.clone(), pref.clone());
+    let b = banco(move |c| {
+        c.modelo_inicial = Some(Arc::new(move || p1.lock().unwrap().0.clone()));
+        c.esforco_inicial = Some(Arc::new(move || p2.lock().unwrap().1.clone()));
+    });
+    // vazio: o padrão do Claude Code (nenhum argumento)
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Terminal), ..nova(&b) }).unwrap();
+    assert!(b.spec(0).args.is_empty());
+    // no terminal e na conversa nativa
+    *pref.lock().unwrap() = ("sonnet[1m]".into(), "xhigh".into());
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Terminal), ..nova(&b) }).unwrap();
+    assert_eq!(b.spec(1).args, ["--model", "sonnet[1m]", "--effort", "xhigh"]);
+    b.sessoes.criar(nova(&b)).unwrap();
+    let args = b.spec(2).args.clone();
+    assert!(args.windows(2).any(|w| w == ["--model", "sonnet[1m]"]) && args.windows(2).any(|w| w == ["--effort", "xhigh"]), "{args:?}");
+    // o que não presta não vai
+    *pref.lock().unwrap() = ("x --y".into(), "ultra".into());
+    b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Terminal), ..nova(&b) }).unwrap();
+    assert!(b.spec(3).args.is_empty());
+    // retomar não usa a preferência
+    *pref.lock().unwrap() = ("opus".into(), "max".into());
+    b.agentes.lock().unwrap().insert("acc:1".into(), AgenteRef { id: "acc:1".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
+    let proj = b.conta_dir().join("projects").join("-x");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join(format!("{SID}.jsonl")), "{}
+").unwrap();
+    b.sessoes.retomar("acc:1", Abrir { modo: Some(ModoSessao::Terminal), ..Default::default() }).unwrap();
+    assert_eq!(b.spec(4).args, ["--resume", SID]);
 }
 
 #[test]

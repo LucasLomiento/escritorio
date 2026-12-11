@@ -371,11 +371,16 @@ fn selecionar_varios_arquivos_na_lista() {
     assert_eq!(selecao(&ide, vcx), ["a.txt", "b.txt", "c.txt"]);
     clicar_com(vcx, "git-mud:b.txt", Modifiers::control());
     assert_eq!(selecao(&ide, vcx), ["a.txt", "c.txt"]);
-    // o botão direito num da seleção vale para os dois
+    // o botão direito num da seleção vale para os dois (ao abrir a aba, os três entraram no commit)
+    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt\nb.txt\nc.txt");
     clicar_direito(vcx, "git-mud:c.txt");
-    clicar(vcx, "menu:Incluir 2 arquivos no commit");
+    clicar(vcx, "menu:Tirar 2 arquivos do commit");
     assert_eq!(erro(&ide, vcx), None);
-    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt\nc.txt");
+    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "b.txt");
+    clicar_direito(vcx, "git-mud:a.txt");
+    clicar(vcx, "menu:Incluir 2 arquivos no commit");
+    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt\nb.txt\nc.txt");
+    clicar(vcx, "git-caixa:b.txt");
     clicar_direito(vcx, "git-mud:a.txt");
     clicar(vcx, "menu:Tirar 2 arquivos do commit");
     assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "");

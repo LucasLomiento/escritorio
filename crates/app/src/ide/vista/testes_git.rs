@@ -93,9 +93,9 @@ fn selecionar_commitar_e_desfazer() {
     escrever(&d, "b.txt", "novo\n");
     let mut cx = TestAppContext::single();
     let (ide, vcx) = abrir_painel(&mut cx, &d);
-    // nada no commit: o botão fica parado
-    assert!(!ide.read_with(vcx, |i, cx| i.pode_commitar(cx)));
-    clicar(vcx, "git-caixa:a.txt");
+    // ao abrir a aba, com nada no commit, tudo entra (o "todos" vem marcado); o b sai pela caixa dele
+    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt\nb.txt");
+    clicar(vcx, "git-caixa:b.txt");
     assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt");
     let m = ide.read_with(vcx, |i, _| i.git.as_ref().unwrap().mudancas.iter().map(|m| (m.caminho.clone(), m.indice)).collect::<Vec<_>>());
     assert_eq!(m, vec![("a.txt".into(), true), ("b.txt".into(), false)]);
@@ -126,7 +126,10 @@ fn ctrl_enter_faz_o_commit_de_todos() {
     escrever(&d, "novo.txt", "n\n");
     let mut cx = TestAppContext::single();
     let (ide, vcx) = abrir_painel(&mut cx, &d);
-    // "selecionar todos"
+    // ao abrir a aba, tudo já entrou; o "todos" tira todos e põe de volta
+    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt\nnovo.txt");
+    clicar(vcx, "git-todos");
+    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "");
     clicar(vcx, "git-todos");
     assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt\nnovo.txt");
     escrever_resumo(vcx, "Tudo");
@@ -465,4 +468,28 @@ fn edicao_da_conversa_abre_o_diff_ou_o_arquivo() {
     vcx.update(|w, _| w.refresh());
     redesenhar(vcx);
     assert_eq!(ide.read_with(vcx, |i, _| i.ativas[0].clone()).as_deref(), Some("arquivo:b.txt"));
+}
+
+#[test]
+fn ao_abrir_a_aba_a_escolha_feita_fica_e_o_commit_vem_antes_da_lista() {
+    let d = repo("escolha-feita", &[("a.txt", "a\n")]);
+    escrever(&d, "a.txt", "a2\n");
+    escrever(&d, "b.txt", "b\n");
+    // só o a já estava no commit (escolha de antes): abrir a aba não muda nada
+    g(&d, &["add", "a.txt"]);
+    let mut cx = TestAppContext::single();
+    let (_ide, vcx) = abrir_painel(&mut cx, &d);
+    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt");
+    // a caixa de commit (resumo até o botão) fica entre o topo e a lista
+    let botao = caixa(vcx, "git-commit".into());
+    assert!(caixa(vcx, "git-resumo".into()).bottom() <= botao.top());
+    assert!(botao.bottom() <= caixa(vcx, "git-todos".into()).top());
+    // sair e voltar à aba, com tudo tirado: tudo entra de novo
+    clicar(vcx, "git-todos");
+    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt\nb.txt");
+    clicar(vcx, "git-todos");
+    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "");
+    clicar(vcx, "ide-p-arquivos");
+    clicar(vcx, "ide-p-alteracoes");
+    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt\nb.txt");
 }

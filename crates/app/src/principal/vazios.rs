@@ -14,6 +14,12 @@ pub struct ArrastoSala {
     pub id: String,
 }
 
+/// Um projeto vazio arrastado pelo cabeçalho na barra lateral (para mudar a ordem dos projetos vazios).
+#[derive(Clone)]
+pub struct ArrastoVazio {
+    pub id: String,
+}
+
 impl Principal {
     /// O arquivo dos projetos vazios: ao lado do `interface.json` (nos testes, na pasta temporária dele).
     pub(super) fn arquivo_vazios(&self) -> std::path::PathBuf {
@@ -28,8 +34,38 @@ impl Principal {
 
     /// O primeiro nível da barra lateral: os projetos vazios e as salas de fora (buscando, a lista plana).
     pub(super) fn itens_da_lateral(&self, snap: &OfficeSnapshot, filtro: &modelo::Filtro) -> Vec<ItemLateral> {
-        // na ordem escolhida arrastando (`snap_na_ordem`)
-        vz::itens_da_lateral(&self.snap_na_ordem(snap), filtro, Self::casa(snap).as_deref(), &self.soltas_pela_pasta(snap), &self.vazios)
+        // na ordem escolhida arrastando (`snap_na_ordem`; as conversas, `ordem_lateral`)
+        let mut itens = vz::itens_da_lateral(&self.snap_na_ordem(snap), filtro, Self::casa(snap).as_deref(), &self.soltas_pela_pasta(snap), &self.vazios);
+        crate::ordem_lateral::aplicar(&mut itens, &self.ordem_agentes);
+        itens
+    }
+
+    /// Um projeto vazio solto sobre outro: muda de lugar com ele (descendo, fica depois; subindo, antes). Os projetos
+    /// vazios ficam em cima, na ordem do arquivo deles.
+    pub(super) fn reordenar_vazio(&mut self, arrastado: &str, alvo: &str, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.vazios.iter().map(|v| v.id.clone()).collect();
+        let Some(ordem) = mover_na_lista(ids, arrastado, alvo) else { return };
+        self.vazios.sort_by_key(|v| ordem.iter().position(|x| *x == v.id));
+        self.gravar_vazios(cx);
+        cx.notify();
+    }
+
+    /// Uma conversa solta sobre outra da mesma sala: muda de lugar com ela e, se a outra está noutro grupo (`projeto`),
+    /// vai para o grupo dela.
+    pub(super) fn reordenar_agente(&mut self, arrastado: &str, alvo: &str, sala: &str, projeto: Option<String>, cx: &mut Context<Self>) {
+        let snap = self.escritorio.read(cx).snapshot.clone();
+        if snap.agents.iter().find(|a| a.id == arrastado).is_some_and(|a| a.project != projeto) {
+            self.mover_para_projeto(arrastado.to_string(), projeto, cx);
+        }
+        let filtro = modelo::Filtro { consulta: self.consulta.clone(), ..Default::default() };
+        let itens = self.itens_da_lateral(&snap, &filtro);
+        let Some(irmaos) = crate::ordem_lateral::agentes_da_sala(&itens, sala) else { return };
+        // só as conversas que ainda existem ficam na lista
+        self.ordem_agentes.retain(|id| snap.agents.iter().any(|a| &a.id == id));
+        if crate::ordem_lateral::reordenar(&mut self.ordem_agentes, &irmaos, arrastado, alvo) {
+            self.gravar_interface();
+            cx.notify();
+        }
     }
 
     /// Abre o que está acima da sala na barra lateral (as salas-mães e o projeto vazio), para ela aparecer.
@@ -88,6 +124,19 @@ impl Principal {
             }))
             .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                 this.menu_do_vazio(&menu, f32::from(e.position.x), f32::from(e.position.y), cx);
+            }))
+            // arrastar o cabeçalho muda a ordem dos projetos vazios (solto noutro, com a linha de onde ele entra)
+            .on_drag(ArrastoVazio { id: id.clone() }, {
+                let nome = v.nome.clone();
+                move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome.clone() })
+            })
+            .drag_over::<ArrastoVazio>({
+                let (alvo, ordem) = (id.clone(), self.vazios.iter().map(|v| v.id.clone()).collect::<Vec<_>>());
+                move |s, a, _, _| linha_de_soltar(s, &ordem, &a.id, &alvo, true, t.destaque)
+            })
+            .on_drop(cx.listener({
+                let alvo = id.clone();
+                move |this, a: &ArrastoVazio, _, cx| this.reordenar_vazio(&a.id, &alvo, cx)
             }))
             // soltar um projeto arrastado aqui o põe dentro
             .drag_over::<ArrastoSala>(move |s, _, _, _| s.bg(t.selecionado))
