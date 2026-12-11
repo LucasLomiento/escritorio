@@ -434,3 +434,15 @@ Uma sessão que roda o programa interativo de outra IA no terminal, na pasta do 
 - Perguntas: círculo (uma escolha) ou caixinha (várias, `multiSelect`), "Outro…" com a resposta em texto livre (Enter
   usa, Esc desiste) e "N de M respondidas"; uma pergunta só, de uma escolha só, responde no clique.
 
+
+## O agente usa o computador e o Chrome (0.1.39)
+
+- Controle do computador (Configurações > Outras IAs, ligado por padrão, só no Windows): o servidor do Bullpen dá ao
+  Claude Code as ferramentas `computer_screenshot` (a tela inteira reduzida, ou um trecho em detalhe com `region`),
+  `computer_click`, `computer_move`, `computer_drag`, `computer_scroll`, `computer_type`, `computer_key` e
+  `computer_wait` (`crates/ponte-ias/src/computador`). As coordenadas são as da captura; o servidor leva para os pixels
+  de verdade (DPI por monitor, vários monitores). Cada ação devolve uma captura nova e passa pela permissão do Claude
+  Code; o registro anota a ferramenta, nunca o texto digitado. Ligado, o servidor vai às sessões mesmo sem nenhuma IA.
+  Os testes usam uma máquina de mentira (não mexem no mouse nem no teclado).
+- Claude in Chrome (Configurações > Sessões, ligado por padrão): as sessões abrem com o `--chrome` do Claude Code, que
+  usa o Chrome da pessoa com a extensão dela.

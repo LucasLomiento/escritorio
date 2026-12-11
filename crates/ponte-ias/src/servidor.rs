@@ -214,6 +214,10 @@ impl Servidor {
         if self.ajustes.ferramentas_de_imagem {
             v.extend(crate::imagens::definicoes());
         }
+        // o controle do computador, se ligado (e onde há como)
+        if self.ajustes.controle_do_computador {
+            v.extend(crate::computador::definicoes());
+        }
         v
     }
 
@@ -235,6 +239,11 @@ impl Servidor {
             let a = params.get("arguments").cloned().unwrap_or(Value::Null);
             let r = crate::imagens::atender(nome, &a, &self.pasta, &self.ajustes.dados);
             // cancelada: o cliente não espera resposta
+            return (!cancelado.load(Ordering::SeqCst)).then_some(r);
+        }
+        if self.ajustes.controle_do_computador && crate::computador::disponivel() && crate::computador::FERRAMENTAS.contains(&nome) {
+            let a = params.get("arguments").cloned().unwrap_or(Value::Null);
+            let r = crate::computador::atender(nome, &a, &self.pasta, &self.ajustes.dados);
             return (!cancelado.load(Ordering::SeqCst)).then_some(r);
         }
         // só as prontas desta sessão (o nome que chega não cria nada)

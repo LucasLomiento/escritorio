@@ -18,7 +18,9 @@
 //!   tabela; a imagem copiada em PNG para a pasta da sessão);
 //! - [`sessao`]: as sessões de outras IAs no terminal do app (o programa interativo da IA no lugar do Claude Code);
 //! - [`imagens`]: as ferramentas de imagem locais (`pixelizar_imagem` e `comparar_imagens`), sem IA nenhuma; ligadas, o
-//!   servidor vai às sessões mesmo sem nenhuma IA ligada.
+//!   servidor vai às sessões mesmo sem nenhuma IA ligada;
+//! - [`computador`]: o controle do computador (`computer_*`: ver a tela, o mouse e o teclado), só neste computador e
+//!   pela permissão do Claude Code; ligado, o servidor também vai às sessões sem nenhuma IA.
 //!
 //! Nada aqui fala com a rede: quem fala é o programa do usuário, com a conta dele, quando o Claude Code chama.
 
@@ -27,6 +29,7 @@
 extern crate traducao;
 
 pub mod ajustes;
+pub mod computador;
 pub mod config;
 pub mod contagem;
 pub mod executor;

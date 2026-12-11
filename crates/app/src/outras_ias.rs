@@ -89,12 +89,17 @@ thread_local! {
     pub static PRONTAS_DE_TESTE: std::cell::RefCell<Option<Vec<Ia>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Os argumentos das outras IAs para uma sessão (o `Config::outras_ias` das sessões): lidos das Configurações a cada
-/// abertura.
+/// Os argumentos que o app soma a cada sessão do Claude (o `Config::outras_ias` das sessões), lidos das Configurações
+/// a cada abertura: o servidor do Bullpen (as outras IAs, as ferramentas de imagem e o controle do computador) e o
+/// `--chrome` (o Claude in Chrome).
 pub fn args_do_claude(_cwd: &str) -> Vec<String> {
     let p = Preferencias::carregar();
     let ajustes = p.outras_ias.ajustes(pasta_de_dados(), &p.idioma, planos(&p.outras_ias));
-    ponte_ias::config::args_do_claude(ajustes, &p.outras_ias.guia, servidor().as_deref(), path_de_busca().as_deref())
+    let mut v = ponte_ias::config::args_do_claude(ajustes, &p.outras_ias.guia, servidor().as_deref(), path_de_busca().as_deref());
+    if p.chrome() {
+        v.push("--chrome".into());
+    }
+    v
 }
 
 /// A variável da chave existe no ambiente do app (a da NVIDIA no Nemotron, a de cada cadastrada)? Só a presença: o valor

@@ -618,6 +618,15 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
         p.outras_ias.imagens_locais(),
         |_, cx| Preferencias::mudar(cx, |p| p.outras_ias.imagens_locais = Some(!p.outras_ias.imagens_locais())),
     ));
+    if ponte_ias::computador::disponivel() {
+        v.push(Item::sim_nao(
+            Categoria::OutrasIas,
+            tr!("Controlar o computador (tela, mouse e teclado)"),
+            tr!("O Claude Code ganha as ferramentas computer_*: vê a tela, move e clica o mouse, arrasta, rola, digita e aperta atalhos, para usar qualquer programa do computador. Cada ação passa pela permissão do Claude Code, como qualquer ferramenta (no modo que aprova sozinho, ele age sem perguntar). Roda só neste computador; nada sai dele. Vale para as sessões abertas depois."),
+            p.outras_ias.controle_do_computador(),
+            |_, cx| Preferencias::mudar(cx, |p| p.outras_ias.computador = Some(!p.outras_ias.controle_do_computador())),
+        ));
+    }
     let guia = campos.guia.clone();
     let ao_padrao = Rc::new(move |w: &mut Window, cx: &mut App| {
         guia.update(cx, |c, cx| c.set_value(ponte_ias::guia::GUIA_PADRAO, w, cx));
@@ -1120,6 +1129,13 @@ fn itens(
                 let k = k.to_string();
                 Preferencias::mudar(cx, move |p| p.esforco_inicial = k)
             }),
+        ));
+        v.push(Item::sim_nao(
+            C::Sessoes,
+            tr!("Claude in Chrome"),
+            tr!("As sessões abrem com o --chrome do Claude Code: o agente usa o seu Chrome (abre páginas, clica, preenche, lê o console), com a extensão Claude in Chrome instalada nele e a sua conta. Sem a extensão, nada muda. Vale para as sessões abertas depois."),
+            p.chrome(),
+            |_, cx| Preferencias::mudar(cx, |p| p.chrome = Some(!p.chrome())),
         ));
     }
     {

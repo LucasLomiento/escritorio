@@ -632,6 +632,10 @@ pub struct Ajustes {
     /// nenhuma, só neste computador. Sem o campo (um app de antes delas), desligadas; o app manda o que está nas
     /// Configurações (ligadas por padrão).
     pub ferramentas_de_imagem: bool,
+    /// O controle do computador (`computer_*`, ver [`crate::computador`]): ver a tela, o mouse e o teclado, só neste
+    /// computador. Sem o campo (um app de antes dele), desligado; o app manda o que está nas Configurações.
+    #[serde(default)]
+    pub controle_do_computador: bool,
     /// Os planos da pessoa (Configurações > Outras IAs > Seus planos): pesam na tabela de quem faz o quê, no guia e na
     /// descrição das ferramentas (ver [`crate::roteamento`]).
     pub planos: crate::roteamento::Planos,

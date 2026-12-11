@@ -52,14 +52,20 @@ pub fn montar(texto: &str, ligadas: &[(Ia, Modo)], s: &Situacao, rotas: &[Rota])
 /// O parágrafo das ferramentas de imagem locais (vai quando elas estão ligadas; a pessoa não edita).
 pub const GUIA_IMAGENS: &str = "Local image tools: the bullpen tools pixelizar_imagem and comparar_imagens run on this computer, with no AI and no daily limit. After generating or receiving an image meant to be pixel art (a sprite or a tile), use pixelizar_imagem to snap it to a clean grid and palette (and a transparent background) and check the preview it returns. For a visual check between two screenshots (before/after), use comparar_imagens first and then interpret the changed regions it lists yourself.";
 
-/// O guia inteiro: o das IAs ([`montar`]) se houver alguma ligada, e o das ferramentas de imagem se ligadas.
-pub fn completo(texto: &str, ligadas: &[(Ia, Modo)], s: &Situacao, rotas: &[Rota], imagens: bool) -> String {
+/// O parágrafo do controle do computador (vai quando ele está ligado; a pessoa não edita).
+pub const GUIA_COMPUTADOR: &str = "Computer control: the bullpen tools computer_screenshot, computer_click, computer_move, computer_drag, computer_scroll, computer_type, computer_key and computer_wait see and drive this computer's screen, mouse and keyboard, so you can use any desktop program (open apps, click buttons, fill forms, check how something looks). Prefer the command line, files and APIs when they can do the job; use the screen for what only works through a graphical interface, or when the user asks you to. Take a screenshot first, act with the coordinates of the latest screenshot, and check the screenshot each action returns before the next one. Never type passwords or confirm payments or purchases without the user's explicit request in this conversation.";
+
+/// O guia inteiro: o das IAs ([`montar`]) se houver alguma ligada, o das ferramentas de imagem e o do controle do
+/// computador, se ligados.
+pub fn completo(texto: &str, ligadas: &[(Ia, Modo)], s: &Situacao, rotas: &[Rota], imagens: bool, computador: bool) -> String {
     let mut g = if ligadas.is_empty() { String::new() } else { montar(texto, ligadas, s, rotas) };
-    if imagens {
-        if !g.is_empty() {
-            g.push_str("\n\n");
+    for (ligado, paragrafo) in [(imagens, GUIA_IMAGENS), (computador, GUIA_COMPUTADOR)] {
+        if ligado {
+            if !g.is_empty() {
+                g.push_str("\n\n");
+            }
+            g.push_str(paragrafo);
         }
-        g.push_str(GUIA_IMAGENS);
     }
     g
 }
@@ -81,12 +87,24 @@ mod testes {
     fn o_paragrafo_das_imagens_so_quando_ligadas() {
         let s = situacao(PlanoChatgpt::Go, PlanoGoogle::Gratuito, &[Ia::Gemini]);
         let r = tabela(&s, &Escolhas::new());
-        assert_eq!(completo("x", &[], &s, &r, true), GUIA_IMAGENS);
+        assert_eq!(completo("x", &[], &s, &r, true, false), GUIA_IMAGENS);
         let um = [(Ia::Gemini, Modo::Auto)];
-        assert_eq!(completo("x", &um, &s, &r, false), montar("x", &um, &s, &r));
-        let g = completo("", &um, &s, &r, true);
+        assert_eq!(completo("x", &um, &s, &r, false, false), montar("x", &um, &s, &r));
+        let g = completo("", &um, &s, &r, true, false);
         assert!(g.starts_with(GUIA_PADRAO) && g.ends_with(GUIA_IMAGENS));
         assert!(GUIA_IMAGENS.contains("pixelizar_imagem") && GUIA_IMAGENS.contains("comparar_imagens"));
+    }
+
+    #[test]
+    fn o_paragrafo_do_computador_so_quando_ligado() {
+        let s = situacao(PlanoChatgpt::Go, PlanoGoogle::Gratuito, &[]);
+        let r = tabela(&s, &Escolhas::new());
+        assert_eq!(completo("x", &[], &s, &r, false, true), GUIA_COMPUTADOR);
+        assert_eq!(completo("x", &[], &s, &r, true, true), format!("{GUIA_IMAGENS}\n\n{GUIA_COMPUTADOR}"));
+        assert_eq!(completo("x", &[], &s, &r, false, false), "");
+        for f in crate::computador::FERRAMENTAS {
+            assert!(GUIA_COMPUTADOR.contains(f), "o guia não cita {f}");
+        }
     }
 
     #[test]

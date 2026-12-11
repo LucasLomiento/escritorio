@@ -110,8 +110,9 @@ pub fn args_do_claude(ajustes: Ajustes, texto_do_guia: &str, servidor: Option<&P
 pub fn args_do_claude_com(mut ajustes: Ajustes, texto_do_guia: &str, servidor: Option<&Path>, path: Option<&OsStr>, tem_variavel: &dyn Fn(&str) -> bool) -> Vec<String> {
     let ligadas = ligadas(&mut ajustes, path, tem_variavel);
     let Some(servidor) = servidor.filter(|s| s.is_file()) else { return Vec::new() };
-    // as ferramentas de imagem locais também precisam do servidor, mesmo sem nenhuma IA
-    if ligadas.is_empty() && !ajustes.ferramentas_de_imagem {
+    // as ferramentas de imagem locais e o controle do computador também precisam do servidor, mesmo sem nenhuma IA
+    let computador = ajustes.controle_do_computador && crate::computador::disponivel();
+    if ligadas.is_empty() && !ajustes.ferramentas_de_imagem && !computador {
         return Vec::new();
     }
     let servidor = copia_do_servidor(servidor, &ajustes.dados);
@@ -123,7 +124,7 @@ pub fn args_do_claude_com(mut ajustes: Ajustes, texto_do_guia: &str, servidor: O
         Ok(arq) => vec![
             format!("--mcp-config={}", arq.display()),
             "--append-system-prompt".to_string(),
-            guia::completo(texto_do_guia, &ligadas, &situacao, &rotas, ajustes.ferramentas_de_imagem),
+            guia::completo(texto_do_guia, &ligadas, &situacao, &rotas, ajustes.ferramentas_de_imagem, computador),
         ],
         Err(e) => {
             eprintln!("escritorio-ias: não consegui gravar {}: {e}", arquivo(&ajustes.dados).display());
@@ -317,6 +318,27 @@ mod testes {
         // sem o servidor, nada
         let a = Ajustes { dados, ferramentas_de_imagem: true, ..Default::default() };
         assert!(args_do_claude(a, "", None, Some(&path)).is_empty());
+    }
+
+    #[test]
+    fn so_o_controle_do_computador_tambem_passa_o_servidor() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let servidor = programa_falso(dir.path(), "escritorio-ias");
+        let path = std::env::join_paths([&bin]).unwrap();
+        let dados = dir.path().join("dados");
+        let a = Ajustes { dados: dados.clone(), controle_do_computador: true, ..Default::default() };
+        let args = args_do_claude(a, "texto da pessoa", Some(&servidor), Some(&path));
+        if crate::computador::disponivel() {
+            assert_eq!(args.len(), 3);
+            assert_eq!(args[2], guia::GUIA_COMPUTADOR);
+            let mcp: serde_json::Value = serde_json::from_slice(&fs::read(arquivo(&dados)).unwrap()).unwrap();
+            let lidos: Ajustes = serde_json::from_str(mcp["mcpServers"]["bullpen"]["env"]["ESCRITORIO_IAS"].as_str().unwrap()).unwrap();
+            assert!(lidos.controle_do_computador);
+        } else {
+            assert!(args.is_empty());
+        }
     }
 
     #[cfg(windows)]

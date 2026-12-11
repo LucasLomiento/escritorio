@@ -1165,3 +1165,31 @@ fn o_modelo_escolhido_do_chatgpt_e_do_gemini_vai_ao_programa() {
     assert!(erro && texto.starts_with("o modelo do ChatGPT não é válido"), "{texto}");
     s.fechar();
 }
+
+#[test]
+fn controle_do_computador_so_quando_ligado() {
+    let cena = Cena::nova();
+    // desligado (o padrão sem o campo): fora da lista, e chamar é uma ferramenta desconhecida
+    let mut s = Servidor::abrir(&cena, &cena.ajustes(), None);
+    assert!(s.ferramentas(1).is_empty());
+    let (texto, erro) = s.chamar(2, "computer_click", json!({"x": -5, "y": -5}));
+    assert!(erro && texto.contains("ferramenta desconhecida"), "{texto}");
+    s.fechar();
+
+    let mut a = cena.ajustes();
+    a.controle_do_computador = true;
+    let mut s = Servidor::abrir(&cena, &a, None);
+    let r = s.pedir(1, "tools/list", json!({}));
+    let nomes: Vec<String> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+    if ponte_ias::computador::disponivel() {
+        assert_eq!(nomes, ponte_ias::computador::FERRAMENTAS);
+        // fora da tela: o erro volta ao Claude e nada se mexe (o teste não toca no mouse de ninguém)
+        let (texto, erro) = s.chamar(2, "computer_click", json!({"x": -5, "y": -5}));
+        assert!(erro && texto.contains("outside the screenshot"), "{texto}");
+        let (texto, erro) = s.chamar(3, "computer_key", json!({"keys": "ctrl+banana"}));
+        assert!(erro && texto.contains("unknown key"), "{texto}");
+    } else {
+        assert!(nomes.is_empty());
+    }
+    s.fechar();
+}

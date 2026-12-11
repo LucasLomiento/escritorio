@@ -54,6 +54,10 @@ pub struct Preferencias {
     pub modelo_inicial: String,
     /// O esforço das conversas novas: vazio = o padrão do Claude Code (sem `--effort`), ou um dos [`ESFORCOS_INICIAIS`].
     pub esforco_inicial: String,
+    /// O Claude in Chrome nas sessões (o `--chrome` do Claude Code: o agente usa o Chrome da pessoa, com a extensão
+    /// dela). Sem a chave: ligado (ver [`Preferencias::chrome`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chrome: Option<bool>,
     /// Só no Windows: a pasta onde procurar instaladores novos (`Escritorio-<versão>-setup.exe`, ver `atualizacao`);
     /// vazia = desligado. O app não procura versões na internet.
     pub pasta_atualizacoes: String,
@@ -120,6 +124,10 @@ pub struct OutrasIas {
     /// [`OutrasIas::imagens_locais`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imagens_locais: Option<bool>,
+    /// O controle do computador (`computer_*`: ver a tela, o mouse e o teclado). Sem a chave: ligado (ver
+    /// [`OutrasIas::controle_do_computador`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computador: Option<bool>,
     /// O plano do ChatGPT (a chave de `ponte_ias::roteamento::PlanoChatgpt`); vazio = automático: Gratuito com o Codex
     /// instalado, Nenhum sem ele (ver [`OutrasIas::planos`]).
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -260,6 +268,11 @@ impl OutrasIas {
         self.imagens_locais.unwrap_or(true)
     }
 
+    /// O controle do computador está ligado? (Ligado por padrão; só vale onde há como, ver `ponte_ias::computador`.)
+    pub fn controle_do_computador(&self) -> bool {
+        self.computador.unwrap_or(true)
+    }
+
     /// O guia como aparece para editar: o gravado, ou o padrão.
     pub fn texto_do_guia(&self) -> &str {
         if self.guia.trim().is_empty() { ponte_ias::guia::GUIA_PADRAO } else { &self.guia }
@@ -291,6 +304,7 @@ impl OutrasIas {
             modelo_nemotron: self.modelo_nemotron(),
             tempo_maximo_s: 0,
             ferramentas_de_imagem: self.imagens_locais(),
+            controle_do_computador: self.controle_do_computador(),
             planos,
             escolhas: self.quem_faz_o_que.clone(),
             modelo_chatgpt: self.modelo_chatgpt(),
@@ -303,7 +317,7 @@ impl OutrasIas {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), modelo_inicial: String::new(), esforco_inicial: String::new(), pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, logo: String::new(), estilo_agentes: "jogadores".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), modelo_inicial: String::new(), esforco_inicial: String::new(), chrome: None, pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, logo: String::new(), estilo_agentes: "jogadores".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
     }
 }
 
@@ -356,6 +370,11 @@ impl Preferencias {
     /// O modelo das conversas novas, se é um dos oferecidos (senão, o padrão do Claude Code: vazio).
     pub fn modelo_inicial(&self) -> &str {
         if MODELOS_INICIAIS.contains(&self.modelo_inicial.as_str()) { &self.modelo_inicial } else { "" }
+    }
+
+    /// O Claude in Chrome vai às sessões? (Ligado por padrão.)
+    pub fn chrome(&self) -> bool {
+        self.chrome.unwrap_or(true)
     }
 
     /// O esforço das conversas novas, se é um dos oferecidos (senão, o padrão do Claude Code: vazio).
@@ -534,6 +553,12 @@ mod testes {
         let sem: Preferencias = serde_json::from_str(r#"{"outrasIas": {"imagensLocais": false}}"#).unwrap();
         assert!(!sem.outras_ias.imagens_locais());
         assert!(!sem.outras_ias.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default()).ferramentas_de_imagem);
+        // o controle do computador e o Claude in Chrome: ligados sem a chave; desligados, vão desligados
+        assert!(p.outras_ias.controle_do_computador() && a.controle_do_computador && p.chrome());
+        assert!(!j["outrasIas"].as_object().unwrap().contains_key("computador"));
+        let sem: Preferencias = serde_json::from_str(r#"{"chrome": false, "outrasIas": {"computador": false}}"#).unwrap();
+        assert!(!sem.chrome() && !sem.outras_ias.controle_do_computador());
+        assert!(!sem.outras_ias.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default()).controle_do_computador);
         assert_eq!((a.nemotron.modo, a.nemotron.limite_diario), (Modo::Desligado, 20));
         assert_eq!(a.modelo_nemotron, ponte_ias::ajustes::MODELO_NEMOTRON_PADRAO);
     }
