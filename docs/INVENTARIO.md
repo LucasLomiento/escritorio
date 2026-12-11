@@ -459,3 +459,13 @@ Uma sessão que roda o programa interativo de outra IA no terminal, na pasta do 
 - Botão do meio arrastando: seleção em coluna (um cursor por linha), como no VS Code. Alt+clique e Shift+Alt+arrasto
   já vinham do gpui-kit.
 - Cada comando é uma troca só (um passo do desfazer); com vários cursores, vale o principal.
+
+## Painel do git e clique no projeto (0.1.42)
+
+- Os ícones dos botões do GitHub (a aba GitHub, Abrir no GitHub, Criar pull request, merge, aprovar) e os do painel do
+  git voltaram: o `svg` do GPUI pinta só com a cor dele e não herda a do botão, então cada ícone leva a sua.
+- Ao abrir a aba Alterações com nada incluído no commit, todos os arquivos entram (o "todos" vem marcado), como no
+  GitHub Desktop. Se algum já estava incluído, a escolha fica como está; os conflitos ficam de fora.
+- A caixa de commit (resumo, descrição, amend, o botão e o autor) fica entre o topo e a lista de arquivos.
+- Clicar num projeto (o nome na barra lateral, o aviso do projeto sem sessão, a tela Escolha um projeto, o fim do
+  clone) tira da tela toda a conversa maximizada, para a IDE com os arquivos aparecer sem abrir uma conversa.

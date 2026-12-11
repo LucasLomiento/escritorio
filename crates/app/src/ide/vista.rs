@@ -751,7 +751,11 @@ impl Ide {
     }
 
     fn trocar_painel(&mut self, p: Painel, cx: &mut Context<Self>) {
+        let abriu_alteracoes = p == Painel::Alteracoes && self.painel != p;
         self.painel = p;
+        if abriu_alteracoes {
+            self.incluir_todos_ao_abrir(cx);
+        }
         if p == Painel::Historico && self.historico.is_none() {
             self.carregar_historico(cx);
         }

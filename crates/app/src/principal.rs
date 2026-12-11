@@ -1918,6 +1918,16 @@ impl Principal {
         self.projeto_ativo = None;
         let sala = sala.clone();
         self.garantir_ide(&sala, &snap, cx);
+        // a IDE (os arquivos do projeto) fica à vista: a conversa maximizada, no painel de baixo ou na janela, volta ao
+        // tamanho dela (sem isso, o clique no projeto não mostrava nada)
+        for c in [self.painel.clone(), self.solta.clone()] {
+            c.update(cx, |c, cx| {
+                if c.max {
+                    c.max = false;
+                    cx.notify();
+                }
+            });
+        }
         // a sala escolhida pelo nome: a sala inteira
         if let Some((_, ide)) = &self.ide {
             ide.update(cx, |i, _| i.focar(None));

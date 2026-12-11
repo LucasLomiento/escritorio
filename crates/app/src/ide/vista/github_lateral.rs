@@ -296,7 +296,7 @@ impl Ide {
                     .text_color(t.texto)
                     .tooltip(crate::dica::dica(tr!("Pull requests e issues numa aba (pelo gh)")))
                     .on_click(cx.listener(|this, _, _, cx| this.abrir_github(cx)))
-                    .child(ico("github").size(px(13.)))
+                    .child(ico("github").size(px(13.)).text_color(t.texto))
                     .child(tr!("GitHub")),
             )
             .child(
@@ -386,7 +386,7 @@ impl Ide {
                             .when(ocupado, |d| d.opacity(0.6))
                             .tooltip(crate::dica::dica(tr!("Abre o formulário do pull request desta branch (gh pr create)")))
                             .when(!ocupado, |d| d.on_click(cx.listener(|this, _, _, cx| this.abrir_form_pr(cx))))
-                            .child(ico("git-pull-request-create").size(px(13.)))
+                            .child(ico("git-pull-request-create").size(px(13.)).text_color(t.texto))
                             .child(tr!("Criar pull request")),
                     )
                 })
@@ -431,9 +431,9 @@ impl Ide {
                                     this.menu_bases(f32::from(ev.position.x), f32::from(ev.position.y), cx);
                                     cx.stop_propagation();
                                 }))
-                                .child(ico("git-branch").size(px(12.)))
+                                .child(ico("git-branch").size(px(12.)).text_color(t.texto))
                                 .child(base.clone())
-                                .child(ico("chevron-down").size(px(12.))),
+                                .child(ico("chevron-down").size(px(12.)).text_color(t.texto)),
                         )
                         .child(format!("← {}", f.branch)),
                 )

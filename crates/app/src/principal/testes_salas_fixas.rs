@@ -68,8 +68,16 @@ fn sala_fixa_vazia_menu_fixar_desafixar_e_adicionar() {
     assert_eq!(rotulos(&p, vcx), Some(vec!["Adicionar projeto…".to_string(), "Adicionar projeto vazio…".to_string(), "Clonar repositório…".to_string()]));
     fechar_menu(&p, vcx);
 
-    // clicar no aviso da sala vazia abre a IDE na pasta dela e o painel da sala (com Nova sessão)
+    // clicar no aviso da sala vazia abre a IDE na pasta dela e o painel da sala (com Nova sessão); a conversa
+    // maximizada (que esconderia a IDE) volta ao tamanho dela
+    p.update(vcx, |p, cx| {
+        p.painel_aberto = true;
+        p.painel.update(cx, |c, _| c.max = true);
+        p.solta.update(cx, |c, _| c.max = true);
+    });
+    redesenhar(vcx);
     clicar(vcx, "sala-vazia:fixa");
+    assert!(p.read_with(vcx, |p, cx| !p.painel.read(cx).max && !p.solta.read(cx).max));
     assert_eq!(p.read_with(vcx, |p, _| p.gaveta_sala.clone()), Some("fixa".to_string()));
     assert_eq!(p.read_with(vcx, |p, _| p.ide.as_ref().map(|(id, _)| id.clone())), Some("fixa".to_string()));
     assert!(vcx.debug_bounds("sala-nova").is_some() && vcx.debug_bounds("sala-continuar").is_some());

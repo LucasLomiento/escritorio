@@ -295,6 +295,16 @@ impl Ide {
         self.incluir(ms, entrar, cx);
     }
 
+    /// Ao abrir a aba Alterações com nada incluído no commit: tudo entra (como no GitHub Desktop), e o "todos" vem
+    /// marcado. Se algum arquivo já está incluído, a escolha feita fica como está. Os conflitos ficam de fora.
+    pub(super) fn incluir_todos_ao_abrir(&mut self, cx: &mut Context<Self>) {
+        let ms: Vec<Mudanca> = self.mudancas_do_foco().into_iter().filter(|m| m.tipo != TipoGit::Conflito).collect();
+        if ms.is_empty() || ms.iter().any(|m| marca_de(m) != Marca::Nao) {
+            return;
+        }
+        self.incluir(ms, true, cx);
+    }
+
     pub(super) fn incluir(&mut self, ms: Vec<Mudanca>, entrar: bool, cx: &mut Context<Self>) {
         if self.gp.ocupado.is_some() {
             return;
