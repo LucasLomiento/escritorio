@@ -2305,10 +2305,11 @@ impl Principal {
         salas.sort_by_key(|r| r.slot);
         let linhas: Vec<AnyElement> = salas
             .iter()
-            .enumerate()
-            .map(|(i, r)| {
+            .map(|r| {
+                let (seletor, sala) = (format!("centro-sala:{}", r.id), r.id.clone());
                 div()
-                    .id(SharedString::from(format!("vazio:{}", r.id)))
+                    .id(SharedString::from(seletor.clone()))
+                    .debug_selector(move || seletor)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -2316,8 +2317,13 @@ impl Principal {
                     .px(px(12.))
                     .py(px(8.))
                     .rounded(px(6.))
-                    .when(i == 0, |d| d.bg(t.hover))
+                    .cursor_pointer()
                     .hover(|d| d.bg(t.hover))
+                    // como o nome do projeto na barra lateral: abre a sala (a IDE no centro e o painel dela)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.abrir_sala(&sala, cx);
+                        cx.notify();
+                    }))
                     .child(div().flex_none().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(r.name.clone()))
                     .child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.apagado).child(modelo::caminho_curto(&r.path, casa.as_deref())))
                     .into_any_element()

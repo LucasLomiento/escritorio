@@ -77,3 +77,24 @@ fn projetos_e_conversas_mudam_de_ordem_arrastando(cx: &mut TestAppContext) {
     assert_eq!(i.ordem_salas, p.read_with(vcx, |p, _| p.ordem_salas.clone()));
     assert_eq!(i.ordem_agentes, ["ag3", "ag1", "ag2"]);
 }
+
+#[gpui::test]
+fn os_projetos_do_centro_vazio_abrem_no_clique(cx: &mut TestAppContext) {
+    let base = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(base.path().join("a/Um")).unwrap();
+    std::fs::create_dir_all(base.path().join("b/Dois")).unwrap();
+    let mut s = snapshot(&base.path().join("a/Um"), &["ag1"]);
+    s.rooms.push(sala("dois", &base.path().join("b/Dois"), 1));
+    let (p, vcx) = janela(cx, s, Lugar::Embaixo);
+    p.update(vcx, |p, cx| {
+        p.ide = None;
+        p.gaveta_sala = None;
+        cx.notify();
+    });
+    redesenhar(vcx);
+    let centro = caixa(vcx, "centro-sala:dois".into()).center();
+    vcx.simulate_click(centro, gpui::Modifiers::none());
+    redesenhar(vcx);
+    assert_eq!(p.read_with(vcx, |p, _| p.gaveta_sala.clone()).as_deref(), Some("dois"));
+    assert!(p.read_with(vcx, |p, _| p.ide.is_some()));
+}
