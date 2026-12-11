@@ -25,6 +25,8 @@ mod testes_jogadores;
 #[cfg(test)]
 mod testes_subagentes;
 #[cfg(test)]
+mod testes_ordem;
+#[cfg(test)]
 mod testes_atalhos;
 #[cfg(test)]
 mod testes_historico_pasta;
@@ -150,6 +152,9 @@ struct Interface {
     /// A largura da barra lateral e a do painel da esquerda da IDE (a mesma em todos os projetos), puxadas pela borda.
     largura_lateral: Option<f32>,
     largura_arvore: Option<f32>,
+    /// A ordem dada arrastando na barra lateral (`ordem_lateral`): a dos projetos e a das conversas.
+    ordem_salas: Vec<String>,
+    ordem_agentes: Vec<String>,
 }
 
 pub struct Principal {
@@ -218,6 +223,13 @@ pub struct Principal {
     x_apertou_lateral: f32,
     largura_janela: f32,
     largura_arvore: Option<f32>,
+    /// A ordem dada arrastando na barra lateral (`ordem_lateral`): a dos projetos (salas, subprojetos e projetos
+    /// vazios) e a das conversas de cada projeto.
+    ordem_salas: Vec<String>,
+    ordem_agentes: Vec<String>,
+    /// A mãe de cada projeto na barra lateral do último desenho (`""` no primeiro nível): só troca de lugar quem tem a
+    /// mesma.
+    maes_lateral: std::cell::RefCell<std::rc::Rc<std::collections::HashMap<String, String>>>,
     /// Onde a interface fica guardada (`<dados>/interface.json`; nos testes, uma pasta temporária).
     arquivo_interface: std::path::PathBuf,
     /// O painel do agente à direita (id do agente) e o estado dele.
@@ -446,6 +458,9 @@ impl Principal {
             x_apertou_lateral: 0.,
             largura_janela: f32::from(window.viewport_size().width),
             largura_arvore: interface.largura_arvore,
+            ordem_salas: interface.ordem_salas.clone(),
+            ordem_agentes: interface.ordem_agentes.clone(),
+            maes_lateral: Default::default(),
             arquivo_interface: Self::arquivo_interface_padrao(),
             projeto_ativo: None,
             personagem: None,
@@ -907,6 +922,7 @@ impl Principal {
         let filtro = modelo::Filtro { consulta: self.consulta.clone(), ..Default::default() };
         // os subprojetos (as salas com a pasta dentro da de outra) ficam dentro dela; os projetos vazios em cima
         let itens = self.itens_da_lateral(snap, &filtro);
+        *self.maes_lateral.borrow_mut() = std::rc::Rc::new(crate::ordem_lateral::maes(&itens));
         let salas: Vec<AnyElement> = itens.iter().map(|i| self.item_da_lateral(i, snap, agora, cx)).collect();
         div()
             .flex()
@@ -1173,6 +1189,7 @@ impl Principal {
         let (nova_conversa, menu_mais, sob_mouse) = (id.clone(), id.clone(), id.clone());
         let com_mouse = self.sala_com_mouse.as_deref() == Some(id.as_str());
         let (arrasto, nome_arrasto) = (vazios::ArrastoSala { id: id.clone() }, g.sala.name.clone());
+        let maes = self.maes_lateral.borrow().clone();
         let grupo = SharedString::from(format!("sala-g:{id}"));
         div()
             .flex()
@@ -1190,8 +1207,25 @@ impl Principal {
                     .pr(px(8.))
                     .rounded(px(6.))
                     .hover(|d| d.bg(t.hover))
-                    // arrastar o cabeçalho leva o projeto para dentro de um projeto vazio (`vazios.rs`)
+                    // arrastar o cabeçalho leva o projeto para dentro de um projeto vazio (`vazios.rs`) ou, solto noutro
+                    // do mesmo nível, muda a ordem (`ordem_lateral`)
                     .on_drag(arrasto, move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome_arrasto.clone() }))
+                    .drag_over::<vazios::ArrastoSala>({
+                        let (maes, alvo) = (maes.clone(), id.clone());
+                        move |s, a, _, _| if a.id != alvo && maes.get(&a.id) == maes.get(&alvo) { s.bg(t.selecionado) } else { s }
+                    })
+                    .on_drop(cx.listener({
+                        let alvo = id.clone();
+                        move |this, a: &vazios::ArrastoSala, _, cx| this.reordenar_projeto(&a.id, &alvo, cx)
+                    }))
+                    .drag_over::<vazios::ArrastoVazio>({
+                        let (maes, alvo) = (maes.clone(), id.clone());
+                        move |s, _, _, _| if maes.get(&alvo).is_some_and(|m| m.is_empty()) { s.bg(t.selecionado) } else { s }
+                    })
+                    .on_drop(cx.listener({
+                        let alvo = id.clone();
+                        move |this, a: &vazios::ArrastoVazio, _, cx| this.reordenar_projeto(&a.id, &alvo, cx)
+                    }))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                         if ev.click_count() >= 2 {
                             this.alternar_sala(&alternar);
@@ -1395,6 +1429,8 @@ impl Principal {
             "terminais": self.terminais_salvos,
             "larguraLateral": self.largura_lateral,
             "larguraArvore": self.largura_arvore,
+            "ordemLateral": self.ordem_salas,
+            "ordemAgentes": self.ordem_agentes,
         });
         let arq = &self.arquivo_interface;
         if let Some(d) = arq.parent() {
@@ -1422,6 +1458,7 @@ impl Principal {
 
     fn ler_interface(arq: &std::path::Path) -> Interface {
         let v: serde_json::Value = std::fs::read_to_string(arq).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let lista_em_ordem = |k: &str| -> Vec<String> { v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
         let lista = |k: &str| -> HashSet<String> { v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
         Interface {
             recolhidas: lista("salasRecolhidas"),
@@ -1442,6 +1479,8 @@ impl Principal {
                 .unwrap_or_default(),
             largura_lateral: v.get("larguraLateral").and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite()),
             largura_arvore: v.get("larguraArvore").and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite()),
+            ordem_salas: lista_em_ordem("ordemLateral"),
+            ordem_agentes: lista_em_ordem("ordemAgentes"),
         }
     }
 
@@ -1645,6 +1684,16 @@ impl Principal {
             .debug_selector(|| format!("agente:{}", a.id))
             .group(grupo.clone())
             .when(!sub, |d| d.on_drag(arrasto, move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome_arrasto.clone() })))
+            // soltar outra conversa da mesma sala aqui muda a ordem (e, de outro grupo, a põe no grupo desta)
+            .when(!sub, |d| {
+                let (sala_a, id_a, sala_b, id_b, proj) = (a.room_id.clone(), a.id.clone(), a.room_id.clone(), a.id.clone(), a.project.clone());
+                d.drag_over::<ArrastoAgente>(move |s, x, _, _| if x.sala == sala_a && x.id != id_a { s.bg(t.selecionado) } else { s })
+                    .on_drop(cx.listener(move |this, x: &ArrastoAgente, _, cx| {
+                        if x.sala == sala_b && x.id != id_b {
+                            this.reordenar_agente(&x.id, &id_b, &sala_b, proj.clone(), cx);
+                        }
+                    }))
+            })
             .relative()
             .flex()
             .items_center()

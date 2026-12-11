@@ -38,6 +38,7 @@ mod nativo_ui;
 mod personagem;
 mod plugins;
 mod notificacoes;
+mod ordem_lateral;
 mod outras_ias;
 mod novo_agente;
 mod lugar_conversa;
@@ -148,14 +149,15 @@ fn main() {
         let escritorio = escritorio::Escritorio::novo(cx);
         let tamanho = size(px(1600.), px(1000.));
         let opcoes = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, tamanho, cx))),
+            // abre maximizada (a tela toda, com a barra de tarefas); restaurada, volta ao tamanho de 1600x1000 no meio
+            window_bounds: Some(WindowBounds::Maximized(Bounds::centered(None, tamanho, cx))),
             titlebar: Some(TitlebarOptions { title: Some("Bullpen".into()), ..Default::default() }),
             window_background: WindowBackgroundAppearance::Transparent,
             app_id: Some("escritorio-rs".into()),
             ..Default::default()
         };
         gpui_kit::open_window(opcoes, cx, move |window, cx| {
-            // o logo escolhido no ícone da janela (o do executável é o campo)
+            // o logo escolhido no ícone da janela (o do executável é o home plate)
             marca::icone_da_janela(window, marca::atual(cx));
             cx.new(|cx| principal::Principal::novo(escritorio, window, cx))
         })
