@@ -23,6 +23,8 @@ mod testes_larguras;
 #[cfg(test)]
 mod testes_jogadores;
 #[cfg(test)]
+mod testes_subagentes;
+#[cfg(test)]
 mod testes_atalhos;
 #[cfg(test)]
 mod testes_historico_pasta;
@@ -155,6 +157,9 @@ pub struct Principal {
     busca: Entity<InputState>,
     consulta: String,
     recolhidas: HashSet<String>,
+    /// Os subagentes de cada agente abertos (`true`) ou fechados (`false`) com um clique na legenda; sem escolha, ver
+    /// [`Principal::subs_abertos`]. Só enquanto o app está aberto.
+    subs_escolhidos: std::collections::HashMap<String, bool>,
     /// Os subprojetos mostrados como projeto separado (no primeiro nível, mesmo com a pasta dentro da de outro projeto;
     /// `salasSoltas` no interface.json).
     soltas: HashSet<String>,
@@ -414,6 +419,7 @@ impl Principal {
             busca,
             consulta: String::new(),
             recolhidas,
+            subs_escolhidos: std::collections::HashMap::new(),
             soltas,
             vazios: crate::vazios::ler(&Self::arquivo_interface_padrao().with_file_name(crate::vazios::ARQUIVO)),
             secoes_fechadas,
@@ -1348,6 +1354,18 @@ impl Principal {
             .into_any_element()
     }
 
+    /// Os subagentes de um agente aparecem? Buscando, sempre; com um clique na legenda, como a pessoa deixou; sem isso,
+    /// só se algum está trabalhando, precisa de você ou está selecionado (os entregues ficam recolhidos).
+    fn subs_abertos(&self, no: &No) -> bool {
+        if !self.consulta.trim().is_empty() {
+            return true;
+        }
+        if let Some(&v) = self.subs_escolhidos.get(&no.agente.id) {
+            return v;
+        }
+        no.subs.iter().any(|s| matches!(s.status, AgentStatus::Working | AgentStatus::Shell | AgentStatus::Waiting) || self.selecionado.as_deref() == Some(s.id.as_str()))
+    }
+
     fn alternar_sala(&mut self, id: &str) {
         if !self.recolhidas.remove(id) {
             self.recolhidas.insert(id.to_string());
@@ -1446,14 +1464,47 @@ impl Principal {
                         .into_any_element()
                 })
                 .collect();
+            let aberto = self.subs_abertos(no);
             let legenda = trn!(no.sub_total, "{n} subagente", "{n} subagentes");
+            // fechados: quantos trabalham e quantos precisam de você, para não sumir o que importa
+            let trabalhando = no.subs.iter().filter(|s| matches!(s.status, AgentStatus::Working | AgentStatus::Shell)).count();
+            let precisam = no.subs.iter().filter(|s| s.status == AgentStatus::Waiting).count();
+            let id = no.agente.id.clone();
             el = el.child(
                 div()
                     .flex()
                     .flex_col()
                     .pl(px(36.))
-                    .child(div().pt(px(1.)).pb(px(2.)).pl(px(2.)).text_size(px(11.5)).text_color(t.apagado).child(legenda))
-                    .child(div().flex().flex_col().children(subs)),
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("subs:{}", no.agente.id)))
+                            .debug_selector({
+                                let id = no.agente.id.clone();
+                                move || format!("subs:{id}")
+                            })
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .pt(px(1.))
+                            .pb(px(2.))
+                            .pl(px(2.))
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .hover(|d| d.text_color(t.texto))
+                            .text_size(px(11.5))
+                            .text_color(t.apagado)
+                            .tooltip(crate::dica::dica(if aberto { tr!("Recolher os subagentes") } else { tr!("Mostrar os subagentes") }))
+                            // o contrário do que aparece agora
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.subs_escolhidos.insert(id.clone(), !aberto);
+                                cx.notify();
+                            }))
+                            .child(icone(if aberto { "chevron-down" } else { "chevron-right" }).size(px(12.)).text_color(t.apagado))
+                            .child(legenda)
+                            .when(!aberto && trabalhando > 0, |d| d.child(div().text_color(t.st_trabalhando).child(trf!("· {n} trabalhando", n = trabalhando))))
+                            .when(!aberto && precisam > 0, |d| d.child(div().text_color(t.st_esperando).child(trn!(precisam, "· {n} precisa de você", "· {n} precisam de você")))),
+                    )
+                    .when(aberto, |d| d.child(div().flex().flex_col().children(subs))),
             );
         }
         el
