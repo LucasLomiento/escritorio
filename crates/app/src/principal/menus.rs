@@ -41,6 +41,8 @@ pub(super) enum ModoProjeto {
 
 pub(super) struct FormProjeto {
     modo: ModoProjeto,
+    /// Remover projeto: a pasta vai junto para a lixeira (e o app esquece as abas e o texto não salvo dele).
+    lixeira: bool,
     nome: Entity<InputState>,
     pasta: Entity<InputState>,
     nome_mexido: bool,
@@ -71,6 +73,37 @@ pub(super) fn pasta_escolhida(p: &std::path::Path) -> String {
         Some(resto) => format!(r"\\{resto}"),
         None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_string(),
     }
+}
+
+/// Um caminho para comparar pastas: com "/", sem a barra do fim (e sem diferença de maiúsculas no Windows).
+fn comparavel(p: &str) -> String {
+    let s = p.trim().replace('\\', "/");
+    let s = s.trim_end_matches('/').to_string();
+    if cfg!(windows) { s.to_lowercase() } else { s }
+}
+
+/// `dentro` é `pasta` ou fica dentro dela.
+fn contem(pasta: &str, dentro: &str) -> bool {
+    let (p, d) = (comparavel(pasta), comparavel(dentro));
+    !p.is_empty() && (d == p || d.starts_with(&format!("{p}/")))
+}
+
+/// A pasta do projeto pode ir para a lixeira? Não vai a que não existe mais, a raiz de um disco, uma que tem dentro a
+/// pasta pessoal ou os dados do app (`protegidas`), nem uma com a pasta de outro projeto dentro (`outros`: nome e
+/// pasta). O motivo, quando não.
+fn motivo_sem_lixeira(pasta: &str, protegidas: &[String], outros: &[(String, String)]) -> Option<String> {
+    let caminho = std::path::Path::new(pasta);
+    if !caminho.is_absolute() || !caminho.is_dir() {
+        return Some(tr!("A pasta não existe mais.").into());
+    }
+    if caminho.parent().is_none_or(|p| p.as_os_str().is_empty()) {
+        return Some(tr!("A raiz de um disco não vai para a lixeira.").into());
+    }
+    if protegidas.iter().any(|p| !p.is_empty() && contem(pasta, p)) {
+        return Some(tr!("A pasta tem dentro a sua pasta pessoal ou os dados do Bullpen: ela não vai para a lixeira por aqui.").into());
+    }
+    let dentro: Vec<&str> = outros.iter().filter(|(_, p)| contem(pasta, p) && comparavel(p) != comparavel(pasta)).map(|(n, _)| n.as_str()).collect();
+    (!dentro.is_empty()).then(|| trf!("A pasta tem outros projetos dentro ({projetos}): remova-os antes.", projetos = dentro.join(", ")))
 }
 
 /// O nome de projeto sugerido pela subpasta: "web/app" -> "App".
@@ -551,7 +584,7 @@ impl Principal {
         ];
         subs.shrink_to_fit();
         self.menu = None;
-        self.form = Some(Form::Projeto(FormProjeto { modo, nome, pasta, nome_mexido: false, erro: None, enviando: false, x, y, _subs: subs }));
+        self.form = Some(Form::Projeto(FormProjeto { modo, lixeira: false, nome, pasta, nome_mexido: false, erro: None, enviando: false, x, y, _subs: subs }));
         cx.notify();
     }
 
@@ -681,6 +714,13 @@ impl Principal {
                     cx.notify();
                     return;
                 }
+                if let ModoProjeto::RemoverSala { sala, .. } = &modo
+                    && f.lixeira
+                {
+                    let sala = sala.clone();
+                    self.remover_com_a_pasta(sala, cx);
+                    return;
+                }
                 f.enviando = true;
                 let t = self.escritorio.read(cx).com_nucleo(cx, move |e| -> Result<(), String> {
                     match modo {
@@ -730,6 +770,98 @@ impl Principal {
         cx.notify();
     }
 
+    /// Por que a pasta deste projeto não pode ir para a lixeira (nada: pode).
+    fn motivo_da_lixeira(&self, sala: &RoomInfo, cx: &App) -> Option<String> {
+        let snap = &self.escritorio.read(cx).snapshot;
+        let casa = Self::casa(snap).unwrap_or_else(nucleo::caminhos::casa);
+        let protegidas = [casa, nucleo::Config::padrao().dados.to_string_lossy().to_string()];
+        let outros: Vec<(String, String)> = snap.rooms.iter().filter(|r| r.id != sala.id).map(|r| (r.name.clone(), r.path.clone())).collect();
+        motivo_sem_lixeira(&sala.path, &protegidas, &outros)
+    }
+
+    /// A caixa "Mover também a pasta para a Lixeira" do Remover projeto.
+    pub(super) fn alternar_lixeira(&mut self, cx: &mut Context<Self>) {
+        let Some(Form::Projeto(f)) = &self.form else { return };
+        let ModoProjeto::RemoverSala { sala, .. } = &f.modo else { return };
+        let pode = self.motivo_da_lixeira(sala, cx).is_none();
+        if let Some(Form::Projeto(f)) = &mut self.form
+            && !f.enviando
+        {
+            f.lixeira = pode && !f.lixeira;
+            f.erro = None;
+        }
+        cx.notify();
+    }
+
+    /// Remover projeto com a pasta (como o "Also move this repository to the Recycle Bin" do GitHub Desktop): a IDE dele
+    /// fecha, a pasta vai para a lixeira (em fundo, com novas tentativas por alguns segundos) e só então o projeto sai
+    /// da lista e o app esquece o que guardava dele (as abas, o texto não salvo, o lugar nos projetos vazios, recolhido
+    /// ou separado). Se a pasta não vai, nada muda e a caixa mostra o porquê. As conversas continuam no histórico do
+    /// Claude Code (o `~/.claude` só é lido).
+    fn remover_com_a_pasta(&mut self, sala: RoomInfo, cx: &mut Context<Self>) {
+        let motivo = self.motivo_da_lixeira(&sala, cx);
+        let Some(Form::Projeto(f)) = &mut self.form else { return };
+        if let Some(m) = motivo {
+            f.erro = Some(m);
+            f.lixeira = false;
+            cx.notify();
+            return;
+        }
+        f.enviando = true;
+        f.erro = None;
+        // a IDE do projeto olha a pasta (e grava as abas dela): fecha antes
+        if self.ide.as_ref().is_some_and(|(id, _)| *id == sala.id) {
+            self.ide = None;
+        }
+        if self.gaveta_sala.as_deref() == Some(sala.id.as_str()) {
+            self.gaveta_sala = None;
+        }
+        let pasta = std::path::PathBuf::from(&sala.path);
+        let tarefa = cx.background_executor().spawn(async move { crate::ide::escrita::pasta_para_lixeira(&pasta) });
+        cx.spawn(async move |this, cx| {
+            let r = tarefa.await;
+            let _ = this.update(cx, |p: &mut Principal, cx| {
+                match r {
+                    Ok(()) => p.depois_da_pasta_na_lixeira(sala, cx),
+                    Err(e) => {
+                        if let Some(Form::Projeto(f)) = &mut p.form {
+                            f.erro = Some(trf!("Não deu para mover a pasta para a Lixeira: {erro}. Feche o que estiver usando a pasta (um terminal aberto nela, por exemplo) e tente de novo.", erro = e));
+                            f.enviando = false;
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A pasta foi para a lixeira: o app esquece o projeto e ele sai da lista.
+    fn depois_da_pasta_na_lixeira(&mut self, sala: RoomInfo, cx: &mut Context<Self>) {
+        crate::ide::esquecer_projeto(std::path::Path::new(&sala.path));
+        if crate::vazios::mover_sala(&mut self.vazios, &sala.id, None) {
+            self.gravar_vazios(cx);
+        }
+        self.recolhidas.remove(&sala.id);
+        self.soltas.remove(&sala.id);
+        self.gravar_interface();
+        #[cfg(test)]
+        self.lixeira_no_teste.push(sala.path.clone());
+        let id = sala.id.clone();
+        // como no Remover sem a pasta: o snapshot novo chega na próxima revisão do escritório
+        let t = self.escritorio.read(cx).com_nucleo(cx, move |e| e.remover_sala(&id).is_ok());
+        cx.spawn(async move |this, cx| {
+            if t.await == Some(false) {
+                log::warn!("Remover projeto: a pasta foi para a lixeira, mas o projeto não saiu da lista");
+            }
+            let _ = this.update(cx, |p: &mut Principal, cx| {
+                p.form = None;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     // ------------------------------------------------------------ desenho
 
     pub(super) fn render_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -776,6 +908,7 @@ impl Principal {
         let botao = |id: &'static str, rotulo: String, perigo: bool| {
             div()
                 .id(id)
+                .debug_selector(move || id.to_string())
                 .h(px(28.))
                 .px(px(12.))
                 .flex()
@@ -805,8 +938,13 @@ impl Principal {
                         let p2 = if *projetos > 0 { trn!(*projetos, "{n} grupo", "{n} grupos") } else { String::new() };
                         let junto = if !p1.is_empty() && !p2.is_empty() { trf!("{a} e {b}", a = p1, b = p2) } else { format!("{p1}{p2}") };
                         let mut texto = if junto.is_empty() { String::new() } else { trf!("Sai junto com ele: {junto}. ", junto) };
-                        texto.push_str(tr!("As conversas continuam no histórico e nada é apagado da pasta. Ele volta se uma sessão abrir lá de novo."));
-                        (trf!("Remover o projeto {sala}?", sala = sala.name), texto, tr!("Remover"), String::new())
+                        if f.lixeira {
+                            texto.push_str(tr!("A pasta vai para a Lixeira com tudo dentro (dá para recuperar de lá) e o Bullpen esquece as abas e o texto não salvo dele. As conversas continuam no histórico do Claude Code."));
+                            (trf!("Remover o projeto {sala}?", sala = sala.name), texto, tr!("Remover e mover para a Lixeira"), String::new())
+                        } else {
+                            texto.push_str(tr!("As conversas continuam no histórico e nada é apagado da pasta. Ele volta se uma sessão abrir lá de novo."));
+                            (trf!("Remover o projeto {sala}?", sala = sala.name), texto, tr!("Remover"), String::new())
+                        }
                     }
                     ModoProjeto::Apagar { projeto, conversas } => {
                         let texto = if *conversas > 0 {
@@ -821,7 +959,49 @@ impl Principal {
                     Some(e) => (e.clone(), true),
                     None => (dica, false),
                 };
-                caixa(300., if apagar { 130. } else { 170. }, f.x, f.y)
+                // Remover projeto: a caixa de mandar a pasta junto para a lixeira (parada, com o motivo, quando não pode)
+                let lixeira = match &f.modo {
+                    ModoProjeto::RemoverSala { sala, .. } => {
+                        let motivo = self.motivo_da_lixeira(sala, cx);
+                        let (pode, on) = (motivo.is_none(), f.lixeira);
+                        Some(
+                            div()
+                                .id("form-lixeira")
+                                .debug_selector(|| "form-lixeira".into())
+                                .flex()
+                                .items_start()
+                                .gap(px(8.))
+                                .text_size(px(12.))
+                                .text_color(if pode { t.texto } else { t.apagado })
+                                .when(pode && !f.enviando, |d| d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.alternar_lixeira(cx))))
+                                .child(
+                                    div()
+                                        .mt(px(2.))
+                                        .flex_none()
+                                        .size(px(14.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(3.))
+                                        .border_1()
+                                        .border_color(if on { t.foco } else { t.linha_forte })
+                                        .when(on, |d| d.bg(t.foco).child(icone("check").size(px(11.)).text_color(gpui::white())))
+                                        .when(!pode, |d| d.opacity(0.5)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .min_w_0()
+                                        .child(tr!("Mover também a pasta para a Lixeira"))
+                                        .child(div().truncate().text_color(t.apagado).child(sala.path.clone()))
+                                        .children(motivo.map(|m| div().text_color(t.apagado).child(m))),
+                                ),
+                        )
+                    }
+                    _ => None,
+                };
+                caixa(300., if lixeira.is_some() { 200. } else if apagar { 130. } else { 170. }, f.x, f.y)
                     .p(px(12.))
                     .gap(px(8.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(titulo))
@@ -843,6 +1023,7 @@ impl Principal {
                         )
                     })
                     .when(!texto.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(t.apagado).child(texto)))
+                    .children(lixeira)
                     .when(!dica.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(if erro { t.erro } else { t.apagado }).child(dica)))
                     .child(
                         div()
@@ -863,7 +1044,32 @@ impl Principal {
 
 #[cfg(test)]
 mod testes {
-    use super::{pasta_escolhida, subpasta_de};
+    use super::{motivo_sem_lixeira, pasta_escolhida, subpasta_de};
+
+    #[test]
+    fn quando_a_pasta_do_projeto_pode_ir_para_a_lixeira() {
+        let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/teste/lixeira-regra").join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&raiz);
+        let (proj, casa) = (raiz.join("proj"), raiz.join("casa"));
+        std::fs::create_dir_all(proj.join("sub")).unwrap();
+        std::fs::create_dir_all(casa.join("dados")).unwrap();
+        let s = |p: &std::path::Path| p.to_string_lossy().to_string();
+        let protegidas = [s(&casa), s(&casa.join("dados"))];
+        let outro = |nome: &str, p: &std::path::Path| (nome.to_string(), s(p));
+        // a pasta comum pode; a mesma pasta escrita de outro jeito na lista dos outros não conta
+        assert_eq!(motivo_sem_lixeira(&s(&proj), &protegidas, &[outro("Vizinho", &raiz.join("vizinho"))]), None);
+        assert_eq!(motivo_sem_lixeira(&s(&proj), &protegidas, &[outro("Igual", &proj)]), None);
+        // outro projeto dentro dela: não
+        assert!(motivo_sem_lixeira(&s(&proj), &protegidas, &[outro("Sub", &proj.join("sub"))]).is_some_and(|m| m.contains("Sub")));
+        // a pasta pessoal, uma que a contém, a raiz do disco e a que não existe: não
+        assert!(motivo_sem_lixeira(&s(&casa), &protegidas, &[]).is_some());
+        assert!(motivo_sem_lixeira(&s(&raiz), &protegidas, &[]).is_some());
+        let disco = proj.ancestors().last().unwrap().to_path_buf();
+        assert!(motivo_sem_lixeira(&s(&disco), &[], &[]).is_some());
+        assert!(motivo_sem_lixeira(&s(&raiz.join("nao-existe")), &protegidas, &[]).is_some());
+        assert!(motivo_sem_lixeira("relativa", &protegidas, &[]).is_some());
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
 
     #[test]
     fn pasta_escolhida_sem_o_prefixo_do_windows() {

@@ -535,3 +535,14 @@ os ajustes para o que a 0.2.0 e a 0.2.1 já tinham decidido:
 
 - A aba de um arquivo alterado tem a cor do git dele, a mesma da árvore (modificado, novo, apagado, conflito), como no
   VS Code; nas abas que não estão à vista, a cor fica um pouco mais fraca. Depois do commit, volta à cor de sempre.
+
+## Remover projeto com a pasta (0.1.44)
+
+- "Remover projeto…" tem a caixa "Mover também a pasta para a Lixeira" (como o "Also move this repository to the
+  Recycle Bin" do GitHub Desktop), desmarcada de início. Marcada: a IDE do projeto fecha, a pasta vai para a Lixeira
+  com tudo dentro (dá para recuperar de lá; com novas tentativas por alguns segundos se algo a segura) e só então o
+  projeto sai da lista e o app esquece as abas guardadas, o texto não salvo, o lugar nos projetos vazios e o estado de
+  recolhido ou separado dele. Se a pasta não vai, nada muda e a caixa diz o porquê.
+- A caixa fica parada, com o motivo, na raiz de um disco, numa pasta que contém a pasta pessoal ou os dados do app e
+  numa pasta com outro projeto dentro.
+- As conversas continuam no histórico do Claude Code (o `~/.claude` só é lido).

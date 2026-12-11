@@ -332,6 +332,9 @@ pub struct Principal {
     sala_com_mouse: Option<String>,
     #[cfg(test)]
     fixadas_no_teste: Vec<String>,
+    /// Nos testes: as pastas de projeto que foram para a lixeira (Remover projeto com a pasta).
+    #[cfg(test)]
+    lixeira_no_teste: Vec<String>,
     /// As sessões pedidas nos testes (sem sessões de verdade): a sala e a IA.
     #[cfg(test)]
     sessoes_pedidas_no_teste: Vec<outras_ias_ui::PedidoDeSessao>,
@@ -526,6 +529,8 @@ impl Principal {
             sala_com_mouse: None,
             #[cfg(test)]
             fixadas_no_teste: Vec::new(),
+            #[cfg(test)]
+            lixeira_no_teste: Vec::new(),
             #[cfg(test)]
             sessoes_pedidas_no_teste: Vec::new(),
             _subs: { let mut subs = subs; subs.push(sub_volume); subs.push(sub_editor); subs.push(sub_config_busca); subs.push(sub_teclas); subs.extend(subs_outras_ias); subs },

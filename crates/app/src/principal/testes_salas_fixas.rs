@@ -82,3 +82,48 @@ fn sala_fixa_vazia_menu_fixar_desafixar_e_adicionar() {
     assert_eq!(p.read_with(vcx, |p, _| p.ide.as_ref().map(|(id, _)| id.clone())), Some("fixa".to_string()));
     assert!(vcx.debug_bounds("sala-nova").is_some() && vcx.debug_bounds("sala-continuar").is_some());
 }
+
+#[test]
+fn remover_projeto_com_a_pasta_manda_ela_para_a_lixeira() {
+    let (pasta, vazia) = (pasta_com(&["a.txt"]), pasta_com(&["b.txt"]));
+    let mut s = snapshot(pasta.path(), &["ag1"]);
+    s.rooms.push(serde_json::from_value(serde_json::json!({ "id": "fixa", "name": "Clonado", "path": vazia.path().to_string_lossy(), "slot": 1, "pinned": true, "account": null })).unwrap());
+    let mut cx = TestAppContext::single();
+    let (p, vcx) = janela(&mut cx, s, Lugar::Embaixo);
+    // a IDE do projeto aberta (ela fecha antes da pasta sair)
+    clicar(vcx, "sala-vazia:fixa");
+    assert_eq!(p.read_with(vcx, |p, _| p.ide.as_ref().map(|(id, _)| id.clone())), Some("fixa".to_string()));
+
+    clique_direito(vcx, "sala:fixa");
+    clicar(vcx, "menu:Remover projeto…");
+    // a caixa começa desmarcada: sem ela, o Remover não mexe na pasta
+    assert!(vcx.debug_bounds("form-lixeira").is_some());
+    clicar(vcx, "form-lixeira");
+    clicar(vcx, "form-ok");
+    vcx.run_until_parked();
+    redesenhar(vcx);
+    assert!(!vazia.path().exists(), "a pasta foi para a lixeira (nos testes, target/teste/lixeira)");
+    assert_eq!(p.read_with(vcx, |p, _| p.lixeira_no_teste.clone()), vec![vazia.path().to_string_lossy().to_string()]);
+    assert!(p.read_with(vcx, |p, _| p.ide.is_none() && p.form.is_none() && p.gaveta_sala.is_none()));
+    // o outro projeto e a pasta dele ficam
+    assert!(pasta.path().join("a.txt").is_file());
+}
+
+#[test]
+fn remover_projeto_sem_marcar_nao_mexe_na_pasta() {
+    let (pasta, vazia) = (pasta_com(&["a.txt"]), pasta_com(&["b.txt"]));
+    let mut s = snapshot(pasta.path(), &["ag1"]);
+    s.rooms.push(serde_json::from_value(serde_json::json!({ "id": "fixa", "name": "Clonado", "path": vazia.path().to_string_lossy(), "slot": 1, "pinned": true, "account": null })).unwrap());
+    let mut cx = TestAppContext::single();
+    let (p, vcx) = janela(&mut cx, s, Lugar::Embaixo);
+    clique_direito(vcx, "sala:fixa");
+    clicar(vcx, "menu:Remover projeto…");
+    // marcar e desmarcar volta ao Remover comum
+    clicar(vcx, "form-lixeira");
+    clicar(vcx, "form-lixeira");
+    clicar(vcx, "form-ok");
+    vcx.run_until_parked();
+    redesenhar(vcx);
+    assert!(vazia.path().join("b.txt").is_file());
+    assert!(p.read_with(vcx, |p, _| p.lixeira_no_teste.is_empty()));
+}
