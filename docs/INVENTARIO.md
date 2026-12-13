@@ -485,3 +485,12 @@ Uma sessão que roda o programa interativo de outra IA no terminal, na pasta do 
 - A caixa fica parada, com o motivo, na raiz de um disco, numa pasta que contém a pasta pessoal ou os dados do app e
   numa pasta com outro projeto dentro.
 - As conversas continuam no histórico do Claude Code (o `~/.claude` só é lido).
+
+## Cartão de várias perguntas (0.1.45)
+
+- Com mais de uma pergunta, o cartão mostra uma por vez, com as abas em cima (o título curto de cada pergunta, com ✓
+  nas respondidas), Voltar e Próxima, como na extensão do Claude Code. Escolher numa pergunta de uma escolha só passa
+  para a próxima sem resposta; numa de várias, a pessoa segue marcando e usa o Próxima. O Responder manda tudo quando
+  todas têm resposta.
+- As opções rolam dentro de uma altura máxima: o cartão não passa da janela, mesmo pequena, e os botões ficam à vista.
+- Os números 1–9 (com a caixa de mensagem vazia) escolhem na pergunta à vista.
