@@ -505,3 +505,13 @@ Uma sessão que roda o programa interativo de outra IA no terminal, na pasta do 
   da pilha, que costuma ser o Bullpen; o clique caía na lista de agentes e o texto na caixa de mensagem.
 - A thread do servidor também passa a ver os pixels de verdade (DPI por monitor), para as coordenadas baterem com
   monitores de escalas diferentes. O guia do controle do computador diz para não mexer no Bullpen.
+
+## Ícones no lugar dos emojis; botão GitHub dividido (0.1.47)
+
+- As atividades dos agentes aparecem com ícones do Lucide (os do gpui-kit) no lugar dos emojis: na barra lateral, no
+  feed, no rodapé, na gaveta, no pé da conversa, nos cartões de permissão, pergunta e plano, nos avisos de limite e
+  da fila e na legenda da Ajuda. Concluído fica verde, erro vermelho, aviso e "precisa de você" na cor de esperando;
+  o resto, na cor do texto. O núcleo continua descrevendo com emoji (`icone_emoji.rs` traduz; emoji sem ícone aparece
+  como veio), e as notificações do sistema, que só mostram texto, ficam com ele.
+- O botão GitHub do painel do git ficou dividido: à esquerda abre a aba do GitHub (pelo gh), à direita o menu "Abrir
+  no GitHub" (o repositório, a branch, comparar e criar pull request), que antes ficava no fim da linha.

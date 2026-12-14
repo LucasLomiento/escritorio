@@ -9,7 +9,7 @@ use crate::conversa::CoresTerm;
 use crate::markdown;
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
-use gpui::{div, px, AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
+use gpui::{div, px, svg, AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
 use nucleo::tipos::{AgentInfo, AgentKind, AgentStatus, Ms, NativoCache, NativoEstado, NativoModelo, PermissionRequestInfo};
 use std::rc::Rc;
 
@@ -668,6 +668,7 @@ fn linha(o: Opcao, numero: Option<usize>, marca: Marca, t: &Tema, c: &CoresTerm,
 }
 
 /// O cartão com a moldura: o ícone na cor do pedido, o título, um texto à direita e o corpo.
+/// `icone`: o nome do ícone do Lucide (`hand`, `play`, `circle-question-mark`).
 fn moldura(icone: &'static str, titulo: String, direita: Option<String>, corpo: gpui::Div, t: &Tema, c: &CoresTerm) -> AnyElement {
     let cor = t.st_esperando;
     div()
@@ -700,8 +701,7 @@ fn moldura(icone: &'static str, titulo: String, direita: Option<String>, corpo: 
                                 .bg(cor.opacity(0.18))
                                 .text_color(cor)
                                 .text_size(px(12.))
-                                .font_weight(FontWeight::BOLD)
-                                .child(icone),
+                                .child(svg().path(SharedString::from(format!("icons/{icone}.svg"))).size(px(13.)).text_color(cor)),
                         )
                         .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(c.forte).child(titulo))
                         .children(direita.map(|d| div().flex_none().text_size(px(11.5)).text_color(c.dim).child(d))),
@@ -799,7 +799,7 @@ pub fn cartao(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c: &CoresT
                     .child(markdown::render(&plano, &c.md)),
             )
             .child(acoes);
-        return moldura("▶", tr!("Terminou de planejar e quer começar").into(), None, corpo, t, c);
+        return moldura("play", tr!("Terminou de planejar e quer começar").into(), None, corpo, t, c);
     }
     // pedido de permissão comum
     let (nome, args) = crate::conversa::split_tool_title(&p.title);
@@ -830,7 +830,7 @@ pub fn cartao(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c: &CoresT
         Some(campo) => corpo.child(campo_do_motivo(&id, campo, tr!("Recusar").into(), t, c, ao)),
         None => corpo.child(div().flex().flex_col().gap(px(4.)).children(numeradas(opcoes_do_pedido(p), &ao)).child(rodape(vec![], c))),
     };
-    moldura("✋", trf!("Permitir {ferramenta}?", ferramenta = nome), direita, corpo, t, c)
+    moldura("hand", trf!("Permitir {ferramenta}?", ferramenta = nome), direita, corpo, t, c)
 }
 
 fn cartao_de_perguntas(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c: &CoresTerm, ao: AoEscolher) -> AnyElement {
@@ -954,7 +954,7 @@ fn cartao_de_perguntas(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c
     corpo = corpo.child(rodape(botoes, c));
     let titulo = if total == 1 { tr!("O Claude tem uma pergunta").to_string() } else { trf!("O Claude tem {n} perguntas", n = total) };
     let direita = (total > 1).then(|| trf!("{feitas} de {total} respondidas", feitas = feitas, total = total));
-    moldura("?", titulo, direita, corpo, t, c)
+    moldura("circle-question-mark", titulo, direita, corpo, t, c)
 }
 
 #[cfg(test)]

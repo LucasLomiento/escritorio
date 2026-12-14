@@ -26,6 +26,7 @@ mod fontes;
 mod gaveta;
 mod historico_pasta;
 mod hypr;
+mod icone_emoji;
 mod ide;
 mod janela_conversa;
 mod janela_movel;

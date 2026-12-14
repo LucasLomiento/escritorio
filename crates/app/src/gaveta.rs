@@ -310,7 +310,7 @@ pub fn render(
                             .border_1()
                             .border_color(t.linha)
                             .text_size(px(15.))
-                            .child(x.icon.clone()),
+                            .children(crate::icone_emoji::icone(&x.icon, 16., t.texto, t)),
                     )
                     .child(
                         div()
@@ -401,9 +401,7 @@ pub fn render(
                                 .gap(px(6.))
                                 .min_w_0()
                                 .child(div().flex_none().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(cor).child(est.texto))
-                                .children(s.activity.as_ref().map(|x| {
-                                    div().min_w_0().truncate().text_size(px(12.)).text_color(t.apagado).child(format!("{} {}", x.icon, x.text))
-                                })),
+                                .children(s.activity.as_ref().map(|x| crate::icone_emoji::com_texto(&x.icon, x.text.clone(), 12., t.apagado, t))),
                         ),
                 )
                 .child(div().size(px(7.)).rounded_full().bg(cor))
@@ -423,7 +421,7 @@ pub fn render(
             .gap(px(7.))
             .h(px(24.))
             .when(!primeira, |d| d.border_t_1().border_color(cor_sep))
-            .child(div().flex_none().w(px(18.)).text_size(px(12.)).child(x.icon.clone()))
+            .child(div().flex().flex_none().w(px(18.)).items_center().text_size(px(12.)).children(crate::icone_emoji::icone(&x.icon, 13., t.apagado, t)))
             .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(if x.error { t.erro } else { t.texto }).child(x.text.clone()))
             .child(div().flex_none().text_size(px(11.)).text_color(t.fraco).child(tempo_relativo(x.at, agora)))
     };
@@ -768,7 +766,7 @@ pub fn render_sala(
                                         .gap(px(6.))
                                         .min_w_0()
                                         .child(div().flex_none().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(cor).child(est.texto))
-                                        .children(a.activity.as_ref().map(|x| div().min_w_0().truncate().text_size(px(12.)).text_color(t.apagado).child(format!("{} {}", x.icon, x.text)))),
+                                        .children(a.activity.as_ref().map(|x| crate::icone_emoji::com_texto(&x.icon, x.text.clone(), 12., t.apagado, t))),
                                 ),
                         )
                 })))
@@ -779,7 +777,7 @@ pub fn render_sala(
                             .items_center()
                             .gap(px(7.))
                             .h(px(24.))
-                            .child(div().flex_none().w(px(18.)).text_size(px(12.)).child(x.icon.clone()))
+                            .child(div().flex().flex_none().w(px(18.)).items_center().children(crate::icone_emoji::icone(&x.icon, 13., t.apagado, t)))
                             .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).child(format!("{}: {}", a.name, x.text)))
                             .child(div().flex_none().text_size(px(11.)).text_color(t.fraco).child(tempo_relativo(x.at, agora)))
                     })))

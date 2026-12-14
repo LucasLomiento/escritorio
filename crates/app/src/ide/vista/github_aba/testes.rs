@@ -372,6 +372,11 @@ fn abrir_no_github_pelos_menus() {
     // sem o gh: só montar a URL
     let (ide, vcx) = abrir_painel(&mut cx, &d, None);
     redesenhar(vcx);
+    // o botão GitHub é dividido: o "abrir no GitHub" colado à direita dele, antes dos checks
+    let (gh, seta, checks) = (vcx.debug_bounds("gh-abrir").unwrap(), vcx.debug_bounds("gh-abrir-no-github").unwrap(), vcx.debug_bounds("gh-checks").unwrap());
+    assert!((f32::from(seta.origin.x) - f32::from(gh.origin.x + gh.size.width)).abs() < 1.5, "{gh:?} {seta:?}");
+    assert_eq!((seta.origin.y, seta.size.height), (gh.origin.y, gh.size.height));
+    assert!(seta.origin.x + seta.size.width < checks.origin.x);
     // o painel: o repositório e a branch
     apertar(vcx, "gh-abrir-no-github");
     clicar(vcx, "menu:O repositório");

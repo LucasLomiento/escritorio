@@ -1613,7 +1613,7 @@ impl Principal {
                 .min_w_0()
                 .flex_1()
                 .text_size(px(12.))
-                .child(div().flex_none().child("⏳"))
+                .children(crate::icone_emoji::icone("⏳", 12., t.st_shell, &t))
                 .child(div().min_w_0().truncate().text_color(cor_ciano(&t)).child(l.label))
                 .child(div().flex_none().text_color(t.apagado).child("·"))
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.st_shell).child(l.time))
@@ -1635,7 +1635,7 @@ impl Principal {
                 .flex_1()
                 .text_size(px(tam_ativ))
                 .text_color(if esperando { t.st_esperando } else { t.apagado })
-                .when(!icone_at.is_empty(), |d| d.child(div().flex_none().text_size(px(12.)).child(icone_at)))
+                .children(crate::icone_emoji::icone(&icone_at, 12., t.apagado, &t))
                 .child(div().min_w_0().truncate().child(texto))
                 .into_any_element()
         };
@@ -2519,7 +2519,7 @@ impl Principal {
                             .text_color(t.apagado)
                             .child(snap.rooms.iter().find(|r| r.id == f.room_id).map(|r| r.name.clone()).unwrap_or_else(|| f.room_name.clone())),
                     )
-                    .child(div().flex_none().w(px(18.)).child(f.activity.icon.clone()))
+                    .child(div().flex().flex_none().w(px(18.)).items_center().children(crate::icone_emoji::icone(&f.activity.icon, 13., t.apagado, &t)))
                     .child(div().flex_1().min_w_0().truncate().text_color(if f.activity.error { t.erro } else { t.texto }).child(f.activity.text.clone()))
                     .child(div().flex_none().text_size(px(11.)).text_color(t.fraco).child(crate::gaveta::tempo_relativo(f.activity.at, agora)))
                     .into_any_element()
@@ -2552,12 +2552,12 @@ impl Principal {
     fn rodape(&self, snap: &OfficeSnapshot, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tema::global(cx).clone();
         // o evento mais recente do feed (sem feed, a atividade mais recente de todos os agentes)
-        let ultima = self.escritorio.read(cx).feed.last().map(|f| format!("{}: {} {}", f.agent_name, f.activity.icon, f.activity.text)).or_else(|| {
+        let ultima = self.escritorio.read(cx).feed.last().map(|f| (f.agent_name.clone(), f.activity.icon.clone(), f.activity.text.clone())).or_else(|| {
             snap.agents
                 .iter()
                 .filter_map(|a| a.activity.as_ref().map(|x| (a, x)))
                 .max_by_key(|(_, x)| x.at)
-                .map(|(a, x)| format!("{}: {} {}", a.name, x.icon, x.text))
+                .map(|(a, x)| (a.name.clone(), x.icon.clone(), x.text.clone()))
         });
         div()
             .flex()
@@ -2578,7 +2578,21 @@ impl Principal {
                     .on_click(cx.listener(|this, _, _, cx| this.alternar_feed(cx)))
                     .child(tr!("Atividade")),
             )
-            .child(div().flex_1().min_w_0().truncate().text_color(t.apagado).child(ultima.unwrap_or_default()))
+            .child(
+                div()
+                    .id("rodape-ultima")
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_color(t.apagado)
+                    .when_some(ultima, |d, (nome, icone, texto)| {
+                        d.child(div().flex_none().child(format!("{nome}:")))
+                            .children(crate::icone_emoji::icone(&icone, 12., t.apagado, &t))
+                            .child(div().min_w_0().truncate().child(texto))
+                    }),
+            )
             .children(self.ide.as_ref().and_then(|(_, ide)| ide.read(cx).status(cx)).map(|st| {
                 let quebra = crate::preferencias::Preferencias::global(cx).quebra_de_linha;
                 div()

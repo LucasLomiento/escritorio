@@ -6,7 +6,7 @@
 use super::CoresTerm;
 use crate::tema::Tema;
 use chrono::{Datelike, TimeZone};
-use gpui::{div, px, AnyElement, IntoElement, ParentElement, Styled};
+use gpui::{div, px, svg, AnyElement, IntoElement, ParentElement, Styled};
 use nucleo::tipos::{Ms, NativoAviso};
 
 /// Uma tentativa cujo prazo passou há mais que isto não aparece mais (o turno já deve ter seguido ou acabado).
@@ -79,9 +79,9 @@ pub fn el(a: Option<&NativoAviso>, t: &Tema, c: &CoresTerm) -> Option<AnyElement
     let a = a?;
     let (texto, detalhe) = texto(a, crate::escritorio::agora_ms())?;
     let (glifo, cor) = match a {
-        NativoAviso::Tentativa { .. } => ("↻", c.dim),
-        NativoAviso::Limite { bloqueado: true, .. } => ("⏸", t.st_esperando),
-        NativoAviso::Limite { .. } => ("◔", c.dim),
+        NativoAviso::Tentativa { .. } => ("rotate-cw", c.dim),
+        NativoAviso::Limite { bloqueado: true, .. } => ("pause", t.st_esperando),
+        NativoAviso::Limite { .. } => ("gauge", c.dim),
     };
     Some(
         div()
@@ -92,7 +92,7 @@ pub fn el(a: Option<&NativoAviso>, t: &Tema, c: &CoresTerm) -> Option<AnyElement
             .gap(px(8.))
             .text_size(px(12.5))
             .text_color(cor)
-            .child(div().flex_none().child(glifo))
+            .child(svg().path(format!("icons/{glifo}.svg")).flex_none().size(px(13.)).text_color(cor))
             .child(div().min_w_0().truncate().child(texto))
             .children(detalhe.map(|d| div().flex_none().max_w(px(260.)).truncate().text_color(c.dim).child(d)))
             .into_any_element(),
