@@ -243,7 +243,7 @@ impl Servidor {
         }
         if self.ajustes.controle_do_computador && crate::computador::disponivel() && crate::computador::FERRAMENTAS.contains(&nome) {
             let a = params.get("arguments").cloned().unwrap_or(Value::Null);
-            let r = crate::computador::atender(nome, &a, &self.pasta, &self.ajustes.dados);
+            let r = crate::computador::atender(nome, &a, &self.pasta, &self.ajustes.dados, self.ajustes.pid_do_app);
             return (!cancelado.load(Ordering::SeqCst)).then_some(r);
         }
         // só as prontas desta sessão (o nome que chega não cria nada)

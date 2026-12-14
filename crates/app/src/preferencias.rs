@@ -305,6 +305,7 @@ impl OutrasIas {
             tempo_maximo_s: 0,
             ferramentas_de_imagem: self.imagens_locais(),
             controle_do_computador: self.controle_do_computador(),
+            pid_do_app: std::process::id(),
             planos,
             escolhas: self.quem_faz_o_que.clone(),
             modelo_chatgpt: self.modelo_chatgpt(),
@@ -555,6 +556,8 @@ mod testes {
         assert!(!sem.outras_ias.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default()).ferramentas_de_imagem);
         // o controle do computador e o Claude in Chrome: ligados sem a chave; desligados, vão desligados
         assert!(p.outras_ias.controle_do_computador() && a.controle_do_computador && p.chrome());
+        // o servidor sabe o PID deste app (que sai da frente das ações no controle do computador)
+        assert_eq!(a.pid_do_app, std::process::id());
         assert!(!j["outrasIas"].as_object().unwrap().contains_key("computador"));
         let sem: Preferencias = serde_json::from_str(r#"{"chrome": false, "outrasIas": {"computador": false}}"#).unwrap();
         assert!(!sem.chrome() && !sem.outras_ias.controle_do_computador());

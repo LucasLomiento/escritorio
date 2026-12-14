@@ -5,32 +5,75 @@ use std::sync::Once;
 use std::time::Duration;
 
 use image::RgbaImage;
-use windows_sys::Win32::Foundation::POINT;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY,
     SelectObject,
 };
-use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
     MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VkKeyScanW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SetCursorPos};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GA_ROOT, GW_OWNER, GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_MINIMIZE, SetCursorPos, ShowWindowAsync, WindowFromPoint,
+};
 
 use super::{Botao, Maquina, Retangulo, Tecla};
 
 const DENTE: i32 = 120;
 
-pub struct Windows;
+/// A máquina deste computador; `app` é o PID do Bullpen que abriu a sessão (0: nenhum), que sai da frente das ações.
+pub struct Windows {
+    app: u32,
+}
 
 impl Windows {
-    pub fn nova() -> Self {
+    pub fn nova(app: u32) -> Self {
         static DPI: Once = Once::new();
+        // SAFETY: só muda como este processo (e esta thread) enxerga os pixels; sem ponteiros.
         DPI.call_once(|| unsafe {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         });
-        Windows
+        // a thread também (vale mesmo se o processo já tinha outro modo): as coordenadas do mouse, da tela e da captura
+        // ficam todas em pixels de verdade, com monitores de escalas diferentes
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        Windows { app }
     }
+
+    /// A janela é do Bullpen (o processo dela é o do app)?
+    fn do_app(&self, j: HWND) -> bool {
+        if self.app == 0 || j.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        // SAFETY: a janela veio do próprio Windows; o pid vai para uma local.
+        unsafe { GetWindowThreadProcessId(j, &mut pid) };
+        pid == self.app
+    }
+}
+
+/// As janelas de cima (sem dona) de um processo, à vista e não minimizadas.
+fn janelas_do_processo(pid: u32) -> Vec<HWND> {
+    struct Busca {
+        pid: u32,
+        achadas: Vec<HWND>,
+    }
+    unsafe extern "system" fn cada(j: HWND, l: LPARAM) -> i32 {
+        // SAFETY: `l` é o ponteiro da `Busca` abaixo, viva durante o EnumWindows.
+        let b = unsafe { &mut *(l as *mut Busca) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(j, &mut pid) };
+        if pid == b.pid && unsafe { IsWindowVisible(j) } != 0 && unsafe { IsIconic(j) } == 0 && unsafe { GetWindow(j, GW_OWNER) }.is_null() {
+            b.achadas.push(j);
+        }
+        1
+    }
+    let mut b = Busca { pid, achadas: Vec::new() };
+    // SAFETY: a função de volta só usa a `Busca`, que vive até o fim da chamada.
+    unsafe { EnumWindows(Some(cada), &mut b as *mut Busca as LPARAM) };
+    b.achadas
 }
 
 fn mandar(entradas: &[INPUT]) -> Result<(), String> {
@@ -110,6 +153,27 @@ impl Maquina for Windows {
             px[3] = 255;
         }
         RgbaImage::from_raw(r.w, r.h, bgra).ok_or_else(|| "could not build the screenshot".into())
+    }
+
+    fn app_no_ponto(&self, x: i32, y: i32) -> bool {
+        // SAFETY: só consultas ao Windows, com valores daqui.
+        let j = unsafe { WindowFromPoint(POINT { x, y }) };
+        !j.is_null() && self.do_app(unsafe { GetAncestor(j, GA_ROOT) })
+    }
+
+    fn app_em_foco(&self) -> bool {
+        // SAFETY: só uma consulta ao Windows.
+        self.do_app(unsafe { GetForegroundWindow() })
+    }
+
+    fn tirar_o_app(&self) {
+        if self.app == 0 {
+            return;
+        }
+        for j in janelas_do_processo(self.app) {
+            // SAFETY: a janela veio do EnumWindows; o pedido não espera o Bullpen responder.
+            unsafe { ShowWindowAsync(j, SW_MINIMIZE) };
+        }
     }
 
     fn cursor(&self) -> Option<(i32, i32)> {
