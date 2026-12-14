@@ -636,6 +636,10 @@ pub struct Ajustes {
     /// computador. Sem o campo (um app de antes dele), desligado; o app manda o que está nas Configurações.
     #[serde(default)]
     pub controle_do_computador: bool,
+    /// O PID do Bullpen que abriu a sessão: no controle do computador, ele sai da frente antes de um clique ou de uma
+    /// tecla que cairia nele (ver [`crate::computador`]). 0: um app de antes, sem ele.
+    #[serde(skip_serializing_if = "eh_zero_u32")]
+    pub pid_do_app: u32,
     /// Os planos da pessoa (Configurações > Outras IAs > Seus planos): pesam na tabela de quem faz o quê, no guia e na
     /// descrição das ferramentas (ver [`crate::roteamento`]).
     pub planos: crate::roteamento::Planos,
@@ -645,6 +649,10 @@ pub struct Ajustes {
 }
 
 fn eh_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+fn eh_zero_u32(n: &u32) -> bool {
     *n == 0
 }
 
