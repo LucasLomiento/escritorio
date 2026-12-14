@@ -515,3 +515,12 @@ Uma sessão que roda o programa interativo de outra IA no terminal, na pasta do 
   como veio), e as notificações do sistema, que só mostram texto, ficam com ele.
 - O botão GitHub do painel do git ficou dividido: à esquerda abre a aba do GitHub (pelo gh), à direita o menu "Abrir
   no GitHub" (o repositório, a branch, comparar e criar pull request), que antes ficava no fim da linha.
+
+## Abrir no Bambu Studio (0.1.48)
+
+- O botão direito num modelo 3D (3MF, STL, OBJ, STEP/STP, AMF) na árvore, ou na aba dele, tem "Abrir no Bambu
+  Studio", que roda o Bambu Studio do usuário com o arquivo. Com vários selecionados, vão todos juntos; com algum que
+  não é modelo, ou uma pasta, o item não aparece.
+- Só aparece com o Bambu Studio instalado (`fatiador.rs`): no Windows, `Program Files\Bambu Studio\bambu-studio.exe`, a
+  mesma pasta em `AppData\Local\Programs` ou o PATH; no Linux, o `bambu-studio` do PATH ou o Flatpak
+  (`com.bambulab.BambuStudio`). Nos testes nada roda: o pedido fica anotado.

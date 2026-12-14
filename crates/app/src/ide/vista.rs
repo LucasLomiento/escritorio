@@ -1791,6 +1791,25 @@ impl Ide {
         }
     }
 
+    /// "Abrir no Bambu Studio": só com ele instalado e com todos os itens sendo modelos que ele abre (3MF, STL, OBJ,
+    /// STEP, AMF). Vários vão juntos, para a mesma mesa.
+    pub(super) fn item_bambu_studio(&self, caminhos: &[String], cx: &mut Context<Self>) -> Option<ItemMenu> {
+        if caminhos.is_empty() || !caminhos.iter().all(|c| crate::fatiador::e_modelo(c)) {
+            return None;
+        }
+        let arquivos: Vec<PathBuf> = caminhos.iter().map(|c| resolver_dentro(&self.raiz, c).filter(|p| p.is_file())).collect::<Option<_>>()?;
+        let programa = crate::fatiador::achar()?;
+        let fraca = cx.entity().downgrade();
+        Some(ItemMenu::novo(tr!("Abrir no Bambu Studio"), move |_, cx| {
+            if !crate::fatiador::abrir(&programa, &arquivos) {
+                let _ = fraca.update(cx, |ide: &mut Ide, cx| {
+                    ide.aviso(tr!("Não deu para abrir o Bambu Studio.").into());
+                    cx.notify();
+                });
+            }
+        }))
+    }
+
     /// No Windows: o Explorador de Arquivos com o item selecionado.
     #[cfg(windows)]
     fn mostrar_na_pasta(&mut self, caminho: &str) {
@@ -1867,16 +1886,21 @@ impl Ide {
         itens.push(ItemMenu::novo(if um { tr!("Copiar arquivo") } else { tr!("Copiar itens") }, acao(Box::new(move |ide, _, cx| ide.copiar_arquivos(&c4, cx)))).atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ArvoreCopiar)));
         itens.push(ItemMenu::novo(tr!("Copiar caminho"), acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c5, false, cx)))).atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ArvoreCopiarCaminho)));
         itens.push(ItemMenu::novo(tr!("Copiar caminho relativo"), acao(Box::new(move |ide, _, cx| ide.copiar_caminhos(&c6, true, cx)))).atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ArvoreCopiarRelativo)));
+        let bambu = self.item_bambu_studio(&caminhos, cx);
         if um {
             let (c7, c8) = (caminhos[0].clone(), caminhos[0].clone());
             itens.push(ItemMenu::Sep);
             itens.push(ItemMenu::novo(tr!("Mandar para o terminal"), acao(Box::new(move |ide, w, cx| ide.mencionar(&c7, None, w, cx)))));
             itens.push(ItemMenu::novo(tr!("Mostrar na pasta"), acao(Box::new(move |ide, _, _| ide.mostrar_na_pasta(&c8)))));
+            itens.extend(bambu);
             // o histórico e o blame do arquivo (na aba Git)
             if resolver_dentro(&self.raiz, &caminhos[0]).is_some_and(|p| p.is_file()) {
                 itens.extend(self.itens_git_do_arquivo(&caminhos[0], cx));
             }
             itens.extend(self.item_github_arquivo(&caminhos[0], None, cx));
+        } else if let Some(b) = bambu {
+            itens.push(ItemMenu::Sep);
+            itens.push(b);
         }
         self.menu = Some(Menu::novo(x, y, itens));
         cx.notify();

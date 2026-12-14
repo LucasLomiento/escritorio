@@ -148,6 +148,11 @@ impl Ide {
                 let _ = f.update(cx, |ide: &mut Ide, cx| ide.fechar_outras_do_grupo(&id, g, cx));
             }));
         }
+        // a aba de um modelo 3D: abrir no Bambu Studio
+        if let Some(b) = id_aba.strip_prefix("arquivo:").and_then(|c| self.item_bambu_studio(&[c.to_string()], cx)) {
+            itens.push(ItemMenu::Sep);
+            itens.push(b);
+        }
         // a aba de um arquivo: o histórico e o blame dele (na aba Git)
         if let Some(c) = id_aba.strip_prefix("arquivo:") {
             let extra = self.itens_git_do_arquivo(c, cx);

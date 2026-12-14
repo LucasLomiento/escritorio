@@ -19,6 +19,7 @@ mod colagem;
 mod configuracoes;
 mod ditado;
 mod editor_externo;
+mod fatiador;
 mod conversa;
 mod dica;
 mod escritorio;

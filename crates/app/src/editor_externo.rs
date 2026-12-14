@@ -170,7 +170,7 @@ pub fn da_variavel(s: &Sistema) -> Option<String> {
 }
 
 impl Sistema<'_> {
-    fn valor(&self, n: &str) -> Option<String> {
+    pub(crate) fn valor(&self, n: &str) -> Option<String> {
         (self.var)(n).filter(|v| !v.is_empty())
     }
 }
@@ -225,7 +225,7 @@ fn exe_do_script(script: &Path, exes: &[&str], s: &Sistema) -> Option<PathBuf> {
 }
 
 /// O primeiro arquivo `nome` nas pastas do PATH (no Windows, com `.exe`, `.cmd` ou `.bat` se não tiver extensão).
-fn no_path(nome: &str, s: &Sistema) -> Option<PathBuf> {
+pub(crate) fn no_path(nome: &str, s: &Sistema) -> Option<PathBuf> {
     let path = s.valor("PATH").or_else(|| s.valor("Path"))?;
     let tem_ext = Path::new(nome).extension().is_some();
     let nomes: Vec<String> = if s.windows && !tem_ext { ["exe", "cmd", "bat"].iter().map(|e| format!("{nome}.{e}")).collect() } else { vec![nome.to_string()] };
