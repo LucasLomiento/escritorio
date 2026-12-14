@@ -100,7 +100,7 @@ fn motivo_sem_lixeira(pasta: &str, protegidas: &[String], outros: &[(String, Str
         return Some(tr!("A raiz de um disco não vai para a lixeira.").into());
     }
     if protegidas.iter().any(|p| !p.is_empty() && contem(pasta, p)) {
-        return Some(tr!("A pasta tem dentro a sua pasta pessoal ou os dados do Bullpen: ela não vai para a lixeira por aqui.").into());
+        return Some(tr!("A pasta tem dentro a sua pasta pessoal ou os dados do Office: ela não vai para a lixeira por aqui.").into());
     }
     let dentro: Vec<&str> = outros.iter().filter(|(_, p)| contem(pasta, p) && comparavel(p) != comparavel(pasta)).map(|(n, _)| n.as_str()).collect();
     (!dentro.is_empty()).then(|| trf!("A pasta tem outros projetos dentro ({projetos}): remova-os antes.", projetos = dentro.join(", ")))
@@ -939,7 +939,7 @@ impl Principal {
                         let junto = if !p1.is_empty() && !p2.is_empty() { trf!("{a} e {b}", a = p1, b = p2) } else { format!("{p1}{p2}") };
                         let mut texto = if junto.is_empty() { String::new() } else { trf!("Sai junto com ele: {junto}. ", junto) };
                         if f.lixeira {
-                            texto.push_str(tr!("A pasta vai para a Lixeira com tudo dentro (dá para recuperar de lá) e o Bullpen esquece as abas e o texto não salvo dele. As conversas continuam no histórico do Claude Code."));
+                            texto.push_str(tr!("A pasta vai para a Lixeira com tudo dentro (dá para recuperar de lá) e o Office esquece as abas e o texto não salvo dele. As conversas continuam no histórico do Claude Code."));
                             (trf!("Remover o projeto {sala}?", sala = sala.name), texto, tr!("Remover e mover para a Lixeira"), String::new())
                         } else {
                             texto.push_str(tr!("As conversas continuam no histórico e nada é apagado da pasta. Ele volta se uma sessão abrir lá de novo."));

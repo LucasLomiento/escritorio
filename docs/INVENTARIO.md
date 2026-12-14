@@ -556,16 +556,16 @@ os ajustes para o que a 0.2.0 e a 0.2.1 já tinham decidido:
 - As opções rolam dentro de uma altura máxima: o cartão não passa da janela, mesmo pequena, e os botões ficam à vista.
 - Os números 1–9 (com a caixa de mensagem vazia) escolhem na pergunta à vista.
 
-## Controle do computador: o Bullpen sai da frente (0.1.46)
+## Controle do computador: o Office sai da frente (0.1.46)
 
-- Antes de um clique, arrasto ou rolagem cujo ponto cai numa janela do Bullpen (ou de uma tecla ou texto com o
-  Bullpen em foco), o servidor minimiza as janelas do Bullpen e a ação segue na janela que estava atrás; o resultado
+- Antes de um clique, arrasto ou rolagem cujo ponto cai numa janela do Office (ou de uma tecla ou texto com o
+  Office em foco), o servidor minimiza as janelas do Office e a ação segue na janela que estava atrás; o resultado
   avisa. Se ele não sair, a ação não acontece e o Claude recebe o porquê. O app manda o PID dele nos ajustes do
   servidor (`pidDoApp`).
 - Por quê: quando a janela da frente abre ou fecha uma caixa, ou se esconde um instante, o Windows ativa a seguinte
-  da pilha, que costuma ser o Bullpen; o clique caía na lista de agentes e o texto na caixa de mensagem.
+  da pilha, que costuma ser o Office; o clique caía na lista de agentes e o texto na caixa de mensagem.
 - A thread do servidor também passa a ver os pixels de verdade (DPI por monitor), para as coordenadas baterem com
-  monitores de escalas diferentes. O guia do controle do computador diz para não mexer no Bullpen.
+  monitores de escalas diferentes. O guia do controle do computador diz para não mexer no Office.
 
 ## Ícones no lugar dos emojis; botão GitHub dividido (0.1.47)
 

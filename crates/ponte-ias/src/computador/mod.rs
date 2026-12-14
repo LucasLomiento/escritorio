@@ -78,20 +78,20 @@ pub trait Maquina {
     fn tecla(&self, t: Tecla, apertada: bool) -> Result<(), String>;
     fn digitar(&self, texto: &str) -> Result<(), String>;
     fn esperar(&self, d: Duration);
-    /// A janela no ponto (em pixels de verdade) é do Bullpen, o app que abriu a sessão?
+    /// A janela no ponto (em pixels de verdade) é do Office, o app que abriu a sessão?
     fn app_no_ponto(&self, _x: i32, _y: i32) -> bool {
         false
     }
-    /// O Bullpen está em foco (o teclado iria para ele)?
+    /// O Office está em foco (o teclado iria para ele)?
     fn app_em_foco(&self) -> bool {
         false
     }
-    /// Minimiza as janelas do Bullpen que estão à vista.
+    /// Minimiza as janelas do Office que estão à vista.
     fn tirar_o_app(&self) {}
 }
 
-/// O Bullpen no caminho da ação: o ponto cai numa janela dele (sem ponto: ele está em foco e o teclado iria para ele).
-/// Uma janela da frente que se fecha ou se esconde faz o Windows ativar a seguinte, que costuma ser o Bullpen (onde a
+/// O Office no caminho da ação: o ponto cai numa janela dele (sem ponto: ele está em foco e o teclado iria para ele).
+/// Uma janela da frente que se fecha ou se esconde faz o Windows ativar a seguinte, que costuma ser o Office (onde a
 /// pessoa estava): o clique cairia na lista de agentes e o texto na caixa de mensagem. Ele é minimizado antes e a ação
 /// segue na janela que estava atrás; se ainda estiver lá, a ação não acontece. A nota para o resultado.
 fn sair_do_caminho(m: &dyn Maquina, pontos: &[(i32, i32)]) -> Result<&'static str, String> {
@@ -102,9 +102,9 @@ fn sair_do_caminho(m: &dyn Maquina, pontos: &[(i32, i32)]) -> Result<&'static st
     m.tirar_o_app();
     m.esperar(Duration::from_millis(400));
     if no_caminho(m) {
-        return Err("Bullpen (the app running this session) is in front at that spot and could not be minimized, so nothing was done. Bring the target window to the front (for example, click its taskbar button), take a screenshot and try again.".into());
+        return Err("Office (the app running this session) is in front at that spot and could not be minimized, so nothing was done. Bring the target window to the front (for example, click its taskbar button), take a screenshot and try again.".into());
     }
-    Ok(" Bullpen (the app running this session) was in front and was minimized first.")
+    Ok(" Office (the app running this session) was in front and was minimized first.")
 }
 
 /// A redução da tela para a captura: o maior lado até [`MAX_LADO`] e até [`MAX_PIXELS`] (nunca aumenta).
@@ -422,7 +422,7 @@ pub fn chamar(nome: &str, a: &Value, m: &dyn Maquina) -> Result<Saida, String> {
 }
 
 /// Uma chamada de verdade: na máquina deste computador, anotada no registro (sem o texto digitado). `app`: o PID do
-/// Bullpen que abriu a sessão (0: um app de antes, sem ele), que sai da frente das ações.
+/// Office que abriu a sessão (0: um app de antes, sem ele), que sai da frente das ações.
 pub fn atender(nome: &str, a: &Value, pasta: &Path, dados: &Path, app: u32) -> Value {
     let em = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
     let inicio = Instant::now();
@@ -524,7 +524,7 @@ mod testes {
     struct Falsa {
         tela: Retangulo,
         feito: RefCell<Vec<String>>,
-        /// Onde está a janela do Bullpen (e se ele tem o foco); `teimoso`: minimizar não tira ele da frente.
+        /// Onde está a janela do Office (e se ele tem o foco); `teimoso`: minimizar não tira ele da frente.
         app: std::cell::Cell<Option<Retangulo>>,
         app_foco: std::cell::Cell<bool>,
         teimoso: bool,
@@ -578,7 +578,7 @@ mod testes {
             self.app_foco.get()
         }
         fn tirar_o_app(&self) {
-            self.feito.borrow_mut().push("minimizar o Bullpen".into());
+            self.feito.borrow_mut().push("minimizar o Office".into());
             if !self.teimoso {
                 self.app.set(None);
                 self.app_foco.set(false);
@@ -587,12 +587,12 @@ mod testes {
     }
 
     #[test]
-    fn o_bullpen_na_frente_sai_antes_do_clique_e_da_tecla() {
+    fn o_office_na_frente_sai_antes_do_clique_e_da_tecla() {
         let m = Falsa::nova(0, 0, 800, 600);
-        // o Bullpen ocupa a esquerda: o clique ali minimiza ele antes e segue
+        // o Office ocupa a esquerda: o clique ali minimiza ele antes e segue
         m.app.set(Some(Retangulo { x: 0, y: 0, w: 300, h: 600 }));
         let s = chamar(CLICAR, &json!({"x": 32, "y": 52, "screenshot": false}), &m).unwrap();
-        assert_eq!(m.feito(), ["minimizar o Bullpen", "mover 32 52", "Esquerdo baixo", "Esquerdo cima"]);
+        assert_eq!(m.feito(), ["minimizar o Office", "mover 32 52", "Esquerdo baixo", "Esquerdo cima"]);
         assert!(s.texto.contains("was minimized first"), "{}", s.texto);
         // fora dele, nada muda
         m.app.set(Some(Retangulo { x: 0, y: 0, w: 300, h: 600 }));
@@ -601,29 +601,29 @@ mod testes {
         assert!(!s.texto.contains("minimized"));
         // o arrasto que termina nele e a rolagem em cima dele também
         assert!(chamar(ARRASTAR, &json!({"from": [500, 10], "to": [10, 10], "screenshot": false}), &m).is_ok());
-        assert_eq!(m.feito().first().map(String::as_str), Some("minimizar o Bullpen"));
-        // o teclado: só com o Bullpen em foco
+        assert_eq!(m.feito().first().map(String::as_str), Some("minimizar o Office"));
+        // o teclado: só com o Office em foco
         let s = chamar(DIGITAR, &json!({"text": "oi", "screenshot": false}), &m).unwrap();
         assert_eq!(m.feito(), ["digitar oi"]);
         assert!(!s.texto.contains("minimized"));
         m.app_foco.set(true);
         let s = chamar(TECLAS, &json!({"keys": "enter", "screenshot": false}), &m).unwrap();
-        assert_eq!(m.feito().first().map(String::as_str), Some("minimizar o Bullpen"));
+        assert_eq!(m.feito().first().map(String::as_str), Some("minimizar o Office"));
         assert!(s.texto.contains("was minimized first"));
     }
 
     #[test]
-    fn o_bullpen_que_nao_sai_da_frente_impede_a_acao() {
+    fn o_office_que_nao_sai_da_frente_impede_a_acao() {
         let mut m = Falsa::nova(0, 0, 800, 600);
         m.teimoso = true;
         m.app.set(Some(Retangulo { x: 0, y: 0, w: 800, h: 600 }));
         let Err(e) = chamar(CLICAR, &json!({"x": 32, "y": 52}), &m) else { panic!("o clique aconteceu") };
         assert!(e.contains("nothing was done"), "{e}");
         // nem o mouse se mexeu
-        assert_eq!(m.feito(), ["minimizar o Bullpen"]);
+        assert_eq!(m.feito(), ["minimizar o Office"]);
         m.app_foco.set(true);
         assert!(chamar(DIGITAR, &json!({"text": "oi"}), &m).is_err());
-        assert_eq!(m.feito(), ["minimizar o Bullpen"]);
+        assert_eq!(m.feito(), ["minimizar o Office"]);
     }
 
     #[test]

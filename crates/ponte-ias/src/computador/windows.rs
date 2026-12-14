@@ -24,7 +24,7 @@ use super::{Botao, Maquina, Retangulo, Tecla};
 
 const DENTE: i32 = 120;
 
-/// A máquina deste computador; `app` é o PID do Bullpen que abriu a sessão (0: nenhum), que sai da frente das ações.
+/// A máquina deste computador; `app` é o PID do Office que abriu a sessão (0: nenhum), que sai da frente das ações.
 pub struct Windows {
     app: u32,
 }
@@ -42,7 +42,7 @@ impl Windows {
         Windows { app }
     }
 
-    /// A janela é do Bullpen (o processo dela é o do app)?
+    /// A janela é do Office (o processo dela é o do app)?
     fn do_app(&self, j: HWND) -> bool {
         if self.app == 0 || j.is_null() {
             return false;
@@ -171,7 +171,7 @@ impl Maquina for Windows {
             return;
         }
         for j in janelas_do_processo(self.app) {
-            // SAFETY: a janela veio do EnumWindows; o pedido não espera o Bullpen responder.
+            // SAFETY: a janela veio do EnumWindows; o pedido não espera o Office responder.
             unsafe { ShowWindowAsync(j, SW_MINIMIZE) };
         }
     }
