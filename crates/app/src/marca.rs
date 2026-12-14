@@ -37,7 +37,7 @@ pub fn icone_da_janela(window: &gpui::Window) {
     unsafe {
         let modulo = GetModuleHandleW(std::ptr::null());
         // o recurso 1 do `build.rs`
-        let nome = 1usize as *const u16;
+        let nome = std::ptr::without_provenance::<u16>(1);
         for (tipo, cx, cy) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)] {
             let icone = LoadImageW(modulo, nome, IMAGE_ICON, GetSystemMetrics(cx), GetSystemMetrics(cy), LR_SHARED);
             if !icone.is_null() {
