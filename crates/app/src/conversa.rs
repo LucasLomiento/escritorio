@@ -3121,7 +3121,7 @@ impl Conversa {
                 _ => None,
             }))
             .children(fila.into_iter().map(|f| {
-                div().px(px(16.)).pt(px(4.)).flex().gap(px(8.)).text_color(c.dim).child("⏳").child(div().min_w_0().truncate().child(f))
+                div().px(px(16.)).pt(px(4.)).flex().items_center().gap(px(8.)).text_color(c.dim).children(crate::icone_emoji::icone("⏳", 12., c.dim, t)).child(div().min_w_0().truncate().child(f))
             }))
             .children(fila_local)
             .when(!self.anexos.is_empty(), |d| {
@@ -3420,7 +3420,7 @@ impl Conversa {
                     .px(px(4.))
                     .pb(px(8.))
                     .text_color(cor_texto)
-                    .child(div().text_color(cor_glifo).child(glifo))
+                    .child(glifo_do_pe(glifo, cor_glifo, t))
                     .child(div().min_w_0().truncate().child(r.texto))
                     .children(tempo.map(|x| div().flex_none().text_color(c.dim).child(x))),
             )
@@ -3475,8 +3475,20 @@ impl Conversa {
             .pb(px(2.))
             .text_size(px(12.5))
             .text_color(c.dim)
-            .child(mono_sistema(div()).text_color(cor_glifo).child(glifo))
+            .child(match crate::icone_emoji::nome(glifo) {
+                Some(_) => glifo_do_pe(glifo, cor_glifo, t),
+                None => mono_sistema(div()).text_color(cor_glifo).child(glifo).into_any_element(),
+            })
             .child(div().min_w_0().truncate().child(texto))
+    }
+}
+
+/// O sinal do estado no pé da conversa: ✋ e ⏳ viram o ícone (mão, ampulheta); ✻ ○ ■ ficam como texto.
+fn glifo_do_pe(glifo: &'static str, cor: Hsla, t: &Tema) -> AnyElement {
+    if crate::icone_emoji::nome(glifo).is_some() {
+        div().flex().items_center().children(crate::icone_emoji::icone(glifo, 13., cor, t)).into_any_element()
+    } else {
+        div().text_color(cor).child(glifo).into_any_element()
     }
 }
 
