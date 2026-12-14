@@ -10,7 +10,7 @@ use crate::modelo;
 use crate::tema::{cor, Tema};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, list, px, svg, AnyElement, App, BoxShadow, Context, FontWeight, Hsla, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Render,
+    div, img, list, px, svg, AnyElement, App, BoxShadow, Context, FontWeight, Hsla, InteractiveElement, IntoElement, FollowMode, ListAlignment, ListState, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window,
 };
 use gpui::{AnimationExt, AppContext, Entity, KeyDownEvent, Subscription};
@@ -52,6 +52,8 @@ mod abrir_ferramenta;
 mod testes_abrir_ferramenta;
 #[cfg(test)]
 mod testes_setas;
+#[cfg(test)]
+mod testes_rolagem;
 // os terminais guardados que voltam ao reabrir o app (o mesmo shell ou um novo igual) e a cor e o ícone das abas
 pub(crate) mod restaurar;
 #[cfg(test)]
@@ -116,6 +118,24 @@ fn kind_de(e: &TerminalEntry) -> &'static str {
         TerminalEntry::Result { .. } => "result",
         TerminalEntry::System { .. } => "system",
     }
+}
+
+/// A lista da conversa: de baixo para cima, seguindo o fim enquanto ele está à vista (rolar para cima para de
+/// seguir; voltar ao fim segue de novo).
+fn lista_que_segue_o_fim() -> ListState {
+    let l = ListState::new(0, ListAlignment::Bottom, px(800.));
+    l.set_follow_mode(FollowMode::Tail);
+    l
+}
+
+/// O que mudou entre a lista de antes e a de agora: os itens que ficaram no lugar mas mudaram por dentro (a
+/// ferramenta que recebeu o resultado) e o primeiro índice em que a sequência deixa de ser a mesma (daí em diante, o
+/// trecho é trocado).
+pub fn diferenca(antes: &[Item], agora: &[Item]) -> (Vec<usize>, usize) {
+    let desde = antes.iter().zip(agora).position(|(a, b)| a.key() != b.key()).unwrap_or(antes.len().min(agora.len()));
+    let com_resultado = |it: &Item| matches!(it, Item::Ferramenta { result: Some(_), .. });
+    let mudados = (0..desde).filter(|&i| com_resultado(&antes[i]) != com_resultado(&agora[i])).collect();
+    (mudados, desde)
 }
 
 pub fn entry_key(e: &TerminalEntry) -> String {
@@ -987,7 +1007,7 @@ impl Conversa {
             filtro: Filtro::Tudo,
             abertos: HashSet::new(),
             visiveis: Rc::new(Vec::new()),
-            lista: ListState::new(0, ListAlignment::Bottom, px(800.)),
+            lista: lista_que_segue_o_fim(),
             agentes: Vec::new(),
             agora: 0,
             ao_fechar: None,
@@ -2011,8 +2031,10 @@ impl Conversa {
         // a resposta ao vivo entra e sai do fim da lista
         let tem = self.ao_vivo().is_some();
         if tem != self.com_ao_vivo {
+            // só o último item entra ou sai: quem leu mais acima fica onde estava
+            let n = self.visiveis.len();
+            self.lista.splice(n..n + usize::from(self.com_ao_vivo), usize::from(tem));
             self.com_ao_vivo = tem;
-            self.lista.reset(self.visiveis.len() + usize::from(tem));
         } else if tem {
             let n = self.visiveis.len();
             self.lista.remeasure_items(n..n + 1);
@@ -2655,12 +2677,34 @@ impl Conversa {
         self.truncado = truncado;
         self.abertos.clear();
         self.refiltrar();
+        self.ir_para_o_fim();
     }
 
-    /// Entradas novas no fim (o `append`).
+    /// Entradas novas no fim (o `append`). A lista só desce sozinha se já estava no fim (ou com um prompt seu): quem
+    /// rolou para cima para ler fica onde estava enquanto o agente escreve.
     pub fn acrescentar(&mut self, entradas: &[TerminalEntry]) {
         self.log.push(entradas);
-        self.refiltrar();
+        let antes = self.visiveis.clone();
+        let tinha_ao_vivo = self.com_ao_vivo;
+        self.filtrar_itens();
+        let total_antes = antes.len() + usize::from(tinha_ao_vivo);
+        let total = self.visiveis.len() + usize::from(self.com_ao_vivo);
+        let (mudados, desde) = diferenca(&antes, &self.visiveis);
+        for i in mudados {
+            self.lista.remeasure_items(i..i + 1);
+        }
+        if desde < total_antes || total != total_antes {
+            self.lista.splice(desde..total_antes, total - desde);
+        }
+        // um prompt seu (o que você acabou de mandar): o fim, para ver a resposta chegando
+        if entradas.iter().any(|e| matches!(e, TerminalEntry::User { .. })) {
+            self.ir_para_o_fim();
+        }
+    }
+
+    /// Volta a seguir o fim da conversa (a lista desce sozinha com o que chega).
+    fn ir_para_o_fim(&self) {
+        self.lista.set_follow_mode(FollowMode::Tail);
     }
 
     pub fn atualizar_agente(&mut self, a: Option<AgentInfo>, sala: String, agentes: Vec<AgentInfo>, agora: i64) {
@@ -2670,17 +2714,22 @@ impl Conversa {
         self.agora = agora;
     }
 
+    /// Monta a lista de novo (outra conversa, outro filtro).
     fn refiltrar(&mut self) {
+        self.filtrar_itens();
+        self.lista.reset(self.visiveis.len() + usize::from(self.com_ao_vivo));
+    }
+
+    /// Os itens visíveis pelo filtro (sem mexer na lista da tela).
+    fn filtrar_itens(&mut self) {
         let fica = match self.filtro {
             Filtro::Prompts => final_answer_keys(&self.log.itens),
             Filtro::SemFerramentas => thinking_keys(&self.log.itens),
             Filtro::Tudo => HashSet::new(),
         };
         let v: Vec<Item> = self.log.itens.iter().filter(|it| item_visivel(it, self.filtro, &fica) && !pensamento_vazio(it)).cloned().collect();
-        let n = v.len();
         self.visiveis = Rc::new(v);
         self.com_ao_vivo = self.ao_vivo().is_some();
-        self.lista.reset(n + usize::from(self.com_ao_vivo));
     }
 
     fn barra(&self, t: &Tema, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3481,6 +3530,7 @@ impl Conversa {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.filtro = f;
                             this.refiltrar();
+                            this.ir_para_o_fim();
                             this.aplicar_filtro_no_claude(cx);
                             // o teclado continua com o Claude
                             if this.claude_na_tela() {
@@ -4672,6 +4722,35 @@ impl Render for Conversa {
             }
         })
         .size_full();
+        // rolou para cima: a lista para de descer sozinha e um botão leva de volta ao fim
+        let ir_ao_fim = (!self.lista.is_following_tail() && self.lista.item_count() > 0).then(|| {
+            div()
+                .id("ir-ao-fim")
+                .debug_selector(|| "ir-ao-fim".into())
+                .absolute()
+                .bottom(px(10.))
+                .right(px(14.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(10.))
+                .py(px(5.))
+                .rounded_full()
+                .bg(t.elevado)
+                .border_1()
+                .border_color(t.linha_forte)
+                .shadow_md()
+                .text_size(px(12.))
+                .text_color(t.texto)
+                .hover(|d| d.bg(t.el_hover))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.ir_para_o_fim();
+                    cx.notify();
+                }))
+                .child(svg().path("icons/arrow-down.svg").size(px(13.)).text_color(t.texto))
+                .child(tr!("Ir para o fim"))
+        });
         // a lista vai no fluxo (a conversa lida) ou por cima do terminal do Claude (com um filtro ligado)
         let (lista_no_fluxo, lista_sobre_o_claude) = if altura_viva.is_some() {
             (None, Some(lista))
@@ -4773,7 +4852,7 @@ impl Render for Conversa {
                     .pb(px(18.))
                     .when(nativa, |d| d.font_family(SharedString::from(t.fontes.ui.clone())).text_size(px(13.5)).line_height(px(LINHA_NATIVA)))
                     .when(!nativa, |d| d.font_family(SharedString::from(t.fontes.editor.clone())).line_height(px(20.15)))
-                    .children(lista_no_fluxo.map(|l| div().flex_1().min_h_0().child(l))),
+                    .children(lista_no_fluxo.map(|l| div().relative().flex_1().min_h_0().child(l).children(ir_ao_fim))),
             )
             // o Claude num terminal daqui: a tela dele ocupa a janela (é a interface inteira do Claude Code)
             .when(tela_do_claude, |d| {

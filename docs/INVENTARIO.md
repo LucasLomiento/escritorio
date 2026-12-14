@@ -524,3 +524,12 @@ Uma sessão que roda o programa interativo de outra IA no terminal, na pasta do 
 - Só aparece com o Bambu Studio instalado (`fatiador.rs`): no Windows, `Program Files\Bambu Studio\bambu-studio.exe`, a
   mesma pasta em `AppData\Local\Programs` ou o PATH; no Linux, o `bambu-studio` do PATH ou o Flatpak
   (`com.bambulab.BambuStudio`). Nos testes nada roda: o pedido fica anotado.
+
+## A conversa não desce sozinha enquanto você lê acima (0.1.49)
+
+- A conversa só desce com o que chega se já estava no fim (o `FollowMode::Tail` da lista da GPUI). Rolar para cima
+  para de seguir: o texto novo, a ferramenta que recebe o resultado e a resposta ao vivo entram sem mexer no que está
+  à vista (a lista troca só o trecho que mudou, `diferenca` + `splice`, no lugar do `reset` de antes, que voltava ao
+  fim a cada entrada). Voltar ao fim rolando segue de novo.
+- Enquanto você está acima, o botão "Ir para o fim" aparece no canto de baixo da conversa. Um prompt seu, outra
+  conversa ou outro filtro também voltam ao fim.
