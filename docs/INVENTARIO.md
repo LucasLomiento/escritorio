@@ -533,3 +533,14 @@ Uma sessão que roda o programa interativo de outra IA no terminal, na pasta do 
   fim a cada entrada). Voltar ao fim rolando segue de novo.
 - Enquanto você está acima, o botão "Ir para o fim" aparece no canto de baixo da conversa. Um prompt seu, outra
   conversa ou outro filtro também voltam ao fim.
+
+## O Claude Code que mudou de lugar (0.1.50)
+
+- O erro "o executável do Claude Code não roda: claude" depois de uma atualização pelo app. O app que se atualiza
+  sozinho herda o ambiente da versão de antes (pelo instalador), que pode ser de dias atrás; com o Claude Code
+  reinstalado pelo npm (e o `claude.exe` de `~\.local\bin` fora), o PATH velho não tinha onde achá-lo.
+- No Windows, ao abrir, o PATH do app ganha no fim as pastas novas do PATH do usuário e do sistema no registro
+  (`sessoes::ambiente`), como um processo novo do Windows veria: vale para o Claude Code, o git, o gh e as outras IAs.
+- A procura do Claude Code usa esse PATH de agora e olha também `%APPDATA%\npm` (o `claude.cmd` vira o `claude.exe` do
+  pacote) e `~\.local\bin`. Se o executável guardado deixa de rodar, a sessão seguinte procura de novo
+  (`Config::achar_claude`) e abre com o novo, sem reiniciar o app.

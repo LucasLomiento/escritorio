@@ -145,6 +145,9 @@ pub struct Config {
     /// Pasta dos sockets e registros dos guardiões (ver [`comum::pasta_dos_guardioes`]).
     pub pasta: PathBuf,
     pub claude_bin: PathBuf,
+    /// Procura o Claude Code de novo quando o `claude_bin` deixou de rodar (foi reinstalado em outro lugar, como do
+    /// instalador próprio para o npm): a sessão abre com o novo, sem reiniciar o app.
+    pub achar_claude: Option<Fn0<PathBuf>>,
     pub contas: Fn0<Vec<Conta>>,
     /// Comando do guardião (o programa e os argumentos antes de `rodar`). Padrão: o próprio executável + `guardiao`.
     pub guardiao: Vec<OsString>,
@@ -235,6 +238,7 @@ impl Config {
         Config {
             pasta: comum::pasta_de_execucao(),
             claude_bin: claude_bin.into(),
+            achar_claude: None,
             contas: Arc::new(move || contas.clone()),
             guardiao: vec![exe, OsString::from("guardiao")],
             env: None,
@@ -356,6 +360,8 @@ struct Interno {
     outras_prontas: std::sync::atomic::AtomicBool,
     /// O que foi gravado por último no arquivo das sessões de outras IAs.
     outras_gravadas: Mutex<Option<String>>,
+    /// O executável do Claude Code em uso: o da configuração, ou o achado de novo por [`Config::achar_claude`].
+    claude_bin: Mutex<PathBuf>,
 }
 
 /// As sessões vivas. Barato de clonar (todas as cópias são o mesmo gerente).
@@ -409,6 +415,7 @@ impl Sessoes {
         let registro = Registro::novo(eventos.clone()).com_subagentes(cfg.subagente_visivel.clone());
         let agora: Fn0<Ms> = cfg.agora.clone().unwrap_or_else(|| Arc::new(js::agora_ms));
         let cfg_memoria = cfg.memoria.clone();
+        let claude_bin = cfg.claude_bin.clone();
         let abridor: Abridor = cfg.abridor.clone().unwrap_or_else(|| {
             let comando = cfg.guardiao.clone();
             Arc::new(move |spec: &Spec| conexao::abrir_guardiao(&comando, spec).map(|c| c as Arc<dyn Processo>))
@@ -425,6 +432,7 @@ impl Sessoes {
                 memoria: Arc::new(Memoria::nova(cfg_memoria)),
                 outras_prontas: std::sync::atomic::AtomicBool::new(false),
                 outras_gravadas: Mutex::new(None),
+                claude_bin: Mutex::new(claude_bin),
             }),
         }
     }
@@ -669,6 +677,27 @@ impl Sessoes {
         }
     }
 
+    /// O executável do Claude Code em uso.
+    fn claude_bin(&self) -> PathBuf {
+        trava(&self.int.claude_bin).clone()
+    }
+
+    /// O executável do Claude Code; se o de agora não roda, procura de novo ([`Config::achar_claude`]) e fica com o
+    /// novo, se ele rodar.
+    fn claude_bin_que_roda(&self) -> PathBuf {
+        let atual = self.claude_bin();
+        if e_executavel(&atual) {
+            return atual;
+        }
+        let Some(achar) = &self.int.cfg.achar_claude else { return atual };
+        let novo = achar();
+        if !e_executavel(&novo) {
+            return atual;
+        }
+        *trava(&self.int.claude_bin) = novo.clone();
+        novo
+    }
+
     fn agente(&self, id: &str) -> Option<AgenteRef> {
         self.int.cfg.agente.as_ref().and_then(|f| f(id))
     }
@@ -687,8 +716,8 @@ impl Sessoes {
     fn planejar(&self, cwd: &str, conta: Option<&str>, cols: Option<u16>, rows: Option<u16>) -> Result<(Plano, Vaga), Erro> {
         // Antes de tudo (o "assumir" encerra a sessão de lá depois daqui): um claude que não roda abriria um terminal que
         // sai na hora.
-        let bin = &self.int.cfg.claude_bin;
-        if !e_executavel(bin) {
+        let bin = self.claude_bin_que_roda();
+        if !e_executavel(&bin) {
             return Err(Erro::novo(503, trf!("o executável do Claude Code não roda: {bin} (confira o ESCRITORIO_CLAUDE_BIN)", bin = bin.display())));
         }
         self.planejar_pasta(cwd, conta, cols, rows)
@@ -823,7 +852,7 @@ impl Sessoes {
                 a
             }
         });
-        let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
+        let spec = Spec { file: self.claude_bin().to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: None };
         let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;
         let info = self.info_nova(&plano, proc.pid(), &p, false);
         let pty = self.inserir_terminal(info.clone(), proc, plano.cols, plano.rows);
@@ -918,7 +947,7 @@ impl Sessoes {
         let sugestoes = self.int.cfg.sugestoes.as_ref().is_some_and(|f| f());
         let mut args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref(), &ajustes, sugestoes);
         juntar_args(&mut args, self.args_outras_ias(&plano.cwd));
-        let spec = Spec { file: self.int.cfg.claude_bin.to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: Some(MODO_TUBO.into()) };
+        let spec = Spec { file: self.claude_bin().to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: Some(MODO_TUBO.into()) };
         let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;
         let info = self.info_nova(&plano, proc.pid(), &p, true);
         let pty = self.inserir_nativa(info.clone(), proc, ajustes);
@@ -1423,7 +1452,7 @@ impl Sessoes {
     }
 
     fn parar_fundo(&self, job: &str, conta: &Conta) -> Result<(), String> {
-        let mut filho = crate::sem_janela(&mut Command::new(&self.int.cfg.claude_bin))
+        let mut filho = crate::sem_janela(&mut Command::new(self.claude_bin()))
             .args(["stop", job])
             .env_clear()
             .envs(self.ambiente(conta))
