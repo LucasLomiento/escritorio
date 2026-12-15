@@ -36,21 +36,25 @@ image = { version = "0.25", default-features = false, features = ["png", "bmp"] 
 smallvec = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
-# o SHA-256 do instalador da atualização por pasta (a 0.10, que já está no Cargo.lock)
+# Atualizações do GitHub e por pasta. O cliente HTTPS roda fora da thread da interface.
 sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+tempfile = "3"
 # as consultas de realce do gpui-kit com as palavras de controle separadas (a mesma versão que ele usa)
 tree-sitter = "0.26"
 
 [dev-dependencies]
-tempfile = "3"
 # os testes de arrastar com o mouse (TestAppContext: os eventos passam pelo mesmo caminho do mouse de verdade)
 gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["process", "fs"] }
 
-# o ícone na bandeja do Linux (StatusNotifierItem); o mesmo zbus/async-io que a GPUI já usa
 [target.'cfg(target_os = "linux")'.dependencies]
+# A extração do pacote .tar.gz de atualização.
+flate2 = "1"
+tar = { version = "0.4.46", default-features = false }
+# o ícone na bandeja do Linux (StatusNotifierItem); o mesmo zbus/async-io que a GPUI já usa
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 async-channel = "2"
 

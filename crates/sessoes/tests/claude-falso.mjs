@@ -34,7 +34,7 @@ function registro(status, waitingFor) {
 }
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 function linha(tipo, content, extra = {}) {
-  const uuid = randomUUID();
+  const uuid = extra.uuid ?? randomUUID();
   const msg = tipo === 'assistant' ? { id: extra.msgId ?? `msg_${uuid.slice(0, 8)}`, type: 'message', role: 'assistant', model: modelo, content } : { role: 'user', content };
   const { msgId, ...resto } = extra;
   appendFileSync(jsonl, JSON.stringify({ parentUuid: parent, isSidechain: false, type: tipo, message: msg, uuid, timestamp: new Date().toISOString(), cwd, sessionId, version: '2.1.332', ...resto }) + '\n');
@@ -105,13 +105,14 @@ async function ferramenta(nome, input, resultado) {
     out({ type: 'user', message: r.msg, parent_tool_use_id: null, session_id: sessionId, uuid: r.uuid });
   } };
 }
-async function turno(texto) {
+async function turno({ texto, uuid }) {
   ocupado = true;
   interrompido = false;
   registro('busy');
   out({ type: 'system', subtype: 'init', session_id: sessionId, model: modelo, permissionMode: modo, cwd, slash_commands: ['compact', 'context', 'review'] });
   out({ type: 'system', subtype: 'status', status: 'requesting', session_id: sessionId });
-  const u = linha('user', texto);
+  // O replay usa o uuid enviado pelo Office. O diário precisa dele para não repor a mensagem na fila ao reabrir.
+  const u = linha('user', texto, uuid ? { uuid } : {});
   out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: texto }] }, session_id: sessionId, parent_tool_use_id: null, uuid: u.uuid, timestamp: new Date().toISOString(), isReplay: true });
   titulo(process.env.FAKE_TITULO || `Tarefa: ${texto.slice(0, 40)}`);
   const t = texto.toLowerCase();
@@ -184,8 +185,9 @@ createInterface({ input: process.stdin }).on('line', (l) => {
   } else if (m.type === 'user') {
     const content = m.message?.content;
     const texto = Array.isArray(content) ? content.filter((b) => b.type === 'text').map((b) => b.text).join('\n') : String(content ?? '');
-    if (ocupado) fila.push(texto);
-    else void turno(texto);
+    const pedido = { texto, uuid: m.uuid };
+    if (ocupado) fila.push(pedido);
+    else void turno(pedido);
   }
 }).on('close', () => {
   if (process.env.FAKE_EXTERNO !== '1') sair();

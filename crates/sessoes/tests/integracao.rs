@@ -378,6 +378,7 @@ fn conversa_nativa_sobrevive_ao_app_com_o_pedido_em_aberto() {
     assert!(esperar(5_000, || s2.estado(&info.id).is_ok_and(|e| e.ocupado && !e.comandos.is_empty())));
     assert!(esperar(5_000, || s2.pedidos().len() == 1));
     let e = s2.estado(&info.id).unwrap();
+    assert!(e.fila.is_empty(), "a mensagem já lida antes de fechar não volta à fila");
     assert_eq!(e.modelo.as_deref(), Some("claude-opus-5-5"));
     let p = s2.pedidos()[0].clone();
     assert_eq!(p.tool, "Bash");

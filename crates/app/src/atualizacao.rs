@@ -1,8 +1,9 @@
-//! Atualização a partir de uma pasta (só no Windows): o app não procura versões na internet. Ele olha uma pasta escolhida
-//! nas Configurações (por exemplo o `target\pacote` do clone, onde o `pacote\windows\gerar.ps1` deixa o instalador),
-//! acha o `Escritorio-<x.y.z>-setup.exe` mais novo que a versão atual e confere o `<setup>.sha256` ao lado antes de
-//! oferecer instalar. Aqui fica a parte pura (testada); o aviso e o botão de instalar estão em
-//! `principal/atualizacao_ui.rs`, a seção em `configuracoes.rs`.
+//! Atualizações do Office. A consulta e a transferência são separadas para que só um clique baixe o pacote.
+//! A pasta de instaladores do Windows continua disponível como alternativa local ao GitHub.
+
+pub mod github;
+#[cfg(target_os = "linux")]
+mod linux;
 
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const ARGUMENTOS: [&str; 5] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/NORESTART", "/REABRIR=1"];
 
-/// De quanto em quanto tempo a pasta é olhada de novo (além de ao abrir o app e do "Procurar agora").
+/// De quanto em quanto tempo verificar novamente (além de ao abrir o app e do "Procurar agora").
 pub const INTERVALO: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// Uma versão `x.y.z`, comparada número a número (0.1.10 é mais nova que 0.1.9).
@@ -51,23 +52,33 @@ pub fn versao_do_instalador(nome: &str) -> Option<Versao> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Instalador {
     pub versao: Versao,
-    pub caminho: PathBuf,
+    pub origem: Origem,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origem {
+    Pasta(PathBuf),
+    GitHub(github::Pacote),
+}
+
+impl Instalador {
+    pub fn acao(&self) -> &'static str {
+        match self.origem {
+            Origem::Pasta(_) => tr!("Instalar"),
+            Origem::GitHub(_) => tr!("Baixar e instalar"),
+        }
+    }
 }
 
 /// Os instaladores da pasta (arquivos com o nome no padrão), do mais novo para o mais velho.
-pub fn listar(pasta: &Path) -> std::io::Result<Vec<Instalador>> {
-    let mut lista: Vec<Instalador> = std::fs::read_dir(pasta)?
+fn listar(pasta: &Path) -> std::io::Result<Vec<(Versao, PathBuf)>> {
+    let mut lista: Vec<_> = std::fs::read_dir(pasta)?
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| Some(Instalador { versao: versao_do_instalador(e.file_name().to_str()?)?, caminho: e.path() }))
+        .filter_map(|e| Some((versao_do_instalador(e.file_name().to_str()?)?, e.path())))
         .collect();
-    lista.sort_by_key(|i| std::cmp::Reverse(i.versao));
+    lista.sort_by_key(|(versao, _)| std::cmp::Reverse(*versao));
     Ok(lista)
-}
-
-/// O mais novo que seja mais novo que `atual`.
-pub fn mais_nova(lista: &[Instalador], atual: Versao) -> Option<&Instalador> {
-    lista.iter().filter(|i| i.versao > atual).max_by_key(|i| i.versao)
 }
 
 /// O `<setup>.sha256` ao lado do instalador.
@@ -116,12 +127,14 @@ pub fn conferir(setup: &Path) -> Result<(), String> {
 pub enum Resultado {
     /// Nenhum instalador mais novo que a versão atual.
     EmDia,
-    /// Um instalador mais novo, conferido com o `.sha256`.
+    /// Um instalador local conferido ou os metadados de um pacote disponível para download.
     Disponivel(Instalador),
     /// O mais novo não confere (ou não tem `.sha256`): não é oferecido.
     Recusado { versao: Versao, motivo: String },
     /// A pasta não tem nenhum `Escritorio-<versão>-setup.exe`.
     SemInstalador,
+    /// Há uma release mais nova, mas o pacote deste sistema ainda não foi publicado.
+    SemPacote(Versao),
     Erro(String),
 }
 
@@ -132,6 +145,7 @@ impl Resultado {
             Resultado::Disponivel(i) => trf!("Versão {versao} disponível.", versao = i.versao),
             Resultado::Recusado { versao, motivo } => trf!("A versão {versao} está na pasta, mas não será instalada: {motivo}.", versao, motivo),
             Resultado::SemInstalador => tr!("Nenhum instalador na pasta (Escritorio-<versão>-setup.exe).").into(),
+            Resultado::SemPacote(versao) => trf!("A versão {versao} ainda não tem pacote para este sistema.", versao),
             Resultado::Erro(e) => trf!("Não deu para procurar: {e}.", e),
         }
     }
@@ -143,13 +157,13 @@ pub fn procurar(pasta: &Path, atual: Versao) -> Resultado {
         Ok(l) => l,
         Err(e) => return Resultado::Erro(trf!("não consegui ler a pasta {pasta} ({e})", pasta = pasta.display(), e)),
     };
-    if lista.is_empty() {
-        return Resultado::SemInstalador;
+    let Some((versao, caminho)) = lista.into_iter().next() else { return Resultado::SemInstalador };
+    if versao <= atual {
+        return Resultado::EmDia;
     }
-    let Some(i) = mais_nova(&lista, atual) else { return Resultado::EmDia };
-    match conferir(&i.caminho) {
-        Ok(()) => Resultado::Disponivel(i.clone()),
-        Err(motivo) => Resultado::Recusado { versao: i.versao, motivo },
+    match conferir(&caminho) {
+        Ok(()) => Resultado::Disponivel(Instalador { versao, origem: Origem::Pasta(caminho) }),
+        Err(motivo) => Resultado::Recusado { versao, motivo },
     }
 }
 
@@ -162,7 +176,7 @@ pub fn sessoes_abertas(n: usize) -> String {
 /// terminal que abriu o app pode ter um job que encerra tudo ao fechar). O app fecha em seguida; o instalador segue.
 /// Devolve o PID dele.
 #[cfg(windows)]
-pub fn abrir_instalador(setup: &Path) -> std::io::Result<u32> {
+fn abrir_instalador(setup: &Path) -> std::io::Result<u32> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
@@ -182,9 +196,95 @@ pub fn abrir_instalador(setup: &Path) -> std::io::Result<u32> {
     Ok(filho.id())
 }
 
+/// O diretório temporário só é mantido enquanto o download estiver em uso.
+pub struct Pronto {
+    caminho: PathBuf,
+    pasta: Option<tempfile::TempDir>,
+    versao: Versao,
+}
+
+fn erro_disco(e: std::io::Error) -> String {
+    trf!("não consegui gravar a atualização ({e})", e)
+}
+
+impl Instalador {
+    pub fn preparar(&self, progresso: impl FnMut(u8) -> bool) -> Result<Pronto, String> {
+        match &self.origem {
+            Origem::Pasta(caminho) => {
+                conferir(caminho)?;
+                Ok(Pronto { caminho: caminho.clone(), pasta: None, versao: self.versao })
+            }
+            Origem::GitHub(pacote) => {
+                let pasta = pasta_temporaria().map_err(erro_disco)?;
+                let caminho = pacote.baixar(pasta.path(), progresso)?;
+                Ok(Pronto { caminho, pasta: Some(pasta), versao: self.versao })
+            }
+        }
+    }
+}
+
 #[cfg(not(windows))]
-pub fn abrir_instalador(_setup: &Path) -> std::io::Result<u32> {
-    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, tr!("a atualização por pasta é só do Windows")))
+fn pasta_temporaria() -> std::io::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    tempfile::Builder::new().prefix("office-").permissions(std::fs::Permissions::from_mode(0o700)).tempdir()
+}
+
+#[cfg(windows)]
+fn pasta_temporaria() -> std::io::Result<tempfile::TempDir> {
+    let raiz = nucleo::Config::padrao().dados.join("atualizacoes");
+    std::fs::create_dir_all(&raiz)?;
+    tempfile::Builder::new().prefix("office-").tempdir_in(raiz)
+}
+
+/// No Windows, o instalador ainda está aberto ao sair. Na próxima abertura, tira só os
+/// instaladores de versões já instaladas. O Windows pode ainda estar soltando o .exe.
+#[cfg(windows)]
+pub fn limpar_downloads() {
+    let raiz = nucleo::Config::padrao().dados.join("atualizacoes");
+    let Ok(pastas) = std::fs::read_dir(raiz) else { return };
+    for pasta in pastas.flatten() {
+        if !pasta.file_type().is_ok_and(|t| t.is_dir()) || !pasta.file_name().to_string_lossy().starts_with("office-") {
+            continue;
+        }
+        for (versao, caminho) in listar(&pasta.path()).unwrap_or_default() {
+            if versao <= Versao::atual() {
+                let _ = std::fs::remove_file(caminho);
+            }
+        }
+        let _ = std::fs::remove_dir(pasta.path());
+    }
+}
+
+pub enum DepoisDeInstalar {
+    #[cfg(target_os = "linux")]
+    Reabrir(PathBuf),
+    #[cfg(windows)]
+    Fechar,
+}
+
+impl Pronto {
+    #[cfg(windows)]
+    pub fn instalar(self) -> Result<DepoisDeInstalar, String> {
+        let pid = abrir_instalador(&self.caminho).map_err(|e| trf!("não consegui abrir o instalador ({e})", e))?;
+        log::info!("instalador da versão {} aberto (PID {pid})", self.versao);
+        if let Some(pasta) = self.pasta {
+            let _ = pasta.keep();
+        }
+        Ok(DepoisDeInstalar::Fechar)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn instalar(self) -> Result<DepoisDeInstalar, String> {
+        if self.pasta.is_none() {
+            return Err(tr!("a atualização por pasta é só do Windows").into());
+        }
+        linux::instalar(&self.caminho, self.versao).map(DepoisDeInstalar::Reabrir)
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    pub fn instalar(self) -> Result<DepoisDeInstalar, String> {
+        Err(tr!("não há pacote pronto para este sistema. Compile o Office pelo código-fonte").into())
+    }
 }
 
 #[cfg(test)]
@@ -253,13 +353,11 @@ mod testes {
         setup(&d, "leia-me.txt", b"", None);
         std::fs::create_dir_all(d.join("Escritorio-9.9.9-setup.exe")).unwrap();
         let lista = listar(&d).unwrap();
-        assert_eq!(lista.iter().map(|i| i.versao).collect::<Vec<_>>(), vec![Versao(0, 1, 10), Versao(0, 1, 9)]);
-        assert_eq!(mais_nova(&lista, Versao(0, 1, 2)).map(|i| i.versao), Some(Versao(0, 1, 10)));
-        assert_eq!(mais_nova(&lista, Versao(0, 1, 10)), None);
+        assert_eq!(lista, vec![(Versao(0, 1, 10), d.join("Escritorio-0.1.10-setup.exe")), (Versao(0, 1, 9), d.join("Escritorio-0.1.9-setup.exe"))]);
         match procurar(&d, Versao(0, 1, 2)) {
             Resultado::Disponivel(i) => {
                 assert_eq!(i.versao, Versao(0, 1, 10));
-                assert_eq!(i.caminho, d.join("Escritorio-0.1.10-setup.exe"));
+                assert_eq!(i.origem, Origem::Pasta(d.join("Escritorio-0.1.10-setup.exe")));
             }
             r => panic!("{r:?}"),
         }
@@ -307,6 +405,6 @@ mod testes {
         assert_eq!(sessoes_abertas(1), "1 sessão aberta");
         assert_eq!(sessoes_abertas(3), "3 sessões abertas");
         assert_eq!(Resultado::EmDia.texto(), "Você está na versão mais nova.");
-        assert_eq!(Resultado::Disponivel(Instalador { versao: Versao(0, 2, 0), caminho: PathBuf::new() }).texto(), "Versão 0.2.0 disponível.");
+        assert_eq!(Resultado::Disponivel(Instalador { versao: Versao(0, 2, 0), origem: Origem::Pasta(PathBuf::new()) }).texto(), "Versão 0.2.0 disponível.");
     }
 }

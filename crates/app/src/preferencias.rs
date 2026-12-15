@@ -51,8 +51,10 @@ pub struct Preferencias {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chrome: Option<bool>,
     /// Só no Windows: a pasta onde procurar instaladores novos (`Escritorio-<versão>-setup.exe`, ver `atualizacao`);
-    /// vazia = desligado. O app não procura versões na internet.
+    /// Quando escolhida, substitui as consultas ao GitHub.
     pub pasta_atualizacoes: String,
+    /// Consulta automática de releases públicas. O download sempre depende de um clique.
+    pub consultar_github: bool,
     /// O tema de cores (`tema::Origem`): vazio = automático (o Zed, se configurado; senão o VS Code, se instalado),
     /// "vscode" (o tema que o VS Code mostra), "vscode:<tema>" (um tema instalado no VS Code), "zed" ou "app".
     pub tema: String,
@@ -311,7 +313,7 @@ impl OutrasIas {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), modelo_inicial: String::new(), esforco_inicial: String::new(), chrome: None, pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, estilo_agentes: "pessoas".into(), icones_arquivos: "zed".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), modelo_inicial: String::new(), esforco_inicial: String::new(), chrome: None, pasta_atualizacoes: String::new(), consultar_github: true, tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, estilo_agentes: "pessoas".into(), icones_arquivos: "zed".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
     }
 }
 
@@ -331,6 +333,10 @@ fn arquivo() -> std::path::PathBuf {
 }
 
 impl Preferencias {
+    pub fn pasta_de_atualizacao(&self) -> &str {
+        if cfg!(windows) { self.pasta_atualizacoes.trim() } else { "" }
+    }
+
     pub fn carregar() -> Preferencias {
         std::fs::read_to_string(arquivo()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }

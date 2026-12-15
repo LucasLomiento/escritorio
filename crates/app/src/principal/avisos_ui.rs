@@ -117,7 +117,7 @@ impl Principal {
 
     pub(super) fn render_toasts(&mut self, snap: &OfficeSnapshot, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.toasts.limpar(&snap.agents, Instant::now());
-        // o aviso de versão nova (atualização por pasta) vai em cima dos outros e não some sozinho
+        // o aviso de versão nova vai em cima dos outros e não some sozinho
         let atualizacao = self.render_aviso_atualizacao(cx);
         if self.toasts.lista.is_empty() && atualizacao.is_none() {
             return None;

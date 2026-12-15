@@ -178,13 +178,17 @@
 [atualizacao_ui]
 "não consegui abrir o instalador ({e})" = "couldn't open the installer ({e})"
 "A versão {versao} não foi instalada: {motivo}." = "Version {versao} wasn't installed: {motivo}."
-"Abrindo o instalador da versão {versao}…" = "Opening the installer for version {versao}…"
 "Versão {versao} disponível" = "Version {versao} available"
 "Depois" = "Later"
 "Instalar" = "Install"
-"{sessoes}. O Office fecha para instalar e abre de novo sozinho; as sessões seguem rodando e voltam quando ele abrir. Se alguma não voltar, a conversa continua salva e dá para continuá-la depois." = "{sessoes}. Office closes to install and reopens on its own; sessions keep running and come back when it opens. If one doesn't come back, its conversation is still saved and you can continue it later."
+"{sessoes}. O Office fecha para instalar e reabre sozinho. As sessões continuam rodando. Se alguma não voltar, você pode retomar a conversa salva." = "{sessoes}. Office closes to install and reopens automatically. Sessions keep running. If one doesn't come back, you can resume the saved conversation."
 "Fechar e instalar" = "Close and Install"
 "Tentar de novo" = "Try Again"
+"Baixar e instalar" = "Download and Install"
+"Baixando a versão {versao}… {n}%" = "Downloading version {versao}… {n}%"
+"Instalando a versão {versao}…" = "Installing version {versao}…"
+"{mb} MB" = "{mb} MB"
+"Novidades" = "What’s New"
 
 [tarefas_ui]
 "Não consegui gravar: {e}" = "Couldn't save: {e}"

@@ -105,6 +105,11 @@ fn ligar_registro() {
 }
 
 fn main() {
+    // O atualizador testa o binário novo antes de trocar a instalação. Sem janela nem dados do usuário.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     // um panic vira registro em <dados>/panico.txt (no Windows, um panic no wndproc da GPUI fecha o app sem mensagem)
     panico::instalar();
     // o modo guardião (o processo que segura um terminal vivo) vem antes de tudo: antes de qualquer thread ou da GPUI
@@ -159,7 +164,7 @@ fn main() {
         notificacoes::iniciar(cx);
         // os servidores de linguagem da IDE (abrem quando um arquivo da linguagem abre)
         ide::iniciar_linguagens(cx);
-        // só no Windows: procura um instalador novo na pasta escolhida nas Configurações (ao abrir e a cada 30 min)
+        // GitHub ou, no Windows, a pasta de instaladores escolhida nas Configurações.
         principal::atualizacao_ui::iniciar(cx);
         let escritorio = escritorio::Escritorio::novo(cx);
         abrir_principal(escritorio.clone(), cx).expect("abrir a janela");

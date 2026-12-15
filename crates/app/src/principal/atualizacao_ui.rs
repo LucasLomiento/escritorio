@@ -1,227 +1,256 @@
-//! A atualização a partir de uma pasta, no app (só no Windows; a lógica fica em `crate::atualizacao`): a procura em
-//! segundo plano (ao abrir o app, a cada 30 min e no "Procurar agora" das Configurações), o aviso discreto no canto de
-//! baixo ("Versão X disponível · Instalar · Depois"), a confirmação com sessões abertas e o instalador aberto desligado
-//! do app, que fecha em seguida.
+//! Uma consulta por vez, em segundo plano. Só o clique em "Baixar e instalar" inicia uma transferência.
+//! O estado pertence ao app, inclusive quando a janela principal fica fechada na bandeja.
 
 use super::*;
-use crate::atualizacao::{self as at, Resultado, Versao};
+use crate::atualizacao::{self as at, DepoisDeInstalar, Origem, Resultado, Versao};
 use crate::preferencias::Preferencias;
+use futures::StreamExt;
 use gpui::{App, Global};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-/// O estado da procura nesta execução.
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub enum Etapa {
+    #[default]
+    Livre,
+    Procurando,
+    Confirmar,
+    Baixando(u8),
+    Instalando,
+    Falha(String),
+}
+
+impl Etapa {
+    pub fn ocupada(&self) -> bool {
+        matches!(self, Self::Baixando(_) | Self::Instalando)
+    }
+
+    pub fn texto(&self, versao: Versao) -> Option<String> {
+        match self {
+            Self::Baixando(n) => Some(trf!("Baixando a versão {versao}… {n}%", versao, n)),
+            Self::Instalando => Some(trf!("Instalando a versão {versao}…", versao)),
+            Self::Falha(motivo) => Some(trf!("A versão {versao} não foi instalada: {motivo}.", versao, motivo)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default)]
-pub struct Atualizacoes {
-    /// A pasta olhada e o que ela tinha (vale enquanto for a pasta das Configurações).
-    achado: Option<(String, Resultado)>,
-    procurando: bool,
-    /// "Depois": esta versão não é avisada de novo até o app fechar.
+struct Atualizacoes {
+    achado: Option<Resultado>,
+    etapa: Etapa,
+    /// "Depois" vale até fechar o app, mudar a fonte ou pedir uma verificação manual.
     depois: Option<Versao>,
-    /// O aviso pede confirmação (há sessões abertas).
-    confirmar: bool,
-    /// Conferindo o instalador de novo e abrindo; e por que não abriu.
-    abrindo: bool,
-    falha: Option<String>,
+    /// Interrompe a transferência e invalida as respostas já a caminho da interface.
+    cancelada: Arc<AtomicBool>,
 }
 
 impl Global for Atualizacoes {}
 
-fn pasta(cx: &App) -> String {
-    Preferencias::global(cx).pasta_atualizacoes.trim().to_string()
+pub fn resultado(cx: &App) -> Option<&Resultado> {
+    cx.try_global::<Atualizacoes>()?.achado.as_ref()
 }
 
-/// O que a última procura achou na pasta das Configurações (nada com a pasta vazia ou fora do Windows).
-pub fn resultado(cx: &App) -> Option<Resultado> {
-    let p = pasta(cx);
-    let e = cx.try_global::<Atualizacoes>()?;
-    e.achado.as_ref().filter(|(q, _)| !p.is_empty() && *q == p).map(|(_, r)| r.clone())
+pub fn etapa(cx: &App) -> &Etapa {
+    cx.try_global::<Atualizacoes>().map(|e| &e.etapa).unwrap_or(&Etapa::Livre)
 }
 
-pub fn procurando(cx: &App) -> bool {
-    cx.try_global::<Atualizacoes>().is_some_and(|e| e.procurando)
-}
-
-/// Ao abrir o app: procura agora e a cada 30 min (com a pasta escolhida; só no Windows).
 pub fn iniciar(cx: &mut App) {
-    if !cfg!(windows) {
-        return;
-    }
     cx.set_global(Atualizacoes::default());
-    cx.spawn(async move |cx| loop {
-        cx.update(procurar);
-        cx.background_executor().timer(at::INTERVALO).await;
+    #[cfg(windows)]
+    cx.background_spawn(async { at::limpar_downloads() }).detach();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.update(|cx| procurar(false, cx));
+            cx.background_executor().timer(at::INTERVALO).await;
+        }
     })
     .detach();
 }
 
-/// Olha a pasta numa thread de fundo (a interface não espera) e redesenha com o resultado.
-pub fn procurar(cx: &mut App) {
-    let p = pasta(cx);
-    let Some(e) = cx.try_global::<Atualizacoes>() else { return };
-    if p.is_empty() || e.procurando {
+fn procurar(manual: bool, cx: &mut App) {
+    let prefs = Preferencias::global(cx);
+    let pasta = prefs.pasta_de_atualizacao().to_owned();
+    if !manual && pasta.is_empty() && (!prefs.consultar_github || !at::github::suportado()) {
         return;
     }
-    cx.global_mut::<Atualizacoes>().procurando = true;
+    let Some(e) = cx.try_global::<Atualizacoes>() else { return };
+    if !matches!(e.etapa, Etapa::Livre) && !(manual && matches!(e.etapa, Etapa::Falha(_))) {
+        return;
+    }
+    let e = cx.global_mut::<Atualizacoes>();
+    e.etapa = Etapa::Procurando;
+    if manual {
+        e.depois = None;
+    }
+    let cancelada = e.cancelada.clone();
     cx.refresh_windows();
     cx.spawn(async move |cx| {
-        let p2 = p.clone();
-        let r = cx.background_spawn(async move { at::procurar(std::path::Path::new(&p2), Versao::atual()) }).await;
-        cx.update(|cx| {
-            let e = cx.global_mut::<Atualizacoes>();
-            e.procurando = false;
-            e.achado = Some((p, r));
-            cx.refresh_windows();
-        });
+        let r = cx
+            .background_spawn(async move {
+                if pasta.is_empty() { at::github::procurar(Versao::atual()) } else { at::procurar(std::path::Path::new(&pasta), Versao::atual()) }
+            })
+            .await;
+        if !cancelada.load(Ordering::Relaxed) {
+            cx.update(|cx| {
+                let e = cx.global_mut::<Atualizacoes>();
+                e.etapa = Etapa::Livre;
+                e.achado = Some(r);
+                cx.refresh_windows();
+            });
+        }
     })
     .detach();
 }
 
-/// Escolheu (ou limpou) a pasta nas Configurações: grava e procura de novo.
-pub fn mudar_pasta(nova: String, cx: &mut App) {
-    Preferencias::mudar(cx, |p| p.pasta_atualizacoes = nova);
-    if cx.has_global::<Atualizacoes>() {
-        let e = cx.global_mut::<Atualizacoes>();
-        e.achado = None;
-        e.confirmar = false;
-        e.falha = None;
+pub fn procurar_agora(cx: &mut App) {
+    procurar(true, cx);
+}
+
+pub fn configurar(cx: &mut App, mudar: impl FnOnce(&mut Preferencias)) {
+    if etapa(cx).ocupada() {
+        return;
     }
-    procurar(cx);
+    Preferencias::mudar(cx, mudar);
+    cx.global::<Atualizacoes>().cancelada.store(true, Ordering::Relaxed);
+    cx.set_global(Atualizacoes::default());
+    procurar(false, cx);
     cx.refresh_windows();
+}
+
+pub fn cancelar(cx: &mut App) {
+    let e = cx.global_mut::<Atualizacoes>();
+    if matches!(e.etapa, Etapa::Baixando(_) | Etapa::Confirmar) {
+        std::mem::take(&mut e.cancelada).store(true, Ordering::Relaxed);
+        e.etapa = Etapa::Livre;
+        cx.refresh_windows();
+    }
+}
+
+/// Também é usada no painel de Configurações.
+pub fn tamanho(pacote: &at::github::Pacote) -> String {
+    trf!("{mb} MB", mb = traducao::decimal(format!("{:.1}", pacote.tamanho as f64 / 1_000_000.)))
 }
 
 impl Principal {
-    /// As sessões e os terminais abertos pelo app que ainda rodam.
     fn sessoes_vivas(&self, cx: &App) -> usize {
         self.escritorio.read(cx).snapshot.ptys.iter().filter(|p| p.exited_at.is_none()).count()
     }
 
-    /// "Instalar" (no aviso ou nas Configurações): com sessões abertas, o aviso pede confirmação antes.
     pub(super) fn pedir_instalar(&mut self, cx: &mut Context<Self>) {
+        let Some(Resultado::Disponivel(i)) = resultado(cx).cloned() else { return };
         let vivas = self.sessoes_vivas(cx);
-        if !cx.has_global::<Atualizacoes>() {
+        let e = cx.global_mut::<Atualizacoes>();
+        if !matches!(e.etapa, Etapa::Livre | Etapa::Falha(_)) {
             return;
         }
-        let e = cx.global_mut::<Atualizacoes>();
         e.depois = None;
-        e.falha = None;
-        if vivas > 0 && !e.confirmar {
-            e.confirmar = true;
+        if vivas > 0 {
+            e.etapa = Etapa::Confirmar;
             cx.notify();
-            return;
+        } else {
+            instalar(i, cx);
         }
-        self.instalar(cx);
     }
 
-    /// Confere o instalador de novo (pode ter mudado desde a procura), abre-o desligado do app e fecha o app (as sessões
-    /// seguem com os guardiões; o instalador abre o app de novo no fim).
-    fn instalar(&mut self, cx: &mut Context<Self>) {
-        let Some(Resultado::Disponivel(i)) = resultado(cx) else { return };
-        let e = cx.global_mut::<Atualizacoes>();
-        if e.abrindo {
-            return;
-        }
-        e.abrindo = true;
-        e.confirmar = false;
-        cx.notify();
-        cx.spawn(async move |_, cx| {
-            let caminho = i.caminho.clone();
-            let r = cx.background_spawn(async move { at::conferir(&caminho).and_then(|()| at::abrir_instalador(&caminho).map_err(|e| trf!("não consegui abrir o instalador ({e})", e))) }).await;
-            cx.update(|cx| match r {
-                Ok(pid) => {
-                    log::info!("instalador da versão {} aberto (PID {pid}); o app fecha", i.versao);
-                    cx.quit();
-                }
-                Err(motivo) => {
-                    let e = cx.global_mut::<Atualizacoes>();
-                    e.abrindo = false;
-                    e.falha = Some(trf!("A versão {versao} não foi instalada: {motivo}.", versao = i.versao, motivo));
-                    cx.refresh_windows();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// O aviso no canto de baixo, acima dos outros: só com uma versão nova conferida (e não adiada), ou a falha ao abrir.
     pub(super) fn render_aviso_atualizacao(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(Resultado::Disponivel(i)) = resultado(cx) else { return None };
-        let (confirmar, abrindo, falha) = {
-            let e = cx.global::<Atualizacoes>();
-            if e.depois == Some(i.versao) {
-                return None;
-            }
-            (e.confirmar, e.abrindo, e.falha.clone())
-        };
+        let Resultado::Disponivel(i) = resultado(cx)? else { return None };
+        let estado = cx.global::<Atualizacoes>();
+        let v = i.versao;
+        if estado.depois == Some(v) || estado.etapa == Etapa::Procurando {
+            return None;
+        }
+        let etapa = estado.etapa.clone();
         let t = Tema::global(cx).clone();
-        let vivas = self.sessoes_vivas(cx);
         let botao = |id: &str, texto: &str, forte: bool| {
             div()
                 .id(SharedString::from(format!("atualizacao:{id}")))
+                .debug_selector(|| format!("atualizacao:{id}"))
                 .flex_none()
                 .px(px(9.))
                 .py(px(4.))
                 .rounded(px(6.))
                 .text_size(px(12.))
-                .when(forte, |d| d.border_1().border_color(t.destaque).bg(com_alfa(t.destaque, 0.25)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto))
+                .cursor_pointer()
+                .when(forte, |d| {
+                    d.border_1().border_color(t.destaque).bg(com_alfa(t.destaque, 0.25)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto)
+                })
                 .when(!forte, |d| d.text_color(t.apagado))
                 .hover(|d| d.bg(t.hover))
                 .child(texto.to_string())
         };
-        let titulo = if abrindo { trf!("Abrindo o instalador da versão {versao}…", versao = i.versao) } else { trf!("Versão {versao} disponível", versao = i.versao) };
-        let v = i.versao;
-        let depois = move |b: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>| {
-            b.on_click(cx.listener(move |_, _, _, cx| {
-                cx.global_mut::<Atualizacoes>().depois = Some(v);
-                cx.notify();
-            }))
-        };
-        // o normal numa linha só: "Versão X disponível · Depois · Instalar"
-        let compacto = !confirmar && !abrindo && falha.is_none();
-        let mut corpo = div().flex().flex_col().gap(px(8.)).flex_1().min_w_0().child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(icone("circle-fading-arrow-up").flex_none().size(px(16.)).text_color(t.destaque))
-                .child(div().flex_1().min_w_0().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(titulo))
-                .when(compacto, |d| {
-                    d.child(depois(botao("depois", tr!("Depois"), false), cx))
-                        .child(botao("instalar", tr!("Instalar"), true).on_click(cx.listener(|this, _, _, cx| this.pedir_instalar(cx))))
-                }),
-        );
-        if let Some(f) = falha {
-            corpo = corpo.child(div().text_size(px(12.)).text_color(t.erro).child(f));
+        let titulo = if etapa.ocupada() { etapa.texto(v)? } else { trf!("Versão {versao} disponível", versao = v) };
+        let mut cabeca = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(icone("circle-fading-arrow-up").flex_none().size(px(16.)).text_color(t.destaque))
+            .child(div().flex_1().min_w_0().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(titulo));
+        let mut corpo = div().flex().flex_col().gap(px(8.)).flex_1().min_w_0();
+        let mut acoes = div().flex().flex_wrap().items_center().justify_end().gap(px(6.));
+        if let Origem::GitHub(pacote) = &i.origem
+            && !etapa.ocupada()
+        {
+            let url = pacote.notas();
+            cabeca = cabeca.child(div().text_size(px(12.)).text_color(t.apagado).child(tamanho(pacote)));
+            if etapa == Etapa::Livre {
+                acoes = acoes
+                    .child(botao("notas", tr!("Novidades"), false).on_click(move |_, _, cx| crate::links_ui::abrir(&url, true, None, cx)))
+                    .child(div().flex_1());
+            }
         }
-        if confirmar {
-            corpo = corpo.child(div().text_size(px(12.)).text_color(t.apagado).line_height(gpui::relative(1.4)).child(trf!(
-                "{sessoes}. O Office fecha para instalar e abre de novo sozinho; as sessões seguem rodando e voltam quando ele abrir. Se alguma não voltar, a conversa continua salva e dá para continuá-la depois.",
-                sessoes = at::sessoes_abertas(vivas)
-            )));
-        }
-        let acoes = if abrindo || compacto {
-            None
-        } else if confirmar {
-            Some(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(6.))
-                    .child(botao("cancelar", tr!("Cancelar"), false).on_click(cx.listener(|_, _, _, cx| {
-                        cx.global_mut::<Atualizacoes>().confirmar = false;
+        corpo = corpo.child(cabeca);
+        let botao_cancelar = || botao("cancelar", tr!("Cancelar"), false).on_click(|_, _, cx| cancelar(cx));
+        match etapa {
+            Etapa::Baixando(n) => {
+                corpo = corpo.child(
+                    div()
+                        .w_full()
+                        .h(px(4.))
+                        .rounded(px(2.))
+                        .bg(t.linha)
+                        .child(div().h_full().w(gpui::relative(n as f32 / 100.)).rounded(px(2.)).bg(t.destaque)),
+                );
+                acoes = acoes.child(botao_cancelar());
+            }
+            Etapa::Confirmar => {
+                corpo = corpo.child(div().text_size(px(12.)).text_color(t.apagado).line_height(gpui::relative(1.4)).child(trf!(
+                    "{sessoes}. O Office fecha para instalar e reabre sozinho. As sessões continuam rodando. Se alguma não voltar, você pode retomar a conversa salva.",
+                    sessoes = at::sessoes_abertas(self.sessoes_vivas(cx))
+                )));
+                let i = i.clone();
+                acoes = acoes.child(botao_cancelar()).child(botao("confirmar", tr!("Fechar e instalar"), true).on_click(move |_, _, cx| {
+                    if self::etapa(cx) == &Etapa::Confirmar && oferta_atual(&i, cx) {
+                        instalar(i.clone(), cx);
+                    }
+                }));
+            }
+            Etapa::Livre | Etapa::Falha(_) => {
+                let acao = if let Some(falha) = etapa.texto(v) {
+                    corpo = corpo.child(div().text_size(px(12.)).text_color(t.erro).child(falha));
+                    tr!("Tentar de novo")
+                } else {
+                    i.acao()
+                };
+                let i = i.clone();
+                acoes = acoes
+                    .child(botao("depois", tr!("Depois"), false).on_click(cx.listener(move |_, _, _, cx| {
+                        let e = cx.global_mut::<Atualizacoes>();
+                        if !matches!(e.etapa, Etapa::Livre | Etapa::Falha(_)) {
+                            return;
+                        }
+                        e.depois = Some(v);
+                        e.etapa = Etapa::Livre;
                         cx.notify();
                     })))
-                    .child(botao("confirmar", tr!("Fechar e instalar"), true).on_click(cx.listener(|this, _, _, cx| this.instalar(cx)))),
-            )
-        } else {
-            // depois de uma falha: tentar de novo (a procura pode ter mudado) ou deixar para depois
-            Some(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(6.))
-                    .child(depois(botao("depois", tr!("Depois"), false), cx))
-                    .child(botao("instalar", tr!("Tentar de novo"), true).on_click(cx.listener(|this, _, _, cx| this.pedir_instalar(cx)))),
-            )
-        };
+                    .child(botao("instalar", acao, true).on_click(cx.listener(move |this, _, _, cx| {
+                        if oferta_atual(&i, cx) {
+                            this.pedir_instalar(cx);
+                        }
+                    })));
+            }
+            Etapa::Instalando | Etapa::Procurando => {}
+        }
         Some(
             div()
                 .id("aviso-atualizacao")
@@ -236,8 +265,152 @@ impl Principal {
                 .bg(t.elevado)
                 .shadow_lg()
                 .child(corpo)
-                .children(acoes)
+                .when(etapa != Etapa::Instalando, |d| d.child(acoes))
                 .into_any_element(),
         )
+    }
+}
+
+/// O clique vale para a oferta desenhada, inclusive o hash daquela consulta.
+pub fn oferta_atual(i: &at::Instalador, cx: &App) -> bool {
+    matches!(resultado(cx), Some(Resultado::Disponivel(atual)) if atual == i)
+}
+
+fn instalar(i: at::Instalador, cx: &mut App) {
+    let e = cx.global_mut::<Atualizacoes>();
+    let cancelada = e.cancelada.clone();
+    e.etapa = match i.origem {
+        Origem::GitHub(_) => Etapa::Baixando(0),
+        Origem::Pasta(_) => Etapa::Instalando,
+    };
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        let interromper = cancelada.clone();
+        let preparo = cx.background_spawn(async move {
+            let mut ultimo = 0;
+            i.preparar(|n| {
+                if interromper.load(Ordering::Relaxed) {
+                    return false;
+                }
+                // Confere o cancelamento a cada bloco, mas só redesenha quando muda a porcentagem.
+                if n == ultimo {
+                    return true;
+                }
+                ultimo = n;
+                tx.unbounded_send(n).is_ok()
+            })
+        });
+        while let Some(n) = rx.next().await {
+            if cancelada.load(Ordering::Relaxed) {
+                return;
+            }
+            cx.update(|cx| {
+                cx.global_mut::<Atualizacoes>().etapa = Etapa::Baixando(n);
+                cx.refresh_windows();
+            });
+        }
+        let pronto = preparo.await;
+        // Último ponto de cancelamento. Mesmo se a resposta chegou junto com o clique, não instala.
+        if cancelada.load(Ordering::Relaxed) {
+            return;
+        }
+        let r = match pronto {
+            Ok(pacote) => {
+                cx.update(|cx| {
+                    cx.global_mut::<Atualizacoes>().etapa = Etapa::Instalando;
+                    cx.refresh_windows();
+                });
+                cx.background_spawn(async move { pacote.instalar() }).await
+            }
+            Err(motivo) => Err(motivo),
+        };
+        cx.update(|cx| match r {
+            #[cfg(windows)]
+            Ok(DepoisDeInstalar::Fechar) => cx.quit(),
+            #[cfg(target_os = "linux")]
+            Ok(DepoisDeInstalar::Reabrir(caminho)) => {
+                cx.set_restart_path(caminho);
+                cx.restart();
+            }
+            Err(motivo) => {
+                cx.global_mut::<Atualizacoes>().etapa = Etapa::Falha(motivo);
+                cx.refresh_windows();
+            }
+        });
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::ide::testes_arrasto::{caixa, redesenhar};
+    use crate::principal::testes_arrasto::{janela, snapshot};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
+    fn clicar(vcx: &mut VisualTestContext, seletor: &str) {
+        let p = caixa(vcx, seletor.into()).center();
+        vcx.simulate_mouse_move(p, None, Modifiers::none());
+        vcx.simulate_click(p, Modifiers::none());
+        redesenhar(vcx);
+    }
+
+    #[gpui::test]
+    fn aviso_adiar_instalar_pelas_configuracoes_e_cancelar_com_sessao_aberta(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (p, vcx) = janela(cx, snapshot(tmp.path(), &["ag1"]), Lugar::Embaixo);
+        vcx.update(|_, cx| cx.set_global(Atualizacoes { achado: Some(at::github::testes::oferta()), ..Default::default() }));
+        redesenhar(vcx);
+        clicar(vcx, "atualizacao:notas");
+        crate::links_ui::ABERTOS_NO_TESTE.with(|a| assert_eq!(a.borrow_mut().pop().unwrap(), format!("{}/tag/v1.10.0", at::github::RELEASES)));
+        clicar(vcx, "atualizacao:depois");
+        assert!(vcx.debug_bounds("atualizacao:instalar").is_none());
+        p.update(vcx, |p, cx| {
+            p.config_aberta = true;
+            p.config_categoria = crate::configuracoes::Categoria::Atualizacoes;
+            cx.notify();
+        });
+        redesenhar(vcx);
+        assert!(vcx.debug_bounds("config-botao-atualizacao-procurar").is_some());
+        clicar(vcx, "config-botao-atualizacao-instalar");
+        assert!(vcx.debug_bounds("atualizacao:confirmar").is_some());
+        assert_eq!(vcx.update(|_, cx| etapa(cx).clone()), Etapa::Confirmar);
+        clicar(vcx, "atualizacao:cancelar");
+        assert_eq!(vcx.update(|_, cx| etapa(cx).clone()), Etapa::Livre);
+        assert!(vcx.debug_bounds("atualizacao:instalar").is_some());
+    }
+
+    #[gpui::test]
+    fn cancelar_download_invalida_resposta_e_nao_instala(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, vcx) = janela(cx, snapshot(tmp.path(), &["ag1"]), Lugar::Embaixo);
+        vcx.update(|_, cx| {
+            cx.set_global(Atualizacoes { achado: Some(at::github::testes::oferta()), etapa: Etapa::Baixando(72), ..Default::default() })
+        });
+        redesenhar(vcx);
+        assert!(vcx.debug_bounds("atualizacao:instalar").is_none());
+        let download = vcx.update(|_, cx| cx.global::<Atualizacoes>().cancelada.clone());
+        clicar(vcx, "atualizacao:cancelar");
+        assert!(download.load(Ordering::Relaxed));
+        assert!(!vcx.update(|_, cx| cx.global::<Atualizacoes>().cancelada.load(Ordering::Relaxed)));
+        assert_eq!(vcx.update(|_, cx| etapa(cx).clone()), Etapa::Livre);
+    }
+
+    #[gpui::test]
+    fn configuracao_antiga_e_verificacao_desligada(cx: &mut TestAppContext) {
+        let mut prefs: Preferencias = serde_json::from_str(r#"{"pastaAtualizacoes":"local"}"#).unwrap();
+        assert!(prefs.consultar_github);
+        assert_eq!(prefs.pasta_de_atualizacao(), if cfg!(windows) { "local" } else { "" });
+        prefs.pasta_atualizacoes.clear();
+        prefs.consultar_github = false;
+        let salva: Preferencias = serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+        cx.update(|cx| {
+            cx.set_global(salva);
+            cx.set_global(Atualizacoes::default());
+            procurar(false, cx);
+            assert_eq!(etapa(cx), &Etapa::Livre);
+            assert!(resultado(cx).is_none());
+        });
     }
 }

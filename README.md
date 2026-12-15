@@ -7,7 +7,7 @@
 <p align="center">
   <b>Os seus agentes do Claude Code num escritório em pixel art</b>, com uma IDE e o terminal de cada sessão na mesma janela.<br>
   Office é a equipe: cada sessão é alguém trabalhando no seu projeto, e você vê quem precisa de você.<br>
-  Nativo para Linux (e, em teste, Windows), escrito em Rust. Nada sai do seu computador.
+  Nativo para Linux (e, em teste, Windows), escrito em Rust. Sem conta nem telemetria.
 </p>
 
 <p align="center">
@@ -240,7 +240,7 @@ O instalador baixa a última versão, confere o sha256 e instala **só para o se
 `~/.local/lib/escritorio-rs`, o comando `escritorio-rs` em `~/.local/bin` e o atalho no menu de aplicativos. No fim,
 ele confere o que falta na máquina e pergunta se você quer os plugins do Claude Code (opcionais, veja abaixo).
 
-Para atualizar, rode de novo. Para desinstalar: `~/.local/lib/escritorio-rs/instalar.sh --remover` (os seus dados, em
+Para atualizar, use [Atualizações](#atualizações) ou rode o instalador de novo. Para desinstalar: `~/.local/lib/escritorio-rs/instalar.sh --remover` (os seus dados, em
 `~/.local/share/escritorio-rs`, ficam).
 
 **Requisitos**
@@ -256,6 +256,26 @@ Para atualizar, rode de novo. Para desinstalar: `~/.local/lib/escritorio-rs/inst
 Outra arquitetura, musl ou glibc mais velha? [Compile do código](#compilar). A janela não abriu ou ficou preta? Rode
 `ESCRITORIO_RS_LOG=info escritorio-rs` num terminal e [abra uma issue](https://github.com/LucasLomiento/escritorio/issues)
 com a saída.
+
+### Atualizações
+
+Em **Configurações > Atualizações**, o Office mostra a versão atual e o resultado da consulta ao
+[GitHub Releases](https://github.com/LucasLomiento/escritorio/releases). Por padrão ele verifica a última versão
+estável ao abrir e a cada 30 minutos. Desligue **Procurar atualizações automaticamente** para usar só **Procurar agora**.
+
+Quando há uma versão mais nova para o seu sistema, o aviso mostra a versão e o tamanho do pacote. **Novidades** abre
+as notas da versão. **Depois** esconde o aviso até reabrir o app ou procurar manualmente. A oferta continua nas
+Configurações. **Baixar e instalar** pede uma confirmação extra com sessões abertas. Dá para cancelar durante o
+download. O Office confere o tamanho e o SHA-256 antes de instalar e reabre no fim. As sessões continuam nos guardiões.
+
+- No Linux x86_64 com glibc 2.35 ou mais recente, o Office testa o programa novo e troca a pasta
+  `~/.local/lib/escritorio-rs` inteira. Os dados ficam separados. Se você abriu o Office pelo código-fonte, aceitar
+  instala a versão pronta na pasta do usuário e reabre por ela. O clone continua como estava.
+- No Windows x64, o Office executa o instalador por usuário. Se você já selecionou uma pasta local, ela continua
+  sendo a fonte das atualizações. **Voltar ao GitHub** remove a seleção.
+- Quando falta o pacote do seu sistema, a tela informa isso. Em outras arquiteturas, [compile do código](#compilar).
+
+Versões anteriores a este recurso precisam de uma instalação manual para receber o atualizador pela primeira vez.
 
 ### Plugins do Claude Code (opcionais)
 
@@ -302,7 +322,9 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 ## Privacidade
 
 - **Não há servidor nem conta.** A interface e a leitura das sessões rodam dentro do app, no seu computador. Sem
-  telemetria, sem checagem de versão, sem login.
+  telemetria nem login. A verificação de atualizações usa a API pública do GitHub por HTTPS. Ela não envia
+  conversas, caminhos, arquivos ou credenciais. Como em qualquer conexão, o GitHub recebe o endereço IP. O download
+  do pacote só começa com a sua aprovação. Você pode desligar a busca automática em Configurações > Atualizações.
 - **O `~/.claude` só é lido**, nunca escrito, e o app não instala hook nenhum no Claude Code. Os dados do próprio app
   ficam em `~/.local/share/escritorio-rs`.
 - **As pastas do VS Code e do Zed também só são lidas** (o tema, as fontes e as extensões de tema), nunca escritas.
@@ -332,6 +354,22 @@ cargo build && cargo run -p escritorio   # o cargo build compila também o escri
 
 `ferramentas/empacotar.sh` gera o pacote de lançamento num Ubuntu 22.04 (via Docker), para a glibc mínima ficar baixa.
 Como o código está organizado em [`docs/PLANO.md`](docs/PLANO.md).
+
+### Preparar uma release
+
+O fluxo [Pacotes do Office](.github/workflows/pacotes.yml) do GitHub Actions gera os pacotes Linux e Windows.
+Para testar a compilação sem criar uma release, rode o fluxo manualmente. Para distribuir uma versão, atualize
+`workspace.package.version` no `Cargo.toml`, atualize o `Cargo.lock` com `cargo build` e inclua os dois no commit.
+Ao enviar a tag correspondente `vX.Y.Z`, o fluxo confere a versão e os hashes e prepara um **rascunho** com os
+quatro arquivos abaixo. Revise as notas e publique como versão estável mais recente para o Office encontrá-la.
+
+| Sistema | Pacote | Verificação |
+| --- | --- | --- |
+| Linux x86_64 | `escritorio-rs-x86_64-linux.tar.gz` | `escritorio-rs-x86_64-linux.tar.gz.sha256` |
+| Windows x64 | `Escritorio-X.Y.Z-setup.exe` | `Escritorio-X.Y.Z-setup.exe.sha256` |
+
+O app compara a tag com a versão embutida no executável. Ele baixa da tag aceita e usa o SHA-256 do GitHub ou
+o arquivo `.sha256` correspondente. Quando os dois estão disponíveis, eles precisam coincidir.
 
 ### Windows (em teste)
 
@@ -369,7 +407,7 @@ instalador só os copia para `plugins\` e mostra os comandos `claude plugin …`
 `/TASKS="areadetrabalho,abrircomwindows,plugins"` para marcar as opções); desinstalar:
 `& "$env:LOCALAPPDATA\Programs\Escritorio\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES` (assim, os dados ficam).
 
-**Atualizar a partir de uma pasta.** O app não procura versões na internet: em Configurações > Atualizações você
+**Atualizar a partir de uma pasta.** Para usar uma pasta local no lugar do GitHub, em Configurações > Atualizações você
 escolhe uma pasta (por exemplo o `target\pacote` do seu clone) e ele olha ali, ao abrir e a cada 30 minutos (ou em
 "Procurar agora"), o `Escritorio-<versão>-setup.exe` mais novo que a versão instalada. Só oferece um instalador com o
 `.sha256` ao lado e que confira com ele. O ciclo:
@@ -379,7 +417,7 @@ escolhe uma pasta (por exemplo o `target\pacote` do seu clone) e ele olha ali, a
    da raiz (o `Cargo.lock` acompanha na compilação) e gera o instalador. Sem `-SubirVersao`, a versão fica a mesma e o
    app instalado não vê o instalador novo como atualização (o `gerar.ps1` avisa quando já existe um da mesma versão);
 3. o app avisa no canto de baixo: "Versão X disponível", com Instalar e Depois (Depois: não avisa de novo dessa versão
-   até o app fechar);
+   até o app fechar ou você procurar manualmente);
 4. Instalar: com sessões abertas, pede confirmação; depois abre o instalador calado
    (`/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART /REABRIR=1`, fora do Job Object do app) e fecha o app. As
    sessões seguem rodando (o guardião roda de uma cópia do programa) e voltam quando o instalador, no fim, abre o app de
@@ -455,8 +493,13 @@ Install (x86_64, glibc 2.35+, a recent Vulkan driver such as Mesa 24+, Claude Co
 curl -fsSL https://raw.githubusercontent.com/LucasLomiento/escritorio/main/instalar.sh | sh
 ```
 
-Windows 10 (1809+) and 11 are supported from source for now (`cargo run -p escritorio`, or build a per-user installer
-with Inno Setup 6: `pacote\windows\gerar.ps1`); see [Windows](#windows-em-teste).
+For Windows 10 (1809+) and 11 x64, look for `Escritorio-X.Y.Z-setup.exe` on the
+[releases page](https://github.com/LucasLomiento/escritorio/releases) or [build from source](#windows-em-teste).
+
+On Linux and Windows, **Settings > Updates** checks GitHub for the latest stable release at startup and every 30 minutes.
+You can turn automatic checks off and use **Check Now**. Office only downloads a package when you choose **Download and
+Install**. It verifies the size and SHA-256 before installing and reopens afterward. Selecting an updates folder on
+Windows switches to local checks.
 
 The UI is in English or Brazilian Portuguese (Settings > Language; "Automatic" follows the system). A from-scratch Rust rewrite of [Habblaud](https://github.com/marmottajr/habblaud)
 by Márcio Junior. MIT licensed.

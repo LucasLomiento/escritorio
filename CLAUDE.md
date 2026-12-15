@@ -9,7 +9,10 @@ Regras:
 
 - **`~/.claude` só é lido.** Nunca escrever nem apagar nada lá; o app não instala hook no Claude Code (os plugins de
   `plugins/` são opcionais e o instalador só os oferece).
-- **Nada sai do computador.** Sem chamadas a serviços externos, telemetria, checagem de versão nem login. Exceção: o git
+- **Sem telemetria nem login.** O atualizador consulta a release pública do Office no GitHub ao abrir e a cada
+  30 minutos (desligável nas Configurações) ou por clique. Sem dados de projetos, sessões ou contas. Só baixa e
+  instala após aceite, com verificação de SHA-256. A pasta de atualizações do Windows substitui a consulta à rede.
+- Fora das atualizações, o acesso aos serviços continua sob controle do usuário. O git
   com o remoto do usuário (clonar, push, pull, fetch, publicar branch) e o `gh` do usuário (pull requests, issues,
   checks do CI; o programa e a conta dele, se estiver instalado) quando ele pede, com um clique; nunca sozinho em
   segundo plano. O app não guarda token nem faz login: quem autentica é o git e o `gh` do usuário. Outras IAs (o Codex

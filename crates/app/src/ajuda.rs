@@ -78,9 +78,9 @@ const TERMINAL: [&str; 22] = [
 ];
 
 const PRIVACIDADE: [&str; 3] = [
-    tm!("Não há servidor: a interface e a leitura das sessões rodam dentro do app, neste computador, e nada abre conexão para fora."),
+    tm!("A interface e a leitura das sessões rodam neste computador. Em Configurações > Atualizações você controla a consulta ao GitHub. O Office só baixa uma atualização se você aceitar."),
     tm!("As sessões do Claude são só lidas (~/.claude); os dados do Office ficam em ~/.local/share/escritorio-rs."),
-    tm!("Sem conta, login, telemetria ou consulta de versão. A IDE não sai da pasta do projeto e nunca apaga de vez: o que sai vai para a lixeira."),
+    tm!("Sem conta, login ou telemetria. A IDE fica na pasta do projeto e manda os arquivos excluídos para a lixeira."),
 ];
 
 /// Uma linha da tabela de atalhos: a ação, com a tecla configurada (Configurações > Atalhos de teclado), ou uma tecla

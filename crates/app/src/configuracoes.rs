@@ -1,7 +1,6 @@
 //! As Configurações (port de `client/src/ui/settings.ts` e `settings-sound.ts`), no jeito das do VS Code: uma janela
 //! grande no meio, com a busca em cima, as categorias à esquerda (Barra de cima, Barra lateral, Aparência, Editor,
-//! Sessões, Outras IAs, Terminal, Atalhos de teclado, Celular, Avisos, Sons, Idioma, Servidores de linguagem, Atualizações (só no
-//! Windows) e Sobre) e, à direita,
+//! Sessões, Outras IAs, Terminal, Atalhos de teclado, Celular, Avisos, Sons, Idioma, Servidores de linguagem, Atualizações e Sobre) e, à direita,
 //! os itens da categoria escolhida: "Categoria: **Título**", a descrição e o controle. Com a busca preenchida, os itens
 //! que batem (no título, na descrição ou no nome da categoria) de todas as categorias, agrupados.
 
@@ -273,6 +272,7 @@ pub fn procurar_servidores(cx: &mut App) {
 fn botao(t: &Tema, id: &str, texto: &str) -> gpui::Stateful<gpui::Div> {
     div()
         .id(SharedString::from(format!("config-botao-{id}")))
+        .debug_selector(|| format!("config-botao-{id}"))
         .flex_none()
         .px(px(10.))
         .py(px(3.))
@@ -350,60 +350,99 @@ fn itens_linguagens(t: &Tema, p: &Preferencias, renomear: &str) -> Vec<Item> {
     ]
 }
 
-/// Só no Windows: a atualização a partir de uma pasta (`crate::atualizacao`). `ao_instalar` segue para o aviso da
-/// janela principal (que pede confirmação com sessões abertas).
-fn item_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) -> Item {
-    use crate::principal::atualizacao_ui as au;
-    let pasta = p.pasta_atualizacoes.trim().to_string();
-    let ligada = !pasta.is_empty();
-    let s = div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(div().text_color(if ligada { t.texto } else { t.apagado }).child(if ligada { pasta } else { tr!("Nenhuma pasta escolhida: desligado.").into() }))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.))
-                .child(botao(t, "atualizacao-escolher", tr!("Escolher pasta…")).on_click(|_, _, cx| {
-                    let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr!("Escolher").into()) });
-                    cx.spawn(async move |cx| {
-                        // cancelar o diálogo não muda nada
-                        let Ok(Ok(Some(pastas))) = escolha.await else { return };
-                        let Some(pasta) = pastas.into_iter().next() else { return };
-                        cx.update(|cx| au::mudar_pasta(pasta.display().to_string(), cx));
-                    })
-                    .detach();
-                }))
-                .when(ligada, |d| {
-                    d.child(botao(t, "atualizacao-limpar", tr!("Limpar")).on_click(|_, _, cx| au::mudar_pasta(String::new(), cx)))
-                        .child(botao(t, "atualizacao-procurar", tr!("Procurar agora")).on_click(|_, _, cx| au::procurar(cx)))
-                }),
-        )
-        .child(pequeno(t, trf!("Versão atual: {versao}", versao = env!("CARGO_PKG_VERSION"))));
-    let s = if !ligada {
-        s
-    } else if au::procurando(cx) {
-        s.child(pequeno(t, tr!("Procurando…")))
-    } else if let Some(r) = au::resultado(cx) {
-        let cor = match &r {
-            crate::atualizacao::Resultado::Disponivel(_) => t.destaque,
-            crate::atualizacao::Resultado::Recusado { .. } | crate::atualizacao::Resultado::Erro(_) => t.erro,
+/// O GitHub é a fonte padrão. A pasta do Windows substitui a consulta de rede enquanto estiver escolhida.
+fn itens_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) -> Vec<Item> {
+    use crate::atualizacao::{Origem, Resultado, github};
+    use crate::principal::atualizacao_ui::{self as au, Etapa};
+
+    let pasta = p.pasta_de_atualizacao();
+    let local = !pasta.is_empty();
+    let etapa = au::etapa(cx);
+    let mut itens = Vec::new();
+    let mut s = div().flex().flex_col().gap(px(8.));
+    if local {
+        s = s.child(div().child(pasta.to_owned()));
+    }
+    let mut acoes = div().flex().flex_wrap().gap(px(8.));
+    if etapa == &Etapa::Procurando {
+        s = s.child(pequeno(t, tr!("Procurando…")));
+    } else if !etapa.ocupada() && etapa != &Etapa::Confirmar {
+        acoes = acoes.child(botao(t, "atualizacao-procurar", tr!("Procurar agora")).on_click(|_, _, cx| au::procurar_agora(cx)));
+    }
+    if etapa != &Etapa::Procurando && let Some(r) = au::resultado(cx) {
+        let cor = match r {
+            _ if matches!(etapa, Etapa::Falha(_)) => t.erro,
+            Resultado::Disponivel(_) => t.destaque,
+            Resultado::Recusado { .. } | Resultado::Erro(_) => t.erro,
             _ => t.apagado,
         };
-        let disponivel = matches!(r, crate::atualizacao::Resultado::Disponivel(_));
-        s.child(div().text_size(px(12.)).text_color(cor).child(r.texto()))
-            .when(disponivel, |d| d.child(div().flex().child(botao(t, "atualizacao-instalar", tr!("Instalar")).on_click(move |_, w, cx| ao_instalar(w, cx)))))
-    } else {
-        s
-    };
-    Item::novo(
+        let mut texto = r.texto();
+        if let Resultado::Disponivel(i) = r {
+            if let Some(estado) = etapa.texto(i.versao) {
+                texto = estado;
+            } else if let Origem::GitHub(pacote) = &i.origem {
+                texto = format!("{texto}  {}", au::tamanho(pacote));
+            }
+            if matches!(etapa, Etapa::Livre | Etapa::Falha(_)) {
+                let i = i.clone();
+                acoes = acoes.child(botao(t, "atualizacao-instalar", i.acao()).on_click(move |_, w, cx| {
+                    if au::oferta_atual(&i, cx) {
+                        ao_instalar(w, cx);
+                    }
+                }));
+            } else if matches!(etapa, Etapa::Baixando(_) | Etapa::Confirmar) {
+                acoes = acoes.child(botao(t, "atualizacao-cancelar", tr!("Cancelar")).on_click(|_, _, cx| au::cancelar(cx)));
+            }
+        }
+        s = s.child(div().text_size(px(12.)).text_color(cor).child(texto));
+    }
+    if !local {
+        let url = match au::resultado(cx) {
+            Some(Resultado::Disponivel(i)) if let Origem::GitHub(pacote) = &i.origem => pacote.notas(),
+            _ => github::RELEASES.to_owned(),
+        };
+        acoes = acoes.child(botao(t, "atualizacao-notas", tr!("Ver no GitHub")).on_click(move |_, _, cx| crate::links_ui::abrir(&url, true, None, cx)));
+    }
+    itens.push(Item::novo(
         Categoria::Atualizacoes,
-        tr!("Pasta das atualizações"),
-        tr!("O app não procura versões na internet: ele olha esta pasta (por exemplo target\\pacote do seu clone, onde o pacote\\windows\\gerar.ps1 deixa o instalador). Ao abrir e a cada 30 minutos."),
-        s,
-    )
+        trf!("Versão atual: {versao}", versao = env!("CARGO_PKG_VERSION")),
+        if local {
+            tr!("O Office procura instaladores nesta pasta ao abrir e a cada 30 minutos. Enquanto a pasta estiver selecionada, o Office não consulta o GitHub.")
+        } else {
+            tr!("O Office consulta as versões estáveis no GitHub. Se você aceitar, ele baixa o pacote deste sistema, confere o SHA-256, instala e abre de novo.")
+        },
+        s.child(acoes),
+    ));
+    if !local && !etapa.ocupada() && github::suportado() {
+        itens.push(Item::sim_nao(
+            Categoria::Atualizacoes,
+            tr!("Procurar atualizações automaticamente"),
+            tr!("Consultar o GitHub ao abrir o Office e a cada 30 minutos. Você pode usar “Procurar agora” mesmo com esta opção desligada."),
+            p.consultar_github,
+            |_, cx| au::configurar(cx, |p| p.consultar_github = !p.consultar_github),
+        ));
+    }
+    if cfg!(windows) && !etapa.ocupada() {
+        let botoes = div().flex().flex_wrap().gap(px(8.))
+            .child(botao(t, "atualizacao-escolher", tr!("Escolher pasta…")).on_click(|_, _, cx| {
+                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr!("Escolher").into()) });
+                cx.spawn(async move |cx| {
+                    let Ok(Ok(Some(pastas))) = escolha.await else { return };
+                    let Some(pasta) = pastas.into_iter().next() else { return };
+                    cx.update(|cx| au::configurar(cx, |p| p.pasta_atualizacoes = pasta.display().to_string()));
+                }).detach();
+            }))
+            .when(local, |d| d.child(botao(t, "atualizacao-limpar", tr!("Voltar ao GitHub")).on_click(|_, _, cx| {
+                au::configurar(cx, |p| p.pasta_atualizacoes.clear());
+            })));
+        itens.push(Item::novo(
+            Categoria::Atualizacoes,
+            tr!("Pasta das atualizações"),
+            tr!("Para atualizar por uma pasta local, escolha onde ficam o instalador Escritorio-<versão>-setup.exe e o arquivo .sha256."),
+            botoes,
+        ));
+    }
+    itens
 }
 
 /// Outras IAs: como funciona, cada IA (o programa achado, o modo e o limite do dia) e o guia de quando delegar.
@@ -414,7 +453,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
     let mut v = vec![Item::novo(
         Categoria::OutrasIas,
         tr!("Como funciona"),
-        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt, pedir_ao_gemini, pedir_ao_nemotron e gerar_imagem (e uma pedir_ao_… para cada IA que você cadastrar em Suas IAs), de um servidor do Office. Elas rodam os programas instalados neste computador, com as suas contas: o Office não guarda senha nem chave e não fala com nenhum serviço (as chaves da NVIDIA e das suas IAs ficam em variáveis de ambiente suas, que só o Codex CLI lê). Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam."),
+        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt, pedir_ao_gemini, pedir_ao_nemotron e gerar_imagem (e uma pedir_ao_… para cada IA que você cadastrar em Suas IAs), de um servidor do Office. Elas rodam os programas instalados neste computador, com as suas contas. O Office não guarda senha nem chave e não fala diretamente com os serviços de IA (as chaves da NVIDIA e das suas IAs ficam em variáveis de ambiente suas, que só o Codex CLI lê). Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as próximas sessões."),
         pequeno(t, trf!("Cada chamada fica anotada em {arquivo}.", arquivo = registro.display())),
     )];
     v.push(item_planos(t, p));
@@ -1196,13 +1235,11 @@ fn itens(
         }),
     ));
     v.extend(itens_linguagens(t, p, &crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::RenomearSimbolo)));
-    if cfg!(windows) {
-        v.push(item_atualizacoes(t, p, ao_instalar, cx));
-    }
+    v.extend(itens_atualizacoes(t, p, ao_instalar, cx));
     v.push(Item {
         categoria: C::Sobre,
         titulo: format!("Office v{}", env!("CARGO_PKG_VERSION")),
-        descricao: tr!("Uso pessoal: roda só neste computador e não fala com nenhum serviço de fora.").into(),
+        descricao: tr!("O Office roda neste computador, sem conta nem telemetria. Você controla a consulta ao GitHub em Atualizações.").into(),
         controle: Controle::Nenhum,
         extra: String::new(),
     });
@@ -1277,7 +1314,7 @@ pub fn render(
     let termos = termos(&consulta);
     let buscando = !termos.is_empty();
     let todos = itens(t, p, mostrar_todas, volume, comando_editor, outras_ias, editor_atalhos, Rc::new(ao_mostrar_todas), Rc::new(ao_instalar), cx);
-    // as categorias que têm itens (a Barra lateral some sem o núcleo; Atualizações, fora do Windows)
+    // as categorias que têm itens (a Barra lateral some sem o núcleo)
     let visiveis: Vec<Categoria> = Categoria::TODAS.into_iter().filter(|c| todos.iter().any(|i| i.categoria == *c)).collect();
     let categoria = if visiveis.contains(&categoria) { categoria } else { visiveis.first().copied().unwrap_or_default() };
     let mostrados: Vec<Item> = todos

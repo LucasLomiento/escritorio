@@ -2,7 +2,7 @@
 
 Reescrita, do zero e em Rust, de um app em TypeScript + Electron (baseado no Habblaud, de Márcio Junior). A ideia
 continua a mesma: um escritório em pixel art com os agentes do Claude Code, uma IDE e o terminal de cada sessão na mesma
-janela, lendo tudo direto do `~/.claude`, sem servidor e sem nada sair do computador.
+janela, lendo tudo direto do `~/.claude`, sem servidor próprio.
 
 ## Base
 
@@ -30,8 +30,9 @@ janela, lendo tudo direto do `~/.claude`, sem servidor e sem nada sair do comput
 
 - Pastas próprias: dados em `~/.local/share/escritorio-rs`, guardiões em `$XDG_RUNTIME_DIR/escritorio-rs`.
 - `~/.claude` só é lido (sessões, transcripts), nunca escrito nem apagado; o app não instala hook no Claude Code.
-- Nada sai do computador: sem telemetria, sem checagem de versão, sem login. A portinha dos plugins só atende em
-  127.0.0.1 e recusa pedidos vindos de navegador.
+- Sem telemetria nem login. O Office consulta a release estável no GitHub sem enviar dados dos projetos ou sessões.
+  A busca automática pode ser desligada. O pacote só é baixado depois do aceite, com verificação de SHA-256.
+  A portinha dos plugins só atende em 127.0.0.1 e recusa pedidos vindos de navegador.
 
 ## Sessões só no terminal
 
