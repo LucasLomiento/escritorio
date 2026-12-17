@@ -259,6 +259,9 @@ impl Principal {
         Some(
             div()
                 .id("aviso-atualizacao")
+                .debug_selector(|| "aviso-atualizacao".into())
+                // o clique fica aqui: não passa para o que está embaixo (a IDE, o painel)
+                .occlude()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
@@ -384,6 +387,33 @@ mod testes {
         clicar(vcx, "atualizacao:cancelar");
         assert_eq!(vcx.update(|_, cx| etapa(cx).clone()), Etapa::Livre);
         assert!(vcx.debug_bounds("atualizacao:instalar").is_some());
+    }
+
+    /// O cartão fica por cima do segundo grupo do editor: o clique nele não chega ao grupo (que passaria a ter o foco).
+    #[gpui::test]
+    fn o_clique_no_aviso_nao_passa_para_o_que_esta_embaixo(cx: &mut TestAppContext) {
+        use crate::ide::testes_arrasto::{abrir, dividir, focar_grupo, grupo_de, pasta_com};
+        let pasta = pasta_com(&["a.txt", "b.txt", "c.txt"]);
+        let (p, vcx) = janela(cx, snapshot(pasta.path(), &["ag1"]), Lugar::Embaixo);
+        let ide = p.read_with(vcx, |p, _| p.ide.as_ref().map(|(_, i)| i.clone())).unwrap();
+        abrir(&ide, vcx, "a.txt");
+        dividir(&ide, vcx);
+        focar_grupo(&ide, vcx, 0);
+        vcx.update(|_, cx| cx.set_global(Atualizacoes { achado: Some(at::github::testes::oferta()), ..Default::default() }));
+        redesenhar(vcx);
+        let cartao = caixa(vcx, "aviso-atualizacao".into());
+        let botao = caixa(vcx, "atualizacao:depois".into()).center();
+        assert!(caixa(vcx, "ide-grupo:1".into()).contains(&botao), "o botão tem de estar por cima do grupo 1");
+        // no fundo do cartão e num botão
+        let fundo = gpui::point(cartao.left() + px(4.), cartao.top() + px(4.));
+        vcx.simulate_click(fundo, Modifiers::none());
+        redesenhar(vcx);
+        abrir(&ide, vcx, "b.txt");
+        assert_eq!(grupo_de(&ide, vcx, "arquivo:b.txt"), vec![0]);
+        clicar(vcx, "atualizacao:depois");
+        assert!(vcx.debug_bounds("aviso-atualizacao").is_none());
+        abrir(&ide, vcx, "c.txt");
+        assert_eq!(grupo_de(&ide, vcx, "arquivo:c.txt"), vec![0]);
     }
 
     #[gpui::test]

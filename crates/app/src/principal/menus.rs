@@ -486,8 +486,7 @@ impl Principal {
                             let _ = n.atribuir_projeto(&novo, Some(&projeto_id));
                         });
                     }
-                    p.selecionado = Some(pty.agent_id.clone());
-                    p.abrir_conversa(cx);
+                    p.mostrar_sessao_nova(pty.agent_id.clone(), &sala_id, None, cx);
                     cx.notify();
                 }
                 Err(e) => p.avisar(trf!("Não deu: {erro}", erro = e.mensagem), cx),

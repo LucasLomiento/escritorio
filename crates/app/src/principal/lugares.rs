@@ -67,6 +67,13 @@ pub(super) fn criar_conversa(lugar: Lugar, escritorio: Entity<Escritorio>, eu: g
             let _ = f.update(cx, |p: &mut Principal, cx| p.guardar_caixas(cx));
         }));
         if lugar == Lugar::Embaixo {
+            let f = eu.clone();
+            c.ao_nova_no_painel = Some(Rc::new(move |cx| {
+                let f = f.clone();
+                cx.defer(move |cx| {
+                    let _ = f.update(cx, |p: &mut Principal, cx| p.nova_sessao_no_painel(cx));
+                });
+            }));
             let f = eu;
             c.ao_receber = Some(Rc::new(move |Aba::Claude(agente), antes, cx| {
                 let _ = f.update(cx, |p: &mut Principal, cx| p.receber_no_painel(agente, antes, cx));
@@ -109,6 +116,27 @@ impl Principal {
         if let Some(id) = self.selecionado.clone() {
             self.abrir_agente(id, None, cx);
         }
+    }
+
+    /// A sessão que acabou de abrir na sala, à vista e com a IDE da sala no centro. O agente ainda pode não estar no
+    /// escritório (o Claude Code leva um instante para se anunciar): sem a sala dita aqui, a aba ia para a IDE de
+    /// outro projeto, ou para o painel, e sumia ao voltar para o dela.
+    pub(super) fn mostrar_sessao_nova(&mut self, id: String, sala: &str, preferido: Option<Lugar>, cx: &mut Context<Self>) {
+        let snap = self.escritorio.read(cx).snapshot.clone();
+        if let Some(r) = snap.rooms.iter().find(|r| r.id == sala || r.path == sala) {
+            self.garantir_ide(r, &snap, cx);
+        }
+        self.abrir_agente(id, preferido, cx);
+    }
+
+    /// "Nova sessão no terminal" no painel de baixo vazio: o Claude Code num terminal, no próprio painel, na pasta do
+    /// projeto aberto na IDE (sem IDE, na do agente selecionado).
+    pub(super) fn nova_sessao_no_painel(&mut self, cx: &mut Context<Self>) {
+        let Some(sala) = self.sala_da_vez(cx) else {
+            self.avisar(tr!("Abra um projeto (ou escolha um agente) para começar uma sessão.").into(), cx);
+            return;
+        };
+        self.abrir_sessao_na_sala(sala, false, Some((sessoes::ModoSessao::Terminal, Lugar::Embaixo)), cx);
     }
 
     /// Abre a sessão do agente: onde ela já está (vindo para a frente); senão, com o terminal separado ligado, na
@@ -377,7 +405,8 @@ impl Principal {
     /// Algum terminal de uma conversa daqui (o painel, a janela solta, as abas do editor) está com o foco?
     pub(super) fn terminal_em_foco(&self, window: &Window, cx: &gpui::App) -> bool {
         let no_editor = self.ide.as_ref().is_some_and(|(_, i)| i.read(cx).vistas_de_sessao().iter().any(|c| c.read(cx).terminal_em_foco(window, cx)));
-        no_editor || self.painel.read(cx).terminal_em_foco(window, cx) || self.solta.read(cx).terminal_em_foco(window, cx)
+        let na_saida = self.ide.as_ref().is_some_and(|(_, i)| i.read(cx).saida_em_foco(window, cx));
+        no_editor || na_saida || self.painel.read(cx).terminal_em_foco(window, cx) || self.solta.read(cx).terminal_em_foco(window, cx)
     }
 
     /// As abas do painel e a caixa da janela solta mudaram: ficam guardadas.

@@ -52,12 +52,16 @@ impl Principal {
         c.update(cx, |c, cx| c.focar_caixa(window, cx))
     }
 
+    /// A sala aberta na IDE ou, sem ela, a do agente selecionado.
+    pub(super) fn sala_da_vez(&self, cx: &gpui::App) -> Option<String> {
+        let snap = &self.escritorio.read(cx).snapshot;
+        let do_agente = || self.selecionado.as_ref().and_then(|id| snap.agents.iter().find(|a| &a.id == id)).map(|a| a.room_id.clone());
+        self.ide.as_ref().map(|(s, _)| s.clone()).or_else(do_agente)
+    }
+
     /// Nova sessão pelo atalho: na sala aberta na IDE ou na do agente selecionado; sem nenhuma, um aviso.
     pub(super) fn nova_sessao_pelo_atalho(&mut self, cx: &mut Context<Self>) {
-        let snap = self.escritorio.read(cx).snapshot.clone();
-        let da_ide = self.ide.as_ref().map(|(s, _)| s.clone());
-        let do_agente = self.selecionado.as_ref().and_then(|id| snap.agents.iter().find(|a| &a.id == id)).map(|a| a.room_id.clone());
-        match da_ide.or(do_agente) {
+        match self.sala_da_vez(cx) {
             Some(sala) => self.sessao_na_sala(sala, false, cx),
             None => self.avisar(tr!("Abra um projeto (ou escolha um agente) para começar uma sessão.").into(), cx),
         }

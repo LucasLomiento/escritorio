@@ -552,6 +552,26 @@ pub type AoSeparar = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
 /// A caixa da conversa mudou.
 pub type AoMudarCaixa = Rc<dyn Fn(&mut App)>;
 
+/// Um botão pequeno com texto, ao lado de um aviso.
+fn botao_do_aviso(id: &'static str, rotulo: &'static str, t: &Tema) -> gpui::Stateful<gpui::Div> {
+    let hover = t.el_hover;
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .px(px(10.))
+        .py(px(4.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(t.linha_forte)
+        .bg(t.el_fundo)
+        .text_size(px(12.5))
+        .text_color(t.texto)
+        .cursor_pointer()
+        .hover(move |d| d.bg(hover))
+        .child(rotulo)
+}
+
 /// Leva a sessão do agente para outro lugar (o "Mover para" da barra).
 pub type AoMover = Rc<dyn Fn(String, Lugar, &mut App)>;
 
@@ -686,6 +706,8 @@ pub struct Conversa {
     rolagem_sug: gpui::ScrollHandle,
     /// Aviso embaixo da caixa (um comando que só existe no terminal), até a próxima mensagem.
     aviso: Option<String>,
+    /// O aviso vem com o botão "Abrir no terminal".
+    aviso_do_terminal: bool,
     /// Os arquivos da pasta da sessão para o "@" (pasta, quando leu, a lista) e se está lendo.
     arquivos_sessao: Option<(String, std::time::Instant, Rc<Vec<String>>)>,
     lendo_arquivos: bool,
@@ -703,6 +725,8 @@ pub struct Conversa {
     pub ao_outra_janela: Option<AbrirAgente>,
     /// A caixa mudou (devolvida ao lugar, maximizada): a principal guarda.
     pub ao_mudar_caixa: Option<AoMudarCaixa>,
+    /// "Nova sessão no terminal" no painel de baixo vazio.
+    pub ao_nova_no_painel: Option<AoMudarCaixa>,
     /// "Mover para" (a aba do editor, o painel de baixo, a janela solta) e a sessão arrastada para o painel
     /// (`lugar_conversa.rs`; a principal faz).
     pub ao_mover: Option<AoMover>,
@@ -900,6 +924,8 @@ pub fn comando_do_app(texto: &str, est: &NativoEstado) -> Option<ComandoDoApp> {
         "model" => Some(ComandoDoApp::Modelo(args.to_string())),
         "help" if lista.is_none() => Some(ComandoDoApp::Ajuda),
         "remote-control" | "rc" if lista.is_none() => Some(ComandoDoApp::Remoto),
+        // na conversa, o Claude Code só responde quantos servidores há: a tela deles (entrar, reconectar) é do terminal
+        "mcp" if args.is_empty() => Some(ComandoDoApp::SoNoTerminal("mcp".into())),
         c if est.comandos_terminal.iter().any(|n| n == c) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
         c if lista.is_none() && SO_NO_TERMINAL.contains(&c) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
         _ => None,
@@ -1042,6 +1068,7 @@ impl Conversa {
             sugestao_dispensada: None,
             rolagem_sug: gpui::ScrollHandle::new(),
             aviso: None,
+            aviso_do_terminal: false,
             sessao_historico: None,
             arquivos_sessao: None,
             lendo_arquivos: false,
@@ -1051,6 +1078,7 @@ impl Conversa {
             ao_separar: None,
             ao_outra_janela: None,
             ao_mudar_caixa: None,
+            ao_nova_no_painel: None,
             ao_mover: None,
             ao_receber: None,
             menu_aba: None,
@@ -1793,6 +1821,7 @@ impl Conversa {
         self.dispensar_proximo_pedido();
         self.erro = None;
         self.aviso = None;
+        self.aviso_do_terminal = false;
         self.barra.msg = None;
         // os comandos que o app trata (como a extensão do VS Code): não vão ao Claude
         if self.anexos.is_empty()
@@ -1826,6 +1855,7 @@ impl Conversa {
                 // fica na caixa: "Abrir no terminal" leva a conversa para lá, onde ele roda
                 ComandoDoApp::SoNoTerminal(nome) => {
                     self.aviso = Some(trf!("/{nome} só existe no Claude Code do terminal: use \"Abrir no terminal\" para rodar.", nome));
+                    self.aviso_do_terminal = true;
                 }
             }
             cx.notify();
@@ -2935,6 +2965,7 @@ impl Conversa {
         Some(
             div()
                 .id("menu-sino")
+                .occlude()
                 .absolute()
                 .top(px(34.))
                 .right(px(60.))
@@ -3164,7 +3195,26 @@ impl Conversa {
             .children(cartao_ditado)
             .children(self.erro.clone().or(est.erro.clone()).map(|e| div().px(px(16.)).pt(px(6.)).text_color(t.erro).child(e)))
             .children(avisos::el(est.aviso.as_ref(), t, c))
-            .children(self.aviso.clone().map(|a| div().px(px(16.)).pt(px(6.)).text_color(t.st_esperando).child(a)))
+            .children(self.aviso.clone().map(|a| {
+                let d = div().px(px(16.)).pt(px(6.)).flex().flex_wrap().items_center().gap(px(8.)).text_color(t.st_esperando).child(a);
+                if !self.aviso_do_terminal {
+                    return d;
+                }
+                d.child(
+                    botao_do_aviso("nat-aviso-terminal", tr!("Abrir no terminal"), t)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            // no meio de um turno, trocar mataria a resposta
+                            if this.estado.as_ref().is_some_and(|e| e.ocupado) {
+                                this.aviso = Some(tr!("Espere ele terminar o turno para trocar").into());
+                                cx.notify();
+                                return;
+                            }
+                            this.aviso = None;
+                            this.aviso_do_terminal = false;
+                            this.trocar_modo(sessoes::ModoSessao::Terminal, cx);
+                        })),
+                )
+            }))
             // ligado, só a pílula do botão Remote Control diz (o link fica no menu dele, para copiar); aqui, só o erro
             .children(est.remoto.clone().filter(|_| !fim).and_then(|r| match (r.url, r.erro) {
                 (None, Some(e)) => Some(div().px(px(16.)).pt(px(6.)).text_size(px(12.)).text_color(t.erro).child(trf!("Remote Control: {e}", e)).into_any_element()),
@@ -3255,6 +3305,7 @@ impl Conversa {
                 let rolagem = self.rolagem_sug.clone();
                 div()
                     .id("sugestoes")
+                    .occlude()
                     .absolute()
                     .left(px(-1.))
                     .right(px(-1.))
@@ -4264,6 +4315,7 @@ impl Render for Conversa {
             div()
                 .id("ir-ao-fim")
                 .debug_selector(|| "ir-ao-fim".into())
+                .occlude()
                 .absolute()
                 .bottom(px(10.))
                 .right(px(14.))
@@ -4403,7 +4455,23 @@ impl Render for Conversa {
                     .child(div().flex_1().min_h_0().child(l))
             }))
             .when(self.vazia(), |d| {
-                d.child(div().absolute().top(px(34.)).bottom_0().left_0().right_0().flex().items_center().justify_center().text_color(t.apagado).child(crate::atalhos::com_tecla(cx, tr!("Nenhuma sessão no painel. Abra um agente ou comece uma sessão nova"), crate::atalhos::Acao::NovaSessao)))
+                let nova = self.ao_nova_no_painel.clone();
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(34.))
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .items_center()
+                        .justify_center()
+                        .text_color(t.apagado)
+                        .child(crate::atalhos::com_tecla(cx, tr!("Nenhuma sessão no painel. Abra um agente ou comece uma sessão nova"), crate::atalhos::Acao::NovaSessao))
+                        .children(nova.map(|f| botao_do_aviso("painel-nova-no-terminal", tr!("Nova sessão no terminal"), &t).on_click(move |_, _, cx| f(cx)))),
+                )
             })
             .child(if tela_do_claude || self.vazia() {
                 // com um terminal à vista, o rodapé da conversa sai (ele ocupa a janela toda)
@@ -4513,6 +4581,8 @@ mod testes {
         assert_eq!(comando_do_app("/rc", &e), Some(ComandoDoApp::Remoto));
         assert_eq!(comando_do_app("/doctor", &e), Some(ComandoDoApp::SoNoTerminal("doctor".into())));
         assert_eq!(comando_do_app("/resume", &e), Some(ComandoDoApp::SoNoTerminal("resume".into())));
+        assert_eq!(comando_do_app("/mcp", &e), Some(ComandoDoApp::SoNoTerminal("mcp".into())));
+        assert_eq!(comando_do_app("/mcp reconnect x", &e), None);
         // os do modo SDK, as skills, os desconhecidos e o texto comum vão ao Claude
         for t in ["/compact foco no app", "/context", "/reset", "/text-to-cad:cad", "/nao-existe", "oi", "/usr/bin/x roda"] {
             assert_eq!(comando_do_app(t, &e), None, "{t}");

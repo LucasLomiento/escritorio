@@ -141,6 +141,13 @@ impl Ide {
             itens.push(ItemMenu::Sep);
             itens.push(b);
         }
+        if let Some(c) = id_aba.strip_prefix("arquivo:") {
+            let rodar = self.itens_de_rodar(c, x, y, cx);
+            if !rodar.is_empty() {
+                itens.push(ItemMenu::Sep);
+                itens.extend(rodar);
+            }
+        }
         // a aba de um arquivo: o histórico e o blame dele (na aba Git)
         if let Some(c) = id_aba.strip_prefix("arquivo:") {
             let extra = self.itens_git_do_arquivo(c, cx);

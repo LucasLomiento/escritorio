@@ -450,8 +450,25 @@ fn subagente_visivel_recebe_o_proprio_pedido() {
 // ---------------------------------------------------------------- trocar de modo e reabrir
 
 #[test]
+fn trocar_de_modo_antes_da_primeira_mensagem_abre_uma_sessao_nova() {
+    let b = banco(|_| {});
+    let a = b.sessoes.criar(nova(&b)).unwrap();
+    // o Claude já disse o id da sessão, mas sem mensagem não há transcript: o `--resume` não acharia nada
+    b.agente(&b.proc(0));
+    let t = b.sessoes.trocar_modo(&a.id, Abrir::default()).unwrap();
+    assert!(b.proc(0).morto.load(Ordering::SeqCst));
+    assert!(!t.nativo);
+    assert_eq!(t.resumed, None);
+    assert_eq!(t.from_agent.as_deref(), Some(a.agent_id.as_str()));
+    assert!(!b.spec(1).args.iter().any(|x| x == "--resume"), "{:?}", b.spec(1).args);
+}
+
+#[test]
 fn da_nativa_para_o_terminal_e_de_volta_continuando_a_conversa() {
     let b = banco(|_| {});
+    let proj = b.conta_dir().join("projects").join("-x");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join(format!("{SID}.jsonl")), "{}\n").unwrap();
     let a = b.sessoes.criar(nova(&b)).unwrap();
     b.proc(0).out(init());
     let bb = b.sessoes.trocar_modo(&a.id, Abrir::default()).unwrap();

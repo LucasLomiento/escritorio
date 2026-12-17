@@ -777,6 +777,7 @@ impl Conversa {
     pub(super) fn menu_rodape(&self, qual: &'static str, est: &NativoEstado, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
         let item = |id: String, atual: bool| div().id(SharedString::from(id)).flex().flex_col().px(px(10.)).py(px(5.)).rounded(px(5.)).when(atual, |d| d.bg(t.selecionado)).hover(|d| d.bg(t.hover));
         let caixa = div()
+            .occlude()
             .absolute()
             .bottom(px(44.))
             .w(px(320.))
