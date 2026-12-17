@@ -25,6 +25,9 @@ mod barra_caixa;
 #[cfg(test)]
 mod testes_barra_caixa;
 mod menu_abas;
+mod paineis;
+#[cfg(test)]
+mod testes_paineis;
 // ↑/↓ na caixa: os prompts já digitados nesta conversa e no projeto
 mod setas;
 // "Tentando de novo…" e "Limite de uso…" em cima da caixa da conversa nativa
@@ -708,6 +711,9 @@ pub struct Conversa {
     aviso: Option<String>,
     /// O aviso vem com o botão "Abrir no terminal".
     aviso_do_terminal: bool,
+    /// O painel de um comando (`/mcp`, `/status`…), em cima da caixa (`conversa/paineis.rs`), e a vez dele.
+    comando_aberto: Option<paineis::PainelAberto>,
+    vez_painel: u64,
     /// Os arquivos da pasta da sessão para o "@" (pasta, quando leu, a lista) e se está lendo.
     arquivos_sessao: Option<(String, std::time::Instant, Rc<Vec<String>>)>,
     lendo_arquivos: bool,
@@ -864,10 +870,15 @@ pub fn sugestoes_de_comandos(est: &NativoEstado, termo: &str) -> Vec<Sugestao> {
             aliases: vec!["rc".into()],
         });
     }
+    for (nome, oque, argumento, apelidos) in crate::nativo_paineis::comandos_do_app() {
+        if !cmds.iter().any(|c| c.name == nome) {
+            cmds.push(nucleo::tipos::NativoComando { name: nome.into(), description: oque.into(), argument_hint: argumento.map(Into::into), aliases: apelidos.iter().map(|a| a.to_string()).collect() });
+        }
+    }
     filtrar_comandos(&cmds, termo)
         .into_iter()
         .map(|c| {
-            let so_terminal = est.comandos_terminal.contains(&c.name);
+            let so_terminal = est.comandos_terminal.contains(&c.name) && !crate::nativo_paineis::comandos_do_app().iter().any(|(n, ..)| *n == c.name);
             let argumentos = c.argument_hint.clone().filter(|h| !h.trim().is_empty());
             let apelidos = if c.aliases.is_empty() { String::new() } else { format!(" (/{})", c.aliases.join(", /")) };
             let detalhe = format!("{}{apelidos}", c.description.lines().next().unwrap_or("").trim());
@@ -884,10 +895,11 @@ pub fn sugestoes_de_comandos(est: &NativoEstado, termo: &str) -> Vec<Sugestao> {
 }
 
 /// Comandos do Claude Code que só existem na tela dele no terminal (não vêm na lista do modo SDK).
-const SO_NO_TERMINAL: [&str; 26] = [
-    "add-dir", "allowed-tools", "btw", "bug", "checkpoint", "continue", "copy", "exit", "export", "hooks", "ide", "install-github-app", "keybindings", "login", "logout", "memory",
-    "permissions", "plugin", "privacy-settings", "quit", "release-notes", "resume", "rewind", "statusline", "terminal-setup", "vim",
-];
+const SO_NO_TERMINAL: [&str; 12] =
+    ["bug", "exit", "ide", "install-github-app", "keybindings", "login", "logout", "privacy-settings", "quit", "statusline", "terminal-setup", "vim"];
+
+/// As novidades de cada versão do Claude Code (`/release-notes`).
+const NOVIDADES: &str = "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md";
 
 /// Um comando com "/" que o app trata em vez de mandar ao Claude (como a extensão do VS Code).
 #[derive(Clone, Debug, PartialEq)]
@@ -900,6 +912,18 @@ pub enum ComandoDoApp {
     Ajuda,
     /// `/remote-control`: liga ou desliga o acesso pelo celular.
     Remoto,
+    /// `/mcp`, `/status`, `/memory`…: o painel na conversa (`conversa/paineis.rs`).
+    Painel(crate::nativo_paineis::Painel),
+    /// `/btw <pergunta>`: a pergunta de lado.
+    DeLado(String),
+    /// `/copy`: copia a última resposta.
+    Copiar,
+    /// `/resume`: o histórico de conversas da pasta.
+    Retomar,
+    /// `/add-dir [pasta]`: mais uma pasta para o Claude trabalhar (vazio = escolher).
+    MaisPasta(String),
+    /// `/release-notes`: abre no navegador.
+    Novidades,
     /// De tela cheia, só no terminal: avisa e oferece "Abrir no terminal".
     SoNoTerminal(String),
 }
@@ -919,13 +943,24 @@ pub fn comando_do_app(texto: &str, est: &NativoEstado) -> Option<ComandoDoApp> {
     // o nome de verdade (um apelido vale como o comando)
     let lista = est.comandos.iter().find(|c| c.name == nome || c.aliases.iter().any(|a| a == nome));
     let canonico = lista.map(|c| c.name.as_str()).unwrap_or(nome);
+    // o Claude Code não responde este comando na conversa (não o lista ou diz que é da tela dele)
+    let fora = lista.is_none() || est.comandos_terminal.iter().any(|n| n == canonico);
     match canonico {
         "model" if args.is_empty() => Some(ComandoDoApp::AbrirModelos),
         "model" => Some(ComandoDoApp::Modelo(args.to_string())),
         "help" if lista.is_none() => Some(ComandoDoApp::Ajuda),
         "remote-control" | "rc" if lista.is_none() => Some(ComandoDoApp::Remoto),
-        // na conversa, o Claude Code só responde quantos servidores há: a tela deles (entrar, reconectar) é do terminal
-        "mcp" if args.is_empty() => Some(ComandoDoApp::SoNoTerminal("mcp".into())),
+        // na conversa, o Claude Code só responderia quantos servidores há
+        "mcp" if args.is_empty() => Some(ComandoDoApp::Painel(crate::nativo_paineis::Painel::Mcp)),
+        // os outros painéis: quando o Claude Code não responde o comando por conta própria (aí ele segue para o Claude)
+        c if args.is_empty() && fora && let Some(p) = crate::nativo_paineis::painel_do_comando(c) => Some(ComandoDoApp::Painel(p)),
+        "btw" if fora => Some(ComandoDoApp::DeLado(args.to_string())),
+        "copy" if fora && args.is_empty() => Some(ComandoDoApp::Copiar),
+        "resume" | "continue" if fora && args.is_empty() => Some(ComandoDoApp::Retomar),
+        "add-dir" if fora => Some(ComandoDoApp::MaisPasta(args.trim_matches('"').to_string())),
+        "release-notes" if fora => Some(ComandoDoApp::Novidades),
+        // com argumentos, o que o painel não faz (ex.: /export arquivo) é com o terminal
+        c if fora && c != "mcp" && crate::nativo_paineis::comandos_do_app().iter().any(|(n, _, _, a)| *n == c || a.contains(&c)) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
         c if est.comandos_terminal.iter().any(|n| n == c) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
         c if lista.is_none() && SO_NO_TERMINAL.contains(&c) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
         _ => None,
@@ -1069,6 +1104,8 @@ impl Conversa {
             rolagem_sug: gpui::ScrollHandle::new(),
             aviso: None,
             aviso_do_terminal: false,
+            comando_aberto: None,
+            vez_painel: 0,
             sessao_historico: None,
             arquivos_sessao: None,
             lendo_arquivos: false,
@@ -1852,6 +1889,43 @@ impl Conversa {
                     self.alternar_remoto(cx);
                 }
                 ComandoDoApp::Ajuda => self.abrir_comandos(window, cx),
+                ComandoDoApp::Painel(p) => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    self.abrir_painel(p, String::new(), cx);
+                }
+                ComandoDoApp::DeLado(p) if p.is_empty() => self.aviso = Some(tr!("Escreva a pergunta depois do /btw.").into()),
+                ComandoDoApp::DeLado(p) => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    self.abrir_painel(crate::nativo_paineis::Painel::DeLado, p, cx);
+                }
+                ComandoDoApp::Copiar => {
+                    let ultima = self.log.itens.iter().rev().find_map(|i| match i {
+                        Item::Entrada { entry: TerminalEntry::Assistant { text, .. }, .. } if !text.trim().is_empty() => Some(text.clone()),
+                        _ => None,
+                    });
+                    self.aviso = Some(match ultima {
+                        Some(texto) => {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(texto));
+                            caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                            tr!("A última resposta foi copiada.").into()
+                        }
+                        None => tr!("Ainda não há resposta para copiar.").into(),
+                    });
+                }
+                ComandoDoApp::Retomar => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    self.historico_pasta = None;
+                    let t = window.viewport_size();
+                    self.alternar_historico_pasta((f32::from(t.width) / 3., f32::from(t.height) / 6.), window, cx);
+                }
+                ComandoDoApp::MaisPasta(p) => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    self.mais_pasta(p, cx);
+                }
+                ComandoDoApp::Novidades => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    crate::links_ui::abrir(NOVIDADES, true, None, cx);
+                }
                 // fica na caixa: "Abrir no terminal" leva a conversa para lá, onde ele roda
                 ComandoDoApp::SoNoTerminal(nome) => {
                     self.aviso = Some(trf!("/{nome} só existe no Claude Code do terminal: use \"Abrir no terminal\" para rodar.", nome));
@@ -2027,6 +2101,10 @@ impl Conversa {
                 }
                 _ => {}
             }
+        }
+        // Esc com um painel de comando aberto: fecha o painel (interromper é o próximo Esc)
+        if k.key == "escape" && !m.shift && !m.control && !m.alt && self.esc_do_painel(cx) {
+            return true;
         }
         if self.numero_do_cartao(k, window, cx) {
             return true;
@@ -3095,7 +3173,9 @@ impl Conversa {
             self.caixa = Some(caixa);
         }
         let caixa = self.caixa.clone().expect("criada acima");
-        let colar = std::mem::take(&mut self.colar_pendente);
+        let mut colar = std::mem::take(&mut self.colar_pendente);
+        // a mensagem a que a conversa voltou (`/rewind`), para você mudar e mandar de novo
+        colar.extend(self.agente_id.as_deref().and_then(|a| paineis::texto_para(a, cx)));
         if !colar.is_empty() {
             caixa.update(cx, |c, cx| {
                 for texto in &colar {
@@ -3180,6 +3260,7 @@ impl Conversa {
         let fila_local = self.fila_local_el(t, c, cx);
         let microfone = (!fim).then(|| self.microfone(t, cx));
         let cartao_ditado = self.cartao_ditado(t, cx);
+        let painel = self.painel_el(t, c, cx);
         let barra = self.barra_da_caixa(t, &est, cx);
         let veu = t.tinta(0.04);
         div()
@@ -3191,6 +3272,7 @@ impl Conversa {
             .on_drop(cx.listener(|this, p: &gpui::ExternalPaths, window, cx| this.soltar(p.paths(), window, cx)))
             .drag_over::<crate::ide::ArrastoArquivo>(move |s, _, _, _| s.bg(veu))
             .on_drop(cx.listener(|this, a: &crate::ide::ArrastoArquivo, window, cx| this.soltar(std::slice::from_ref(&a.caminho), window, cx)))
+            .children(painel)
             .children(cartao)
             .children(cartao_ditado)
             .children(self.erro.clone().or(est.erro.clone()).map(|e| div().px(px(16.)).pt(px(6.)).text_color(t.erro).child(e)))
@@ -3202,17 +3284,7 @@ impl Conversa {
                 }
                 d.child(
                     botao_do_aviso("nat-aviso-terminal", tr!("Abrir no terminal"), t)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            // no meio de um turno, trocar mataria a resposta
-                            if this.estado.as_ref().is_some_and(|e| e.ocupado) {
-                                this.aviso = Some(tr!("Espere ele terminar o turno para trocar").into());
-                                cx.notify();
-                                return;
-                            }
-                            this.aviso = None;
-                            this.aviso_do_terminal = false;
-                            this.trocar_modo(sessoes::ModoSessao::Terminal, cx);
-                        })),
+                        .on_click(cx.listener(|this, _, _, cx| this.levar_ao_terminal(cx))),
                 )
             }))
             // ligado, só a pílula do botão Remote Control diz (o link fica no menu dele, para copiar); aqui, só o erro
@@ -4154,6 +4226,11 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
         Item::Avulso { result: TerminalEntry::Result { text, .. }, .. } => Some(text.clone()),
         _ => None,
     };
+    // numa mensagem sua: voltar a conversa (ou os arquivos) até antes dela
+    let voltar = match it {
+        Item::Entrada { entry: TerminalEntry::User { id, text, .. }, .. } if nativa => id.strip_suffix(":u").map(|u| (u.to_string(), text.clone())),
+        _ => None,
+    };
     let grupo = SharedString::from(format!("linha:{}", it.key()));
     // 12 px entre as linhas
     div()
@@ -4185,7 +4262,33 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
                     .text_color(c.dim)
                     .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(texto.clone())))
                     .child(svg().path("icons/copy.svg").size(px(12.)).text_color(c.dim))
-            })),
+            }))
+                .children(voltar.map(|(uuid, texto)| {
+                    let conversa = conversa.clone();
+                    let sel = format!("voltar-aqui:{uuid}");
+                    div()
+                        .id(SharedString::from(sel.clone()))
+                        .debug_selector(move || sel.clone())
+                        .absolute()
+                        .top_0()
+                        .right(px(28.))
+                        .h(px(22.))
+                        .px(px(5.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(5.))
+                        .border_1()
+                        .border_color(c.borda)
+                        .bg(c.fundo)
+                        .opacity(0.)
+                        .group_hover(grupo.clone(), |s| s.opacity(1.))
+                        .cursor_pointer()
+                        .tooltip(crate::dica::dica(tr!("Voltar até aqui")))
+                        .on_click(move |_, _, cx| {
+                            let _ = conversa.update(cx, |this, cx| this.abrir_volta(uuid.clone(), texto.clone(), cx));
+                        })
+                        .child(svg().path("icons/rotate-ccw.svg").size(px(12.)).text_color(c.dim))
+                })),
         )
         .into_any_element()
 }
@@ -4550,16 +4653,17 @@ mod testes {
     fn menu_de_barra_filtra_por_nome_apelido_e_meio() {
         let e = est_com_comandos();
         let nomes = |t: &str| sugestoes_de_comandos(&e, t).into_iter().map(|s| s.rotulo).collect::<Vec<_>>();
-        assert_eq!(nomes("").len(), 6);
+        // os 6 do Claude Code e os que o app trata
+        assert_eq!(nomes("").len(), 6 + crate::nativo_paineis::comandos_do_app().len());
         // o /remote-control entra quando o Claude Code diz que dá para ligar
         let com_rc = NativoEstado { remoto_disponivel: true, ..est_com_comandos() };
         assert_eq!(sugestoes_de_comandos(&com_rc, "rem").into_iter().map(|s| s.rotulo).collect::<Vec<_>>(), ["/remote-control"]);
         assert!(sugestoes_de_comandos(&com_rc, "rem")[0].executa);
-        assert_eq!(nomes("co"), ["/compact", "/context"]);
+        assert_eq!(nomes("co"), ["/compact", "/context", "/copy", "/resume"]);
         // o apelido acha o comando
-        assert_eq!(nomes("res"), ["/clear"]);
+        assert_eq!(nomes("res")[..2], ["/resume", "/clear"]);
         // no meio do nome (o comando de plugin)
-        assert_eq!(nomes("cad"), ["/text-to-cad:cad"]);
+        assert_eq!(nomes("cad")[0], "/text-to-cad:cad");
         let s = sugestoes_de_comandos(&e, "c");
         let compact = s.iter().find(|x| x.rotulo == "/compact").unwrap();
         // pede argumentos: o Enter só completa
@@ -4573,6 +4677,7 @@ mod testes {
 
     #[test]
     fn comandos_que_o_app_trata() {
+        use crate::nativo_paineis::Painel;
         let e = est_com_comandos();
         assert_eq!(comando_do_app("/model", &e), Some(ComandoDoApp::AbrirModelos));
         assert_eq!(comando_do_app("  /model  sonnet ", &e), Some(ComandoDoApp::Modelo("sonnet".into())));
@@ -4580,8 +4685,25 @@ mod testes {
         assert_eq!(comando_do_app("/remote-control", &e), Some(ComandoDoApp::Remoto));
         assert_eq!(comando_do_app("/rc", &e), Some(ComandoDoApp::Remoto));
         assert_eq!(comando_do_app("/doctor", &e), Some(ComandoDoApp::SoNoTerminal("doctor".into())));
-        assert_eq!(comando_do_app("/resume", &e), Some(ComandoDoApp::SoNoTerminal("resume".into())));
-        assert_eq!(comando_do_app("/mcp", &e), Some(ComandoDoApp::SoNoTerminal("mcp".into())));
+        assert_eq!(comando_do_app("/resume", &e), Some(ComandoDoApp::Retomar));
+        assert_eq!(comando_do_app("/mcp", &e), Some(ComandoDoApp::Painel(Painel::Mcp)));
+        assert_eq!(comando_do_app("/allowed-tools", &e), Some(ComandoDoApp::Painel(Painel::Permissoes)));
+        assert_eq!(comando_do_app("/btw que horas são?", &e), Some(ComandoDoApp::DeLado("que horas são?".into())));
+        assert_eq!(comando_do_app("/copy", &e), Some(ComandoDoApp::Copiar));
+        assert_eq!(comando_do_app("/login", &e), Some(ComandoDoApp::SoNoTerminal("login".into())));
+        assert_eq!(comando_do_app("/plugins", &e), Some(ComandoDoApp::Painel(Painel::Plugins)));
+        assert_eq!(comando_do_app("/plugin install x", &e), Some(ComandoDoApp::SoNoTerminal("plugin".into())));
+        assert_eq!(comando_do_app("/checkpoint", &e), Some(ComandoDoApp::Painel(Painel::Voltar)));
+        assert_eq!(comando_do_app("/add-dir ../x", &e), Some(ComandoDoApp::MaisPasta("../x".into())));
+        assert_eq!(comando_do_app("/release-notes", &e), Some(ComandoDoApp::Novidades));
+        assert_eq!(comando_do_app("/export a.txt", &e), Some(ComandoDoApp::SoNoTerminal("export".into())));
+        // o que o Claude Code lista e responde na conversa vai para ele; o que ele diz ser do terminal, para o painel
+        let mut com = est_com_comandos();
+        com.comandos.push(cmd("status", "", &[]));
+        assert_eq!(comando_do_app("/status", &com), None);
+        com.comandos_terminal.push("status".into());
+        assert_eq!(comando_do_app("/status", &com), Some(ComandoDoApp::Painel(Painel::Situacao)));
+        assert!(!sugestoes_de_comandos(&com, "status")[0].so_terminal);
         assert_eq!(comando_do_app("/mcp reconnect x", &e), None);
         // os do modo SDK, as skills, os desconhecidos e o texto comum vão ao Claude
         for t in ["/compact foco no app", "/context", "/reset", "/text-to-cad:cad", "/nao-existe", "oi", "/usr/bin/x roda"] {

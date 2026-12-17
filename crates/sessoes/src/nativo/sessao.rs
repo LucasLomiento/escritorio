@@ -5,6 +5,7 @@
 //! conversa ficam anotados na [`Memoria`] (voltam ao reabrir).
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use nucleo::tipos::{Ms, NativoEstado, NativoNaFila};
@@ -14,6 +15,7 @@ use super::protocolo::{
     ESFORCOS, Efeito, FILA_MAX, ID_AJUSTES, ID_ESFORCO, ID_INICIO, ID_MODELO, ID_MODO, ID_REMOTO_DESLIGAR, ID_REMOTO_LIGAR, ID_RENOMEAR, Imagem, Leitor, PedidoNativo, TIPOS_IMAGEM, mensagem_do_usuario, pedido_ajustes, pedido_de_controle,
     pedido_esforco, pedido_remoto, pedido_renomear, resposta_da_decisao, resposta_de_controle, uuid_novo,
 };
+use super::perguntas::{ID_PERGUNTA, Pergunta};
 use super::protocolo::DecisaoTomada;
 use crate::eventos::{Evento, Eventos};
 use crate::js::{len16, trim};
@@ -67,6 +69,8 @@ pub struct SessaoNativa {
     /// O modelo ou o esforço pedidos e ainda sem resposta, pelo id do pedido: só entram no `lembrar` quando o Claude
     /// Code aceita (recusado, nada muda na memória).
     ajustes_pedidos: Vec<(String, AjustesDaConversa)>,
+    /// As perguntas sem resposta ainda, pelo id do pedido: quem espera cada uma.
+    perguntas: HashMap<String, Sender<Result<Value, String>>>,
 }
 
 impl SessaoNativa {
@@ -101,6 +105,7 @@ impl SessaoNativa {
             lembrar: AjustesDaConversa { em: 0, ..abertura },
             anotado: None,
             ajustes_pedidos: Vec::new(),
+            perguntas: HashMap::new(),
         }
     }
 
@@ -275,6 +280,25 @@ impl SessaoNativa {
         Ok(())
     }
 
+    /// Faz uma pergunta ao Claude Code ([`Pergunta`]): o id dela e por onde chega a resposta (fechado sem resposta: o
+    /// processo saiu).
+    pub(crate) fn perguntar(&mut self, p: &Pergunta) -> Result<(String, Receiver<Result<Value, String>>), Erro> {
+        self.vivo()?;
+        // o id não se repete nem com o app reaberto: uma resposta atrasada não cai noutra pergunta
+        let id = format!("{ID_PERGUNTA}{}", uuid_novo());
+        let (tx, rx) = channel();
+        self.perguntas.insert(id.clone(), tx);
+        self.mandar(&pedido_de_controle(&id, p.pedido()));
+        Ok((id, rx))
+    }
+
+    /// Ninguém espera mais a resposta desta pergunta: o Claude Code também pode parar.
+    pub(crate) fn desistir(&mut self, id: &str) {
+        if self.perguntas.remove(id).is_some() && self.leitor.encerrado.is_none() {
+            self.mandar(&json!({"type": "control_cancel_request", "request_id": id}));
+        }
+    }
+
     /// O processo saiu: tira os pedidos do Escritório e avisa a interface.
     pub fn saiu(&mut self, code: i32) {
         let ids: Vec<String> = self.registrados.drain().map(|(_, id)| id).collect();
@@ -285,6 +309,7 @@ impl SessaoNativa {
             }
         }
         self.a_registrar.clear();
+        self.perguntas.clear();
         self.leitor.saiu(code);
         self.avisar();
     }
@@ -368,6 +393,11 @@ impl SessaoNativa {
             Efeito::Mandar(msg) => {
                 if !self.fechada {
                     self.mandar(&msg);
+                }
+            }
+            Efeito::Respondida { id, resposta } => {
+                if let Some(quem) = self.perguntas.remove(&id) {
+                    let _ = quem.send(resposta);
                 }
             }
         }

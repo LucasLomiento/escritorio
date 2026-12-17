@@ -86,7 +86,7 @@ fn argumentos_do_modo_estruturado() {
     assert!(!args_nativos(Some(SID), false, None, &nada, false).iter().any(|x| x == "--fork-session"));
     assert!(!a.iter().any(|x| x == "--permission-mode" || x == "--model" || x == "--effort"));
     // a conversa volta com o modo, o modelo e o esforço que tinha (o Remote Control vai pelo pedido remote_control)
-    let lembrado = crate::memoria::AjustesDaConversa { modo: Some("auto".into()), remoto: Some(true), modelo: Some("sonnet".into()), esforco: Some("low".into()), em: 1 };
+    let lembrado = crate::memoria::AjustesDaConversa { modo: Some("auto".into()), remoto: Some(true), modelo: Some("sonnet".into()), esforco: Some("low".into()), em: 1, pastas: None };
     let c = args_nativos(Some(SID), false, None, &lembrado, false);
     assert_eq!(&c[c.len() - 8..], ["--resume", SID, "--permission-mode", "auto", "--model", "sonnet", "--effort", "low"]);
     assert!(!c.iter().any(|x| x.starts_with("--remote-control")));

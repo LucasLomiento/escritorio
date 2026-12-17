@@ -32,6 +32,72 @@ pub fn conversa_gravada(conta_dir: &Path, sessao: &str) -> bool {
     pastas.flatten().any(|p| fs::metadata(p.path().join(&nome)).is_ok_and(|m| m.is_file() && m.len() > 0))
 }
 
+/// O que vem antes de uma mensagem sua na conversa gravada: onde a conversa é cortada para voltar até ali.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Antes {
+    /// O id da última resposta (ou mensagem) que fica.
+    Fica(String),
+    /// É a primeira mensagem: não sobra nada.
+    Nada,
+    /// A conversa foi resumida depois dela: o Claude Code não a tem mais inteira.
+    Resumida,
+    NaoAchei,
+}
+
+/// Acha o ponto logo antes da mensagem `uuid` no transcript da sessão (só lê).
+pub fn antes_da_mensagem(conta_dir: &Path, sessao: &str, uuid: &str) -> Antes {
+    use std::collections::HashMap;
+    use std::io::BufRead;
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Linha {
+        uuid: Option<String>,
+        parent_uuid: Option<String>,
+        #[serde(rename = "type", default)]
+        tipo: String,
+        #[serde(default)]
+        subtype: Option<String>,
+        #[serde(default)]
+        is_sidechain: Option<bool>,
+    }
+    if !e_id_de_sessao(sessao) {
+        return Antes::NaoAchei;
+    }
+    let nome = format!("{sessao}.jsonl");
+    let arq = fs::read_dir(conta_dir.join("projects")).ok().and_then(|d| d.flatten().map(|p| p.path().join(&nome)).find(|f| f.is_file()));
+    let Some(arq) = arq.and_then(|a| fs::File::open(a).ok()) else { return Antes::NaoAchei };
+    let mut pais: HashMap<String, (Option<String>, bool)> = HashMap::new();
+    let mut resumida = false;
+    for l in std::io::BufReader::new(arq).split(b'\n') {
+        let Ok(l) = l else { break };
+        let Ok(l) = serde_json::from_slice::<Linha>(&l) else { continue };
+        if l.is_sidechain == Some(true) {
+            continue;
+        }
+        resumida |= l.subtype.as_deref() == Some("compact_boundary") && pais.contains_key(uuid);
+        if let Some(id) = l.uuid {
+            pais.insert(id, (l.parent_uuid, matches!(l.tipo.as_str(), "user" | "assistant")));
+        }
+    }
+    if !pais.contains_key(uuid) {
+        return Antes::NaoAchei;
+    }
+    if resumida {
+        return Antes::Resumida;
+    }
+    let mut atual = pais.get(uuid).and_then(|(p, _)| p.clone());
+    // um transcript estragado pode ter uma volta: no máximo tantos passos quantas linhas
+    for _ in 0..pais.len() {
+        let Some(id) = atual else { break };
+        match pais.get(&id) {
+            Some((_, true)) => return Antes::Fica(id),
+            Some((p, false)) => atual = p.clone(),
+            None => return Antes::NaoAchei,
+        }
+    }
+    Antes::Nada
+}
+
 /// O último modo de permissão que o próprio Claude Code anotou na conversa (os registros `permission-mode` do
 /// transcript): o de uma conversa que o app não lembra (aberta noutro terminal com `claude --permission-mode auto`, ou de
 /// antes desta versão). Só lê; `None` sem transcript ou sem registro.

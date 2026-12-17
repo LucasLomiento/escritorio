@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::comum::Spec;
 use crate::gerente::{Abrir, AgenteRef, Config, Conta, ModoSessao, NovaSessao, Saida, Sessoes};
 use crate::nativo::diario::Diario;
+use crate::nativo::perguntas::Pergunta;
 use crate::nativo::protocolo::{ID_INICIO, Imagem, VAR_NATIVO, mensagem_do_usuario};
 use crate::permissoes::{Decisao, Resposta, ResultadoDecisao};
 use crate::processo::{DoProcesso, Processo};
@@ -490,6 +491,64 @@ fn da_nativa_para_o_terminal_e_de_volta_continuando_a_conversa() {
     assert!(args.iter().any(|x| x == "--input-format"));
 }
 
+fn com_transcript(b: &Banco, linhas: &[Value]) {
+    let proj = b.conta_dir().join("projects").join("-x");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join(format!("{SID}.jsonl")), linhas.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+}
+
+#[test]
+fn voltar_a_uma_mensagem_abre_outra_conversa_ate_antes_dela() {
+    let b = banco(|_| {});
+    com_transcript(
+        &b,
+        &[
+            json!({"type": "user", "uuid": "m1", "parentUuid": null}),
+            json!({"type": "assistant", "uuid": "r1", "parentUuid": "m1"}),
+            json!({"type": "assistant", "uuid": "lateral", "parentUuid": null, "isSidechain": true}),
+            json!({"type": "system", "subtype": "turn_duration", "uuid": "s1", "parentUuid": "r1"}),
+            json!({"type": "user", "uuid": "m2", "parentUuid": "s1"}),
+        ],
+    );
+    let a = b.sessoes.criar(nova(&b)).unwrap();
+    // cada arquivo é guardado antes de mudar, para dar para voltar
+    assert_eq!(b.spec(0).env.get("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING").map(String::as_str), Some("true"));
+    b.proc(0).out(init());
+    let v = b.sessoes.voltar_conversa(&a.id, "m2").unwrap();
+    let args = b.spec(1).args.join(" ");
+    assert!(args.contains(&format!("--resume {SID} --fork-session")), "{args}");
+    assert!(args.contains("--resume-session-at r1"), "{args}");
+    assert!(v.nativo && v.forked_from.as_deref() == Some(SID));
+    // a de agora continua
+    assert!(!b.proc(0).morto.load(Ordering::SeqCst));
+    // antes da primeira mensagem não há nada: uma conversa nova
+    b.sessoes.voltar_conversa(&a.id, "m1").unwrap();
+    assert!(!b.spec(2).args.iter().any(|x| x.starts_with("--resume")), "{:?}", b.spec(2).args);
+    assert_eq!(b.sessoes.voltar_conversa(&a.id, "nao-existe").unwrap_err().status, 404);
+    com_transcript(&b, &[json!({"type": "user", "uuid": "m1"}), json!({"type": "system", "subtype": "compact_boundary", "uuid": "c"}), json!({"type": "user", "uuid": "m2", "parentUuid": "c"})]);
+    assert_eq!(b.sessoes.voltar_conversa(&a.id, "m1").unwrap_err().status, 409);
+}
+
+#[test]
+fn mais_uma_pasta_reabre_no_mesmo_modo_e_fica_lembrada() {
+    let b = banco(|_| {});
+    com_transcript(&b, &[json!({})]);
+    let a = b.sessoes.criar(nova(&b)).unwrap();
+    b.proc(0).out(init());
+    let pasta = b.conta_dir().to_string_lossy().into_owned();
+    assert!(b.sessoes.mudar_pastas(&a.id, Some("nao/absoluta"), None).is_err());
+    assert!(!b.proc(0).morto.load(Ordering::SeqCst));
+    let n = b.sessoes.mudar_pastas(&a.id, Some(&pasta), None).unwrap();
+    assert!(b.proc(0).morto.load(Ordering::SeqCst));
+    assert!(n.nativo && n.resumed.as_deref() == Some(SID));
+    assert!(b.spec(1).args.contains(&format!("--add-dir={pasta}")));
+    assert_eq!(b.sessoes.pastas_a_mais(&n.id), std::slice::from_ref(&pasta));
+    // tirar
+    let n = b.sessoes.mudar_pastas(&n.id, None, Some(&pasta)).unwrap();
+    assert!(!b.spec(2).args.iter().any(|x| x.starts_with("--add-dir")));
+    assert!(b.sessoes.pastas_a_mais(&n.id).is_empty());
+}
+
 #[test]
 fn app_reaberto_o_diario_remonta_o_estado_e_o_pedido_em_aberto_volta() {
     let b = banco(|_| {});
@@ -893,7 +952,7 @@ fn agente_info(id: &str, sessao: &str, modo: Option<&str>, modelo: Option<&str>)
 }
 
 fn ajustes(modo: Option<&str>, remoto: Option<bool>, modelo: Option<&str>, esforco: Option<&str>) -> crate::AjustesDaConversa {
-    crate::AjustesDaConversa { modo: modo.map(String::from), remoto, modelo: modelo.map(String::from), esforco: esforco.map(String::from), em: 0 }
+    crate::AjustesDaConversa { modo: modo.map(String::from), remoto, modelo: modelo.map(String::from), esforco: esforco.map(String::from), em: 0, pastas: None }
 }
 
 fn sem_data(a: Option<crate::AjustesDaConversa>) -> Option<crate::AjustesDaConversa> {
@@ -1190,4 +1249,57 @@ fn juntar_args_soma_o_append_system_prompt() {
     assert_eq!(a, ["--add-dir", "/t", "--append-system-prompt", "um\n\ndois", "--mcp-config=/m.json"]);
     juntar_args(&mut a, Vec::new());
     assert_eq!(a.len(), 5);
+}
+
+// ---------------------------------------------------------------- perguntas do app ao Claude Code (/mcp, /status…)
+
+/// Pergunta noutra thread (o app nunca espera na janela) e devolve o pedido que chegou ao Claude Code.
+fn perguntar(b: &Banco, id: &str, p: Pergunta) -> (thread::JoinHandle<Result<Value, crate::Erro>>, Value) {
+    let antes = b.proc(0).msgs().len();
+    let (s, id) = (b.sessoes.clone(), id.to_string());
+    let h = thread::spawn(move || s.perguntar(&id, p));
+    assert!(esperar(2_000, || b.proc(0).msgs().len() > antes));
+    (h, b.proc(0).msgs().last().unwrap().clone())
+}
+
+#[test]
+fn pergunta_ao_claude_code_volta_so_para_quem_perguntou() {
+    let b = banco(|_| {});
+    let info = b.sessoes.criar(nova(&b)).unwrap();
+    let p = b.proc(0);
+    p.out(init());
+    let (h, m) = perguntar(&b, &info.id, Pergunta::McpLigar { servidor: "docs".into(), ligado: false });
+    assert_eq!(m["request"], json!({"subtype": "mcp_toggle", "serverName": "docs", "enabled": false}));
+    let (h2, m2) = perguntar(&b, &info.id, Pergunta::Mcp);
+    assert_ne!(m["request_id"], m2["request_id"]);
+    // as respostas fora de ordem: cada uma vai para a sua pergunta
+    p.out(json!({"type": "control_response", "response": {"subtype": "success", "request_id": m2["request_id"], "response": {"mcpServers": []}}}));
+    p.out(json!({"type": "control_response", "response": {"subtype": "error", "request_id": m["request_id"], "error": "Server not found: docs"}}));
+    assert_eq!(h2.join().unwrap().unwrap(), json!({"mcpServers": []}));
+    assert_eq!(h.join().unwrap().unwrap_err().mensagem, "Server not found: docs");
+    // o erro é de quem perguntou: a conversa não mostra
+    assert_eq!(b.sessoes.estado(&info.id).unwrap().erro, None);
+    // uma resposta que ninguém espera não faz nada
+    p.out(json!({"type": "control_response", "response": {"subtype": "error", "request_id": "escritorio-pergunta-velha", "error": "x"}}));
+    assert_eq!(b.sessoes.estado(&info.id).unwrap().erro, None);
+}
+
+#[test]
+fn pergunta_com_a_sessao_encerrando_nao_fica_esperando() {
+    let b = banco(|_| {});
+    let info = b.sessoes.criar(nova(&b)).unwrap();
+    b.proc(0).out(init());
+    let (h, _) = perguntar(&b, &info.id, Pergunta::Situacao);
+    b.proc(0).sair(0);
+    assert_eq!(h.join().unwrap().unwrap_err().status, 409);
+    assert!(b.sessoes.perguntar(&info.id, Pergunta::Situacao).is_err());
+}
+
+#[test]
+fn resposta_de_pergunta_nao_entra_no_diario() {
+    let mut d = Diario::novo();
+    d.saida(&init().to_string());
+    let antes = d.linhas();
+    d.saida(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": "escritorio-pergunta-1", "response": {"mcpServers": [{"name": "x", "config": {"headers": {"Authorization": "segredo"}}}]}}}).to_string());
+    assert_eq!(d.linhas(), antes);
 }

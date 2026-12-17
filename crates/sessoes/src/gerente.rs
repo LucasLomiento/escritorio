@@ -24,6 +24,8 @@ use crate::conexao;
 use crate::eventos::{Evento, Eventos};
 use crate::js::{self, len16};
 use crate::memoria::{AjustesDaConversa, Memoria, modelo_valido, modo_valido};
+use crate::nativo::edicoes::{self, Edicao};
+use crate::nativo::perguntas::Pergunta;
 use crate::nativo::protocolo::{Imagem, VAR_NATIVO, args_nativos};
 use crate::nativo::sessao::SessaoNativa;
 use crate::permissoes::{Decisao, Registro, ResultadoDecisao};
@@ -211,6 +213,8 @@ pub struct Config {
     pub subagente_visivel: Option<crate::permissoes::Filtro>,
     /// Troca o guardião por outro jeito de abrir processos (testes).
     pub abridor: Option<Abridor>,
+    /// Troca quem roda os comandos do `claude` das edições ([`Sessoes::editar`]; testes).
+    pub rodador: Option<edicoes::Rodador>,
     /// Relógio (testes).
     pub agora: Option<Fn0<Ms>>,
     /// As sessões de outras IAs (o programa interativo da IA no lugar do Claude Code; ver [`outras_ias`]): o programa
@@ -261,6 +265,7 @@ impl Config {
             sessoes_vivas: None,
             subagente_visivel: None,
             abridor: None,
+            rodador: None,
             agora: None,
             programa_de_outra_ia: None,
             outras_ias_guardadas: None,
@@ -338,6 +343,8 @@ struct Abertura {
     agente: Option<String>,
     /// A conversa cujos ajustes valem, sem `resume` (retomar uma sessão que acabou antes da primeira mensagem).
     origem: Option<String>,
+    /// A conversa volta só até aqui (o id da última entrada que fica; só na nativa).
+    ate: Option<String>,
 }
 
 /// "Assumir" em andamento: pedidos repetidos do mesmo agente esperam o primeiro e recebem o mesmo resultado.
@@ -939,6 +946,7 @@ impl Sessoes {
     fn abrir_nativa(&self, plano: Plano, p: Abertura) -> Result<PtyInfo, Erro> {
         let mut env = self.ambiente(&plano.conta);
         env.insert(VAR_NATIVO.into(), "1".into());
+        env.entry(crate::nativo::protocolo::VAR_PONTOS.into()).or_insert_with(|| "true".into());
         self.prefixo_remoto(&mut env, &plano.cwd);
         // o Remote Control (do pedido, da conversa ou da preferência), como no terminal: pedido logo depois do initialize
         let ajustes = self.ajustes_da_abertura(&plano, &p);
@@ -946,6 +954,9 @@ impl Sessoes {
         let nome_remoto = if remoto { p.nome.clone().or_else(|| self.int.cfg.nome_remoto.as_ref().and_then(|f| f(&plano.cwd, p.agente.as_deref()))) } else { None };
         let sugestoes = self.int.cfg.sugestoes.as_ref().is_some_and(|f| f());
         let mut args = args_nativos(p.resume.as_deref(), p.fork, p.nome.as_deref(), &ajustes, sugestoes);
+        if let Some(ate) = &p.ate {
+            args.extend(["--resume-session-at".to_string(), ate.clone()]);
+        }
         juntar_args(&mut args, self.args_outras_ias(&plano.cwd));
         let spec = Spec { file: self.claude_bin().to_string_lossy().into_owned(), args, cwd: plano.cwd.clone(), cols: plano.cols, rows: plano.rows, env, dir: self.int.cfg.pasta.clone(), modo: Some(MODO_TUBO.into()) };
         let proc = (self.int.abridor)(&spec).map_err(|e| Erro::novo(500, trf!("não consegui abrir o Claude Code: {e}", e)))?;
@@ -1198,6 +1209,23 @@ impl Sessoes {
         self.com_nativa(id, |n| n.enviar(texto, imagens))
     }
 
+    /// Faz uma pergunta ao Claude Code da sessão nativa e espera a resposta (até o prazo dela): chame fora da janela.
+    pub fn perguntar(&self, id: &str, p: Pergunta) -> Result<serde_json::Value, Erro> {
+        let (pedido, resposta) = self.com_nativa(id, |n| n.perguntar(&p))?;
+        match resposta.recv_timeout(p.prazo()) {
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(e)) => Err(Erro::novo(502, e)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(Erro::novo(409, tr!("a sessão já foi encerrada"))),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let _ = self.com_nativa(id, |n| {
+                    n.desistir(&pedido);
+                    Ok(())
+                });
+                Err(Erro::novo(504, tr!("o Claude Code não respondeu a tempo")))
+            }
+        }
+    }
+
     /// Esc: para o que ele está fazendo (a mensagem na fila continua).
     pub fn interromper(&self, id: &str) -> Result<(), Erro> {
         self.com_nativa(id, |n| n.interromper())
@@ -1257,18 +1285,98 @@ impl Sessoes {
     /// que só existe lá) ou de volta. Encerra o processo atual, espera ele sair e retoma (`--resume`) no outro modo. Antes
     /// da primeira mensagem não há conversa gravada para retomar: abre uma sessão nova na mesma pasta.
     pub fn trocar_modo(&self, id: &str, a: Abrir) -> Result<PtyInfo, Erro> {
+        self.encerrar_e_abrir(id, a, true)
+    }
+
+    /// Fecha e abre de novo a sessão, no mesmo modo e na mesma conversa: vale o que o Claude Code só lê ao abrir (um
+    /// servidor MCP ou um plugin novo, uma pasta a mais).
+    pub fn reabrir(&self, id: &str) -> Result<PtyInfo, Erro> {
+        self.encerrar_e_abrir(id, Abrir::default(), false)
+    }
+
+    /// Põe e tira uma pasta das que o Claude pode usar nesta conversa (`--add-dir`) e reabre a sessão com elas. O app
+    /// lembra as pastas da conversa; nada é gravado nas configurações do Claude Code.
+    pub fn mudar_pastas(&self, id: &str, por: Option<&str>, tirar: Option<&str>) -> Result<PtyInfo, Erro> {
+        let sessao = self.sessao_do_pty(id)?;
+        if let Some(p) = por
+            && !(Path::new(p).is_absolute() && Path::new(p).is_dir())
+        {
+            return Err(Erro::novo(400, trf!("pasta não encontrada: {pasta}", pasta = p)));
+        }
+        let mut pastas = self.int.memoria.ler(&sessao).and_then(|a| a.pastas).unwrap_or_default();
+        pastas.retain(|p| Some(p.as_str()) != tirar && Some(p.as_str()) != por);
+        pastas.extend(por.map(str::to_string));
+        self.int.memoria.mudar(&sessao, &AjustesDaConversa { pastas: Some(pastas), ..Default::default() }, self.agora());
+        self.reabrir(id)
+    }
+
+    /// As pastas a mais que o app lembra desta conversa.
+    pub fn pastas_a_mais(&self, id: &str) -> Vec<String> {
+        self.sessao_do_pty(id).ok().and_then(|s| self.int.memoria.ler(&s)).and_then(|a| a.pastas).unwrap_or_default()
+    }
+
+    /// O id da conversa do Claude Code que roda neste terminal.
+    fn sessao_do_pty(&self, id: &str) -> Result<String, Erro> {
+        let pty = self.rodando(id)?;
+        let (sessao, info) = {
+            let p = trava(&pty);
+            (p.nativa.as_ref().and_then(|n| n.leitor.session_id.clone()), p.info.clone())
+        };
+        sessao
+            .or_else(|| self.agente(&info.agent_id).map(|a| a.session_id))
+            .or(info.resumed)
+            .filter(|s| e_id_de_sessao(s))
+            .ok_or_else(|| Erro::novo(409, tr!("a sessão ainda não tem id: mande a primeira mensagem antes")))
+    }
+
+    /// Outra conversa, com tudo o que veio antes da mensagem `mensagem` (o id dela no transcript) e nada depois (o
+    /// `/rewind`). A de agora continua como está. Antes da primeira mensagem, é uma conversa nova na mesma pasta.
+    pub fn voltar_conversa(&self, id: &str, mensagem: &str) -> Result<PtyInfo, Erro> {
+        let sessao = self.sessao_do_pty(id)?;
+        let info = trava(&*self.rodando(id)?).info.clone();
+        let (plano, _vaga) = self.planejar(&info.cwd, Some(&info.account), None, None)?;
+        let base = Abertura { nativo: true, agente: Some(info.agent_id.clone()), ..Default::default() };
+        let a = match crate::ultima::antes_da_mensagem(&plano.conta.dir, &sessao, mensagem) {
+            crate::ultima::Antes::Fica(ate) => Abertura { resume: Some(sessao), fork: true, ate: Some(ate), ..base },
+            crate::ultima::Antes::Nada => Abertura { origem: Some(sessao), ..base },
+            crate::ultima::Antes::Resumida => return Err(Erro::novo(409, tr!("a conversa foi resumida depois desta mensagem: o Claude Code só volta às que vieram depois do resumo"))),
+            crate::ultima::Antes::NaoAchei => return Err(Erro::novo(404, tr!("não achei esta mensagem na conversa gravada"))),
+        };
+        self.abrir(plano, a)
+    }
+
+    /// Roda uma mudança (ou uma lista) do próprio `claude` na pasta e na conta da sessão e espera: chame fora da janela.
+    pub fn editar(&self, id: &str, e: &Edicao) -> Result<serde_json::Value, Erro> {
+        let info = trava(&*self.rodando(id)?).info.clone();
+        let conta = (self.int.cfg.contas)().into_iter().find(|c| c.id == info.account).ok_or_else(|| Erro::novo(400, tr!("conta desconhecida")))?;
+        let c = e.comando();
+        let pasta = PathBuf::from(&info.cwd);
+        let r = match &self.int.cfg.rodador {
+            Some(f) => f(&c, &pasta),
+            None => {
+                let mut env = self.ambiente(&conta);
+                env.remove("TRACEPARENT");
+                edicoes::rodar(&self.claude_bin_que_roda(), &c, &pasta, &env)
+            }
+        };
+        let t = r.map_err(|e| Erro::novo(500, trf!("não consegui rodar o Claude Code: {e}", e)))?;
+        edicoes::ler(e, &c, &t).map_err(|e| Erro::novo(502, e))
+    }
+
+    fn encerrar_e_abrir(&self, id: &str, a: Abrir, trocar: bool) -> Result<PtyInfo, Erro> {
         let pty = self.rodando(id)?;
         if trava(&pty).info.outra_ia.is_some() {
             return Err(Erro::novo(409, tr!("a sessão de outra IA só abre no terminal")));
         }
         let (nativo, sessao, info) = {
             let p = trava(&pty);
-            let nativo = p.nativa.is_none();
+            // trocando de modo, a nativa vai para o terminal e a do terminal fica nativa
+            let nativo = p.nativa.is_some() != trocar;
             let sessao = p.nativa.as_ref().and_then(|n| n.leitor.session_id.clone());
             (nativo, sessao, p.info.clone())
         };
         let sessao = sessao.or_else(|| self.agente(&info.agent_id).map(|a| a.session_id)).or(info.resumed.clone());
-        let sessao = sessao.filter(|s| e_id_de_sessao(s)).ok_or_else(|| Erro::novo(409, tr!("a sessão ainda não tem id para continuar no outro modo")))?;
+        let sessao = sessao.filter(|s| e_id_de_sessao(s)).ok_or_else(|| Erro::novo(409, tr!("a sessão ainda não tem id para abrir de novo")))?;
         trava(&pty).proc.matar();
         let saiu = || trava(&pty).info.exited_at.is_some();
         if !esperar(TAKEOVER_WAIT, saiu) {
@@ -1276,10 +1384,10 @@ impl Sessoes {
                 crate::filho::matar_pid(info.pid);
             }
             if !esperar(FORCE_WAIT, saiu) {
-                return Err(Erro::novo(500, tr!("a sessão não encerrou para trocar de modo")));
+                return Err(Erro::novo(500, tr!("a sessão não encerrou para abrir de novo")));
             }
         }
-        let falhou = |e: Erro| Erro::novo(500, trf!("a sessão foi encerrada, mas não abriu no outro modo ({e}); para continuar: claude --resume {sessao}", e, sessao));
+        let falhou = |e: Erro| Erro::novo(500, trf!("a sessão foi encerrada, mas não abriu de novo ({e}); para continuar: claude --resume {sessao}", e, sessao));
         let (plano, _vaga) = self.planejar(&info.cwd, Some(&info.account), a.cols, a.rows).map_err(falhou)?;
         let gravada = conversa_gravada(&plano.conta.dir, &sessao);
         // sem nada gravado nem lembrado, valem os ajustes iniciais das Configurações, como em toda sessão nova

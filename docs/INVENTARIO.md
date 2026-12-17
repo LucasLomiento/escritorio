@@ -660,3 +660,63 @@ os ajustes para o que a 0.2.0 e a 0.2.1 já tinham decidido:
 - O clique no aviso de atualização, nos outros avisos e nos menus da conversa não passa mais para o que está embaixo.
 - [ ] Fora, por enquanto: argumentos e variáveis para o script, rodar só a seleção, depurar, projetos de Rust (`cargo`);
   conferir no Linux.
+
+## Os comandos do Claude Code dentro da conversa (0.2.8)
+
+A conversa nativa faz como a extensão do VS Code: o que antes mandava abrir o terminal aparece num painel em cima da
+caixa, com a resposta do próprio Claude Code da sessão, pelo canal dela (`control_request`).
+
+- `sessoes/src/nativo/perguntas.rs` (`Pergunta`, `Sessoes::perguntar`): a pergunta e o prazo dela; a resposta volta só a
+  quem perguntou, sem passar pelo estado da conversa nem pelo diário do guardião (a lista dos servidores MCP traz a
+  configuração deles, que pode ter chaves). Sem resposta no prazo, o pedido é cancelado.
+- `app/src/nativo_paineis.rs` (puro) lê as respostas, com tolerância a campos que faltam. De um servidor MCP só ficam o
+  tipo e o endereço sem o que vem depois do "?" (ou o programa, sem os argumentos).
+- `app/src/conversa/paineis.rs`: os painéis. O Esc volta da tela do servidor para a lista, fecha o painel e só depois
+  interrompe o Claude. Funcionam com ele trabalhando.
+- `/mcp`: os servidores, com o estado e as ferramentas de cada um; ligar e desligar, reconectar, entrar na conta (o
+  endereço que o Claude Code devolve abre no navegador; depois, "Verificar a conexão"; se a página der erro, dá para
+  colar o endereço) e sair. Os conectores do claude.ai se ligam na página da conta. Quem conecta, guarda a conta e grava
+  a configuração é o Claude Code, num clique; o app não lê nem guarda chave. `/mcp` com argumentos segue para o Claude.
+- `/status`, `/memory` (o clique abre o arquivo na IDE), `/hooks`, `/skills` (o clique põe a skill na caixa) e
+  `/permissions` (para mudar por aqui, ver a 0.2.9, abaixo).
+- `/export` (copiar ou salvar em arquivo), `/copy` (a última resposta), `/resume` (o histórico da pasta) e
+  `/btw <pergunta>` (a pergunta de lado, sem entrar na conversa).
+- Um comando que o Claude Code já responde na conversa continua indo para ele. Uma versão que não conhece o pedido
+  mostra o erro no painel, com o "Abrir no terminal".
+- O que continua só no terminal está na lista `SO_NO_TERMINAL` (ver a 0.2.9, abaixo).
+- Testes com um Claude Code falso que responde pelo canal (`conversa/testes_paineis.rs`, `sessoes/src/testes.rs`).
+  Falta conferir com o Claude Code de verdade.
+
+## Mudar as configurações, plugins e voltar atrás pela conversa (0.2.9)
+
+Os painéis da 0.2.8 passam a mudar o que mostram. Quem lê, confere e grava os arquivos é o Claude Code, num clique: o app
+roda o `claude` da sessão (a pasta, a conta e o executável dela) com o comando que a extensão do VS Code usa, ou pede pelo
+canal. O app continua sem escrever no `~/.claude`.
+
+- `sessoes/src/nativo/edicoes.rs` (`Edicao`, `Sessoes::editar`): `edit-permission-rules`, `edit-hook`,
+  `edit-memory-settings`, `edit-skill-overrides`, `edit-sandbox-settings`, `mcp add|remove` e `plugin …`, com o JSON pela
+  entrada e prazo (30 s; 3 min no que baixa). As variáveis, os cabeçalhos e os argumentos de um servidor MCP não aparecem
+  nos erros nem ficam guardados.
+- `app/src/nativo_formas.rs` (puro): os formulários. Num hook mudado, o que o formulário não mostra fica como estava, e os
+  valores dos cabeçalhos só mudam se você mexer neles.
+- `/permissions`: adicionar e tirar regra, adicionar pasta. `/hooks`: adicionar, mudar e tirar. `/skills`: quem usa cada
+  uma. `/memory`: ligar e desligar a memória automática. `/sandbox`: o modo, a saída quando ele barra e os comandos de
+  fora (no Windows, o Claude Code não tem sandbox). `/output-style`: o estilo das respostas. O botão à direita da linha
+  abre as escolhas dela.
+- `/mcp`: adicionar e tirar servidor. Vale quando a sessão abre de novo ("Reabrir agora": `Sessoes::reabrir`, a mesma
+  conversa).
+- `/plugin`: os instalados (ligar, desligar, atualizar, desinstalar), as lojas (adicionar, atualizar, tirar) e os plugins
+  delas, com busca. Uma loja que instala rodando um comando: ele aparece inteiro e só roda com "Rodar e instalar" (o
+  `--accept-command` do sha256 mostrado). "Valer já nesta" recarrega os plugins na sessão aberta. As opções próprias de
+  um plugin (`plugin configure`) ficam no terminal.
+- `/rewind` (ou o botão que aparece na sua mensagem): mostra que arquivos voltariam e só muda no clique. Os arquivos: o
+  `rewind_files` (as sessões nativas abrem com `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`; uma aberta antes desta versão
+  não tem o que voltar). A conversa: outra sessão com `--resume-session-at` no ponto logo antes da mensagem
+  (`ultima.rs`, `antes_da_mensagem`) e o texto dela na caixa; a de agora continua. Não volta para antes de um resumo
+  (`/compact`).
+- `/add-dir [pasta]`: reabre a sessão com mais uma pasta, lembrada só para esta conversa (`ajustes-das-conversas.json`).
+  `/release-notes` abre no navegador.
+- Reabrir, voltar e recarregar esperam o turno acabar.
+- Só no terminal: `/login` e `/logout` (o app não faz login), `/ide`, `/vim`, `/statusline`, `/terminal-setup`,
+  `/keybindings` (são da tela do terminal), `/exit`, `/bug`, `/install-github-app` e `/privacy-settings`.
+- Testes com um Claude Code e um `claude` falsos. Falta conferir com o Claude Code de verdade.
