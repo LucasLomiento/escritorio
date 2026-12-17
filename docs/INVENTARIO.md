@@ -577,3 +577,44 @@ os ajustes para o que a 0.2.0 e a 0.2.1 já tinham decidido:
   como veio), e as notificações do sistema, que só mostram texto, ficam com ele.
 - O botão GitHub do painel do git ficou dividido: à esquerda abre a aba do GitHub (pelo gh), à direita o menu "Abrir
   no GitHub" (o repositório, a branch, comparar e criar pull request), que antes ficava no fim da linha.
+
+## Abrir no Bambu Studio (0.1.48)
+
+- O botão direito num modelo 3D (3MF, STL, OBJ, STEP/STP, AMF) na árvore, ou na aba dele, tem "Abrir no Bambu
+  Studio", que roda o Bambu Studio do usuário com o arquivo. Com vários selecionados, vão todos juntos; com algum que
+  não é modelo, ou uma pasta, o item não aparece.
+- Só aparece com o Bambu Studio instalado (`fatiador.rs`): no Windows, `Program Files\Bambu Studio\bambu-studio.exe`, a
+  mesma pasta em `AppData\Local\Programs` ou o PATH; no Linux, o `bambu-studio` do PATH ou o Flatpak
+  (`com.bambulab.BambuStudio`). Nos testes nada roda: o pedido fica anotado.
+
+## A conversa não desce sozinha enquanto você lê acima (0.1.49)
+
+- A conversa só desce com o que chega se já estava no fim (o `FollowMode::Tail` da lista da GPUI). Rolar para cima
+  para de seguir: o texto novo, a ferramenta que recebe o resultado e a resposta ao vivo entram sem mexer no que está
+  à vista (a lista troca só o trecho que mudou, `diferenca` + `splice`, no lugar do `reset` de antes, que voltava ao
+  fim a cada entrada). Voltar ao fim rolando segue de novo.
+- Enquanto você está acima, o botão "Ir para o fim" aparece no canto de baixo da conversa. Um prompt seu, outra
+  conversa ou outro filtro também voltam ao fim.
+
+## O Claude Code que mudou de lugar (0.1.50)
+
+- O erro "o executável do Claude Code não roda: claude" depois de uma atualização pelo app. O app que se atualiza
+  sozinho herda o ambiente da versão de antes (pelo instalador), que pode ser de dias atrás; com o Claude Code
+  reinstalado pelo npm (e o `claude.exe` de `~\.local\bin` fora), o PATH velho não tinha onde achá-lo.
+- No Windows, ao abrir, o PATH do app ganha no fim as pastas novas do PATH do usuário e do sistema no registro
+  (`sessoes::ambiente`), como um processo novo do Windows veria: vale para o Claude Code, o git, o gh e as outras IAs.
+- A procura do Claude Code usa esse PATH de agora e olha também `%APPDATA%\npm` (o `claude.cmd` vira o `claude.exe` do
+  pacote) e `~\.local\bin`. Se o executável guardado deixa de rodar, a sessão seguinte procura de novo
+  (`Config::achar_claude`) e abre com o novo, sem reiniciar o app.
+
+## Junção da main da 0.2.3 no branch `windows` (17/12/2026)
+
+- A main do Lucas (0.2.2: o nome Office; 0.2.3: as atualizações pelo GitHub Releases) junto com o branch até a 0.1.50.
+  A versão segue a da main (0.2.3). Os textos novos do branch que diziam "Bullpen" dizem "Office"; o módulo
+  `conversa/restaurar` (do terminal comum, que saiu na 0.2.0) ficou de fora; a lista da conversa ficou com a resposta
+  repetida que a main tira (`resposta_repetida`) e a rolagem que não volta ao fim (`diferenca` + `splice`).
+- No Windows, a janela de teste abre sem maximizar (a da GPUI não sabe) e o recurso do ícone usa
+  `std::ptr::without_provenance` (o clippy 1.100): a suíte e o clippy passam inteiros no Windows.
+- Atualizações: a pasta do Windows deixou de substituir o GitHub e virou a segunda fonte. Com ela escolhida, o app
+  procura nas duas e oferece a versão mais nova (com a mesma nas duas, a do GitHub; `atualizacao::combinar`); um
+  instalador da pasta recusado aparece, para quem compila saber. A consulta automática ao GitHub continua desligável.
