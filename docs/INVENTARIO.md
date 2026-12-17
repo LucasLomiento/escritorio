@@ -618,3 +618,11 @@ os ajustes para o que a 0.2.0 e a 0.2.1 já tinham decidido:
 - Atualizações: a pasta do Windows deixou de substituir o GitHub e virou a segunda fonte. Com ela escolhida, o app
   procura nas duas e oferece a versão mais nova (com a mesma nas duas, a do GitHub; `atualizacao::combinar`); um
   instalador da pasta recusado aparece, para quem compila saber. A consulta automática ao GitHub continua desligável.
+
+## O ícone do Office em todo lugar no Windows (0.2.5)
+
+- Depois de atualizar, o menu Iniciar ainda mostrava o atalho "Bullpen" e a barra de tarefas o logo antigo: o
+  instalador apagava os atalhos de "Escritório" e "Crew", mas não o de "Bullpen". Esse atalho tem o mesmo
+  AppUserModelID do Office, e a barra de tarefas mostrava o ícone dele (`bullpen.ico`). O `[InstallDelete]` tira agora
+  o atalho do Bullpen (menu Iniciar e área de trabalho) e o `bullpen.ico`; um teste confere os atalhos de todos os nomes
+  de antes.
