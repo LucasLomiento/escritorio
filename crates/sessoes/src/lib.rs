@@ -20,6 +20,7 @@ pub mod ambiente;
 pub mod comum;
 pub mod conexao;
 pub mod eventos;
+pub mod execucao;
 pub mod gerente;
 pub mod memoria;
 pub mod guardiao;

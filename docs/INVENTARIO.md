@@ -639,3 +639,24 @@ os ajustes para o que a 0.2.0 e a 0.2.1 já tinham decidido:
 - `/mcp` na conversa: o Claude Code só responde quantos servidores há e manda ao terminal. O app agora avisa, com o
   botão "Abrir no terminal" ao lado (também nos outros comandos que só existem lá). Com argumentos, o comando segue
   para o Claude Code.
+
+## Rodar o arquivo, a página no navegador e o clique nos avisos (0.2.7)
+
+- O ▶ na barra das abas (Ctrl+F5, ou "Rodar" no botão direito da árvore, da aba e do editor) roda o arquivo aberto:
+  Python, JavaScript, TypeScript, shell, PowerShell, `.bat`, Go, Ruby, PHP, Perl, Lua, R e Julia (`ide/rodar.rs`), com o
+  programa do computador do usuário. O Python é o do ambiente virtual mais perto do arquivo (`.venv`, `venv`); o
+  TypeScript usa o `tsx` do projeto, se houver. O que foi digitado é salvo antes. No `package.json`, o ▶ lista os
+  scripts e roda o escolhido com o npm, o pnpm, o yarn ou o bun, conforme o projeto.
+- A saída fica embaixo dos editores, uma aba por arquivo, com rodar de novo, encerrar, recolher e a altura pela borda
+  (`ide/vista/rodar.rs`). É um terminal: dá para responder a um `input()`. Não é o terminal comum que saiu em
+  09/12/2026: só abre pelo ▶ e só com aquele programa.
+- O programa roda preso ao app, sem guardião (`sessoes/src/execucao.rs`): acaba ao fechar o app, e continua ao trocar de
+  projeto (`ide/execucoes.rs`).
+- A página HTML abre no navegador por um servidor local (`ide/ao_vivo.rs`, a porta 5500 ou a próxima livre) e recarrega
+  ao salvar; se só o CSS mudou, troca o estilo sem recarregar. Só atende este computador, só lê dentro da pasta do
+  projeto e nada que comece com ponto. O `:5500` na barra abre de novo, copia o endereço ou para o servidor.
+- Um `.bat` ou `.cmd` num caminho com espaço, parênteses ou `&` abria errado no pseudoconsole: passa pelo `cmd.exe` com
+  as aspas certas.
+- O clique no aviso de atualização, nos outros avisos e nos menus da conversa não passa mais para o que está embaixo.
+- [ ] Fora, por enquanto: argumentos e variáveis para o script, rodar só a seleção, depurar, projetos de Rust (`cargo`);
+  conferir no Linux.

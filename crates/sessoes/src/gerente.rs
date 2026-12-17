@@ -48,7 +48,7 @@ const ENTRADA_MAX: usize = 64 * 1024;
 
 /// Variáveis que o Claude Code põe no ambiente das próprias ferramentas. Se o app foi aberto de dentro de uma sessão, o
 /// Claude aberto aqui se acharia uma sessão-filha (e desligaria o transcript).
-const INHERITED_SESSION_VARS: [&str; 12] = [
+pub(crate) const INHERITED_SESSION_VARS: [&str; 12] = [
     "CLAUDECODE",
     "AI_AGENT",
     "CLAUDE_PID",

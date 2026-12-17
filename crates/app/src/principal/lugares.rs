@@ -405,7 +405,8 @@ impl Principal {
     /// Algum terminal de uma conversa daqui (o painel, a janela solta, as abas do editor) está com o foco?
     pub(super) fn terminal_em_foco(&self, window: &Window, cx: &gpui::App) -> bool {
         let no_editor = self.ide.as_ref().is_some_and(|(_, i)| i.read(cx).vistas_de_sessao().iter().any(|c| c.read(cx).terminal_em_foco(window, cx)));
-        no_editor || self.painel.read(cx).terminal_em_foco(window, cx) || self.solta.read(cx).terminal_em_foco(window, cx)
+        let na_saida = self.ide.as_ref().is_some_and(|(_, i)| i.read(cx).saida_em_foco(window, cx));
+        no_editor || na_saida || self.painel.read(cx).terminal_em_foco(window, cx) || self.solta.read(cx).terminal_em_foco(window, cx)
     }
 
     /// As abas do painel e a caixa da janela solta mudaram: ficam guardadas.

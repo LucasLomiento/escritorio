@@ -213,8 +213,6 @@
 "Não salvo (aqui)" = "Unsaved (here)"
 "O texto daqui é igual ao do disco." = "The text here is the same as on disk."
 
-[ide/vista/rodar.rs]
-
 [ide/git.rs]
 "no disco" = "on disk"
 
@@ -546,3 +544,29 @@
 "Restaurar as alterações deixadas aqui" = "Restore the Changes Left Here"
 "Abrir no Bambu Studio" = "Open in Bambu Studio"
 "Não deu para abrir o Bambu Studio." = "Couldn't open Bambu Studio."
+
+[o ▶: ide/vista/rodar.rs, ide/execucoes.rs, atalhos.rs]
+"Rodar o arquivo aberto (uma página HTML abre no navegador)" = "Run the open file (an HTML page opens in the browser)"
+"Não deu para rodar: {erro}" = "Couldn't run it: {erro}"
+"Terminou em {tempo}" = "Finished in {tempo}"
+"Terminou com o código {codigo} em {tempo}" = "Exited with code {codigo} after {tempo}"
+"Encerrado depois de {tempo}" = "Stopped after {tempo}"
+"O arquivo mudou no disco: salve antes de rodar." = "The file changed on disk: save it before running."
+"Não achei o {programa} neste computador. Instale e tente de novo." = "Couldn't find {programa} on this computer. Install it and try again."
+"Este package.json não tem scripts." = "This package.json has no scripts."
+"Não deu para abrir o servidor: {erro}" = "Couldn't start the server: {erro}"
+"Abrir no navegador" = "Open in Browser"
+"Rodar" = "Run"
+"Rodar um script…" = "Run a Script…"
+"Servidor ao vivo em {url}: a página recarrega ao salvar" = "Live server at {url}: the page reloads when you save"
+"Abrir no navegador (recarrega ao salvar)" = "Open in browser (reloads on save)"
+"Rodar o arquivo" = "Run file"
+"Rodar um script do projeto" = "Run a project script"
+"Copiar endereço" = "Copy Address"
+"Parar o servidor" = "Stop Server"
+"Encerrar e fechar" = "Stop and close"
+"Encerrar" = "Stop"
+"Mostrar a saída" = "Show output"
+"Recolher a saída" = "Collapse output"
+"argumento que um arquivo em lotes não recebe" = "argument that a batch file can't take"
+"O ▶ na barra das abas ({ide_run_file}) roda o arquivo aberto (Python, JavaScript, TypeScript, shell, PowerShell…), com a saída embaixo dos editores; clique nela para digitar no programa. Numa página HTML, o botão abre o navegador, e a página recarrega quando você salva. No package.json, ele lista os scripts do projeto." = "The ▶ in the tab bar ({ide_run_file}) runs the open file (Python, JavaScript, TypeScript, shell, PowerShell…), with its output below the editors; click the output to type into the program. On an HTML page, the button opens the browser, and the page reloads when you save. In package.json, it lists the project scripts."

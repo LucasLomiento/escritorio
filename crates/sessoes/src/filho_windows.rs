@@ -236,7 +236,38 @@ fn citar(arg: &OsStr, sempre: bool, out: &mut Vec<u16>) -> io::Result<()> {
     Ok(())
 }
 
+/// Um arquivo em lotes (`.bat`, `.cmd`): quem o roda é o `cmd.exe`.
+pub(crate) fn e_lote(programa: &str) -> bool {
+    std::path::Path::new(programa).extension().is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+}
+
+/// O `cmd.exe` do sistema.
+fn cmd_exe() -> std::path::PathBuf {
+    let raiz = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    std::path::Path::new(&raiz).join(r"System32\cmd.exe")
+}
+
+/// `cmd.exe /d /s /c ""C:\uma pasta (x86)\npm.cmd" "run" "dev""`: com o `/s`, o cmd tira só as aspas de fora, e as de
+/// dentro protegem os espaços, os parênteses e o `&`. Sem isto (o Windows monta a linha sozinho), um lote numa pasta
+/// assim não roda.
+fn linha_de_lote(spec: &Spec) -> io::Result<Vec<u16>> {
+    let mut out = Vec::new();
+    citar(cmd_exe().as_os_str(), true, &mut out)?;
+    out.extend(" /d /s /c \"".encode_utf16());
+    citar(OsStr::new(&spec.file), true, &mut out)?;
+    for a in &spec.args {
+        out.push(b' ' as u16);
+        citar(OsStr::new(a), true, &mut out)?;
+    }
+    out.push(b'"' as u16);
+    out.push(0);
+    Ok(out)
+}
+
 fn linha_de_comando(spec: &Spec) -> io::Result<Vec<u16>> {
+    if e_lote(&spec.file) {
+        return linha_de_lote(spec);
+    }
     let mut out = Vec::new();
     citar(OsStr::new(&spec.file), true, &mut out)?;
     for a in &spec.args {
@@ -270,7 +301,7 @@ fn bloco_de_ambiente(spec: &Spec) -> io::Result<Vec<u16>> {
 /// Abre o processo num pseudoconsole novo, dentro de um job (suspenso até entrar nele).
 pub(crate) fn abrir_pty(spec: &Spec) -> io::Result<Aberto> {
     let comando = linha_de_comando(spec)?;
-    let programa = largo(OsStr::new(&spec.file))?;
+    let programa = if e_lote(&spec.file) { largo(cmd_exe().as_os_str())? } else { largo(OsStr::new(&spec.file))? };
     let pasta = largo(OsStr::new(&spec.cwd))?;
     let ambiente = bloco_de_ambiente(spec)?;
     // o pseudoconsole lê a entrada de `entrada_r` e escreve a saída em `saida_w`; o guardião usa as outras pontas

@@ -643,6 +643,7 @@ impl Ide {
                                 .child(tr!("Prévia")),
                         )
                     })
+                    .children(self.botoes_de_rodar(g, t, cx))
                     .when(self.grupos < MAX_GRUPOS, |d| {
                         d.child(
                             div()
@@ -1160,11 +1161,11 @@ impl Render for Ide {
                     .child({
                         let grupos: Vec<AnyElement> = (0..self.grupos).map(|g| self.grupo_el(g, &t, cx)).collect();
                         // arrastando uma aba para fora das barras e dos grupos, ela não cai em lugar nenhum
-                        div()
+                        let editores = div()
                             .relative()
                             .flex_1()
-                            .min_w_0()
-                            .h_full()
+                            .min_h_0()
+                            .w_full()
                             .flex()
                             .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<ArrastoAba>, _, cx| {
                                 // a sessão arrastada do painel de baixo ou da janela solta: os grupos passam a recebê-la
@@ -1183,7 +1184,9 @@ impl Render for Ide {
                             .children(grupos)
                             .when(self.grupos > 1, |d| d.child(self.divisoria_el(&t, cx)))
                             // arrastando a aba da conversa: a faixa de baixo a leva para o painel embaixo da IDE
-                            .children(self.faixa_embaixo(&t, cx))
+                            .children(self.faixa_embaixo(&t, cx));
+                        // a saída do que o ▶ rodou fica embaixo dos editores
+                        self.com_a_saida(editores, &t, cx)
                     }),
             ))
             .children(self.busca_el(&t, cx))

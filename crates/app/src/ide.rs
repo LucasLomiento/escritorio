@@ -262,8 +262,11 @@ pub fn nome_da_linguagem(l: &str) -> &'static str {
 
 // ---------------------------------------------------------------- a vista
 
+// o ▶: o que roda cada arquivo, o que está rodando e o servidor ao vivo das páginas
+mod ao_vivo;
 pub mod busca;
 pub mod escrita;
+pub mod execucoes;
 pub mod git;
 pub mod git_acoes;
 pub mod git_clonar;
@@ -273,6 +276,7 @@ pub mod github;
 pub mod git_grafo;
 pub mod git_reescrever;
 pub mod icones;
+pub mod rodar;
 pub mod visor3d;
 mod vista;
 #[cfg(test)]

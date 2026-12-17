@@ -34,6 +34,8 @@ mod lembrar;
 mod lsp;
 mod nao_salvos;
 mod provisoria;
+// o ▶ (rodar o arquivo) e a página no navegador: os botões, os menus e o painel da saída
+mod rodar;
 mod snippet_ativo;
 #[cfg(test)]
 pub(crate) mod testes_arrasto;
@@ -313,6 +315,8 @@ pub struct Ide {
     /// que entra no desenho seguinte (o editor precisa da janela).
     fechadas: Vec<Fechada>,
     reabrir_pendente: Option<Fechada>,
+    /// O que está rodando mudou (`execucoes.rs`): redesenha.
+    _sub_execucoes: Subscription,
 }
 
 fn pai(c: &str) -> String {
@@ -501,6 +505,7 @@ impl Ide {
             alvo_embaixo: false,
             fechadas: Vec::new(),
             reabrir_pendente: None,
+            _sub_execucoes: cx.observe_global::<super::execucoes::Execucoes>(|_, cx| cx.notify()),
         };
         ide.carregar_pasta("", cx);
         ide.lembrar_inicio(cx);
@@ -1881,6 +1886,7 @@ impl Ide {
             itens.push(ItemMenu::novo(tr!("Mandar para o terminal"), acao(Box::new(move |ide, w, cx| ide.mencionar(&c7, None, w, cx)))));
             itens.push(ItemMenu::novo(tr!("Mostrar na pasta"), acao(Box::new(move |ide, _, _| ide.mostrar_na_pasta(&c8)))));
             itens.extend(bambu);
+            itens.extend(self.itens_de_rodar(&caminhos[0], x, y, cx));
             // o histórico e o blame do arquivo (na aba Git)
             if resolver_dentro(&self.raiz, &caminhos[0]).is_some_and(|p| p.is_file()) {
                 itens.extend(self.itens_git_do_arquivo(&caminhos[0], cx));
@@ -1950,6 +1956,11 @@ impl Ide {
             ItemMenu::Sep,
             ItemMenu::novo(tr!("Copiar"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()))).atalho("Ctrl+C"),
         ];
+        let rodar = self.itens_de_rodar(&a_caminho, x, y, cx);
+        if !rodar.is_empty() {
+            itens.push(ItemMenu::Sep);
+            itens.extend(rodar);
+        }
         if let Some(g) = github {
             itens.push(ItemMenu::Sep);
             itens.push(g);
@@ -2118,6 +2129,9 @@ impl Ide {
             cx.stop_propagation();
         } else if bate(cx, Acao::QuebraDeLinha, k) {
             crate::preferencias::Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha);
+            cx.stop_propagation();
+        } else if bate(cx, Acao::RodarArquivo, k) {
+            self.rodar_ativa(cx);
             cx.stop_propagation();
         } else if bate(cx, Acao::AbrirGit, k) {
             self.abrir_aba_git(cx);
