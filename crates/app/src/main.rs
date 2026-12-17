@@ -191,8 +191,8 @@ pub(crate) fn abrir_principal(escritorio: Entity<escritorio::Escritorio>, cx: &m
     let tamanho = size(px(1600.), px(1000.));
     let opcoes = WindowOptions {
         // no Windows abre maximizada (a tela toda, com a barra de tarefas; restaurada, volta a 1600x1000 no meio); no
-        // Linux, do tamanho de sempre (num gerenciador lado a lado, maximizar cobre os vizinhos)
-        // nos testes, sem maximizar (a janela de teste da GPUI não sabe)
+        // Linux, do tamanho de sempre (num gerenciador lado a lado, maximizar cobre os vizinhos); nos testes, sem
+        // maximizar (a janela de teste da GPUI não sabe)
         window_bounds: Some(if cfg!(windows) && !cfg!(test) { WindowBounds::Maximized(Bounds::centered(None, tamanho, cx)) } else { WindowBounds::Windowed(Bounds::centered(None, tamanho, cx)) }),
         titlebar: Some(TitlebarOptions { title: Some("Office".into()), ..Default::default() }),
         window_background: WindowBackgroundAppearance::Transparent,
