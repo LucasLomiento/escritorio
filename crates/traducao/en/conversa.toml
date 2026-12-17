@@ -312,3 +312,4 @@
 "A pasta não existe mais: {pasta}" = "The folder no longer exists: {pasta}"
 "Não achei um terminal neste computador. Defina a variável TERMINAL com o seu." = "Couldn't find a terminal on this computer. Set the TERMINAL variable to yours."
 "Não deu para abrir o terminal: {erro}" = "Couldn't open the terminal: {erro}"
+"Ir para o fim" = "Jump to the end"

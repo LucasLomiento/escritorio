@@ -16,6 +16,7 @@
 #[macro_use]
 extern crate traducao;
 
+pub mod ambiente;
 pub mod comum;
 pub mod conexao;
 pub mod eventos;

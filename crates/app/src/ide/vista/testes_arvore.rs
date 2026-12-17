@@ -253,3 +253,51 @@ fn arquivos_criados_por_fora_aparecem_sem_o_git_mudar() {
     vcx.run_until_parked();
     assert!(!nomes(vcx, "").contains(&"nova".to_string()));
 }
+
+/// Os rótulos do menu aberto agora.
+fn rotulos_do_menu(ide: &Entity<Ide>, vcx: &mut VisualTestContext) -> Vec<String> {
+    ide.read_with(vcx, |i, _| {
+        i.menu.as_ref().map(|m| m.itens.iter().filter_map(|it| if let crate::menu::ItemMenu::Item { rotulo, .. } = it { Some(rotulo.clone()) } else { None }).collect()).unwrap_or_default()
+    })
+}
+
+#[gpui::test]
+fn abrir_no_bambu_studio_pelo_botao_direito(cx: &mut TestAppContext) {
+    preparar(cx);
+    let stl = "solid peca\nendsolid peca\n";
+    let d = sala(&[("pecas/suporte.stl", stl), ("pecas/tampa.3mf", "x"), ("leia.md", "# oi")], &[]);
+    let (ide, vcx) = janela_com_ide(cx, d.path());
+    redesenhar(vcx);
+    let bambu = "Abrir no Bambu Studio";
+    // sem o Bambu Studio instalado: o item não aparece
+    crate::fatiador::testes::fingir(None);
+    ide.update(vcx, |i, cx| i.menu_arquivos(vec!["pecas/suporte.stl".into()], 10., 10., true, cx));
+    assert!(!rotulos_do_menu(&ide, vcx).iter().any(|r| r == bambu));
+    // instalado: aparece para um modelo e abre o arquivo (o caminho inteiro) no programa
+    crate::fatiador::testes::fingir(Some("bambu-studio-falso"));
+    ide.update(vcx, |i, cx| i.menu_arquivos(vec!["pecas/suporte.stl".into()], 10., 10., true, cx));
+    redesenhar(vcx);
+    assert!(rotulos_do_menu(&ide, vcx).iter().any(|r| r == bambu));
+    let p = caixa(vcx, format!("menu:{bambu}")).center();
+    vcx.simulate_click(p, Modifiers::none());
+    redesenhar(vcx);
+    let pedidos = crate::fatiador::testes::pedidos();
+    assert_eq!(pedidos.len(), 1);
+    assert_eq!(pedidos[0].0, std::path::PathBuf::from("bambu-studio-falso"));
+    let esperado = d.path().join("pecas").join("suporte.stl");
+    assert_eq!(pedidos[0].1.len(), 1);
+    assert_eq!(std::fs::canonicalize(&pedidos[0].1[0]).unwrap(), std::fs::canonicalize(&esperado).unwrap());
+    // vários modelos: todos de uma vez
+    ide.update(vcx, |i, cx| i.menu_arquivos(vec!["pecas/suporte.stl".into(), "pecas/tampa.3mf".into()], 10., 10., true, cx));
+    assert!(rotulos_do_menu(&ide, vcx).iter().any(|r| r == bambu));
+    // um arquivo que não é modelo, sozinho ou no meio da seleção, e uma pasta: não
+    for sel in [vec!["leia.md"], vec!["pecas/suporte.stl", "leia.md"], vec!["pecas"]] {
+        ide.update(vcx, |i, cx| i.menu_arquivos(sel.iter().map(|s| s.to_string()).collect(), 10., 10., true, cx));
+        assert!(!rotulos_do_menu(&ide, vcx).iter().any(|r| r == bambu), "{sel:?}");
+    }
+    // a aba do modelo também tem
+    abrir(&ide, vcx, "pecas/suporte.stl");
+    ide.update(vcx, |i, cx| i.menu_da_aba_de_arquivo("arquivo:pecas/suporte.stl".into(), 0, 10., 10., cx));
+    assert!(rotulos_do_menu(&ide, vcx).iter().any(|r| r == bambu));
+    crate::fatiador::testes::fingir(None);
+}

@@ -22,6 +22,7 @@ mod colagem;
 mod configuracoes;
 mod ditado;
 mod editor_externo;
+mod fatiador;
 mod conversa;
 mod dica;
 mod escritorio;
@@ -113,6 +114,13 @@ fn main() {
     }
     // um panic vira registro em <dados>/panico.txt (no Windows, um panic no wndproc da GPUI fecha o app sem mensagem)
     panico::instalar();
+    // o PATH de agora: o app que se atualiza sozinho herda o ambiente da versão de antes (pelo instalador), que pode ser
+    // de dias atrás; as pastas novas do PATH do usuário (o npm com o Claude Code, o git) entram no fim
+    #[cfg(windows)]
+    // SAFETY: o começo do main, antes de qualquer thread (a GPUI, o guardião, o registro ainda não começaram)
+    unsafe {
+        std::env::set_var("PATH", sessoes::ambiente::path_atual());
+    }
     // o modo guardião (o processo que segura um terminal vivo) vem antes de tudo: antes de qualquer thread ou da GPUI
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     // o idioma das Configurações já vale para o guardião (que o guarda até a sessão acabar) e para o que vem antes da janela

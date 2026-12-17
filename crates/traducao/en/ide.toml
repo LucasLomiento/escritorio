@@ -544,3 +544,5 @@
 "Alterações restauradas." = "Changes restored."
 "Há alterações deixadas nesta branch ({quando})." = "There are changes left on this branch ({quando})."
 "Restaurar as alterações deixadas aqui" = "Restore the Changes Left Here"
+"Abrir no Bambu Studio" = "Open in Bambu Studio"
+"Não deu para abrir o Bambu Studio." = "Couldn't open Bambu Studio."

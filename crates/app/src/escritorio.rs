@@ -291,9 +291,10 @@ pub fn claude_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(nome))
 }
 
-/// O executável do Claude Code no Windows: ESCRITORIO_CLAUDE_BIN (caminho ou nome no PATH), o `claude.exe` do PATH ou
-/// o do instalador (`~\.local\bin`). O `claude.cmd` do npm é só um atalho para o `claude.exe` de dentro do pacote: o app
-/// abre esse `.exe` direto (pelo `cmd.exe`, o pedido do usuário teria de ser escapado para ele).
+/// O executável do Claude Code no Windows: ESCRITORIO_CLAUDE_BIN (caminho ou nome no PATH), o `claude.exe` do PATH (o de
+/// agora, com o do registro: [`sessoes::ambiente::path_atual`]), o do instalador (`~\.local\bin`) ou o do npm
+/// (`%APPDATA%\npm`). O `claude.cmd` do npm é só um atalho para o `claude.exe` de dentro do pacote: o app abre esse
+/// `.exe` direto (pelo `cmd.exe`, o pedido do usuário teria de ser escapado para ele).
 #[cfg(windows)]
 pub fn claude_bin() -> PathBuf {
     let nome = std::env::var("ESCRITORIO_CLAUDE_BIN").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "claude".into());
@@ -316,10 +317,12 @@ pub fn claude_bin() -> PathBuf {
         return candidatos(caminho.to_path_buf()).into_iter().find_map(resolver).unwrap_or_else(|| caminho.to_path_buf());
     }
     let casa = nucleo::contas::casa_do_ambiente(&nucleo::contas::ambiente_do_processo());
-    let pastas: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let pastas: Vec<PathBuf> = std::env::split_paths(&sessoes::ambiente::path_atual()).collect();
+    let npm = std::env::var_os("APPDATA").map(|a| Path::new(&a).join("npm"));
     pastas
         .into_iter()
         .chain([Path::new(&casa).join(r".local\bin")])
+        .chain(npm)
         .flat_map(|d| candidatos(d.join(&nome)))
         .find_map(resolver)
         .unwrap_or_else(|| PathBuf::from(nome))
@@ -336,6 +339,8 @@ fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, po
         }
     };
     let mut cfg = sessoes::Config::novo(claude_bin(), contas_de());
+    // o Claude Code reinstalado em outro lugar (do instalador próprio para o npm): a sessão seguinte acha o novo
+    cfg.achar_claude = Some(Arc::new(claude_bin));
     cfg.contas = Arc::new(contas_de);
     // um Escritório de teste (outra pasta de dados) tem guardiões só dele: não adota as sessões do de verdade
     cfg.pasta = sessoes::pasta_dos_guardioes_do_app(dados, &casa.join(".local").join("share").join("escritorio-rs"));

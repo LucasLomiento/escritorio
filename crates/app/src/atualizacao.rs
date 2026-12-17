@@ -167,6 +167,34 @@ pub fn procurar(pasta: &Path, atual: Versao) -> Resultado {
     }
 }
 
+/// O que oferecer com as duas fontes: o GitHub (a principal) e a pasta local (a segunda, para instalar o que se compila
+/// aqui). A versão mais nova disponível ganha; com a mesma versão nas duas, a do GitHub. Sem nada para instalar: um
+/// instalador da pasta recusado (o `.sha256` não confere) aparece, para quem compila saber; depois, a resposta do
+/// GitHub, se ele respondeu; senão, a da pasta.
+pub fn combinar(github: Option<Resultado>, pasta: Option<Resultado>) -> Resultado {
+    let versao = |r: &Option<Resultado>| match r {
+        Some(Resultado::Disponivel(i)) => Some(i.versao),
+        _ => None,
+    };
+    match (versao(&github), versao(&pasta)) {
+        (Some(g), Some(p)) => return if p > g { pasta.unwrap() } else { github.unwrap() },
+        (Some(_), None) => return github.unwrap(),
+        (None, Some(_)) => return pasta.unwrap(),
+        (None, None) => {}
+    }
+    if matches!(pasta, Some(Resultado::Recusado { .. })) {
+        return pasta.unwrap();
+    }
+    match (github, pasta) {
+        (Some(g), _) if !matches!(g, Resultado::Erro(_)) => g,
+        // o GitHub não respondeu e a pasta está vazia: o erro dele diz mais
+        (Some(g), Some(Resultado::SemInstalador)) => g,
+        (_, Some(p)) => p,
+        (Some(g), None) => g,
+        (None, None) => Resultado::EmDia,
+    }
+}
+
 /// "1 sessão aberta" / "3 sessões abertas".
 pub fn sessoes_abertas(n: usize) -> String {
     trn!(n, "{n} sessão aberta", "{n} sessões abertas")
@@ -398,6 +426,41 @@ mod testes {
         assert_eq!(procurar(&d, Versao(0, 1, 0)), Resultado::SemInstalador);
         assert!(matches!(procurar(&d.join("nao-existe"), Versao(0, 1, 0)), Resultado::Erro(_)));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn o_github_primeiro_e_a_pasta_depois() {
+        let disponivel = |v: &str, pasta: bool| {
+            let versao = Versao::ler(v).unwrap();
+            if pasta {
+                return Resultado::Disponivel(Instalador { versao, origem: Origem::Pasta(PathBuf::from(format!("Escritorio-{v}-setup.exe"))) });
+            }
+            let Resultado::Disponivel(mut i) = github::testes::oferta() else { panic!("a oferta de teste") };
+            i.versao = versao;
+            Resultado::Disponivel(i)
+        };
+        let origem = |r: &Resultado| match r {
+            Resultado::Disponivel(Instalador { origem: Origem::GitHub(_), versao }) => format!("github:{versao}"),
+            Resultado::Disponivel(Instalador { origem: Origem::Pasta(_), versao }) => format!("pasta:{versao}"),
+            outro => format!("{outro:?}"),
+        };
+        // a mais nova ganha; empate, o GitHub
+        assert_eq!(origem(&combinar(Some(disponivel("0.2.4", false)), Some(disponivel("0.2.5", true)))), "pasta:0.2.5");
+        assert_eq!(origem(&combinar(Some(disponivel("0.2.6", false)), Some(disponivel("0.2.5", true)))), "github:0.2.6");
+        assert_eq!(origem(&combinar(Some(disponivel("0.2.5", false)), Some(disponivel("0.2.5", true)))), "github:0.2.5");
+        // só uma tem o que instalar
+        assert_eq!(origem(&combinar(Some(Resultado::EmDia), Some(disponivel("0.2.5", true)))), "pasta:0.2.5");
+        assert_eq!(origem(&combinar(Some(Resultado::Erro("sem rede".into())), Some(disponivel("0.2.5", true)))), "pasta:0.2.5");
+        assert_eq!(origem(&combinar(Some(disponivel("0.2.5", false)), Some(Resultado::SemInstalador))), "github:0.2.5");
+        // nada para instalar: o recusado da pasta aparece; senão o GitHub; sem rede, a pasta
+        let recusado = Resultado::Recusado { versao: Versao::ler("0.2.9").unwrap(), motivo: "x".into() };
+        assert_eq!(combinar(Some(Resultado::EmDia), Some(recusado.clone())), recusado);
+        assert_eq!(combinar(Some(Resultado::EmDia), Some(Resultado::SemInstalador)), Resultado::EmDia);
+        assert_eq!(combinar(Some(Resultado::Erro("sem rede".into())), Some(Resultado::EmDia)), Resultado::EmDia);
+        assert_eq!(combinar(Some(Resultado::Erro("sem rede".into())), Some(Resultado::SemInstalador)), Resultado::Erro("sem rede".into()));
+        // uma fonte só: a resposta dela
+        assert_eq!(combinar(None, Some(Resultado::SemInstalador)), Resultado::SemInstalador);
+        assert_eq!(combinar(Some(Resultado::EmDia), None), Resultado::EmDia);
     }
 
     #[test]

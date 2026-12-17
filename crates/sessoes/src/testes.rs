@@ -569,6 +569,27 @@ fn limite_de_terminais_e_validacao() {
     assert!(b.specs.lock().unwrap().is_empty());
 }
 
+/// O Claude Code saiu de onde estava (reinstalado pelo npm, por exemplo): a sessão seguinte procura de novo e abre com o
+/// novo, sem reiniciar o app; sem achar, o mesmo erro de antes.
+#[test]
+fn o_claude_que_mudou_de_lugar_e_achado_de_novo() {
+    let b = banco(|c| {
+        c.claude_bin = "/nao/existe/claude".into();
+        c.achar_claude = Some(Arc::new(executavel));
+    });
+    b.sessoes.criar(nova(&b)).unwrap();
+    assert_eq!(PathBuf::from(&b.spec(0).file), executavel());
+    // a seguinte já usa o novo
+    b.sessoes.criar(nova(&b)).unwrap();
+    assert_eq!(PathBuf::from(&b.spec(1).file), executavel());
+    // a procura que não acha nada: o erro de sempre
+    let b = banco(|c| {
+        c.claude_bin = "/nao/existe/claude".into();
+        c.achar_claude = Some(Arc::new(|| PathBuf::from("/nao/existe/outro")));
+    });
+    assert_eq!(b.sessoes.criar(nova(&b)).unwrap_err().status, 503);
+}
+
 #[test]
 fn retomar_sessao_que_acabou_antes_da_primeira_mensagem_abre_uma_nova() {
     let b = banco(|c| c.nativo = false);

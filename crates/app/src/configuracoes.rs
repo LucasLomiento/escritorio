@@ -350,7 +350,8 @@ fn itens_linguagens(t: &Tema, p: &Preferencias, renomear: &str) -> Vec<Item> {
     ]
 }
 
-/// O GitHub é a fonte padrão. A pasta do Windows substitui a consulta de rede enquanto estiver escolhida.
+/// O GitHub é a fonte principal. A pasta do Windows é a segunda: com ela escolhida, as duas são vistas e a versão mais
+/// nova é oferecida (o que se compila aqui continua chegando).
 fn itens_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) -> Vec<Item> {
     use crate::atualizacao::{Origem, Resultado, github};
     use crate::principal::atualizacao_ui::{self as au, Etapa};
@@ -396,7 +397,7 @@ fn itens_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) -
         }
         s = s.child(div().text_size(px(12.)).text_color(cor).child(texto));
     }
-    if !local {
+    {
         let url = match au::resultado(cx) {
             Some(Resultado::Disponivel(i)) if let Origem::GitHub(pacote) = &i.origem => pacote.notas(),
             _ => github::RELEASES.to_owned(),
@@ -407,13 +408,13 @@ fn itens_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) -
         Categoria::Atualizacoes,
         trf!("Versão atual: {versao}", versao = env!("CARGO_PKG_VERSION")),
         if local {
-            tr!("O Office procura instaladores nesta pasta ao abrir e a cada 30 minutos. Enquanto a pasta estiver selecionada, o Office não consulta o GitHub.")
+            tr!("O Office procura as versões estáveis no GitHub e os instaladores desta pasta ao abrir e a cada 30 minutos, e oferece a mais nova (com a mesma versão nas duas, a do GitHub). Se você aceitar, confere o SHA-256, instala e abre de novo.")
         } else {
             tr!("O Office consulta as versões estáveis no GitHub. Se você aceitar, ele baixa o pacote deste sistema, confere o SHA-256, instala e abre de novo.")
         },
         s.child(acoes),
     ));
-    if !local && !etapa.ocupada() && github::suportado() {
+    if !etapa.ocupada() && github::suportado() {
         itens.push(Item::sim_nao(
             Categoria::Atualizacoes,
             tr!("Procurar atualizações automaticamente"),
@@ -432,13 +433,13 @@ fn itens_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) -
                     cx.update(|cx| au::configurar(cx, |p| p.pasta_atualizacoes = pasta.display().to_string()));
                 }).detach();
             }))
-            .when(local, |d| d.child(botao(t, "atualizacao-limpar", tr!("Voltar ao GitHub")).on_click(|_, _, cx| {
+            .when(local, |d| d.child(botao(t, "atualizacao-limpar", tr!("Tirar a pasta")).on_click(|_, _, cx| {
                 au::configurar(cx, |p| p.pasta_atualizacoes.clear());
             })));
         itens.push(Item::novo(
             Categoria::Atualizacoes,
             tr!("Pasta das atualizações"),
-            tr!("Para atualizar por uma pasta local, escolha onde ficam o instalador Escritorio-<versão>-setup.exe e o arquivo .sha256."),
+            tr!("Uma segunda fonte, além do GitHub: a pasta onde ficam o instalador Escritorio-<versão>-setup.exe e o arquivo .sha256 (o que você compila aqui, por exemplo)."),
             botoes,
         ));
     }

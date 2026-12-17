@@ -126,12 +126,12 @@
 "Procurar agora" = "Check Now"
 "Versão atual: {versao}" = "Current version: {versao}"
 "Ver no GitHub" = "View on GitHub"
-"O Office procura instaladores nesta pasta ao abrir e a cada 30 minutos. Enquanto a pasta estiver selecionada, o Office não consulta o GitHub." = "Office checks this folder for installers at startup and every 30 minutes. While a folder is selected, Office skips GitHub checks."
+"O Office procura as versões estáveis no GitHub e os instaladores desta pasta ao abrir e a cada 30 minutos, e oferece a mais nova (com a mesma versão nas duas, a do GitHub). Se você aceitar, confere o SHA-256, instala e abre de novo." = "Office checks GitHub for stable releases and this folder for installers at startup and every 30 minutes, and offers the newest (when both have the same version, the one from GitHub). If you accept, it checks the SHA-256, installs, and reopens."
 "O Office consulta as versões estáveis no GitHub. Se você aceitar, ele baixa o pacote deste sistema, confere o SHA-256, instala e abre de novo." = "Office checks GitHub for stable releases. If you agree, it downloads the package for this system, verifies its SHA-256, installs it and reopens."
 "Procurar atualizações automaticamente" = "Check for updates automatically"
 "Consultar o GitHub ao abrir o Office e a cada 30 minutos. Você pode usar “Procurar agora” mesmo com esta opção desligada." = "Check GitHub at startup and every 30 minutes. You can still use “Check Now” when this is off."
-"Voltar ao GitHub" = "Switch Back to GitHub"
-"Para atualizar por uma pasta local, escolha onde ficam o instalador Escritorio-<versão>-setup.exe e o arquivo .sha256." = "To update from a local folder, choose the one containing the Escritorio-<version>-setup.exe installer and its .sha256 file."
+"Tirar a pasta" = "Remove the Folder"
+"Uma segunda fonte, além do GitHub: a pasta onde ficam o instalador Escritorio-<versão>-setup.exe e o arquivo .sha256 (o que você compila aqui, por exemplo)." = "A second source besides GitHub: the folder containing the Escritorio-<version>-setup.exe installer and its .sha256 file (what you build here, for example)."
 
 # Sobre
 "O Office roda neste computador, sem conta nem telemetria. Você controla a consulta ao GitHub em Atualizações." = "Office runs on this computer without an account or telemetry. You control GitHub checks under Updates."
