@@ -40,6 +40,7 @@ mod markdown;
 mod menu;
 mod meu_dia;
 mod modelo;
+mod nativo_paineis;
 mod nativo_ui;
 mod personagem;
 mod plugins;

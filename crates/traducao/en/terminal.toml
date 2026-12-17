@@ -55,6 +55,7 @@
 "Compactando a conversa" = "Compacting the conversation"
 "Escrevendo" = "Writing"
 "Preparando {nome}" = "Preparing {nome}"
+"o Claude Code não respondeu a tempo" = "Claude Code didn't respond in time"
 "o turno terminou com erro ({s})" = "the turn ended with an error ({s})"
 "o Claude recusou o pedido" = "Claude rejected the request"
 "O Office não conseguiu entregar as respostas. Pergunte de novo." = "Office couldn't deliver the answers. Please ask again."

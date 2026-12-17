@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::comum::Spec;
 use crate::gerente::{Abrir, AgenteRef, Config, Conta, ModoSessao, NovaSessao, Saida, Sessoes};
 use crate::nativo::diario::Diario;
+use crate::nativo::perguntas::Pergunta;
 use crate::nativo::protocolo::{ID_INICIO, Imagem, VAR_NATIVO, mensagem_do_usuario};
 use crate::permissoes::{Decisao, Resposta, ResultadoDecisao};
 use crate::processo::{DoProcesso, Processo};
@@ -1190,4 +1191,57 @@ fn juntar_args_soma_o_append_system_prompt() {
     assert_eq!(a, ["--add-dir", "/t", "--append-system-prompt", "um\n\ndois", "--mcp-config=/m.json"]);
     juntar_args(&mut a, Vec::new());
     assert_eq!(a.len(), 5);
+}
+
+// ---------------------------------------------------------------- perguntas do app ao Claude Code (/mcp, /status…)
+
+/// Pergunta noutra thread (o app nunca espera na janela) e devolve o pedido que chegou ao Claude Code.
+fn perguntar(b: &Banco, id: &str, p: Pergunta) -> (thread::JoinHandle<Result<Value, crate::Erro>>, Value) {
+    let antes = b.proc(0).msgs().len();
+    let (s, id) = (b.sessoes.clone(), id.to_string());
+    let h = thread::spawn(move || s.perguntar(&id, p));
+    assert!(esperar(2_000, || b.proc(0).msgs().len() > antes));
+    (h, b.proc(0).msgs().last().unwrap().clone())
+}
+
+#[test]
+fn pergunta_ao_claude_code_volta_so_para_quem_perguntou() {
+    let b = banco(|_| {});
+    let info = b.sessoes.criar(nova(&b)).unwrap();
+    let p = b.proc(0);
+    p.out(init());
+    let (h, m) = perguntar(&b, &info.id, Pergunta::McpLigar { servidor: "docs".into(), ligado: false });
+    assert_eq!(m["request"], json!({"subtype": "mcp_toggle", "serverName": "docs", "enabled": false}));
+    let (h2, m2) = perguntar(&b, &info.id, Pergunta::Mcp);
+    assert_ne!(m["request_id"], m2["request_id"]);
+    // as respostas fora de ordem: cada uma vai para a sua pergunta
+    p.out(json!({"type": "control_response", "response": {"subtype": "success", "request_id": m2["request_id"], "response": {"mcpServers": []}}}));
+    p.out(json!({"type": "control_response", "response": {"subtype": "error", "request_id": m["request_id"], "error": "Server not found: docs"}}));
+    assert_eq!(h2.join().unwrap().unwrap(), json!({"mcpServers": []}));
+    assert_eq!(h.join().unwrap().unwrap_err().mensagem, "Server not found: docs");
+    // o erro é de quem perguntou: a conversa não mostra
+    assert_eq!(b.sessoes.estado(&info.id).unwrap().erro, None);
+    // uma resposta que ninguém espera não faz nada
+    p.out(json!({"type": "control_response", "response": {"subtype": "error", "request_id": "escritorio-pergunta-velha", "error": "x"}}));
+    assert_eq!(b.sessoes.estado(&info.id).unwrap().erro, None);
+}
+
+#[test]
+fn pergunta_com_a_sessao_encerrando_nao_fica_esperando() {
+    let b = banco(|_| {});
+    let info = b.sessoes.criar(nova(&b)).unwrap();
+    b.proc(0).out(init());
+    let (h, _) = perguntar(&b, &info.id, Pergunta::Situacao);
+    b.proc(0).sair(0);
+    assert_eq!(h.join().unwrap().unwrap_err().status, 409);
+    assert!(b.sessoes.perguntar(&info.id, Pergunta::Situacao).is_err());
+}
+
+#[test]
+fn resposta_de_pergunta_nao_entra_no_diario() {
+    let mut d = Diario::novo();
+    d.saida(&init().to_string());
+    let antes = d.linhas();
+    d.saida(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": "escritorio-pergunta-1", "response": {"mcpServers": [{"name": "x", "config": {"headers": {"Authorization": "segredo"}}}]}}}).to_string());
+    assert_eq!(d.linhas(), antes);
 }

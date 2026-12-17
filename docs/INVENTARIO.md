@@ -660,3 +660,30 @@ os ajustes para o que a 0.2.0 e a 0.2.1 já tinham decidido:
 - O clique no aviso de atualização, nos outros avisos e nos menus da conversa não passa mais para o que está embaixo.
 - [ ] Fora, por enquanto: argumentos e variáveis para o script, rodar só a seleção, depurar, projetos de Rust (`cargo`);
   conferir no Linux.
+
+## Os comandos do Claude Code dentro da conversa (0.2.8)
+
+A conversa nativa faz como a extensão do VS Code: o que antes mandava abrir o terminal aparece num painel em cima da
+caixa, com a resposta do próprio Claude Code da sessão, pelo canal dela (`control_request`).
+
+- `sessoes/src/nativo/perguntas.rs` (`Pergunta`, `Sessoes::perguntar`): a pergunta e o prazo dela; a resposta volta só a
+  quem perguntou, sem passar pelo estado da conversa nem pelo diário do guardião (a lista dos servidores MCP traz a
+  configuração deles, que pode ter chaves). Sem resposta no prazo, o pedido é cancelado.
+- `app/src/nativo_paineis.rs` (puro) lê as respostas, com tolerância a campos que faltam. De um servidor MCP só ficam o
+  tipo e o endereço sem o que vem depois do "?" (ou o programa, sem os argumentos).
+- `app/src/conversa/paineis.rs`: os painéis. O Esc volta da tela do servidor para a lista, fecha o painel e só depois
+  interrompe o Claude. Funcionam com ele trabalhando.
+- `/mcp`: os servidores, com o estado e as ferramentas de cada um; ligar e desligar, reconectar, entrar na conta (o
+  endereço que o Claude Code devolve abre no navegador; depois, "Verificar a conexão"; se a página der erro, dá para
+  colar o endereço) e sair. Os conectores do claude.ai se ligam na página da conta. Quem conecta, guarda a conta e grava
+  a configuração é o Claude Code, num clique; o app não lê nem guarda chave. `/mcp` com argumentos segue para o Claude.
+- `/status`, `/memory` (o clique abre o arquivo na IDE), `/hooks`, `/skills` (o clique põe a skill na caixa) e
+  `/permissions`: só de ver; para mudar, o botão "Abrir no terminal".
+- `/export` (copiar ou salvar em arquivo), `/copy` (a última resposta), `/resume` (o histórico da pasta) e
+  `/btw <pergunta>` (a pergunta de lado, sem entrar na conversa).
+- Um comando que o Claude Code já responde na conversa continua indo para ele. Uma versão que não conhece o pedido
+  mostra o erro no painel, com o "Abrir no terminal".
+- Continuam só no terminal: `/login`, `/logout`, `/plugin`, `/rewind`, `/add-dir`, `/ide`, `/vim`, `/statusline`,
+  `/keybindings` e os outros da lista `SO_NO_TERMINAL`.
+- Testes com um Claude Code falso que responde pelo canal (`conversa/testes_paineis.rs`, `sessoes/src/testes.rs`).
+  Falta conferir com o Claude Code de verdade.

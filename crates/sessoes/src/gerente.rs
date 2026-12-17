@@ -24,6 +24,7 @@ use crate::conexao;
 use crate::eventos::{Evento, Eventos};
 use crate::js::{self, len16};
 use crate::memoria::{AjustesDaConversa, Memoria, modelo_valido, modo_valido};
+use crate::nativo::perguntas::Pergunta;
 use crate::nativo::protocolo::{Imagem, VAR_NATIVO, args_nativos};
 use crate::nativo::sessao::SessaoNativa;
 use crate::permissoes::{Decisao, Registro, ResultadoDecisao};
@@ -1196,6 +1197,23 @@ impl Sessoes {
     /// Mensagem sua ao Claude (com ele trabalhando, fica na fila até ele ler).
     pub fn nativo_enviar(&self, id: &str, texto: &str, imagens: Vec<Imagem>) -> Result<NativoNaFila, Erro> {
         self.com_nativa(id, |n| n.enviar(texto, imagens))
+    }
+
+    /// Faz uma pergunta ao Claude Code da sessão nativa e espera a resposta (até o prazo dela): chame fora da janela.
+    pub fn perguntar(&self, id: &str, p: Pergunta) -> Result<serde_json::Value, Erro> {
+        let (pedido, resposta) = self.com_nativa(id, |n| n.perguntar(&p))?;
+        match resposta.recv_timeout(p.prazo()) {
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(e)) => Err(Erro::novo(502, e)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(Erro::novo(409, tr!("a sessão já foi encerrada"))),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let _ = self.com_nativa(id, |n| {
+                    n.desistir(&pedido);
+                    Ok(())
+                });
+                Err(Erro::novo(504, tr!("o Claude Code não respondeu a tempo")))
+            }
+        }
     }
 
     /// Esc: para o que ele está fazendo (a mensagem na fila continua).

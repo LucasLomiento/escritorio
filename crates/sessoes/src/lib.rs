@@ -43,6 +43,7 @@ pub use eventos::Evento;
 pub use gerente::{Abrir, AgenteRef, Assinatura, BuscaAgente, Config, Conta, ModoSessao, NovaSessao, ProgramaDeOutraIa, ProgramaDeOutraIaFn, Saida, Sessoes};
 pub use js::agora_ms;
 pub use memoria::AjustesDaConversa;
+pub use nativo::perguntas::Pergunta;
 pub use nativo::protocolo::Imagem;
 pub use permissoes::{Decisao, Filtro, Resposta, ResultadoDecisao, aplicar_permissao};
 pub use processo::{Abridor, DoProcesso, Erro, Processo};
