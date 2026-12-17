@@ -2965,6 +2965,7 @@ impl Conversa {
         Some(
             div()
                 .id("menu-sino")
+                .occlude()
                 .absolute()
                 .top(px(34.))
                 .right(px(60.))
@@ -3304,6 +3305,7 @@ impl Conversa {
                 let rolagem = self.rolagem_sug.clone();
                 div()
                     .id("sugestoes")
+                    .occlude()
                     .absolute()
                     .left(px(-1.))
                     .right(px(-1.))
@@ -4313,6 +4315,7 @@ impl Render for Conversa {
             div()
                 .id("ir-ao-fim")
                 .debug_selector(|| "ir-ao-fim".into())
+                .occlude()
                 .absolute()
                 .bottom(px(10.))
                 .right(px(14.))

@@ -139,6 +139,8 @@ impl Principal {
                 let id_resp = toast.aviso.agent_id.clone();
                 div()
                     .id(SharedString::from(format!("toast:{}", toast.chave)))
+                    // o clique fica no aviso: não passa para o que está embaixo
+                    .occlude()
                     .flex()
                     .items_center()
                     .gap(px(2.))
