@@ -205,7 +205,7 @@ impl Ide {
                         .shadow_lg()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(tr!("Remotos")))
-                        .children(self.gp.ocupado.clone().map(|o| div().text_size(pequeno).text_color(t.apagado).child(o)))
+                        .children(self.gp.ocupado.clone().filter(|o| !o.is_empty()).map(|o| div().text_size(pequeno).text_color(t.apagado).child(o)))
                         .children(linhas)
                         .child(
                             div()

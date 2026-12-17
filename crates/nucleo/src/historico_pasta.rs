@@ -101,10 +101,17 @@ pub fn listar(cache: &mut CachePasta, contas: &[(String, PathBuf)], agentes: &[A
     }
     cands.sort_by_key(|c| std::cmp::Reverse(c.4));
     let total = cands.len();
-    let n = limite.unwrap_or(total).min(total);
+    let limite = limite.unwrap_or(usize::MAX);
+    // o limite conta só as que entram: as de uma pasta irmã ("meu proj-irma" tem o mesmo começo em `projects/`) e as
+    // sem data são lidas e descartadas sem ocupar lugar
+    let mut olhados = 0;
     let mut vistos = HashSet::new();
     let mut out = Vec::new();
-    for (conta, sessao, project_dir, caminho, mt, tam, exata) in cands.into_iter().take(n) {
+    for (conta, sessao, project_dir, caminho, mt, tam, exata) in cands {
+        if out.len() >= limite {
+            break;
+        }
+        olhados += 1;
         vistos.insert(caminho.clone());
         let (meta, pedidos) = match cache.metas.get(&caminho) {
             Some((m, t, meta, pedidos)) if *m == mt && *t == tam => (meta.clone(), pedidos.clone()),
@@ -133,7 +140,7 @@ pub fn listar(cache: &mut CachePasta, contas: &[(String, PathBuf)], agentes: &[A
     if cache.metas.len() > CACHE_MAX {
         cache.metas.retain(|p, _| vistos.contains(p));
     }
-    Listagem { conversas: out, completa: n == total }
+    Listagem { conversas: out, completa: olhados == total }
 }
 
 #[cfg(test)]
@@ -214,6 +221,13 @@ mod testes {
         let p = listar(&mut CachePasta::default(), &contas, &[], raiz, Some(1));
         assert!(!p.completa);
         assert_eq!(p.conversas.len(), 1);
+        // a da pasta irmã é a mais nova: lida e descartada, sem ocupar o lugar da única pedida
+        let arq_d = c1.join("projects").join(crate::watcher::encode_cwd(irma)).join(format!("{D}.jsonl"));
+        let depois = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&arq_d).unwrap().set_modified(depois).unwrap();
+        let p = listar(&mut CachePasta::default(), &contas, &[], raiz, Some(1));
+        assert_eq!(p.conversas.len(), 1);
+        assert_ne!(p.conversas[0].sessao.session_id, D);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

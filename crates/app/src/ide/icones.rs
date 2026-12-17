@@ -1,12 +1,18 @@
-//! Os ícones coloridos de arquivos e pastas (árvore, abas, busca, alterações), como o Material Icon Theme do VS Code.
+//! Os ícones de arquivos e pastas (árvore, abas, busca, alterações), em dois estilos (Configurações > Aparência >
+//! "Ícones dos arquivos"): Zed (o padrão: o tema de ícones escolhido no Zed, se for de uma extensão instalada; senão,
+//! um ícone do Lucide de uma cor só por família, na cor do tema) e VS Code (os coloridos do Material Icon Theme). As
+//! tabelas daqui decidem o tipo de cada arquivo nos dois.
 //!
 //! Os SVGs vêm de `assets/icones-arquivos` (subconjunto do Material Icon Theme, MIT; ver o LICENSE de lá) e vão
 //! embutidos no binário. O `svg()` da GPUI pinta tudo de uma cor só, então cada ícone vira imagem (resvg) no tamanho
 //! exato em pixels da tela, uma vez só por tamanho: o cache guarda a imagem e a árvore só reaproveita.
 
-use gpui::{img, px, size, App, DevicePixels, Global, ImageCacheError, ImageSource, Img, RenderImage, Styled, SvgSize};
+use gpui::{img, px, size, App, DevicePixels, Global, Hsla, ImageCacheError, ImageSource, Img, RenderImage, Styled, SvgSize};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
+
+pub mod zed;
 
 macro_rules! embutidos {
     ($($nome:literal),* $(,)?) => {
@@ -215,36 +221,230 @@ fn svg_de(nome: &str, escuro: bool) -> &'static [u8] {
     (if escuro { None } else { achar(&format!("{nome}_light")) }).or_else(|| achar(nome)).or_else(|| achar("file")).unwrap_or_default()
 }
 
+// ---------------------------------------------------------------- o estilo Zed
+
+/// O ícone de uma cor só (do Lucide, que vem com o gpui-kit) de cada tipo das tabelas: um por família, como os do
+/// Zed, pintado na cor do tema. O Claude é o desenho dele, também de uma cor (ver [`Origem::ClaudeDeUmaCor`]).
+fn de_uma_cor(tipo: &str) -> &'static str {
+    match tipo {
+        "folder-open" => "folder-open",
+        t if t.starts_with("folder") => {
+            if t.ends_with("-open") {
+                "folder-open"
+            } else {
+                "folder"
+            }
+        }
+        "json" | "tsconfig" => "file-braces",
+        "toml" | "toml_light" | "yaml" | "settings" | "editorconfig" | "gradle" | "makefile" | "cmake" => "file-cog",
+        "tune" => "file-sliders",
+        "markdown" | "readme" => "book-open",
+        "document" | "pdf" | "word" => "file-text",
+        "changelog" | "log" => "file-clock",
+        "contributing" => "users",
+        "license" => "scale",
+        "console" | "powershell" => "file-terminal",
+        "docker" => "container",
+        "git" => "git-branch",
+        "nodejs" | "npm" | "go-mod" => "package",
+        "lock" => "file-lock",
+        "key" => "file-key",
+        "certificate" => "file-badge",
+        "database" => "database",
+        "image" | "svg" | "favicon" => "file-image",
+        "video" => "file-video-camera",
+        "audio" => "file-music",
+        "zip" => "file-archive",
+        "font" => "file-type",
+        "3d" => "file-axis-3d",
+        "table" => "file-spreadsheet",
+        "powerpoint" => "presentation",
+        "exe" | "dll" | "lib" => "binary",
+        "test-ts" | "test-js" | "test-jsx" => "test-tube-diagonal",
+        "jupyter" => "notebook-text",
+        "file" => "file",
+        // as linguagens e o resto do código
+        _ => "file-code",
+    }
+}
+
+/// O tema de ícones do Zed já lido (ver [`zed`]); trocado junto com o tema de cores.
+#[derive(Default)]
+pub struct IconesDoZed(pub zed::Escolha);
+impl Global for IconesDoZed {}
+
+/// Lê de novo o tema de ícones escolhido no Zed (o `settings.json` da pasta dada) e esquece as imagens desenhadas.
+pub fn carregar_do_zed(pasta_zed: &std::path::Path, cx: &mut App) {
+    let settings = std::fs::read_to_string(pasta_zed.join("settings.json")).ok().and_then(|t| crate::tema::ler_jsonc(&t)).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let escolha = zed::ler(&settings, &zed::pasta_das_extensoes());
+    if let Some(t) = escolha.para(true).or(escolha.para(false)) {
+        log::info!("ícones: o tema do Zed {:?}", t.nome);
+    }
+    cx.set_global(IconesDoZed(escolha));
+    cx.set_global(Cache::default());
+}
+
+/// O que se pede: um arquivo ou uma pasta pelo nome, ou um tipo das tabelas (`console`, `claude`, para as abas).
+#[derive(Clone, Debug)]
+enum Alvo {
+    Arquivo(String),
+    Pasta(String, bool),
+    Tipo(&'static str),
+}
+
+/// De onde vem o desenho.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Origem {
+    /// Os coloridos do Material Icon Theme (o estilo VS Code), embutidos.
+    Material(&'static str),
+    /// Um do Lucide, na cor do tema.
+    Lucide(&'static str),
+    /// O logo do Claude (o do Material) com a cor do tema no lugar da dele.
+    ClaudeDeUmaCor,
+    /// Um SVG do tema de ícones do Zed (com o `currentColor`, se tiver, na cor do tema).
+    DoZed(PathBuf),
+}
+
+/// O estilo VS Code (os coloridos) está escolhido nas Configurações?
+fn coloridos(cx: &App) -> bool {
+    cx.try_global::<crate::preferencias::Preferencias>().is_some_and(|p| p.icones_do_vscode())
+}
+
+fn origem(alvo: &Alvo, escuro: bool, cx: &App) -> Origem {
+    let tipo = match alvo {
+        Alvo::Arquivo(n) => do_arquivo(n),
+        Alvo::Pasta(n, aberta) => da_pasta(n, *aberta),
+        Alvo::Tipo(t) => t,
+    };
+    if coloridos(cx) {
+        return Origem::Material(tipo);
+    }
+    let do_zed = cx.try_global::<IconesDoZed>().and_then(|z| z.0.para(escuro)).and_then(|t| match alvo {
+        Alvo::Arquivo(n) => t.de_arquivo(n),
+        Alvo::Pasta(n, aberta) => t.de_pasta(n, *aberta),
+        Alvo::Tipo(_) => None,
+    });
+    match (do_zed, alvo) {
+        (Some(p), _) => Origem::DoZed(p.to_path_buf()),
+        (None, Alvo::Tipo("claude")) => Origem::ClaudeDeUmaCor,
+        (None, Alvo::Tipo("console")) => Origem::Lucide("square-terminal"),
+        (None, _) if tipo == "claude" => Origem::ClaudeDeUmaCor,
+        (None, _) => Origem::Lucide(de_uma_cor(tipo)),
+    }
+}
+
+/// Um SVG de fora (do tema do Zed): só `.svg` e de tamanho razoável.
+fn ler_svg(p: &std::path::Path) -> Option<Vec<u8>> {
+    let svg = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    (svg && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= 1 << 20)).then(|| std::fs::read(p).ok()).flatten()
+}
+
+/// A cor em `#rrggbb` e a opacidade dela.
+fn hex_e_alfa(cor: Hsla) -> (String, f32) {
+    let c = gpui::Rgba::from(cor);
+    let b = |x: f32| (x.clamp(0., 1.) * 255.).round() as u8;
+    (format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b)), c.a.clamp(0., 1.))
+}
+
+/// Pinta o SVG com a cor: o `currentColor` (e, com `todas`, cada `fill`/`stroke` de cor fixa) vira a cor, e a
+/// transparência dela vai no `opacity` da raiz.
+fn pintar(svg: &[u8], cor: Hsla, todas: bool) -> Vec<u8> {
+    let (hex, alfa) = hex_e_alfa(cor);
+    let mut s = String::from_utf8_lossy(svg).replace("currentColor", &hex);
+    if todas {
+        for attr in ["fill=\"#", "stroke=\"#"] {
+            let mut out = String::with_capacity(s.len());
+            let mut resto = s.as_str();
+            while let Some(i) = resto.find(attr) {
+                let depois = &resto[i + attr.len()..];
+                let Some(f) = depois.find('"') else { break };
+                out.push_str(&resto[..i]);
+                out.push_str(&attr[..attr.len() - 1]);
+                out.push_str(&hex);
+                out.push('"');
+                resto = &depois[f + 1..];
+            }
+            out.push_str(resto);
+            s = out;
+        }
+    }
+    if alfa < 0.999
+        && let Some(i) = s.find("<svg")
+    {
+        s.insert_str(i + 4, &format!(" opacity=\"{alfa:.3}\""));
+    }
+    s.into_bytes()
+}
+
+/// A cor dos ícones de uma cor só: a do texto apagado do tema (como os ícones de arquivo do Zed).
+fn cor_do_tema(cx: &App) -> Hsla {
+    cx.try_global::<crate::tema::Tema>().map(|t| t.apagado).unwrap_or_else(|| gpui::hsla(0., 0., 0.6, 1.))
+}
+
+/// A cor como um número (RGBA, 8 bits cada), para a chave do cache.
+fn chave_da_cor(cor: Hsla) -> u32 {
+    let c = gpui::Rgba::from(cor);
+    let b = |x: f32| (x.clamp(0., 1.) * 255.).round() as u32;
+    (b(c.r) << 24) | (b(c.g) << 16) | (b(c.b) << 8) | b(c.a)
+}
+
 type Imagem = Result<Arc<RenderImage>, ImageCacheError>;
 
-/// As imagens já desenhadas: (ícone, tema escuro, lado em pixels da tela).
+/// As imagens já desenhadas: (de onde, tema escuro, cor, lado em pixels da tela).
 #[derive(Default)]
-struct Cache(HashMap<(&'static str, bool, i32), Imagem>);
+struct Cache(HashMap<(Origem, bool, u32, i32), Imagem>);
 impl Global for Cache {}
 
-fn rasterizado(nome: &'static str, escuro: bool, lado: f32, escala: f32, cx: &mut App) -> Imagem {
+fn rasterizado(alvo: &Alvo, escuro: bool, lado: f32, escala: f32, cx: &mut App) -> Imagem {
     let px_tela = (lado * escala).round().max(1.) as i32;
-    let chave = (nome, escuro, px_tela);
+    let o = origem(alvo, escuro, cx);
+    let cor = cor_do_tema(cx);
+    let chave = (o.clone(), escuro, chave_da_cor(cor), px_tela);
     if let Some(i) = cx.try_global::<Cache>().and_then(|c| c.0.get(&chave)) {
         return i.clone();
     }
+    let bytes: Option<Vec<u8>> = match &o {
+        Origem::Material(n) => Some(svg_de(n, escuro).to_vec()),
+        Origem::ClaudeDeUmaCor => Some(pintar(svg_de("claude", escuro), cor, true)),
+        Origem::Lucide(n) => cx.asset_source().load(&format!("icons/{n}.svg")).ok().flatten().map(|b| pintar(&b, cor, false)),
+        Origem::DoZed(p) => ler_svg(p).map(|b| pintar(&b, cor, false)),
+    };
+    // sem o desenho (o pacote de ícones fora do app, um arquivo do tema que sumiu): o colorido do mesmo tipo
+    let bytes = bytes.unwrap_or_else(|| {
+        let tipo = match alvo {
+            Alvo::Arquivo(n) => do_arquivo(n),
+            Alvo::Pasta(n, aberta) => da_pasta(n, *aberta),
+            Alvo::Tipo(t) => t,
+        };
+        svg_de(tipo, escuro).to_vec()
+    });
     let r = cx.svg_renderer();
     let i = r
-        .parse_svg(svg_de(nome, escuro))
+        .parse_svg(&bytes)
         .and_then(|s| r.render_parsed(&s, SvgSize::ExactSize(size(DevicePixels(px_tela), DevicePixels(px_tela)))))
         .map_err(ImageCacheError::from);
     cx.default_global::<Cache>().0.insert(chave, i.clone());
     i
 }
 
-/// O elemento do ícone, colorido, num quadrado de `lado` px.
-pub fn icone(nome: &'static str, lado: f32, escuro: bool) -> Img {
-    img(ImageSource::Custom(Arc::new(move |window, cx| Some(rasterizado(nome, escuro, lado, window.scale_factor(), cx))))).flex_none().size(px(lado))
+fn elemento(alvo: Alvo, lado: f32, escuro: bool) -> Img {
+    img(ImageSource::Custom(Arc::new(move |window, cx| Some(rasterizado(&alvo, escuro, lado, window.scale_factor(), cx))))).flex_none().size(px(lado))
 }
 
-/// Atalho: o ícone colorido de um arquivo pelo nome.
+/// O ícone de um tipo das tabelas (`console`, `claude`) num quadrado de `lado` px, no estilo escolhido.
+pub fn icone(tipo: &'static str, lado: f32, escuro: bool) -> Img {
+    elemento(Alvo::Tipo(tipo), lado, escuro)
+}
+
+/// O ícone de um arquivo pelo nome, no estilo escolhido (Zed: o tema de ícones dele ou os de uma cor só; VS Code: os
+/// coloridos).
 pub fn de_arquivo(nome: &str, lado: f32, escuro: bool) -> Img {
-    icone(do_arquivo(nome), lado, escuro)
+    elemento(Alvo::Arquivo(nome.to_string()), lado, escuro)
+}
+
+/// O ícone de uma pasta (aberta ou fechada) pelo nome, no estilo escolhido.
+pub fn de_pasta(nome: &str, aberta: bool, lado: f32, escuro: bool) -> Img {
+    elemento(Alvo::Pasta(nome.to_string(), aberta), lado, escuro)
 }
 
 #[cfg(test)]
@@ -352,5 +552,108 @@ mod testes {
         }
         assert_eq!(svg_de("toml", false), svg_de("toml_light", true));
         assert_eq!(svg_de("nao-existe", true), svg_de("file", true));
+    }
+
+    /// Todo tipo das tabelas tem um ícone de uma cor no pacote do gpui-kit (o que o app embute).
+    #[test]
+    fn os_de_uma_cor_existem() {
+        use gpui::AssetSource;
+        let mut nomes: Vec<&str> = SVGS.iter().map(|(n, _)| *n).map(de_uma_cor).collect();
+        nomes.push("square-terminal");
+        for n in nomes {
+            let b = gpui_kit::assets::AllAssets.load(&format!("icons/{n}.svg")).unwrap();
+            assert!(b.is_some_and(|b| !b.is_empty()), "falta o icons/{n}.svg");
+        }
+        assert_eq!(de_uma_cor("rust"), "file-code");
+        assert_eq!(de_uma_cor("folder-src"), "folder");
+        assert_eq!(de_uma_cor("folder-src-open"), "folder-open");
+        assert_eq!(de_uma_cor("markdown"), "book-open");
+    }
+
+    /// A imagem de um SVG pintado: (o maior alfa, a soma de cada canal onde há tinta).
+    fn tinta(svg: &[u8]) -> (u8, [u64; 3]) {
+        let r = gpui::SvgRenderer::new(Arc::new(()));
+        let s = r.parse_svg(svg).unwrap();
+        let i = r.render_parsed(&s, SvgSize::ExactSize(size(DevicePixels(32), DevicePixels(32)))).unwrap();
+        let mut alfa = 0u8;
+        let mut soma = [0u64; 3];
+        for px in i.as_bytes(0).unwrap().as_chunks::<4>().0 {
+            alfa = alfa.max(px[3]);
+            if px[3] > 0 {
+                for k in 0..3 {
+                    soma[k] += u64::from(px[k]);
+                }
+            }
+        }
+        (alfa, soma)
+    }
+
+    #[test]
+    fn pintar_troca_a_cor() {
+        use gpui::AssetSource;
+        // um ícone de verdade do pacote (traço em `currentColor`)
+        let svg = gpui_kit::assets::AllAssets.load("icons/file-code.svg").unwrap().unwrap().to_vec();
+        let vermelho = gpui::hsla(0., 1., 0.5, 1.);
+        let azul = gpui::hsla(240. / 360., 1., 0.5, 1.);
+        let p = pintar(&svg, vermelho, false);
+        let texto = String::from_utf8(p.clone()).unwrap();
+        assert!(!texto.contains("currentColor") && texto.contains("#ff0000"));
+        // a mesma forma, em cores diferentes: só o canal da cor tem tinta (a imagem da GPUI é BGRA)
+        let (a1, v) = tinta(&p);
+        let (a2, z) = tinta(&pintar(&svg, azul, false));
+        assert_eq!((a1, a2), (255, 255));
+        assert!(v[2] > 0 && v[0] == 0 && v[1] == 0, "vermelho: {v:?}");
+        assert!(z[0] > 0 && z[1] == 0 && z[2] == 0, "azul: {z:?}");
+        // a transparência da cor vai no opacity da raiz
+        let (a3, _) = tinta(&pintar(&svg, gpui::hsla(0., 1., 0.5, 0.5), false));
+        assert!((120..=136).contains(&a3), "alfa {a3}");
+        // `todas`: as cores fixas também (o logo do Claude, laranja no Material)
+        let claude = String::from_utf8(pintar(svg_de("claude", true), azul, true)).unwrap();
+        assert!(claude.contains("#0000ff") && !claude.contains("#ff7043"));
+    }
+
+    /// De onde vem o desenho: o padrão é o estilo Zed (os de uma cor, ou os do tema de ícones do Zed, se houver), e o
+    /// VS Code, os coloridos.
+    #[test]
+    fn origem_segue_a_escolha_e_o_tema_do_zed() {
+        let cx = gpui::TestAppContext::single();
+        let base = zed::extensoes("origem");
+        let raiz = base.join("meus-icones");
+        cx.update(|cx| {
+            cx.set_global(crate::preferencias::Preferencias::default());
+            let arq = |n: &str| Alvo::Arquivo(n.into());
+            // sem tema de ícones no Zed: os de uma cor
+            assert_eq!(origem(&arq("main.rs"), true, cx), Origem::Lucide("file-code"));
+            assert_eq!(origem(&Alvo::Pasta("src".into(), true), true, cx), Origem::Lucide("folder-open"));
+            assert_eq!(origem(&arq("CLAUDE.md"), true, cx), Origem::ClaudeDeUmaCor);
+            assert_eq!(origem(&Alvo::Tipo("claude"), true, cx), Origem::ClaudeDeUmaCor);
+            assert_eq!(origem(&Alvo::Tipo("console"), true, cx), Origem::Lucide("square-terminal"));
+            // com o tema de uma extensão escolhido no Zed: os dele (as abas continuam com os de uma cor)
+            let settings = serde_json::json!({ "icon_theme": "Meus Ícones Escuro" }).as_object().unwrap().clone();
+            cx.set_global(IconesDoZed(zed::ler(&settings, &base)));
+            assert_eq!(origem(&arq("main.rs"), true, cx), Origem::DoZed(raiz.join("icons/rust.svg")));
+            assert_eq!(origem(&Alvo::Pasta("src".into(), false), true, cx), Origem::DoZed(raiz.join("icons/src.svg")));
+            assert_eq!(origem(&Alvo::Tipo("console"), true, cx), Origem::Lucide("square-terminal"));
+            // VS Code: os coloridos, com ou sem o tema do Zed
+            cx.set_global(crate::preferencias::Preferencias { icones_arquivos: "vscode".into(), ..Default::default() });
+            assert_eq!(origem(&arq("main.rs"), true, cx), Origem::Material("rust"));
+            assert_eq!(origem(&Alvo::Pasta("src".into(), true), true, cx), Origem::Material("folder-src-open"));
+        });
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn svg_de_fora_so_svg_e_pequeno() {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/teste/icones-svg-de-fora");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("a.svg"), "<svg/>").unwrap();
+        std::fs::write(base.join("a.txt"), "<svg/>").unwrap();
+        std::fs::write(base.join("grande.svg"), vec![b' '; (1 << 20) + 1]).unwrap();
+        assert_eq!(ler_svg(&base.join("a.svg")).as_deref(), Some(&b"<svg/>"[..]));
+        assert_eq!(ler_svg(&base.join("a.txt")), None);
+        assert_eq!(ler_svg(&base.join("grande.svg")), None);
+        assert_eq!(ler_svg(&base.join("nao-existe.svg")), None);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

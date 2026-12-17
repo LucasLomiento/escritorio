@@ -1,14 +1,12 @@
 //! "Reabrir aba fechada" (Ctrl+Shift+T), como no VS Code: as últimas abas fechadas do editor desta sala (até
 //! `painel::MAX_FECHADAS`), com o que é preciso para reabrir cada uma. O arquivo volta no grupo e na posição de antes;
-//! a conversa do Claude volta numa aba, se a sessão ainda existir; o terminal comum (o shell foi encerrado ao fechar)
-//! volta novo, na mesma pasta, com o mesmo nome e o mesmo shell. Quem reabre a conversa e o terminal é a principal
-//! (`principal/terminais.rs`); o arquivo, a IDE no desenho seguinte (o editor precisa da janela). A pilha é da IDE da
+//! a conversa do Claude volta numa aba, se a sessão ainda existir. Quem reabre a conversa é a principal
+//! (`principal/reabrir.rs`); o arquivo, a IDE no desenho seguinte (o editor precisa da janela). A pilha é da IDE da
 //! sala aberta: trocar de sala começa outra.
 
 use super::grupos;
 use super::{Aba, Ide, Vista};
 use crate::menu::{ItemMenu, Menu};
-use crate::painel::TerminalGuardado;
 use gpui::{App, Context, Window};
 
 /// Uma aba fechada do editor. `grupo` e `posicao`: onde ela estava (a ordem entre as abas do grupo).
@@ -18,21 +16,16 @@ pub enum Fechada {
     Arquivo { caminho: String, diff: Option<(Option<String>, Option<String>)>, grupo: usize, posicao: usize },
     /// A conversa de um agente (a sessão continuou rodando).
     Conversa { agente: String, grupo: usize, posicao: usize },
-    /// Um terminal comum (encerrado ao fechar).
-    Terminal { terminal: TerminalGuardado, grupo: usize, posicao: usize },
 }
 
 impl Fechada {
     /// O que guardar da aba `i` ao fechá-la (`None`: não volta, como a "Comparar" do texto não salvo).
-    pub fn da_aba(abas: &[Aba], i: usize, terminal: Option<TerminalGuardado>) -> Option<Fechada> {
+    pub fn da_aba(abas: &[Aba], i: usize) -> Option<Fechada> {
         let a = abas.get(i)?;
         let (grupo, posicao) = (a.grupo, grupos::posicao_no_grupo(abas, i).unwrap_or(0));
-        // pelo id: "conversa:<agente>" e "shell:<pty>" (as de arquivo começam com "arquivo:" ou "diff:")
+        // pelo id: "conversa:<agente>" (as de arquivo começam com "arquivo:" ou "diff:")
         if let Some(agente) = super::agente_do_id(&a.id) {
             return Some(Fechada::Conversa { agente: agente.to_string(), grupo, posicao });
-        }
-        if super::terminal_do_id(&a.id).is_some() {
-            return terminal.map(|terminal| Fechada::Terminal { terminal, grupo, posicao });
         }
         if a.diff.as_ref().is_some_and(|(r, _)| r.as_deref() == Some(super::nao_salvos::COMPARAR)) {
             return None;
@@ -59,11 +52,6 @@ impl Ide {
         if let Some(f) = f {
             crate::painel::guardar_fechada(&mut self.fechadas, f);
         }
-    }
-
-    /// Há aba fechada para reabrir?
-    pub fn tem_fechada(&self) -> bool {
-        !self.fechadas.is_empty()
     }
 
     /// Tira a última aba fechada da pilha (quem chama a reabre).
@@ -206,30 +194,23 @@ mod testes {
         comparar.diff = Some((Some(super::super::nao_salvos::COMPARAR.into()), None));
         let abas = vec![arquivo("a.rs", 0), arquivo("x.rs", 1), diff, arquivo("d.rs", 0), comparar];
         // a d.rs é a segunda do grupo 0
-        assert_eq!(Fechada::da_aba(&abas, 3, None), Some(Fechada::Arquivo { caminho: "d.rs".into(), diff: None, grupo: 0, posicao: 1 }));
+        assert_eq!(Fechada::da_aba(&abas, 3), Some(Fechada::Arquivo { caminho: "d.rs".into(), diff: None, grupo: 0, posicao: 1 }));
         // o diff guarda a referência e o caminho antigo
-        assert_eq!(Fechada::da_aba(&abas, 2, None), Some(Fechada::Arquivo { caminho: "b.rs".into(), diff: Some((None, Some("velho.rs".into()))), grupo: 1, posicao: 1 }));
+        assert_eq!(Fechada::da_aba(&abas, 2), Some(Fechada::Arquivo { caminho: "b.rs".into(), diff: Some((None, Some("velho.rs".into()))), grupo: 1, posicao: 1 }));
         assert_eq!(Fechada::id_do_arquivo("b.rs", &Some((None, None))), "diff::b.rs");
         assert_eq!(Fechada::id_do_arquivo("b.rs", &Some((Some("abc".into()), None))), "diff:abc:b.rs");
         assert_eq!(Fechada::id_do_arquivo("a.rs", &None), "arquivo:a.rs");
         // a "Comparar" (o disco x o não salvo) não volta
-        assert_eq!(Fechada::da_aba(&abas, 4, None), None);
-        assert_eq!(Fechada::da_aba(&abas, 9, None), None);
+        assert_eq!(Fechada::da_aba(&abas, 4), None);
+        assert_eq!(Fechada::da_aba(&abas, 9), None);
     }
 
     #[test]
-    fn conversa_guarda_o_agente_e_o_terminal_o_que_reabre_um_novo() {
+    fn conversa_guarda_o_agente() {
         let mut conversa = Aba::vazia("conversa:ag1".into(), String::new());
         conversa.grupo = 1;
-        let mut terminal = Aba::vazia("shell:p7".into(), String::new());
-        terminal.grupo = 1;
-        let abas = vec![arquivo("a.rs", 0), conversa, terminal];
-        assert_eq!(Fechada::da_aba(&abas, 1, None), Some(Fechada::Conversa { agente: "ag1".into(), grupo: 1, posicao: 0 }));
-        // o terminal: a pasta, a conta, o nome dado e o shell (para abrir um novo igual)
-        let t = TerminalGuardado { cwd: "/projeto".into(), conta: Some("acc".into()), nome: Some("servidor".into()), shell: Some(("/bin/bash".into(), vec!["-l".into()])), ..Default::default() };
-        assert_eq!(Fechada::da_aba(&abas, 2, Some(t.clone())), Some(Fechada::Terminal { terminal: t, grupo: 1, posicao: 1 }));
-        // sem a pasta (o guardado que nem voltou), não há o que reabrir
-        assert_eq!(Fechada::da_aba(&abas, 2, None), None);
+        let abas = vec![arquivo("a.rs", 0), conversa];
+        assert_eq!(Fechada::da_aba(&abas, 1), Some(Fechada::Conversa { agente: "ag1".into(), grupo: 1, posicao: 0 }));
     }
 
     #[test]

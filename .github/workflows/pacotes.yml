@@ -1,0 +1,103 @@
+name: Pacotes do Office
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Conferir a versão
+        run: |
+          versao=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "escritorio") | .version')
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$versao" ]]; then
+            echo "::error::A tag não coincide com v$versao no Cargo.toml"
+            exit 1
+          fi
+      - name: Gerar e conferir o pacote Linux no Ubuntu 22.04
+        run: |
+          ferramentas/empacotar.sh
+          cd target/pacote
+          sha256sum -c escritorio-rs-x86_64-linux.tar.gz.sha256
+          versao=$(docker run --rm --network none -v "$PWD/escritorio-rs:/office:ro" \
+            escritorio-rs-pacote /office/libexec/escritorio-rs --version)
+          test "$versao" = "$(cat escritorio-rs/VERSION)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: office-linux
+          path: target/pacote/escritorio-rs-x86_64-linux.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Instalar Inno Setup e gerar o instalador Windows
+        shell: pwsh
+        run: |
+          $instalador = "$env:RUNNER_TEMP\innosetup-6.7.4.exe"
+          $pasta = "$env:RUNNER_TEMP\Inno"
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $instalador
+          $sha256 = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
+          if ((Get-FileHash $instalador -Algorithm SHA256).Hash -ne $sha256) { throw 'SHA-256 incorreto do Inno Setup' }
+          $opcoes = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER', '/NORESTART', "/DIR=`"$pasta`""
+          $processo = Start-Process -FilePath $instalador -ArgumentList $opcoes -Wait -PassThru
+          if ($processo.ExitCode -ne 0) { exit $processo.ExitCode }
+          $env:ISCC = "$pasta\ISCC.exe"
+          ./pacote/windows/gerar.ps1
+      - name: Testar instalação por usuário
+        shell: pwsh
+        run: |
+          $setup = Get-Item target/pacote/Escritorio-*-setup.exe
+          $versao = $setup.Name -replace '^Escritorio-(.+)-setup\.exe$', '$1'
+          $sha256 = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash
+          if ((Get-Content "$($setup.FullName).sha256") -ne "$sha256  $($setup.Name)") { throw 'SHA-256 incorreto do Office' }
+          $argsSetup = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER', '/NORESTART'
+          $processo = Start-Process -FilePath $setup.FullName -ArgumentList $argsSetup -Wait -PassThru
+          if ($processo.ExitCode -ne 0) { exit $processo.ExitCode }
+          $pasta = "$env:LOCALAPPDATA/Programs/Escritorio"
+          if ((Get-Item "$pasta/escritorio-rs.exe").VersionInfo.ProductVersion -ne $versao) { throw 'Versão incorreta' }
+          if (!(Test-Path "$pasta/escritorio-ias.exe")) { throw 'Falta escritorio-ias.exe' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: office-windows
+          path: target/pacote/Escritorio-*-setup.exe*
+          if-no-files-found: error
+          compression-level: 0
+
+  rascunho:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: office-*
+          merge-multiple: true
+      - name: Conferir os dois pacotes e criar rascunho para revisão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          linux=escritorio-rs-x86_64-linux.tar.gz
+          windows="Escritorio-${GITHUB_REF_NAME#v}-setup.exe"
+          for pacote in "$linux" "$windows"; do
+            test "$(sha256sum "$pacote")" = "$(cat "$pacote.sha256")"
+          done
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --draft --generate-notes --title "Office $GITHUB_REF_NAME" \
+            "$linux" "$linux.sha256" "$windows" "$windows.sha256"

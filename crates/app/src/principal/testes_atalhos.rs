@@ -63,14 +63,12 @@ fn fechar_configuracoes(p: &Entity<Principal>, vcx: &mut VisualTestContext) {
     assert!(!p.read_with(vcx, |p, _| p.config_aberta));
 }
 
-/// A janela com os atalhos lidos de `<pasta>/atalhos.json` (nunca o da pasta de dados) e o painel sem processo.
+/// A janela com os atalhos lidos de `<pasta>/atalhos.json` (nunca o da pasta de dados).
 fn com_atalhos<'a>(cx: &'a mut TestAppContext, pasta: &std::path::Path) -> (Entity<Principal>, &'a mut VisualTestContext) {
     let (p, vcx) = janela(cx, snapshot(pasta, &["ag1"]), Lugar::Embaixo);
     vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(1000.)));
     let arquivo = pasta.join("atalhos.json");
     vcx.update(|_, cx| atalhos::iniciar_com(Atalhos::do_arquivo(arquivo), cx));
-    let painel = p.read_with(vcx, |p, _| p.painel.clone());
-    painel.update(vcx, |c, _| c.shells_de_teste = Some(0));
     redesenhar(vcx);
     (p, vcx)
 }

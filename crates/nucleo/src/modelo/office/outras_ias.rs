@@ -75,6 +75,8 @@ impl Office {
             provider: None,
             parent_id: None,
             room_id: room_id.clone(),
+            // a pasta da sessão (a do terminal da IA)
+            cwd: Some(s.cwd.clone()),
             // o nome do personagem é o da IA (não sorteia nem grava um nome de pessoa para esta sessão)
             name: s.ia.nome.clone(),
             personagem: None,

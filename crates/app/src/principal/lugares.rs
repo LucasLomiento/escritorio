@@ -1,6 +1,6 @@
 //! Onde fica cada sessão do Claude, como no VS Code: numa aba da área dos editores (várias, cada uma no grupo e na
-//! posição dela, lembradas por sala com as abas da IDE), numa aba do painel de baixo (com os terminais comuns, que
-//! moram sempre lá) ou na janela solta por cima da IDE. Uma sessão fica num lugar só: abrir um agente que já está em
+//! posição dela, lembradas por sala com as abas da IDE), numa aba do painel de baixo ou na janela solta por cima da
+//! IDE. Uma sessão fica num lugar só: abrir um agente que já está em
 //! algum lugar o traz para a frente ali; senão ele abre no lugar das Configurações (`lugarConversa`). "Mover para" e
 //! o arrastar levam a sessão de um lugar para outro. Ctrl+J e Ctrl+` abrem e fecham só o painel.
 
@@ -10,8 +10,8 @@ use crate::painel::Aba;
 use std::rc::Rc;
 
 /// Uma conversa (a vista de uma sessão) para um lugar: o painel de baixo, a janela solta ou uma aba do editor. Os
-/// pedidos de dentro dela (abrir outro agente, mudar de lugar, fechar, separar, um terminal comum) voltam para a
-/// principal, depois do update dela.
+/// pedidos de dentro dela (abrir outro agente, mudar de lugar, fechar, separar) voltam para a principal, depois do
+/// update dela.
 pub(super) fn criar_conversa(lugar: Lugar, escritorio: Entity<Escritorio>, eu: gpui::WeakEntity<Principal>, cx: &mut gpui::App) -> Entity<Conversa> {
     cx.new(|cx| {
         let mut c = Conversa::nova();
@@ -67,60 +67,11 @@ pub(super) fn criar_conversa(lugar: Lugar, escritorio: Entity<Escritorio>, eu: g
             let _ = f.update(cx, |p: &mut Principal, cx| p.guardar_caixas(cx));
         }));
         if lugar == Lugar::Embaixo {
-            // o "+" do painel: um shell na pasta do projeto aberto na IDE
-            let f = eu.clone();
-            c.pasta_nova = Some(Rc::new(move |cx| f.upgrade().map(|p| p.read(cx).pasta_do_projeto(cx)).unwrap_or_else(|| (nucleo::caminhos::casa(), None))));
-            let f = eu.clone();
-            c.ao_receber = Some(Rc::new(move |aba, antes, cx| {
-                let _ = f.update(cx, |p: &mut Principal, cx| match aba {
-                    Aba::Claude(agente) => p.receber_no_painel(agente, antes, cx),
-                    // o terminal comum de uma aba do editor arrastado para cá
-                    Aba::Shell(pty) => p.terminal_para_o_painel(pty, antes, cx),
-                });
-            }));
-            // "Mover para o editor" no botão direito da aba de um terminal comum (só com a área dos editores aberta)
-            let f = eu.clone();
-            c.ao_mover_terminal = Some(Rc::new(move |pty, l, cx| {
-                let _ = f.update(cx, |p: &mut Principal, cx| p.mover_terminal(pty, l, cx));
-            }));
-            let f = eu.clone();
-            c.editor_aberto = Some(Rc::new(move |cx| f.upgrade().is_some_and(|p| p.read(cx).ide.is_some())));
-        } else {
-            // fora do painel, o botão Terminal abre o terminal comum no painel
             let f = eu;
-            c.ao_terminal = Some(Rc::new(move |cwd, conta, cx| {
-                let _ = f.update(cx, |p: &mut Principal, cx| p.terminal_no_painel(cwd, conta, cx));
+            c.ao_receber = Some(Rc::new(move |Aba::Claude(agente), antes, cx| {
+                let _ = f.update(cx, |p: &mut Principal, cx| p.receber_no_painel(agente, antes, cx));
             }));
         }
-        c
-    })
-}
-
-/// A conversa da aba do editor de um terminal comum (`Conversa::so_terminal`): só o terminal, sem barra. O `exit` (ou o
-/// guardado que não voltou) tira a aba; "Mover para o painel" e "Renomear…" do botão direito da aba vêm para a
-/// principal.
-pub(super) fn criar_terminal_do_editor(escritorio: Entity<Escritorio>, eu: gpui::WeakEntity<Principal>, cx: &mut gpui::App) -> Entity<Conversa> {
-    cx.new(|cx| {
-        let mut c = Conversa::nova();
-        c.ligar_escritorio(escritorio, cx);
-        c.lugar = Lugar::Editor;
-        c.so_terminal = true;
-        let esta = cx.weak_entity();
-        let f = eu.clone();
-        c.ao_fechar = Some(Box::new(move |_, cx| {
-            let (f, esta) = (f.clone(), esta.clone());
-            cx.defer(move |cx| {
-                let _ = f.update(cx, |p: &mut Principal, cx| p.terminal_do_editor_saiu(esta, cx));
-            });
-        }));
-        let f = eu.clone();
-        c.ao_mover_terminal = Some(Rc::new(move |pty, l, cx| {
-            let _ = f.update(cx, |p: &mut Principal, cx| p.mover_terminal(pty, l, cx));
-        }));
-        let f = eu;
-        c.ao_renomear_terminal = Some(Rc::new(move |pty, x, y, window, cx| {
-            let _ = f.update(cx, |p: &mut Principal, cx| p.abrir_renomear_terminal(&pty, x, y, window, cx));
-        }));
         c
     })
 }
@@ -271,22 +222,6 @@ impl Principal {
         cx.notify();
     }
 
-    /// O botão Terminal fora do painel (a aba do editor, a janela solta): o terminal comum abre no painel.
-    pub(super) fn terminal_no_painel(&mut self, cwd: String, conta: Option<String>, cx: &mut Context<Self>) {
-        self.painel_aberto = true;
-        self.painel.update(cx, |c, cx| c.novo_shell(cwd, conta, cx));
-        cx.notify();
-    }
-
-    /// "Rodar no terminal" do editor da IDE: o texto vai para o terminal comum ativo do painel de baixo (nunca para uma
-    /// sessão do Claude), que abre se estiver fechado; sem terminal comum, abre um na pasta do projeto. Roda dentro da
-    /// IDE: ela não é tocada aqui.
-    pub(super) fn rodar_no_painel(&mut self, texto: String, cx: &mut Context<Self>) {
-        self.painel_aberto = true;
-        self.painel.update(cx, |c, cx| c.rodar_no_shell(texto, cx));
-        cx.notify();
-    }
-
     /// O que as abas das conversas na IDE pedem: fechou (a sessão continua), ir para o painel (arrastada para a faixa
     /// "Painel de baixo") ou vir para a área dos editores (arrastada do painel ou da janela solta).
     pub(super) fn pedido_da_aba(&mut self, pedido: crate::ide::PedidoConversa, cx: &mut Context<Self>) {
@@ -294,8 +229,6 @@ impl Principal {
         match pedido {
             P::Fechou(_) => {}
             P::ParaOPainel(id) => self.receber_no_painel(id, None, cx),
-            P::TerminalParaOPainel(pty) => self.terminal_para_o_painel(pty, None, cx),
-            P::ReceberTerminal(pty, pos) => self.terminal_para_o_editor(pty, Some(pos), cx),
             P::Reabrir => self.reabrir_no_editor(cx),
             P::Receber(id, pos) => {
                 // na IDE aberta, onde foi solta (mesmo um agente de outra sala)
@@ -355,20 +288,14 @@ impl Principal {
         cx.notify();
     }
 
-    /// Ctrl+` e Ctrl+J: abrem e fecham o painel de baixo (só ele; as abas do editor ficam). Reabre como estava; sem
-    /// aba nenhuma, abre um terminal comum na pasta do projeto da IDE (sem projeto, na pasta pessoal).
+    /// Ctrl+` e Ctrl+J: abrem e fecham o painel de baixo (só ele; as abas do editor ficam). Reabre como estava.
     pub(super) fn alternar_painel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.painel_aberto {
             self.fechar_painel(cx);
             window.focus(&self.foco, cx);
         } else {
             self.painel_aberto = true;
-            if self.painel.read(cx).tem_terminal(cx) {
-                self.painel.update(cx, |c, cx| c.retomar(cx));
-            } else {
-                let (cwd, conta) = self.pasta_do_projeto(cx);
-                self.painel.update(cx, |c, cx| c.novo_shell(cwd, conta, cx));
-            }
+            self.painel.update(cx, |c, cx| c.retomar(cx));
         }
         cx.notify();
     }
@@ -395,8 +322,6 @@ impl Principal {
     pub(super) fn ligar_ide_as_conversas(&self, ide: &mut crate::ide::Ide) {
         let f = self.eu.clone();
         ide.nova_conversa = Some(Rc::new(move |id, cx| f.update(cx, |p: &mut Principal, cx| p.conversa_para_o_editor(id, cx)).ok().flatten()));
-        let f = self.eu.clone();
-        ide.novo_terminal = Some(Rc::new(move |pty, g, cx| f.update(cx, |p: &mut Principal, cx| p.terminal_guardado_para_o_editor(pty, g, cx)).ok().flatten()));
         let f = self.eu.clone();
         ide.ao_conversa = Some(Rc::new(move |pedido, cx| {
             let _ = f.update(cx, |p: &mut Principal, cx| p.pedido_da_aba(pedido, cx));
@@ -425,13 +350,14 @@ impl Principal {
             self.separada.as_ref().and_then(|(_, c)| c.upgrade()),
         ];
         for c in abertas.into_iter().flatten() {
-            if c.read(cx).sala_id().as_deref() == Some(sala_id) && c.update(cx, |c, cx| c.colar(texto.clone(), cx)) {
+            if c.read(cx).pasta_id().as_deref() == Some(sala_id) && c.update(cx, |c, cx| c.colar(texto.clone(), cx)) {
                 return true;
             }
         }
         let snap = self.escritorio.read(cx).snapshot.clone();
-        // a menção (`@arquivo`) é do Claude Code: as sessões de outras IAs ficam de fora
-        let vivo = snap.ptys.iter().filter(|p| !p.shell && p.outra_ia.is_none() && p.exited_at.is_none()).find(|p| snap.agents.iter().any(|a| a.id == p.agent_id && a.room_id == sala_id));
+        // a menção é relativa à pasta da IDE: vai para uma sessão que roda nela (levada para outro projeto ou não); a
+        // menção (`@arquivo`) é do Claude Code: as sessões de outras IAs ficam de fora
+        let vivo = snap.ptys.iter().filter(|p| !p.shell && p.outra_ia.is_none() && p.exited_at.is_none()).find(|p| snap.agents.iter().any(|a| a.id == p.agent_id && modelo::pasta_do_agente(a) == sala_id));
         let Some(p) = vivo else { return false };
         let id = p.agent_id.clone();
         let eu = self.eu.clone();
@@ -458,19 +384,7 @@ impl Principal {
     fn guardar_caixas(&mut self, cx: &mut Context<Self>) {
         self.caixa_salva = self.solta.read(cx).solta;
         self.painel_salvo = self.painel.read(cx).painel.clone();
-        self.nomes_salvos = self.painel.read(cx).nomes_shell.clone();
-        self.divisoes_salvas = self.painel.read(cx).divisoes.clone();
-        self.terminais_salvos = self.painel.read(cx).terminais_guardados(cx);
         self.gravar_interface();
-    }
-
-    /// Ctrl+Shift+5: com o teclado num terminal comum do painel, outro ao lado dele. `false`: a tecla não é daqui.
-    pub(super) fn dividir_terminal(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let painel = self.painel.read(cx);
-        if !self.painel_aberto || painel.shell_para_dividir().is_none() || !painel.terminal_em_foco(window, cx) {
-            return false;
-        }
-        self.painel.update(cx, |c, cx| c.dividir(cx))
     }
 
     /// "Revelar no escritório" (o menu da aba da sessão): o agente fica selecionado na barra lateral (aberta, com a sala

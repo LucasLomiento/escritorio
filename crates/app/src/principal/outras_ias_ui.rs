@@ -126,12 +126,11 @@ impl Principal {
         itens
     }
 
-    /// Os itens da pasta de um projeto: Abrir na IDE, Abrir pasta no Explorador de Arquivos, Abrir terminal na pasta,
-    /// Git (só num repositório) e Copiar caminho.
+    /// Os itens da pasta de um projeto: Abrir na IDE, Abrir pasta no Explorador de Arquivos (no Linux, no gerenciador de
+    /// arquivos), Abrir terminal na pasta (o do sistema), Git (só num repositório) e Copiar caminho.
     pub(super) fn itens_da_pasta(&self, sala: &nucleo::tipos::RoomInfo) -> Vec<ItemMenu> {
         let (id1, id2) = (sala.id.clone(), sala.id.clone());
         let (caminho1, caminho2, caminho3) = (sala.path.clone(), sala.path.clone(), sala.path.clone());
-        let conta = sala.account.clone();
         let mut itens = vec![
             ItemMenu::novo(tr!("Abrir na IDE"), self.agir(move |p, _, cx| {
                 p.abrir_sala(&id1, cx);
@@ -143,7 +142,12 @@ impl Principal {
             ItemMenu::novo(if cfg!(windows) { tr!("Abrir pasta no Explorador de Arquivos") } else { tr!("Abrir pasta no gerenciador de arquivos") }, self.agir(move |_, _, _| {
                 terminal::links::abrir_no_sistema_em_fundo(std::ffi::OsString::from(&caminho1));
             })),
-            ItemMenu::novo(tr!("Abrir terminal na pasta"), self.agir(move |p, _, cx| p.terminal_no_painel(caminho2, conta, cx))),
+            // o terminal do sistema (fora do Office, sem o Claude Code), como o botão da barra da sessão
+            ItemMenu::novo(tr!("Abrir terminal na pasta"), self.agir(move |p, _, cx| {
+                if let Err(e) = crate::terminal_externo::abrir(&caminho2) {
+                    p.avisar(e, cx);
+                }
+            })),
         ];
         if e_repositorio(std::path::Path::new(&sala.path)) {
             itens.push(ItemMenu::novo(tr!("Git"), self.agir(move |p, _, cx| {

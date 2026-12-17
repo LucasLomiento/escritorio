@@ -34,7 +34,6 @@ mod lembrar;
 mod lsp;
 mod nao_salvos;
 mod provisoria;
-mod rodar;
 mod snippet_ativo;
 #[cfg(test)]
 pub(crate) mod testes_arrasto;
@@ -47,7 +46,7 @@ mod testes_git;
 #[cfg(test)]
 mod testes_git_mais;
 
-pub use conversa_aba::{agente_do_id, id_da_conversa, id_do_terminal, terminal_do_id, AoConversa, NovaConversa, NovoTerminal, PedidoConversa, DE_FORA, DE_PAINEL};
+pub use conversa_aba::{agente_do_id, id_da_conversa, AoConversa, NovaConversa, PedidoConversa, DE_FORA, DE_PAINEL};
 pub use fechadas::Fechada;
 pub use lembrar::esquecer_projeto;
 pub use lsp::{iniciar as iniciar_linguagens, mudar_rigor_python, rigor_python_do_vscode, RenomearSimbolo, StatusLsp};
@@ -265,9 +264,6 @@ pub struct Ide {
     nota: Option<(String, bool, Instant)>,
     /// Manda a menção (@arquivo#L1-5) para o terminal interativo de uma sessão deste projeto; `false` se não havia.
     pub ao_mencionar: Option<AoMencionar>,
-    /// "Rodar no terminal": manda o texto para o terminal comum do painel de baixo (abre o painel e um shell se
-    /// precisar); `false` se não deu.
-    pub ao_rodar: Option<AoMencionar>,
     /// O git está sendo relido (não começa outra leitura) e pediram outra leitura enquanto isso (roda ao acabar).
     lendo_git: bool,
     reler_git_depois: bool,
@@ -313,15 +309,10 @@ pub struct Ide {
     pub painel_aberto: bool,
     /// Arrastando a aba da conversa, o mouse está sobre a faixa "Painel de baixo".
     alvo_embaixo: bool,
-    /// Cria a conversa da aba guardada de um terminal comum que volta (`None`: o shell não existe mais ou está no
-    /// painel de baixo).
-    pub novo_terminal: Option<NovoTerminal>,
     /// As últimas abas fechadas, para "Reabrir aba fechada" (`fechadas.rs`; a última no fim) e o arquivo reaberto,
     /// que entra no desenho seguinte (o editor precisa da janela).
     fechadas: Vec<Fechada>,
     reabrir_pendente: Option<Fechada>,
-    /// Quantas abas de terminal novo já esperaram o id do shell (o id provisório de cada uma).
-    terminais_novos: usize,
 }
 
 fn pai(c: &str) -> String {
@@ -483,7 +474,6 @@ impl Ide {
             confirmacao: None,
             nota: None,
             ao_mencionar: None,
-            ao_rodar: None,
             lendo_git: false,
             reler_git_depois: false,
             gp: Default::default(),
@@ -509,10 +499,8 @@ impl Ide {
             nova_conversa: None,
             painel_aberto: false,
             alvo_embaixo: false,
-            novo_terminal: None,
             fechadas: Vec::new(),
             reabrir_pendente: None,
-            terminais_novos: 0,
         };
         ide.carregar_pasta("", cx);
         ide.lembrar_inicio(cx);
@@ -1069,7 +1057,7 @@ impl Ide {
     fn soltar_aba(&mut self, a: &ArrastoAba, window: &mut Window, cx: &mut Context<Self>) {
         self.arrasto = None;
         let alvo = self.alvo.take();
-        // a sessão (ou o terminal comum) vinda do painel de baixo ou da janela solta: vira uma aba ali
+        // a sessão vinda do painel de baixo ou da janela solta: vira uma aba ali
         if a.de_fora() {
             if let Some(alvo) = alvo {
                 self.receber_de_fora(&a.id, alvo, cx);
@@ -1314,7 +1302,7 @@ impl Ide {
         }
         let caminho = self.abas[i].diff.is_none().then(|| self.abas[i].caminho.clone());
         // fica para "Reabrir aba fechada" (Ctrl+Shift+T)
-        let fechada = Fechada::da_aba(&self.abas, i, None);
+        let fechada = Fechada::da_aba(&self.abas, i);
         self.guardar_fechada(fechada);
         self.tirar_aba(i);
         // fechou (sem salvar) a última aba do arquivo: o texto não salvo guardado sai junto
@@ -1942,10 +1930,8 @@ impl Ide {
         let texto = ed.read(cx).selected_text().to_string();
         let caminho = a.caminho.clone();
         let a_caminho = a.caminho.clone();
-        let rodar = self.texto_do_editor_para_rodar(cx);
-        let sem_rodar = rodar.is_none();
         let fraca = cx.entity().downgrade();
-        let (f1, f2, f3) = (fraca.clone(), fraca.clone(), fraca);
+        let (f1, f2) = (fraca.clone(), fraca);
         let r2 = referencia.clone();
         let github = self.item_github_arquivo(&caminho, Some((ini, fim)), cx);
         let mut itens = vec![
@@ -1953,13 +1939,6 @@ impl Ide {
                 let _ = f1.update(cx, |ide: &mut Ide, cx| ide.mencionar(&caminho, Some((ini, fim)), w, cx));
             })
             .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::MencionarSelecao)),
-            ItemMenu::novo(tr!("Rodar no terminal"), move |w, cx| {
-                if let Some(t) = rodar.clone() {
-                    let _ = f3.update(cx, |ide: &mut Ide, cx| ide.rodar_no_terminal(t, w, cx));
-                }
-            })
-            .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::RodarSelecao))
-            .desativado(sem_rodar),
             ItemMenu::novo(tr!("Copiar referência"), move |_, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(r2.clone()));
                 let _ = f2.update(cx, |ide: &mut Ide, cx| {
@@ -2136,10 +2115,6 @@ impl Ide {
             cx.stop_propagation();
         } else if bate(cx, Acao::MencionarSelecao, k) {
             self.mencionar_selecao(window, cx);
-            cx.stop_propagation();
-        } else if bate(cx, Acao::RodarSelecao, k) && self.editor_em_foco(window, cx) {
-            // Ctrl+Shift+Enter (só com o foco no editor): o trecho, ou a linha do cursor, roda no terminal do painel
-            self.rodar_selecao(window, cx);
             cx.stop_propagation();
         } else if bate(cx, Acao::QuebraDeLinha, k) {
             crate::preferencias::Preferencias::mudar(cx, |p| p.quebra_de_linha = !p.quebra_de_linha);

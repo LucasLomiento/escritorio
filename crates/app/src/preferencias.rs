@@ -29,16 +29,8 @@ pub struct Preferencias {
     /// enquanto o `lugar_conversa` estiver vazio e continua sendo gravada (uma versão antiga lê só ela).
     pub terminal_embaixo: bool,
     /// Onde as sessões do Claude abrem (`lugar_conversa::Lugar`): "editor" (uma aba na área dos editores), "embaixo"
-    /// (uma aba do painel embaixo da IDE) ou "janela" (solta por cima da IDE). Vazio: o que diz o `terminal_embaixo`. Os
-    /// terminais comuns ficam sempre no painel.
+    /// (uma aba do painel embaixo da IDE) ou "janela" (solta por cima da IDE). Vazio: o que diz o `terminal_embaixo`.
     pub lugar_conversa: String,
-    /// O shell do terminal comum: vazio = automático; senão a chave de `sessoes::shells` ("pwsh", "gitbash", o caminho
-    /// no Linux…). Um que sumiu do computador volta ao automático.
-    pub shell: String,
-    /// Os terminais comuns guardados com as abas (no painel e no editor) cujo shell não existe mais ao reabrir o app
-    /// (reiniciou o computador, o guardião caiu) voltam como terminais novos, na mesma pasta, com o mesmo nome, shell,
-    /// cor e ícone, no mesmo lugar (o "persistent sessions" do VS Code). Desligado, essas abas saem.
-    pub restaurar_terminais: bool,
     /// Sessões abertas com o Remote Control do Claude Code (`--remote-control`): a conversa continua pelo app Claude no
     /// celular ou em claude.ai/code. O padrão do Novo agente, do Continuar conversa e de retomar.
     pub controle_remoto: bool,
@@ -59,8 +51,10 @@ pub struct Preferencias {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chrome: Option<bool>,
     /// Só no Windows: a pasta onde procurar instaladores novos (`Escritorio-<versão>-setup.exe`, ver `atualizacao`);
-    /// vazia = desligado. O app não procura versões na internet.
+    /// Quando escolhida, substitui as consultas ao GitHub.
     pub pasta_atualizacoes: String,
+    /// Consulta automática de releases públicas. O download sempre depende de um clique.
+    pub consultar_github: bool,
     /// O tema de cores (`tema::Origem`): vazio = automático (o Zed, se configurado; senão o VS Code, se instalado),
     /// "vscode" (o tema que o VS Code mostra), "vscode:<tema>" (um tema instalado no VS Code), "zed" ou "app".
     pub tema: String,
@@ -71,11 +65,12 @@ pub struct Preferencias {
     /// Mover arrastando na árvore da IDE pergunta antes ("Mover x para pasta?"), como o `explorer.confirmDragAndDrop`
     /// do VS Code; "Não perguntar de novo" desliga.
     pub confirmar_arrastar: bool,
-    /// O logo do app (`marca::Logo`): vazio ou "homeplate" (o home plate com o `>_`, o padrão) ou "campo" (o campo de beisebol).
-    pub logo: String,
-    /// Como os agentes aparecem: "jogadores" (jogadores de beisebol, o boné na cor do estado e uma jogada para cada
-    /// estado) ou "pessoas" (os bonecos do escritório). Outro valor (ou vazio) = jogadores.
+    /// Como os agentes aparecem: "pessoas" (os bonecos do escritório) ou "jogadores" (jogadores de beisebol, o boné na
+    /// cor do estado e uma jogada para cada estado). Outro valor (ou vazio) = pessoas.
     pub estilo_agentes: String,
+    /// Os ícones dos arquivos e pastas (`ide::icones`): "zed" (o tema de ícones do Zed, ou os de uma cor só na cor do
+    /// tema; o padrão, também sem a chave) ou "vscode" (os coloridos do Material Icon Theme).
+    pub icones_arquivos: String,
     /// Na caixa da conversa nativa, o Ctrl+Enter envia e o Enter quebra a linha (como o `useCtrlEnterToSend` da extensão
     /// do VS Code). Desligado (o padrão): o Enter envia e o Shift+Enter quebra a linha; o Ctrl+Enter também envia.
     pub enviar_com_ctrl_enter: bool,
@@ -120,7 +115,7 @@ pub struct OutrasIas {
     /// O guia que vai ao Claude Code (`--append-system-prompt`); vazio = o padrão (`ponte_ias::guia::GUIA_PADRAO`, que
     /// acompanha as versões do app).
     pub guia: String,
-    /// As ferramentas de imagem locais (`pixelizar_imagem` e `comparar_imagens`, sem IA). Sem a chave: ligadas (ver
+    /// As ferramentas de imagem locais (`pixelizar_imagem` e `comparar_imagens`, sem IA). Sem a chave: desligadas (ver
     /// [`OutrasIas::imagens_locais`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imagens_locais: Option<bool>,
@@ -263,9 +258,10 @@ impl OutrasIas {
         ponte_ias::Modo::da_chave(&self.da(ia).modo)
     }
 
-    /// As ferramentas de imagem locais estão ligadas? (Ligadas por padrão.)
+    /// As ferramentas de imagem locais estão ligadas? (Desligadas por padrão: ligadas, toda sessão ganha o servidor MCP
+    /// do app e o guia no prompt.)
     pub fn imagens_locais(&self) -> bool {
-        self.imagens_locais.unwrap_or(true)
+        self.imagens_locais.unwrap_or(false)
     }
 
     /// O controle do computador está ligado? (Ligado por padrão; só vale onde há como, ver `ponte_ias::computador`.)
@@ -318,7 +314,7 @@ impl OutrasIas {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), shell: String::new(), restaurar_terminais: true, controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), modelo_inicial: String::new(), esforco_inicial: String::new(), chrome: None, pasta_atualizacoes: String::new(), tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, logo: String::new(), estilo_agentes: "jogadores".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), modelo_inicial: String::new(), esforco_inicial: String::new(), chrome: None, pasta_atualizacoes: String::new(), consultar_github: true, tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, estilo_agentes: "pessoas".into(), icones_arquivos: "zed".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
     }
 }
 
@@ -338,6 +334,10 @@ fn arquivo() -> std::path::PathBuf {
 }
 
 impl Preferencias {
+    pub fn pasta_de_atualizacao(&self) -> &str {
+        if cfg!(windows) { self.pasta_atualizacoes.trim() } else { "" }
+    }
+
     pub fn carregar() -> Preferencias {
         std::fs::read_to_string(arquivo()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
@@ -351,11 +351,6 @@ impl Preferencias {
         if std::fs::write(&tmp, serde_json::to_vec_pretty(self).unwrap_or_default()).is_ok() {
             let _ = std::fs::rename(&tmp, &arq);
         }
-    }
-
-    /// O logo escolhido (o campo, se vazio ou desconhecido).
-    pub fn logo(&self) -> crate::marca::Logo {
-        crate::marca::Logo::da_chave(&self.logo)
     }
 
     /// As sessões novas abrem na conversa nativa (e não no terminal)?
@@ -394,35 +389,36 @@ impl Preferencias {
         self.terminal_embaixo = crate::lugar_conversa::terminal_embaixo(l);
     }
 
-    /// Os agentes aparecem como jogadores de beisebol (e não como as pessoas do escritório)?
+    /// Os agentes aparecem como jogadores de beisebol (e não como as pessoas do escritório, o padrão)?
     pub fn jogadores(&self) -> bool {
-        self.estilo_agentes != "pessoas"
+        self.estilo_agentes == "jogadores"
+    }
+
+    /// Os ícones dos arquivos são os coloridos do VS Code (e não os do Zed, o padrão)?
+    pub fn icones_do_vscode(&self) -> bool {
+        self.icones_arquivos == "vscode"
     }
 
     pub fn global(cx: &App) -> &Preferencias {
         cx.global::<Preferencias>()
     }
 
-    /// Muda e grava. Mudar o idioma troca o texto de todas as janelas na hora; mudar o logo, a marca e os ícones.
+    /// Muda e grava. Mudar o idioma troca o texto de todas as janelas na hora.
     pub fn mudar(cx: &mut App, f: impl FnOnce(&mut Preferencias)) {
         let mut p = cx.global::<Preferencias>().clone();
-        let (idioma, logo, jogadores) = (p.idioma.clone(), p.logo(), p.jogadores());
+        let (idioma, jogadores, icones) = (p.idioma.clone(), p.jogadores(), p.icones_do_vscode());
         f(&mut p);
         p.gravar();
         let mudou_idioma = p.idioma != idioma;
-        let mudou_logo = p.logo() != logo;
-        let mudou_estilo = p.jogadores() != jogadores;
+        let mudou_estilo = p.jogadores() != jogadores || p.icones_do_vscode() != icones;
         nucleo::conversa::definir_nomes_das_ias(p.outras_ias.nomes_das_ias());
         cx.set_global(p);
         if mudou_idioma {
             aplicar_idioma(cx);
         }
-        // o idioma troca o texto e o estilo dos agentes troca os bonecos em todas as janelas
+        // o idioma troca o texto, o estilo dos agentes troca os bonecos e o dos ícones, os ícones, em todas as janelas
         if mudou_idioma || mudou_estilo {
             cx.refresh_windows();
-        }
-        if mudou_logo {
-            crate::marca::aplicar(cx);
         }
     }
 }
@@ -491,25 +487,27 @@ mod testes {
     }
 
     #[test]
-    fn estilo_dos_agentes_jogadores_por_padrao() {
-        assert!(Preferencias::default().jogadores());
-        // as preferências de antes não têm a chave: jogadores
+    fn estilo_dos_agentes_pessoas_por_padrao() {
+        assert!(!Preferencias::default().jogadores());
+        // as preferências de antes não têm a chave: as pessoas do escritório
         let antigas: Preferencias = serde_json::from_str(r#"{"volume": 30}"#).unwrap();
-        assert!(antigas.jogadores());
-        let pessoas: Preferencias = serde_json::from_str(r#"{"estiloAgentes": "pessoas"}"#).unwrap();
-        assert!(!pessoas.jogadores());
-        assert_eq!(serde_json::to_value(&pessoas).unwrap()["estiloAgentes"], "pessoas");
+        assert!(!antigas.jogadores());
+        let jogadores: Preferencias = serde_json::from_str(r#"{"estiloAgentes": "jogadores"}"#).unwrap();
+        assert!(jogadores.jogadores());
+        assert_eq!(serde_json::to_value(&jogadores).unwrap()["estiloAgentes"], "jogadores");
     }
 
     #[test]
-    fn restaurar_terminais_ligado_por_padrao_e_nas_preferencias_antigas() {
-        assert!(Preferencias::default().restaurar_terminais);
-        // as de uma versão anterior não têm a chave: fica ligado
-        let antigas: Preferencias = serde_json::from_str(r#"{"shell": "pwsh"}"#).unwrap();
-        assert!(antigas.restaurar_terminais);
-        let desligado: Preferencias = serde_json::from_str(r#"{"restaurarTerminais": false}"#).unwrap();
-        assert!(!desligado.restaurar_terminais);
-        assert_eq!(serde_json::to_value(&desligado).unwrap()["restaurarTerminais"], false);
+    fn icones_do_zed_por_padrao() {
+        assert!(!Preferencias::default().icones_do_vscode());
+        // as preferências de antes não têm a chave: os do Zed
+        let antigas: Preferencias = serde_json::from_str(r#"{"volume": 30}"#).unwrap();
+        assert!(!antigas.icones_do_vscode());
+        let vscode: Preferencias = serde_json::from_str(r#"{"iconesArquivos": "vscode"}"#).unwrap();
+        assert!(vscode.icones_do_vscode());
+        assert_eq!(serde_json::to_value(&vscode).unwrap()["iconesArquivos"], "vscode");
+        let outro: Preferencias = serde_json::from_str(r#"{"iconesArquivos": "bobagem"}"#).unwrap();
+        assert!(!outro.icones_do_vscode());
     }
 
     #[test]
@@ -548,12 +546,12 @@ mod testes {
         // os ajustes do servidor
         let a = parte.outras_ias.ajustes(std::path::PathBuf::from("/d/outras-ias"), "en", Default::default());
         assert_eq!((a.gemini.modo, a.chatgpt.modo, a.chatgpt.limite_diario, a.idioma.as_str()), (Modo::Pedir, Modo::Desligado, 3, "en"));
-        // as ferramentas de imagem locais: ligadas sem a chave; desligadas, vão desligadas ao servidor
-        assert!(p.outras_ias.imagens_locais() && a.ferramentas_de_imagem);
+        // as ferramentas de imagem locais: desligadas sem a chave; ligadas, vão ligadas ao servidor
+        assert!(!p.outras_ias.imagens_locais() && !a.ferramentas_de_imagem);
         assert!(!j["outrasIas"].as_object().unwrap().contains_key("imagensLocais"));
-        let sem: Preferencias = serde_json::from_str(r#"{"outrasIas": {"imagensLocais": false}}"#).unwrap();
-        assert!(!sem.outras_ias.imagens_locais());
-        assert!(!sem.outras_ias.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default()).ferramentas_de_imagem);
+        let com: Preferencias = serde_json::from_str(r#"{"outrasIas": {"imagensLocais": true}}"#).unwrap();
+        assert!(com.outras_ias.imagens_locais());
+        assert!(com.outras_ias.ajustes(std::path::PathBuf::from("/d"), "pt", Default::default()).ferramentas_de_imagem);
         // o controle do computador e o Claude in Chrome: ligados sem a chave; desligados, vão desligados
         assert!(p.outras_ias.controle_do_computador() && a.controle_do_computador && p.chrome());
         // o servidor sabe o PID deste app (que sai da frente das ações no controle do computador)

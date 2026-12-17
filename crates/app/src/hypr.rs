@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::process::Command;
 
 /// Título da janela até ela estar no lugar (a regra do Hyprland casa por ele).
-pub const TITULO: &str = "Terminal · Bullpen";
+pub const TITULO: &str = "Terminal · Office";
 /// A classe (app_id) das janelas deste app.
 pub const CLASSE: &str = "escritorio-rs";
 
@@ -69,10 +69,14 @@ fn gravar_geometria(g: &Geometria) {
 }
 
 pub fn no_hyprland() -> bool {
-    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+    // os testes nunca mexem nas janelas de verdade
+    !cfg!(test) && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
 }
 
 fn hyprctl(args: &[&str]) -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
     let o = Command::new("hyprctl").args(args).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
@@ -196,6 +200,25 @@ pub fn a_vista(endereco: &str) -> bool {
     c["workspace"]["id"].as_i64().is_some_and(|id| abertas.contains(&id))
 }
 
+/// O título da janela principal: "Office", ou "(3) Office" com avisos.
+fn titulo_da_principal(t: &str) -> bool {
+    let resto = match t.strip_prefix('(').and_then(|r| r.split_once(") ")) {
+        Some((n, resto)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => resto,
+        _ => t,
+    };
+    resto == "Office"
+}
+
+/// Foca a janela principal deste processo (o Hyprland troca para a área de trabalho dela); `false` se não achou.
+pub fn focar_principal() -> bool {
+    let pid = i64::from(std::process::id());
+    let Some(c) = json(&["-j", "clients"]).into_iter().find(|c| c["pid"].as_i64() == Some(pid) && titulo_da_principal(c["title"].as_str().unwrap_or(""))) else {
+        return false;
+    };
+    let Some(endereco) = c["address"].as_str() else { return false };
+    lua(&format!("hl.dispatch(hl.dsp.focus({{ window = {} }}))", lua_str(&format!("address:{endereco}"))))
+}
+
 /// Sobe entre as flutuantes, sem foco (pedir foco leva o cursor junto no Hyprland).
 pub fn subir(endereco: &str) {
     lua(&format!("hl.dispatch(hl.dsp.window.alter_zorder({{ mode = \"top\", window = {} }}))", lua_str(&format!("address:{endereco}"))));
@@ -209,5 +232,14 @@ mod testes {
     fn string_de_lua_escapa_aspas_e_quebras() {
         assert_eq!(lua_str(r#"a"b\c"#), r#""a\"b\\c""#);
         assert_eq!(lua_str("um\ndois"), "\"um dois\"");
+    }
+
+    #[test]
+    fn titulo_da_janela_principal() {
+        assert!(titulo_da_principal("Office"));
+        assert!(titulo_da_principal("(3) Office"));
+        assert!(!titulo_da_principal("Terminal · Office"));
+        assert!(!titulo_da_principal("() Office"));
+        assert!(!titulo_da_principal("(a) Office"));
     }
 }

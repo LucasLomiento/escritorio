@@ -3,7 +3,7 @@
 //! dele. Relida a cada 2 s enquanto aberta (o Claude pode marcar nesse meio tempo).
 
 use super::*;
-use crate::tarefas::vista::{cabecalho_dia, caixa, cor_da_urgencia, feitas_do_dia, troca};
+use crate::tarefas::vista::{cabecalho_dia, caixa, caixa_colorida, cor_da_urgencia, feitas_do_dia, troca};
 use crate::tarefas::{self as tf, Lista, Urgencia};
 use std::path::PathBuf;
 
@@ -203,7 +203,9 @@ impl Principal {
                         .child(div().font_weight(FontWeight::NORMAL).text_size(px(ui * 0.75)).text_color(t.fraco).child(do_projeto.len().to_string()))
                         .into_any_element(),
                 );
-                let caixa_de = |i: usize| caixa(SharedString::from(format!("feita-caixa:{k}:{i}")), true, false, t).on_click(cx.listener(move |this, _, _, cx| this.marcar_de_fora(k, i, cx))).into_any_element();
+                let caixa_de = |i: usize, cor: gpui::Hsla| {
+                    caixa_colorida(SharedString::from(format!("feita-caixa:{k}:{i}")), true, false, cor, t).on_click(cx.listener(move |this, _, _, cx| this.marcar_de_fora(k, i, cx))).into_any_element()
+                };
                 out.extend(feitas_do_dia(&p.lista, &do_projeto, &k.to_string(), &caixa_de, t, ui).into_iter().map(|e| div().pl(px(12.)).child(e).into_any_element()));
             }
         }

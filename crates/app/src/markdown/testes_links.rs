@@ -10,7 +10,7 @@ const RESPOSTA: &str = "- Fiz a primeira versão da **bandeja modular para baixo
 
 fn cores() -> CoresMd {
     let c = gpui::hsla(0., 0., 0.8, 1.);
-    CoresMd { forte: c, codigo: c, link: gpui::hsla(0.6, 0.8, 0.6, 1.), linha: c, linha_forte: c, apagado: c, marca: c, bloco_texto: c, titulo2: c }
+    CoresMd { codigo_fundo: c, forte: c, codigo: c, link: gpui::hsla(0.6, 0.8, 0.6, 1.), linha: c, linha_forte: c, apagado: c, marca: c, bloco_texto: c, titulo2: c }
 }
 
 struct Resposta {

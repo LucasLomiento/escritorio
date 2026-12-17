@@ -1,5 +1,6 @@
 //! Menu de contexto (port do `abrirMenu` de `client/src/ide/fora.ts`): itens com atalho opcional, desativados e
-//! separadores; abre no ponto do clique e, sem espaço, para a esquerda/para cima. Clique fora ou Esc fecha.
+//! separadores; abre no ponto do clique e, sem espaço, para a esquerda/para cima. Clique fora ou Esc fecha; ↑ ↓ marcam
+//! um item e Enter escolhe (quem abre o menu repassa as teclas: [`Menu::mover`], [`Menu::acao_ativa`]).
 
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
@@ -17,8 +18,8 @@ pub enum ItemMenu {
     Sep,
 }
 
-/// O que aparece antes do texto de um item: uma bolinha de cor (o menu das cores da aba do terminal), um ícone (`icons/…`
-/// do gpui-kit, na cor dada) ou o espaço vazio de um (o "Sem cor" e o "Padrão", alinhados com os outros).
+/// O que aparece antes do texto de um item: uma bolinha de cor (a IA de cada "Nova sessão com"), um ícone (`icons/…`
+/// do gpui-kit, na cor dada) ou o espaço vazio de um (alinhado com os outros).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Simbolo {
     Cor(gpui::Hsla),
@@ -67,11 +68,37 @@ pub struct Menu {
     pub x: f32,
     pub y: f32,
     pub itens: Vec<ItemMenu>,
+    /// O item marcado pelo teclado.
+    pub ativo: Option<usize>,
 }
 
 impl Menu {
     pub fn novo(x: f32, y: f32, itens: Vec<ItemMenu>) -> Self {
-        Menu { x, y, itens }
+        Menu { x, y, itens, ativo: None }
+    }
+
+    /// ↑ (`passo` -1) ou ↓ (+1): marca o item ativo anterior ou seguinte, dando a volta; sem nenhum marcado, o primeiro
+    /// (ou o último, subindo). Pula separadores e desativados.
+    pub fn mover(&mut self, passo: isize) {
+        let ativos: Vec<usize> = self.itens.iter().enumerate().filter(|(_, it)| matches!(it, ItemMenu::Item { desativado: false, .. })).map(|(i, _)| i).collect();
+        if ativos.is_empty() {
+            return;
+        }
+        let n = ativos.len() as isize;
+        let prox = match self.ativo.and_then(|a| ativos.iter().position(|&i| i == a)) {
+            None if passo < 0 => n - 1,
+            None => 0,
+            Some(p) => (p as isize + passo).rem_euclid(n),
+        };
+        self.ativo = Some(ativos[prox as usize]);
+    }
+
+    /// A ação do item marcado pelo teclado (Enter).
+    pub fn acao_ativa(&self) -> Option<Acao> {
+        match self.itens.get(self.ativo?)? {
+            ItemMenu::Item { desativado: false, acao, .. } => Some(acao.clone()),
+            _ => None,
+        }
     }
 
     /// Tamanho aproximado (para caber na tela): 28 px por item, 9 por separador, largura pelo texto mais comprido.
@@ -130,7 +157,7 @@ pub fn render(m: &Menu, t: &Tema, largura: f32, altura: f32, fechar: impl Fn(&mu
         .on_mouse_down_out(move |_, w, cx| f_fora(w, cx))
         .children(m.itens.iter().enumerate().map(|(i, it)| match it {
             ItemMenu::Sep => div().h(px(1.)).mx(px(2.)).my(px(4.)).bg(t.linha).into_any_element(),
-            ItemMenu::Item { rotulo, atalho, desativado, dica: _, simbolo, acao } => {
+            ItemMenu::Item { rotulo, atalho, desativado, dica, simbolo, acao } => {
                 let (acao, f) = (acao.clone(), fechar.clone());
                 let des = *desativado;
                 let seletor = format!("menu:{rotulo}");
@@ -147,6 +174,9 @@ pub fn render(m: &Menu, t: &Tema, largura: f32, altura: f32, fechar: impl Fn(&mu
                     .rounded(px(5.))
                     .whitespace_nowrap()
                     .text_color(if des { t.apagado } else { t.texto })
+                    .when(m.ativo == Some(i), |d| d.bg(t.hover))
+                    // o porquê do item desativado (ou um detalhe do item), com o mouse em cima
+                    .when_some(dica.clone(), |d, x| d.tooltip(crate::dica::dica(x)))
                     .when(!des, |d| {
                         d.hover(|d| d.bg(t.hover)).on_click(move |_, w, cx| {
                             f(w, cx);
@@ -159,4 +189,32 @@ pub fn render(m: &Menu, t: &Tema, largura: f32, altura: f32, fechar: impl Fn(&mu
             }
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn menu() -> Menu {
+        let nada = |_: &mut Window, _: &mut App| {};
+        Menu::novo(0., 0., vec![ItemMenu::novo("a", nada), ItemMenu::Sep, ItemMenu::novo("b", nada).desativado(true), ItemMenu::novo("c", nada)])
+    }
+
+    #[test]
+    fn setas_pulam_separador_e_desativado_e_dao_a_volta() {
+        let mut m = menu();
+        assert!(m.acao_ativa().is_none());
+        m.mover(1);
+        assert_eq!(m.ativo, Some(0));
+        m.mover(1);
+        assert_eq!(m.ativo, Some(3));
+        m.mover(1);
+        assert_eq!(m.ativo, Some(0));
+        m.mover(-1);
+        assert_eq!(m.ativo, Some(3));
+        assert!(m.acao_ativa().is_some());
+        let mut m = menu();
+        m.mover(-1);
+        assert_eq!(m.ativo, Some(3));
+    }
 }

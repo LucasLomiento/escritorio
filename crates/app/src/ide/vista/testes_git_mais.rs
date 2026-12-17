@@ -420,11 +420,14 @@ fn abas_do_lado_sao_icones_com_o_numero() {
     escrever(&d, "n.txt", "n\n");
     let mut cx = TestAppContext::single();
     let (ide, vcx) = abrir_painel(&mut cx, &d);
-    // as abas são botões pequenos, só com o ícone (as palavras foram para a dica), lado a lado
+    // as abas são botões pequenos, só com o ícone (as palavras foram para a dica), lado a lado; o das alterações leva o
+    // número ao lado do ícone (não por cima dele)
     for id in ["ide-p-arquivos", "ide-p-buscar", "ide-p-alteracoes", "ide-p-historico", "ide-p-tarefas"] {
         let c = caixa(vcx, id.to_string());
-        assert!(f32::from(c.size.width) <= 32. && f32::from(c.size.height) <= 32., "{id}: {c:?}");
+        let largura = if id == "ide-p-alteracoes" { 56. } else { 32. };
+        assert!(f32::from(c.size.width) <= largura && f32::from(c.size.height) <= 32., "{id}: {c:?}");
     }
+    assert!(caixa(vcx, "ide-p-alteracoes".into()).size.width > caixa(vcx, "ide-p-arquivos".into()).size.width, "o número fica ao lado");
     let (a, b) = (caixa(vcx, "ide-p-arquivos".into()), caixa(vcx, "ide-p-alteracoes".into()));
     assert!(a.right() < b.left());
     // clicar troca o painel, como antes

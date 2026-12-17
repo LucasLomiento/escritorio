@@ -34,10 +34,10 @@ impl Conversa {
         false
     }
 
-    /// Rola a lista da conversa até o prompt anterior (ou o próximo). `false`: a lista não está à vista (um terminal
-    /// na frente, a tela inteira do Claude) ou não há para onde ir.
+    /// Rola a lista da conversa até o prompt anterior (ou o próximo). `false`: a lista não está à vista (a tela inteira
+    /// do Claude) ou não há para onde ir.
     pub(super) fn ir_para_prompt(&mut self, para_cima: bool, cx: &mut Context<Self>) -> bool {
-        if self.shell_atual.is_some() || (self.claude_na_tela() && self.filtro_efetivo() == Filtro::Tudo) {
+        if self.claude_na_tela() && self.filtro_efetivo() == Filtro::Tudo {
             return false;
         }
         let prompts: Vec<usize> = self.visiveis.iter().enumerate().filter(|(_, it)| eh_prompt(it)).map(|(i, _)| i).collect();
@@ -51,7 +51,6 @@ impl Conversa {
     /// Põe o foco na caixa desta conversa (a nativa) ou no terminal do Claude. `false`: não há sessão viva aqui.
     pub fn focar_caixa(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(p) = self.pty.clone().filter(|p| p.exited_at.is_none() && !p.shell) else { return false };
-        self.shell_atual = None;
         if !p.nativo {
             self.focar_claude(window, cx);
             cx.notify();

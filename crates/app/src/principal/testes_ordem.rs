@@ -24,7 +24,8 @@ fn soltar_em(vcx: &mut VisualTestContext, de: &str, em: &str) {
 #[gpui::test]
 fn projetos_e_conversas_mudam_de_ordem_arrastando(cx: &mut TestAppContext) {
     let base = tempfile::tempdir().unwrap();
-    for d in ["a/Um", "b/Dois", "c/Tres", "a/Um/sub1", "a/Um/sub2"] {
+    // o Um é um repositório git: o sub1 e o sub2 ficam dentro dele (os subprojetos)
+    for d in ["a/Um", "b/Dois", "c/Tres", "a/Um/sub1", "a/Um/sub2", "a/Um/.git"] {
         std::fs::create_dir_all(base.path().join(d)).unwrap();
     }
     let mut s = snapshot(&base.path().join("a/Um"), &["ag1", "ag2", "ag3"]);

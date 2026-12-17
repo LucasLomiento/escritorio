@@ -1089,7 +1089,6 @@ pub fn montar(l: &TemaLido, fontes: Fontes) -> Tema {
         vc_apagado: k(&["gitDecoration.deletedResourceForeground"]).unwrap_or(erro),
         vc_conflito: k(&["gitDecoration.conflictingResourceForeground"]).unwrap_or(erro),
         vc_ignorado: k(&["gitDecoration.ignoredResourceForeground"]).unwrap_or(fraco),
-        vc_modificado_fundo: Hsla { a: 0.15, ..vc_modificado },
         painel: sobre(k(&["sideBar.background"]).unwrap_or(janela), base),
         abas: sobre(k(&["editorGroupHeader.tabsBackground"]).unwrap_or(janela), base),
         aba_ativa: sobre(k(&["tab.activeBackground"]).unwrap_or(janela), base),

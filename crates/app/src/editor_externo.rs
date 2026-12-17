@@ -377,10 +377,12 @@ mod testes {
         let c = com(true, &[], std::slice::from_ref(&subl), |s| comando(Editor::Outro, r#""C:\Program Files\Sublime Text\subl.exe" -n"#, s));
         assert_eq!(programa(c), (subl, vec!["-n".into()], true));
         // `code` escrito à mão no Windows: o Code.exe ao lado do code.cmd
-        let bin = Path::new(r"D:\VSCode\bin");
+        // (as pastas montadas com `join`, para a de cima ser a pasta de cima também no Linux)
+        let raiz = Path::new(r"D:\VSCode");
+        let bin = raiz.join("bin");
         let p = bin.display().to_string();
-        let c = com(true, &[("PATH", p.as_str())], &[bin.join("code.cmd"), Path::new(r"D:\VSCode").join("code.exe")], |s| comando(Editor::Outro, "code --new-window", s));
-        assert_eq!(programa(c), (Path::new(r"D:\VSCode").join("code.exe"), vec!["--new-window".into()], true));
+        let c = com(true, &[("PATH", p.as_str())], &[bin.join("code.cmd"), raiz.join("code.exe")], |s| comando(Editor::Outro, "code --new-window", s));
+        assert_eq!(programa(c), (raiz.join("code.exe"), vec!["--new-window".into()], true));
         // ESCRITORIO_EDITOR ganha da escolha
         let vars = [("ESCRITORIO_EDITOR", "nvim-qt"), ("PATH", "/usr/bin")];
         let c = com(false, &vars, &[PathBuf::from("/usr/bin/code")], |s| comando(Editor::VsCode, "", s));

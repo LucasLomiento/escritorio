@@ -9,7 +9,10 @@ use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext};
 
 /// Uma pasta temporária com estes arquivos (caminho, conteúdo) e pastas.
 fn sala(arquivos: &[(&str, &str)], pastas: &[&str]) -> tempfile::TempDir {
-    let d = tempfile::tempdir().unwrap();
+    // no mesmo disco da lixeira de teste (`target/teste/lixeira`): de um /tmp em tmpfs, mover para lá falharia
+    let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/teste/arvore");
+    std::fs::create_dir_all(&base).unwrap();
+    let d = tempfile::tempdir_in(&base).unwrap();
     for p in pastas {
         std::fs::create_dir_all(d.path().join(p)).unwrap();
     }

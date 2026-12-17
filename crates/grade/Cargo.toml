@@ -1,0 +1,14 @@
+[package]
+name = "grade"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# A grade do terminal com o ⚠️ largo: usada pelo terminal da interface e pela tela do guardião das sessões, para os dois
+# contarem as colunas como o Claude Code conta. Sem gpui.
+
+[dependencies]
+alacritty_terminal = "0.26"
+# a mesma versão do alacritty_terminal: a largura de cada caractere sai igual à do Term
+unicode-width = "0.2"

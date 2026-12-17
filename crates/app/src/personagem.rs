@@ -195,7 +195,7 @@ pub fn render(e: &EditorPersonagem, custom: bool, jogo: Option<(arte::Jogada, u6
                 .flex()
                 .items_end()
                 .gap(px(12.))
-                .child(div().id("char-previa").debug_selector(|| "char-previa".into()).flex_none().rounded(px(4.)).bg(gpui::rgba(0xffffff0a)).child(img(previa).w(px(96.)).h(px(136.))))
+                .child(div().id("char-previa").debug_selector(|| "char-previa".into()).flex_none().rounded(px(4.)).bg(t.tinta(0.04)).child(img(previa).w(px(96.)).h(px(136.))))
                 .child(
                     div()
                         .flex()

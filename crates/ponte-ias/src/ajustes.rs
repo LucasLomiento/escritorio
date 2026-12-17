@@ -151,7 +151,7 @@ impl Ia {
         }
     }
 
-    /// O nome completo da ferramenta como o Claude Code a mostra (`mcp__bullpen__pedir_ao_gemini`).
+    /// O nome completo da ferramenta como o Claude Code a mostra (`mcp__office__pedir_ao_gemini`).
     pub fn ferramenta_mcp(self) -> String {
         format!("mcp__{}__{}", crate::SERVIDOR, self.ferramenta())
     }
@@ -636,7 +636,7 @@ pub struct Ajustes {
     /// computador. Sem o campo (um app de antes dele), desligado; o app manda o que está nas Configurações.
     #[serde(default)]
     pub controle_do_computador: bool,
-    /// O PID do Bullpen que abriu a sessão: no controle do computador, ele sai da frente antes de um clique ou de uma
+    /// O PID do Office que abriu a sessão: no controle do computador, ele sai da frente antes de um clique ou de uma
     /// tecla que cairia nele (ver [`crate::computador`]). 0: um app de antes, sem ele.
     #[serde(skip_serializing_if = "eh_zero_u32")]
     pub pid_do_app: u32,
@@ -831,7 +831,7 @@ pub(crate) mod testes {
 
     #[test]
     fn nomes_chaves_e_ferramentas() {
-        assert_eq!(Ia::Gemini.ferramenta_mcp(), "mcp__bullpen__pedir_ao_gemini");
+        assert_eq!(Ia::Gemini.ferramenta_mcp(), "mcp__office__pedir_ao_gemini");
         assert_eq!(Ia::da_ferramenta("pedir_ao_chatgpt"), Some(Ia::Chatgpt));
         assert_eq!(Ia::da_ferramenta("outra"), None);
         assert_eq!(Ia::da_ferramenta("pedir_ao_nemotron"), Some(Ia::Nemotron));
@@ -854,7 +854,8 @@ pub(crate) mod testes {
         assert_eq!((a.variavel(Ia::Nemotron), a.variavel(Ia::Chatgpt), a.variavel(Ia::Gemini)), (Some("NVIDIA_API_KEY"), None, None));
         assert_eq!(Ia::Gemini.pagina_de_instalacao(), "https://antigravity.google/docs/install/");
         assert_eq!(Cli::do_caminho(Ia::Gemini, Path::new("/home/x/.local/bin/agy")), Cli::Antigravity);
-        assert_eq!(Cli::do_caminho(Ia::Gemini, Path::new(r"C:\Users\x\AppData\Local\agy\bin\AGY.exe")), Cli::Antigravity);
+        // com barras normais, que o Windows também aceita: o teste vale igual no Linux
+        assert_eq!(Cli::do_caminho(Ia::Gemini, Path::new("C:/Users/x/AppData/Local/agy/bin/AGY.exe")), Cli::Antigravity);
         assert_eq!(Cli::do_caminho(Ia::Gemini, Path::new("/usr/bin/gemini")), Cli::GeminiCli);
         assert_eq!(Cli::do_caminho(Ia::Gemini, Path::new(r"C:\npm\gemini.cmd")), Cli::GeminiCli);
         assert_eq!(Cli::do_caminho(Ia::Chatgpt, Path::new("/usr/bin/codex")), Cli::Codex);
@@ -1105,7 +1106,7 @@ pub(crate) mod testes {
         let ia = Ia::da_chave("exemplo_aj").unwrap();
         assert_eq!(a.todas(), [Ia::Chatgpt, Ia::Gemini, Ia::Nemotron, ia]);
         assert_eq!((a.nome(ia), a.variavel(ia), ia.nome(), ia.ferramenta()), ("Exemplo IA", Some("EXEMPLO_API_KEY"), "Exemplo Aj", "pedir_ao_exemplo_aj"));
-        assert_eq!(ia.ferramenta_mcp(), "mcp__bullpen__pedir_ao_exemplo_aj");
+        assert_eq!(ia.ferramenta_mcp(), "mcp__office__pedir_ao_exemplo_aj");
         assert_eq!(Ia::da_ferramenta("pedir_ao_exemplo_aj"), Some(ia));
         assert_eq!(Ia::da_ferramenta("pedir_ao_nunca_cadastrada_xyz"), None);
         assert_eq!(Cli::do_caminho(ia, &codex), Cli::Codex);

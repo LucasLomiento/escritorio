@@ -146,6 +146,17 @@ pub fn unpin_room(file: &Path, path: &str) -> bool {
     gravar(file, obj, &resto).is_ok()
 }
 
+/// A sala está no arquivo? Arquivo ilegível conta como sim (não dá para garantir que saiu).
+pub fn pinned_in_file(file: &Path, path: &str) -> bool {
+    let json = match super::ler_json(file) {
+        Ok(Some(j)) => j,
+        Ok(None) => return false,
+        Err(_) => return true,
+    };
+    let alvo = normalize_cwd(path);
+    json.get("rooms").and_then(Value::as_array).is_some_and(|list| list.iter().any(|item| e_a_sala(item, &alvo)))
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -259,5 +270,17 @@ mod testes {
         // a mesma pasta escrita de outro jeito (no Windows, a letra minúscula) não repete
         assert_eq!(pin_room(&arquivo, esperado, None, None), Ok(false));
         assert!(unpin_room(&arquivo, pasta));
+    }
+
+    #[test]
+    fn esta_no_arquivo_conta_o_ilegivel_como_sim() {
+        let tmp = PastaTemp::nova();
+        let arquivo = tmp.dir.join("pinned-rooms.json");
+        assert_eq!(pin_room(&arquivo, "/p/b", None, None), Ok(true));
+        assert!(pinned_in_file(&arquivo, "/p/b/"));
+        assert!(!pinned_in_file(&arquivo, "/p/a"));
+        assert!(!pinned_in_file(&tmp.dir.join("nao-existe.json"), "/p/b"));
+        fs::write(&arquivo, "{ quebrado").unwrap();
+        assert!(pinned_in_file(&arquivo, "/p/b"));
     }
 }

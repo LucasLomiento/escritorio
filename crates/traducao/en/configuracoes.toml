@@ -23,17 +23,16 @@
 "Mostrar uso das contas" = "Show account usage"
 "Cartões com o uso de 5 horas e da semana de cada conta, na barra de cima." = "Cards with each account's 5-hour and weekly usage, in the top bar."
 "Mostrar sempre as sessões de fora" = "Always show outside sessions"
-"Sessões do Claude abertas fora do Bullpen (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa." = "Claude sessions opened outside Bullpen (in a system terminal) join the sidebar on their own. When off, they wait in the icon in the top corner, which asks whether to import them."
+"Sessões do Claude abertas fora do Office (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa." = "Claude sessions opened outside Office (in a system terminal) join the sidebar on their own. When off, they wait in the icon in the top corner, which asks whether to import them."
 
 # Aparência
 "Tema de cores" = "Color Theme"
-"Logo do app" = "App logo"
-"Campo" = "Field"
-"Home plate" = "Home plate"
-"O desenho da barra de cima, da janela e das notificações. O ícone do programa, dos atalhos e do instalador é sempre o home plate." = "The picture on the top bar, the window and the notifications. The program, shortcut and installer icon is always the home plate."
 "Jogadores" = "Players"
 "Pessoas" = "People"
 "Estilo dos agentes" = "Agent style"
+"Ícones dos arquivos" = "File icons"
+"Na árvore de arquivos, nas abas, na busca e nas alterações. Zed: o tema de ícones do seu Zed ({nome}). VS Code: os coloridos do Material Icon Theme." = "In the file tree, tabs, search and changes. Zed: your Zed icon theme ({nome}). VS Code: the colorful Material Icon Theme."
+"Na árvore de arquivos, nas abas, na busca e nas alterações. Zed: ícones de uma cor só, na cor do tema, como os do Zed (com um tema de ícones de extensão escolhido no Zed, os dele). VS Code: os coloridos do Material Icon Theme." = "In the file tree, tabs, search and changes. Zed: single-color icons in the theme color, like Zed's (with an extension icon theme chosen in Zed, its icons). VS Code: the colorful Material Icon Theme."
 "Como os agentes aparecem na barra lateral, no painel do agente e no editor do personagem. Jogadores: jogadores de beisebol com o boné na cor do estado e uma jogada para cada um (rebatendo trabalhando, correndo esperando o shell, pedindo tempo quando precisa de você, no banco parado). Pessoas: os bonecos do escritório. As peças escolhidas no editor valem nos dois." = "How agents look in the sidebar, the agent panel and the character editor. Players: baseball players with a cap in the color of their state and a play for each one (batting while working, running while waiting for the shell, calling time when they need you, on the bench when idle). People: the office characters. The pieces chosen in the editor apply to both."
 "Seguir o {editor} ({tema})" = "Follow {editor} ({tema})"
 "Seguir o {editor}" = "Follow {editor}"
@@ -43,7 +42,7 @@
 "{tipo} · extensão" = "{tipo} · extension"
 "As cores da interface, do editor e do terminal, a fonte e a altura da linha do editor vêm do VS Code (com as personalizações do settings.json dele). Mudou lá, muda aqui." = "The colors of the interface, editor and terminal, and the editor's font and line height come from VS Code (with the customizations in its settings.json). Change them there and they change here."
 "As cores e as fontes vêm do settings.json do Zed. Mudou lá, muda aqui." = "Colors and fonts come from Zed's settings.json. Change them there and they change here."
-"As cores do Bullpen." = "Bullpen's own colors."
+"As cores do Office." = "Office's own colors."
 "{texto} (as cores que o servidor de linguagem dá a parâmetros, propriedades, constantes…, como no VS Code)." = "{texto} (the colors the language server gives to parameters, properties, constants…, as in VS Code)."
 
 # Editor
@@ -63,12 +62,6 @@
 
 # Terminal
 "Onde as conversas do Claude abrem" = "Where Claude conversations open"
-"Como no VS Code. Na aba do editor, cada sessão numa aba ao lado dos arquivos, em qualquer grupo (sem projeto aberto na IDE, no painel de baixo). No painel de baixo, embaixo do editor, numa aba ao lado dos terminais. Na janela solta, por cima da IDE. Uma sessão já aberta em algum lugar volta para a frente ali; \"Mover para\", na barra da conversa, e o arrastar da aba levam só ela para outro lugar. Os terminais comuns ficam sempre no painel de baixo, que abre e fecha com {tecla}." = "As in VS Code. In an editor tab, each session in its own tab next to the files, in any group (with no project open in the IDE, in the bottom panel). In the bottom panel, below the editor, in a tab next to the terminals. In a floating window, over the IDE. A session already open somewhere is brought to the front there; \"Move to\", on the conversation bar, and dragging its tab move just that one somewhere else. Plain terminals always stay in the bottom panel, which {tecla} opens and closes."
-"Shell do terminal" = "Terminal shell"
-"O programa que o terminal comum abre." = "The program a plain terminal opens."
-"Abre {programa}." = "Opens {programa}."
-"Automático: o PowerShell 7, se houver; senão o Windows PowerShell ou o Prompt de Comando. Vale para os terminais abertos depois." = "Automatic: PowerShell 7 if installed; otherwise Windows PowerShell or Command Prompt. Applies to terminals opened afterwards."
-"Automático: o shell da variável SHELL (senão o bash). Vale para os terminais abertos depois." = "Automatic: the shell in the SHELL variable (otherwise bash). Applies to terminals opened afterwards."
 
 # Sessões
 "Abrir sessões em" = "Open sessions in"
@@ -91,12 +84,12 @@
 "Claude in Chrome" = "Claude in Chrome"
 "As sessões abrem com o --chrome do Claude Code: o agente usa o seu Chrome (abre páginas, clica, preenche, lê o console), com a extensão Claude in Chrome instalada nele e a sua conta. Sem a extensão, nada muda. Vale para as sessões abertas depois." = "Sessions open with Claude Code's --chrome: the agent uses your Chrome (opens pages, clicks, fills in forms, reads the console), with the Claude in Chrome extension installed there and your account. Without the extension, nothing changes. Applies to sessions opened afterwards."
 "O modo das conversas novas (Novo agente, Nova sessão e o + do projeto), no terminal e na conversa. No padrão do Claude Code, vale o defaultMode das configurações dele. Uma conversa retomada volta com o modo, o Remote Control, o modelo e o esforço que tinha." = "The mode for new conversations (New agent, New session and the project's +), in the terminal and in the conversation. With the Claude Code default, its own defaultMode setting applies. A resumed conversation comes back with the mode, Remote Control, model and effort it had."
-"Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Bullpen, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta." = "Where Claude sessions open. In the terminal, the full Claude Code, with its screen and all its commands. In the conversation, a chat drawn by Bullpen, like the VS Code extension: message box, / commands, permission cards, mode, model and phone access. Applies to sessions opened afterwards; the \"Open in terminal\" / \"Open in conversation\" button switches an open session."
+"Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Office, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta." = "Where Claude sessions open. In the terminal, the full Claude Code, with its screen and all its commands. In the conversation, a chat drawn by Office, like the VS Code extension: message box, / commands, permission cards, mode, model and phone access. Applies to sessions opened afterwards; the \"Open in terminal\" / \"Open in conversation\" button switches an open session."
 
 # Celular, Avisos e Sons
-"Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Bullpen. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Remote Control embaixo da caixa liga e desliga)." = "Opens sessions with Claude Code's Remote Control, so you can continue the conversation in the Claude app on your phone or at claude.ai/code. Claude Code makes the connection, not Bullpen. Applies to sessions opened afterwards, in the terminal and in the conversation (New agent has the option too; in the conversation, the Remote Control button below the message box turns it on and off)."
+"Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Office. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Remote Control embaixo da caixa liga e desliga)." = "Opens sessions with Claude Code's Remote Control, so you can continue the conversation in the Claude app on your phone or at claude.ai/code. Claude Code makes the connection, not Office. Applies to sessions opened afterwards, in the terminal and in the conversation (New agent has the option too; in the conversation, the Remote Control button below the message box turns it on and off)."
 "Notificações do sistema" = "System notifications"
-"Avisa quando alguém precisa de você ou conclui e a janela do Bullpen está em segundo plano." = "Notifies you when someone needs you or finishes while the Bullpen window is in the background."
+"Avisa quando alguém precisa de você ou conclui e a janela do Office está em segundo plano." = "Notifies you when someone needs you or finishes while the Office window is in the background."
 "Sons de aviso" = "Notification sounds"
 "Um sino quando alguém precisa de você e um estalo quando uma tarefa termina." = "A bell when someone needs you and a click when a task finishes."
 "Volume" = "Volume"
@@ -129,19 +122,21 @@
 
 # Atualizações
 "Pasta das atualizações" = "Updates folder"
-"O app não procura versões na internet: ele olha esta pasta (por exemplo target\\pacote do seu clone, onde o pacote\\windows\\gerar.ps1 deixa o instalador). Ao abrir e a cada 30 minutos." = "The app doesn't look for versions on the internet: it checks this folder (for example target\\pacote in your clone, where pacote\\windows\\gerar.ps1 puts the installer). On startup and every 30 minutes."
-"Nenhuma pasta escolhida: desligado." = "No folder chosen: off."
 "Escolher pasta…" = "Choose Folder…"
-"Limpar" = "Clear"
 "Procurar agora" = "Check Now"
 "Versão atual: {versao}" = "Current version: {versao}"
+"Ver no GitHub" = "View on GitHub"
+"O Office procura instaladores nesta pasta ao abrir e a cada 30 minutos. Enquanto a pasta estiver selecionada, o Office não consulta o GitHub." = "Office checks this folder for installers at startup and every 30 minutes. While a folder is selected, Office skips GitHub checks."
+"O Office consulta as versões estáveis no GitHub. Se você aceitar, ele baixa o pacote deste sistema, confere o SHA-256, instala e abre de novo." = "Office checks GitHub for stable releases. If you agree, it downloads the package for this system, verifies its SHA-256, installs it and reopens."
+"Procurar atualizações automaticamente" = "Check for updates automatically"
+"Consultar o GitHub ao abrir o Office e a cada 30 minutos. Você pode usar “Procurar agora” mesmo com esta opção desligada." = "Check GitHub at startup and every 30 minutes. You can still use “Check Now” when this is off."
+"Voltar ao GitHub" = "Switch Back to GitHub"
+"Para atualizar por uma pasta local, escolha onde ficam o instalador Escritorio-<versão>-setup.exe e o arquivo .sha256." = "To update from a local folder, choose the one containing the Escritorio-<version>-setup.exe installer and its .sha256 file."
 
 # Sobre
-"Uso pessoal: roda só neste computador e não fala com nenhum serviço de fora." = "Personal use: runs only on this computer and doesn't talk to any outside service."
+"O Office roda neste computador, sem conta nem telemetria. Você controla a consulta ao GitHub em Atualizações." = "Office runs on this computer without an account or telemetry. You control GitHub checks under Updates."
 
 # Terminal: restaurar os terminais
-"Restaurar terminais ao abrir o app" = "Restore terminals when the app opens"
-"Como o \"persistent sessions\" do VS Code. Fechar o app deixa os terminais rodando e eles voltam com a tela. Quando um terminal guardado não existe mais (o computador reiniciou, o processo caiu), ele volta como um terminal novo, na mesma pasta, com o mesmo nome, shell, cor e ícone, no mesmo lugar do painel ou do editor, com a linha \"Sessão restaurada\" em cima. Desligado, essas abas saem." = "Like VS Code's \"persistent sessions\". Closing the app leaves the terminals running and they come back with their screen. When a saved terminal no longer exists (the computer restarted, the process crashed), it comes back as a new terminal, in the same folder, with the same name, shell, color and icon, in the same place in the panel or the editor, with a \"Session restored\" line on top. Off, those tabs are removed."
 
 [atalhos.rs e atalhos/editor.rs: os atalhos de teclado e a ajuda]
 "sem tecla" = "no key"
@@ -177,7 +172,6 @@
 "Git" = "Git"
 "Abrir ou fechar a ajuda" = "Open or close the help"
 "Reabrir a aba fechada" = "Reopen closed tab"
-"Dividir o terminal comum em foco" = "Split the focused plain terminal"
 "Buscar no terminal" = "Find in the terminal"
 "Copiar a seleção do terminal" = "Copy the terminal selection"
 "Colar no terminal" = "Paste into the terminal"
@@ -188,7 +182,6 @@
 "Dividir o editor à direita" = "Split the editor to the right"
 "Ir para a próxima aba do grupo" = "Go to the next tab in the group"
 "Ir para a aba anterior do grupo" = "Go to the previous tab in the group"
-"Rodar o trecho selecionado (ou a linha do cursor) no terminal" = "Run the selected snippet (or the cursor line) in the terminal"
 "Substituir no arquivo aberto" = "Replace in the open file"
 "Mostrar as ações de código" = "Show code actions"
 "Ir para a definição" = "Go to definition"
@@ -203,7 +196,7 @@
 "Apagar as linhas (no VS Code, Ctrl+Shift+K, que aqui vai para a caixa da conversa)" = "Delete lines (Ctrl+Shift+K in VS Code, which here goes to the conversation box)"
 "Selecionar a linha (de novo: mais uma)" = "Select line (again: one more)"
 "Inserir uma linha abaixo" = "Insert line below"
-"Inserir uma linha acima (no VS Code, Ctrl+Shift+Enter, que aqui roda o trecho)" = "Insert line above (Ctrl+Shift+Enter in VS Code, which here runs the selection)"
+"Inserir uma linha acima" = "Insert line above"
 "Mais um cursor na próxima ocorrência" = "Add cursor at next match"
 "Um cursor em cada ocorrência" = "Select all matches"
 "Ir para o par do colchete" = "Go to matching bracket"
@@ -230,3 +223,4 @@
 "Atalhos de teclado" = "Keyboard Shortcuts"
 "Teclas de cada ação" = "Keys for each action"
 "Como o Keyboard Shortcuts do VS Code: troque a tecla de qualquer atalho do app. Vale na hora; só as teclas trocadas ficam gravadas, em atalhos.json na pasta de dados." = "Like VS Code's Keyboard Shortcuts: change the key of any app shortcut. It applies right away; only the changed keys are saved, in atalhos.json in the data folder."
+"Como no VS Code. Na aba do editor, cada sessão numa aba ao lado dos arquivos, em qualquer grupo (sem projeto aberto na IDE, no painel de baixo). No painel de baixo, embaixo do editor, numa aba, e o painel abre e fecha com {tecla}. Na janela solta, por cima da IDE. Uma sessão já aberta em algum lugar volta para a frente ali; \"Mover para\", no ⋯ da barra da conversa, e o arrastar da aba levam só ela para outro lugar." = "Like VS Code. In an editor tab, each session in a tab next to the files, in any group (with no project open in the IDE, in the bottom panel). In the bottom panel, below the editor, in a tab; the panel opens and closes with {tecla}. In the floating window, over the IDE. A session already open somewhere comes to the front there; \"Move to\", in the ⋯ of the conversation bar, and dragging the tab take just that one to another place."

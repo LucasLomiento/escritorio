@@ -1,6 +1,6 @@
 //! Onde as sessões do Claude (o terminal do Claude ou a conversa nativa) abrem na janela, como a extensão do Claude
-//! no VS Code: uma aba na área dos editores da IDE, uma aba do painel embaixo da IDE ou uma janela solta por cima dela
-//! (os terminais comuns ficam sempre no painel). Só a lógica: a escolha guardada nas preferências (com a de antes,
+//! no VS Code: uma aba na área dos editores da IDE, uma aba do painel embaixo da IDE ou uma janela solta por cima dela.
+//! Só a lógica: a escolha guardada nas preferências (com a de antes,
 //! `terminalEmbaixo`, valendo enquanto não houver a nova) e o lugar de fato (a aba do editor precisa da IDE aberta).
 //! Onde cada sessão está fica com a principal (`principal/lugares.rs`).
 
@@ -9,7 +9,7 @@
 pub enum Lugar {
     /// Uma aba na área dos editores da IDE (em qualquer grupo).
     Editor,
-    /// Uma aba do painel embaixo da IDE, junto dos terminais comuns (como o painel do VS Code).
+    /// Uma aba do painel embaixo da IDE (como o painel do VS Code).
     Embaixo,
     /// A janela solta por cima da IDE (móvel, redimensionável e maximizável; uma sessão por vez).
     Janela,
@@ -38,15 +38,6 @@ impl Lugar {
             Lugar::Editor => tr!("Aba do editor"),
             Lugar::Embaixo => tr!("Painel de baixo"),
             Lugar::Janela => tr!("Janela solta"),
-        }
-    }
-
-    /// O ícone (do gpui-kit) do lugar.
-    pub fn icone(self) -> &'static str {
-        match self {
-            Lugar::Editor => "panels-top-left",
-            Lugar::Embaixo => "panel-bottom",
-            Lugar::Janela => "picture-in-picture-2",
         }
     }
 }

@@ -147,9 +147,8 @@ impl Escritorio {
             let a2 = adotados.clone();
             std::thread::spawn(move || {
                 s2.adotar();
-                // as sessões de outras IAs cujo guardião morreu (o computador reiniciou) voltam novas, na mesma pasta,
-                // como os terminais (a mesma preferência)
-                s2.restaurar_outras_ias(crate::preferencias::Preferencias::carregar().restaurar_terminais);
+                // as sessões de outras IAs cujo guardião morreu (o computador reiniciou) voltam novas, na mesma pasta
+                s2.restaurar_outras_ias(true);
                 a2.store(true, std::sync::atomic::Ordering::SeqCst);
             });
             Fonte::Nucleo(nucleo, sessoes, snap)
@@ -371,10 +370,6 @@ fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, po
     // tipo, montado na hora, e o arquivo onde ficam as abertas (para voltarem depois de reiniciar o computador)
     cfg.programa_de_outra_ia = Some(Arc::new(crate::outras_ias::programa_da_sessao));
     cfg.outras_ias_guardadas = Some(dados.join("sessoes-de-outras-ias.json"));
-    cfg.escolha_de_shell = Some(Arc::new(|| {
-        let chave = crate::preferencias::Preferencias::carregar().shell;
-        sessoes::shells::escolher(&chave, &sessoes::shells::Sistema::deste_computador()).map(|o| (o.programa, o.args))
-    }));
     let s0 = snap.clone();
     cfg.nome_remoto = Some(Arc::new(move |_cwd: &str, agente: Option<&str>| -> Option<String> {
         let s = s0.lock().ok()?;
@@ -389,7 +384,8 @@ fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, po
     cfg.agente = Some(Arc::new(move |id: &str| {
         let s = s1.lock().ok()?;
         let a = s.agents.iter().find(|a| a.id == id)?;
-        let cwd = s.rooms.iter().find(|r| r.id == a.room_id).map(|r| r.path.clone());
+        // a pasta da conversa (levada para outra sala, ela é retomada onde começou)
+        let cwd = a.cwd.clone().or_else(|| s.rooms.iter().find(|r| r.id == a.room_id).map(|r| r.path.clone()));
         Some(sessoes::AgenteRef {
             id: a.id.clone(),
             principal: a.kind == AgentKind::Main,

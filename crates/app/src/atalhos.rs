@@ -7,8 +7,8 @@
 //! Dois jeitos de a tecla chegar à ação, como antes:
 //! - à mão (`Tipo::Manual`): quem já tratava a tecla (o `on_key_down` da janela e da IDE, os `intercept_keystrokes`
 //!   do painel e da caixa da conversa, o terminal) pergunta ao registro com [`bate`], no mesmo lugar e na mesma ordem
-//!   de antes (a ordem importa: o Ctrl+J passa na frente do terminal, o Ctrl+Shift+5 só vale com um terminal comum em
-//!   foco, o Ctrl+D do microfone grava enquanto a tecla fica apertada);
+//!   de antes (a ordem importa: o Ctrl+J passa na frente do terminal, o Ctrl+D do microfone grava enquanto a tecla
+//!   fica apertada);
 //! - pelas ações da GPUI (`Tipo::Gpui`): as do editor (as do servidor de linguagem e as do próprio editor do gpui-kit),
 //!   religadas no keymap a cada mudança (as do app com uma marca; as do gpui-kit trocadas com um `Unbind` da padrão).
 //!
@@ -35,10 +35,10 @@ pub enum Acao {
     AlternarFeed,
     MeuDia,
     TerminalDoAgente,
+    MoverAgente,
     ProximoPedido,
     AlternarPainel,
     ReabrirAba,
-    DividirTerminal,
     TerminalBuscar,
     TerminalCopiar,
     TerminalColar,
@@ -53,7 +53,6 @@ pub enum Acao {
     AbaAnterior,
     QuebraDeLinha,
     MencionarSelecao,
-    RodarSelecao,
     BuscarNoArquivo,
     SubstituirNoArquivo,
     IrParaDefinicao,
@@ -302,6 +301,7 @@ const COLAR_NO_TERMINAL: &[Padrao] = if cfg!(windows) { &[p("ctrl-shift-v"), p("
 pub const DEFS: &[Def] = &[
     def!(BuscarAgente, "app.focus_search", tm!("Buscar agente, projeto, grupo ou conta"), Geral, Janela, [p("/")]),
     def!(TerminalDoAgente, "app.toggle_agent_terminal", tm!("Abrir ou fechar o terminal do agente selecionado"), Geral, Janela, [p("t")]),
+    def!(MoverAgente, "app.move_agent", tm!("Mover o agente selecionado para outro projeto"), Geral, Janela, [p("m")]),
     def!(ProximoPedido, "app.next_request", tm!("Ir até o próximo pedido de permissão ou pergunta"), Geral, Janela, [p("p")]),
     def!(MeuDia, "app.toggle_my_day", tm!("Meu dia: para onde foi o tempo (trabalhando, esperando você...)"), Geral, Janela, [p("d")]),
     def!(AlternarLateral, "app.toggle_sidebar", tm!("Mostrar ou ocultar o painel lateral"), Geral, Janela, [p("[")]),
@@ -311,13 +311,12 @@ pub const DEFS: &[Def] = &[
     def!(
         AlternarPainel,
         "panel.toggle",
-        tm!("Abrir ou fechar o terminal (sem nenhum, abre um na pasta do projeto)"),
+        tm!("Abrir ou fechar o painel de baixo, com as sessões do Claude"),
         Painel,
         Global,
         [pt("ctrl-`", "shift"), Padrao { tecla: "ctrl-'", tolera: "shift", oculta: true }, p("ctrl-j")]
     ),
     def!(ReabrirAba, "tab.reopen_closed", tm!("Reabrir a aba fechada"), Painel, Global, [p("ctrl-shift-t")]),
-    def!(DividirTerminal, "terminal.split", tm!("Dividir o terminal comum em foco"), Painel, Terminal, [p("ctrl-shift-5")]),
     def!(TerminalBuscar, "terminal.find", tm!("Buscar no terminal"), Terminal, Terminal, [p("ctrl-f")]),
     def!(TerminalCopiar, "terminal.copy", tm!("Copiar a seleção do terminal"), Terminal, Terminal, [p("ctrl-shift-c"), pt("ctrl-insert", "alt")]),
     Def { acao: Acao::TerminalColar, id: "terminal.paste", nome: tm!("Colar no terminal"), categoria: Categoria::Terminal, contexto: Contexto::Terminal, padrao: COLAR_NO_TERMINAL, tipo: Tipo::Manual },
@@ -332,7 +331,6 @@ pub const DEFS: &[Def] = &[
     def!(AbaAnterior, "ide.previous_tab", tm!("Ir para a aba anterior do grupo"), Ide, Ide, [pt("ctrl-shift-tab", "cmd")]),
     def!(QuebraDeLinha, "editor.toggle_word_wrap", tm!("Ligar ou desligar a quebra de linha do editor"), Editor, Ide, [pt("alt-z", "cmd")]),
     def!(MencionarSelecao, "editor.mention_selection", tm!("Mandar o trecho selecionado no editor para o terminal da sessão"), Editor, Ide, [pt("ctrl-shift-.", "alt-cmd")]),
-    def!(RodarSelecao, "editor.run_selection", tm!("Rodar o trecho selecionado (ou a linha do cursor) no terminal"), Editor, Editor, [pt("ctrl-shift-enter", "cmd")]),
     def!(BuscarNoArquivo, "editor.find", tm!("Buscar no arquivo aberto"), Editor, Editor, [p("ctrl-f")], buscar_no_arquivo, NO_CAMPO, true),
     def!(SubstituirNoArquivo, "editor.replace", tm!("Substituir no arquivo aberto"), Editor, Editor, [p("ctrl-h")], substituir_no_arquivo, NO_CAMPO, true),
     def!(AcoesDeCodigo, "editor.code_actions", tm!("Mostrar as ações de código"), Editor, Editor, [p("ctrl-.")], acoes_de_codigo, NO_CAMPO, true),
@@ -348,7 +346,7 @@ pub const DEFS: &[Def] = &[
     def!(ApagarLinha, "editor.delete_lines", tm!("Apagar as linhas (no VS Code, Ctrl+Shift+K, que aqui vai para a caixa da conversa)"), Editor, Editor, [p("ctrl-alt-k")], do_editor::apagar, NO_EDITOR, false),
     def!(SelecionarLinha, "editor.expand_line_selection", tm!("Selecionar a linha (de novo: mais uma)"), Editor, Editor, [p("ctrl-l")], do_editor::selecionar, NO_EDITOR, false),
     def!(InserirLinhaAbaixo, "editor.insert_line_below", tm!("Inserir uma linha abaixo"), Editor, Editor, [p("ctrl-enter")], do_editor::inserir_abaixo, NO_EDITOR, false),
-    def!(InserirLinhaAcima, "editor.insert_line_above", tm!("Inserir uma linha acima (no VS Code, Ctrl+Shift+Enter, que aqui roda o trecho)"), Editor, Editor, [p("ctrl-alt-enter")], do_editor::inserir_acima, NO_EDITOR, false),
+    def!(InserirLinhaAcima, "editor.insert_line_above", tm!("Inserir uma linha acima"), Editor, Editor, [p("ctrl-shift-enter"), p("ctrl-alt-enter")], do_editor::inserir_acima, NO_EDITOR, false),
     def!(ProximaOcorrencia, "editor.add_selection_to_next_match", tm!("Mais um cursor na próxima ocorrência"), Editor, Editor, [p("ctrl-d")], do_editor::proxima, NO_EDITOR, false),
     def!(TodasAsOcorrencias, "editor.select_all_matches", tm!("Um cursor em cada ocorrência"), Editor, Editor, [p("ctrl-shift-l")], do_editor::todas, NO_EDITOR, false),
     def!(IrParaColchete, "editor.jump_to_bracket", tm!("Ir para o par do colchete"), Editor, Editor, [p("ctrl-shift-\\")], do_editor::colchete, NO_EDITOR, false),
@@ -867,7 +865,7 @@ pub fn rotulo(cx: &App, a: Acao) -> String {
     de(cx).rotulo(a)
 }
 
-/// O texto com a tecla entre parênteses no fim ("Dividir o terminal (Ctrl+Shift+5)"); sem tecla, só o texto.
+/// O texto com a tecla entre parênteses no fim ("Abrir o Git (Ctrl+Shift+G)"); sem tecla, só o texto.
 pub fn com_tecla(cx: &App, texto: &str, a: Acao) -> String {
     match rotulo(cx, a) {
         r if r.is_empty() => texto.to_string(),

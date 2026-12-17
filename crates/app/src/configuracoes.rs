@@ -1,7 +1,6 @@
 //! As Configurações (port de `client/src/ui/settings.ts` e `settings-sound.ts`), no jeito das do VS Code: uma janela
 //! grande no meio, com a busca em cima, as categorias à esquerda (Barra de cima, Barra lateral, Aparência, Editor,
-//! Sessões, Outras IAs, Terminal, Atalhos de teclado, Celular, Avisos, Sons, Idioma, Servidores de linguagem, Atualizações (só no
-//! Windows) e Sobre) e, à direita,
+//! Sessões, Outras IAs, Terminal, Atalhos de teclado, Celular, Avisos, Sons, Idioma, Servidores de linguagem, Atualizações e Sobre) e, à direita,
 //! os itens da categoria escolhida: "Categoria: **Título**", a descrição e o controle. Com a busca preenchida, os itens
 //! que batem (no título, na descrição ou no nome da categoria) de todas as categorias, agrupados.
 
@@ -185,21 +184,6 @@ fn dica_do_editor(editor: crate::editor_externo::Editor, livre: &str) -> String 
     }
 }
 
-/// Os shells do terminal comum achados neste computador (procurados uma vez: o painel pergunta a cada desenho).
-fn shells_achados() -> &'static [sessoes::shells::OpcaoShell] {
-    static ACHADOS: std::sync::OnceLock<Vec<sessoes::shells::OpcaoShell>> = std::sync::OnceLock::new();
-    ACHADOS.get_or_init(|| sessoes::shells::opcoes(&sessoes::shells::Sistema::deste_computador()))
-}
-
-/// Embaixo da escolha do shell: o que o Automático abre, ou com que programa abre o escolhido.
-fn dica_do_shell(chave: &str) -> String {
-    match shells_achados().iter().find(|o| o.chave == chave) {
-        Some(o) => trf!("Abre {programa}.", programa = format!("{}{}", o.programa.display(), if o.args.is_empty() { String::new() } else { format!(" {}", o.args.join(" ")) })),
-        None if cfg!(windows) => tr!("Automático: o PowerShell 7, se houver; senão o Windows PowerShell ou o Prompt de Comando. Vale para os terminais abertos depois.").into(),
-        None => tr!("Automático: o shell da variável SHELL (senão o bash). Vale para os terminais abertos depois.").into(),
-    }
-}
-
 /// Aparência: de onde vêm as cores (o VS Code, o Zed, as do app ou um tema do VS Code escolhido aqui).
 fn item_tema(t: &Tema, p: &Preferencias, cx: &App) -> Item {
     use crate::tema::{EstadoDoTema, Origem};
@@ -254,43 +238,13 @@ fn item_tema(t: &Tema, p: &Preferencias, cx: &App) -> Item {
     let dica = match e.origem {
         Some(Origem::VsCode(_)) => tr!("As cores da interface, do editor e do terminal, a fonte e a altura da linha do editor vêm do VS Code (com as personalizações do settings.json dele). Mudou lá, muda aqui."),
         Some(Origem::Zed) => tr!("As cores e as fontes vêm do settings.json do Zed. Mudou lá, muda aqui."),
-        _ => tr!("As cores do Bullpen."),
+        _ => tr!("As cores do Office."),
     };
     // o realce semântico (as cores do servidor de linguagem por cima do realce de sintaxe) segue o VS Code
     let s = s.when_some(e.semantico.filter(|_| matches!(e.origem, Some(Origem::VsCode(_)))), |s, texto| {
         s.child(pequeno(t, trf!("{texto} (as cores que o servidor de linguagem dá a parâmetros, propriedades, constantes…, como no VS Code).", texto)))
     });
     Item::novo(Categoria::Aparencia, tr!("Tema de cores"), dica, s)
-}
-
-/// Aparência: o logo do app (o campo ou o home plate), com o desenho de cada um no botão.
-fn item_logo(t: &Tema, p: &Preferencias) -> Item {
-    use crate::marca::Logo;
-    let atual = p.logo();
-    let opcoes = div().flex().gap(px(2.)).p(px(2.)).rounded(px(6.)).border_1().border_color(t.linha).children(Logo::TODOS.map(|l| {
-        let ativo = l == atual;
-        div()
-            .id(SharedString::from(format!("logo:{}", l.chave())))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .px(px(8.))
-            .py(px(3.))
-            .rounded(px(4.))
-            .cursor_pointer()
-            .when(ativo, |d| d.bg(t.selecionado).font_weight(FontWeight::SEMIBOLD))
-            .hover(|d| d.bg(t.hover))
-            .text_color(if ativo { t.texto } else { t.apagado })
-            .on_click(move |_, _, cx| Preferencias::mudar(cx, move |p| p.logo = l.chave().to_string()))
-            .child(gpui::img(l.imagem()).flex_none().size(px(16.)))
-            .child(l.nome())
-    }));
-    Item::novo(
-        Categoria::Aparencia,
-        tr!("Logo do app"),
-        tr!("O desenho da barra de cima, da janela e das notificações. O ícone do programa, dos atalhos e do instalador é sempre o home plate."),
-        div().flex().child(opcoes),
-    )
 }
 
 /// Os servidores de linguagem (a procura roda numa thread; a tela mostra o último resultado) e o `linguagens.json`.
@@ -318,6 +272,7 @@ pub fn procurar_servidores(cx: &mut App) {
 fn botao(t: &Tema, id: &str, texto: &str) -> gpui::Stateful<gpui::Div> {
     div()
         .id(SharedString::from(format!("config-botao-{id}")))
+        .debug_selector(|| format!("config-botao-{id}"))
         .flex_none()
         .px(px(10.))
         .py(px(3.))
@@ -395,60 +350,99 @@ fn itens_linguagens(t: &Tema, p: &Preferencias, renomear: &str) -> Vec<Item> {
     ]
 }
 
-/// Só no Windows: a atualização a partir de uma pasta (`crate::atualizacao`). `ao_instalar` segue para o aviso da
-/// janela principal (que pede confirmação com sessões abertas).
-fn item_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) -> Item {
-    use crate::principal::atualizacao_ui as au;
-    let pasta = p.pasta_atualizacoes.trim().to_string();
-    let ligada = !pasta.is_empty();
-    let s = div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(div().text_color(if ligada { t.texto } else { t.apagado }).child(if ligada { pasta } else { tr!("Nenhuma pasta escolhida: desligado.").into() }))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.))
-                .child(botao(t, "atualizacao-escolher", tr!("Escolher pasta…")).on_click(|_, _, cx| {
-                    let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr!("Escolher").into()) });
-                    cx.spawn(async move |cx| {
-                        // cancelar o diálogo não muda nada
-                        let Ok(Ok(Some(pastas))) = escolha.await else { return };
-                        let Some(pasta) = pastas.into_iter().next() else { return };
-                        cx.update(|cx| au::mudar_pasta(pasta.display().to_string(), cx));
-                    })
-                    .detach();
-                }))
-                .when(ligada, |d| {
-                    d.child(botao(t, "atualizacao-limpar", tr!("Limpar")).on_click(|_, _, cx| au::mudar_pasta(String::new(), cx)))
-                        .child(botao(t, "atualizacao-procurar", tr!("Procurar agora")).on_click(|_, _, cx| au::procurar(cx)))
-                }),
-        )
-        .child(pequeno(t, trf!("Versão atual: {versao}", versao = env!("CARGO_PKG_VERSION"))));
-    let s = if !ligada {
-        s
-    } else if au::procurando(cx) {
-        s.child(pequeno(t, tr!("Procurando…")))
-    } else if let Some(r) = au::resultado(cx) {
-        let cor = match &r {
-            crate::atualizacao::Resultado::Disponivel(_) => t.destaque,
-            crate::atualizacao::Resultado::Recusado { .. } | crate::atualizacao::Resultado::Erro(_) => t.erro,
+/// O GitHub é a fonte padrão. A pasta do Windows substitui a consulta de rede enquanto estiver escolhida.
+fn itens_atualizacoes(t: &Tema, p: &Preferencias, ao_instalar: Acao, cx: &App) -> Vec<Item> {
+    use crate::atualizacao::{Origem, Resultado, github};
+    use crate::principal::atualizacao_ui::{self as au, Etapa};
+
+    let pasta = p.pasta_de_atualizacao();
+    let local = !pasta.is_empty();
+    let etapa = au::etapa(cx);
+    let mut itens = Vec::new();
+    let mut s = div().flex().flex_col().gap(px(8.));
+    if local {
+        s = s.child(div().child(pasta.to_owned()));
+    }
+    let mut acoes = div().flex().flex_wrap().gap(px(8.));
+    if etapa == &Etapa::Procurando {
+        s = s.child(pequeno(t, tr!("Procurando…")));
+    } else if !etapa.ocupada() && etapa != &Etapa::Confirmar {
+        acoes = acoes.child(botao(t, "atualizacao-procurar", tr!("Procurar agora")).on_click(|_, _, cx| au::procurar_agora(cx)));
+    }
+    if etapa != &Etapa::Procurando && let Some(r) = au::resultado(cx) {
+        let cor = match r {
+            _ if matches!(etapa, Etapa::Falha(_)) => t.erro,
+            Resultado::Disponivel(_) => t.destaque,
+            Resultado::Recusado { .. } | Resultado::Erro(_) => t.erro,
             _ => t.apagado,
         };
-        let disponivel = matches!(r, crate::atualizacao::Resultado::Disponivel(_));
-        s.child(div().text_size(px(12.)).text_color(cor).child(r.texto()))
-            .when(disponivel, |d| d.child(div().flex().child(botao(t, "atualizacao-instalar", tr!("Instalar")).on_click(move |_, w, cx| ao_instalar(w, cx)))))
-    } else {
-        s
-    };
-    Item::novo(
+        let mut texto = r.texto();
+        if let Resultado::Disponivel(i) = r {
+            if let Some(estado) = etapa.texto(i.versao) {
+                texto = estado;
+            } else if let Origem::GitHub(pacote) = &i.origem {
+                texto = format!("{texto}  {}", au::tamanho(pacote));
+            }
+            if matches!(etapa, Etapa::Livre | Etapa::Falha(_)) {
+                let i = i.clone();
+                acoes = acoes.child(botao(t, "atualizacao-instalar", i.acao()).on_click(move |_, w, cx| {
+                    if au::oferta_atual(&i, cx) {
+                        ao_instalar(w, cx);
+                    }
+                }));
+            } else if matches!(etapa, Etapa::Baixando(_) | Etapa::Confirmar) {
+                acoes = acoes.child(botao(t, "atualizacao-cancelar", tr!("Cancelar")).on_click(|_, _, cx| au::cancelar(cx)));
+            }
+        }
+        s = s.child(div().text_size(px(12.)).text_color(cor).child(texto));
+    }
+    if !local {
+        let url = match au::resultado(cx) {
+            Some(Resultado::Disponivel(i)) if let Origem::GitHub(pacote) = &i.origem => pacote.notas(),
+            _ => github::RELEASES.to_owned(),
+        };
+        acoes = acoes.child(botao(t, "atualizacao-notas", tr!("Ver no GitHub")).on_click(move |_, _, cx| crate::links_ui::abrir(&url, true, None, cx)));
+    }
+    itens.push(Item::novo(
         Categoria::Atualizacoes,
-        tr!("Pasta das atualizações"),
-        tr!("O app não procura versões na internet: ele olha esta pasta (por exemplo target\\pacote do seu clone, onde o pacote\\windows\\gerar.ps1 deixa o instalador). Ao abrir e a cada 30 minutos."),
-        s,
-    )
+        trf!("Versão atual: {versao}", versao = env!("CARGO_PKG_VERSION")),
+        if local {
+            tr!("O Office procura instaladores nesta pasta ao abrir e a cada 30 minutos. Enquanto a pasta estiver selecionada, o Office não consulta o GitHub.")
+        } else {
+            tr!("O Office consulta as versões estáveis no GitHub. Se você aceitar, ele baixa o pacote deste sistema, confere o SHA-256, instala e abre de novo.")
+        },
+        s.child(acoes),
+    ));
+    if !local && !etapa.ocupada() && github::suportado() {
+        itens.push(Item::sim_nao(
+            Categoria::Atualizacoes,
+            tr!("Procurar atualizações automaticamente"),
+            tr!("Consultar o GitHub ao abrir o Office e a cada 30 minutos. Você pode usar “Procurar agora” mesmo com esta opção desligada."),
+            p.consultar_github,
+            |_, cx| au::configurar(cx, |p| p.consultar_github = !p.consultar_github),
+        ));
+    }
+    if cfg!(windows) && !etapa.ocupada() {
+        let botoes = div().flex().flex_wrap().gap(px(8.))
+            .child(botao(t, "atualizacao-escolher", tr!("Escolher pasta…")).on_click(|_, _, cx| {
+                let escolha = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr!("Escolher").into()) });
+                cx.spawn(async move |cx| {
+                    let Ok(Ok(Some(pastas))) = escolha.await else { return };
+                    let Some(pasta) = pastas.into_iter().next() else { return };
+                    cx.update(|cx| au::configurar(cx, |p| p.pasta_atualizacoes = pasta.display().to_string()));
+                }).detach();
+            }))
+            .when(local, |d| d.child(botao(t, "atualizacao-limpar", tr!("Voltar ao GitHub")).on_click(|_, _, cx| {
+                au::configurar(cx, |p| p.pasta_atualizacoes.clear());
+            })));
+        itens.push(Item::novo(
+            Categoria::Atualizacoes,
+            tr!("Pasta das atualizações"),
+            tr!("Para atualizar por uma pasta local, escolha onde ficam o instalador Escritorio-<versão>-setup.exe e o arquivo .sha256."),
+            botoes,
+        ));
+    }
+    itens
 }
 
 /// Outras IAs: como funciona, cada IA (o programa achado, o modo e o limite do dia) e o guia de quando delegar.
@@ -459,13 +453,13 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
     let mut v = vec![Item::novo(
         Categoria::OutrasIas,
         tr!("Como funciona"),
-        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt, pedir_ao_gemini, pedir_ao_nemotron e gerar_imagem (e uma pedir_ao_… para cada IA que você cadastrar em Suas IAs), de um servidor do Bullpen. Elas rodam os programas instalados neste computador, com as suas contas: o Bullpen não guarda senha nem chave e não fala com nenhum serviço (as chaves da NVIDIA e das suas IAs ficam em variáveis de ambiente suas, que só o Codex CLI lê). Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as sessões abertas depois; as já abertas continuam como estavam."),
+        tr!("O Claude Code ganha as ferramentas pedir_ao_chatgpt, pedir_ao_gemini, pedir_ao_nemotron e gerar_imagem (e uma pedir_ao_… para cada IA que você cadastrar em Suas IAs), de um servidor do Office. Elas rodam os programas instalados neste computador, com as suas contas. O Office não guarda senha nem chave e não fala diretamente com os serviços de IA (as chaves da NVIDIA e das suas IAs ficam em variáveis de ambiente suas, que só o Codex CLI lê). Cada chamada passa pela permissão do Claude Code. Desligadas ou sem o programa, o Claude Code abre como sempre. As mudanças valem para as próximas sessões."),
         pequeno(t, trf!("Cada chamada fica anotada em {arquivo}.", arquivo = registro.display())),
     )];
     v.push(item_planos(t, p));
     for ia in Ia::TODAS {
         let descricao = match ia {
-            Ia::Chatgpt => tr!("Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar, e gerar imagem (do plano Go para cima). O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only); a imagem fica na pasta do Codex e o Bullpen a copia para a pasta da sessão."),
+            Ia::Chatgpt => tr!("Uma segunda opinião numa revisão de código ou numa decisão difícil, ou outra solução para comparar, e gerar imagem (do plano Go para cima). O Claude Code chama o codex exec do seu Codex CLI, com a sua conta, só lendo os arquivos (o sandbox read-only); a imagem fica na pasta do Codex e o Office a copia para a pasta da sessão."),
             Ia::Gemini => tr!("Ler muita coisa de uma vez (um repositório inteiro, logs enormes, PDFs longos), entender PDF, vídeo e áudio, buscar informação atual na web e gerar imagem. O Claude Code chama o agy -p do seu Antigravity CLI, com a sua conta do Google, no modo plan (só lendo: sem editar arquivos nem rodar comandos); para gerar imagem, sem o plan, mas com a escrita de arquivos, os comandos, a web e o MCP negados. Para entrar, rode agy uma vez no terminal. Sem o agy, vai pelo gemini -p do Gemini CLI, que hoje só funciona com uma chave da API (e não gera imagem)."),
             _ => tr!("Trabalho em volume, mecânico ou com muita entrada: resumir logs longos, a saída de testes e builds ou muitos arquivos, traduzir, extrair e classificar, rascunhar textos padrão e mensagens de commit, uma opinião extra barata. Não serve para decisões difíceis de arquitetura, bugs sutis nem código de qualidade. O Claude Code chama o codex exec do seu Codex CLI apontado para a API da NVIDIA (o sandbox read-only), com a sua chave: o pedido e os arquivos lidos vão para os servidores da NVIDIA."),
         };
@@ -501,7 +495,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
                             .child(botao(t, "configurar-nemotron", tr!("Como configurar")).on_click(|_, _, cx| crate::links_ui::abrir(ponte_ias::ajustes::PAGINA_DA_NVIDIA, true, None, cx))),
                     )
                     .child(div().text_color(t.apagado).child(trf!(
-                        "Crie uma chave da API em build.nvidia.com (entre com a sua conta da NVIDIA e gere uma chave, que começa com nvapi-). No Windows, guarde-a como variável de ambiente do seu usuário: num terminal, rode setx {var} \"nvapi-...\" e reabra o Bullpen (a variável só chega aos programas abertos depois). O Bullpen não lê nem guarda a chave: quem a usa é o Codex CLI.",
+                        "Crie uma chave da API em build.nvidia.com (entre com a sua conta da NVIDIA e gere uma chave, que começa com nvapi-). No Windows, guarde-a como variável de ambiente do seu usuário: num terminal, rode setx {var} \"nvapi-...\" e reabra o Office (a variável só chega aos programas abertos depois). O Office não lê nem guarda a chave: quem a usa é o Codex CLI.",
                         var
                     )))
             }
@@ -614,7 +608,7 @@ fn itens_outras_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Camp
     v.push(Item::sim_nao(
         Categoria::OutrasIas,
         tr!("Ferramentas de imagem locais (pixelizar e comparar imagens)"),
-        tr!("O Claude Code ganha as ferramentas pixelizar_imagem (deixa uma imagem em pixel art limpo: a grade, a paleta e o fundo transparente) e comparar_imagens (acha o que mudou entre duas capturas de tela). Rodam só neste computador, sem nenhuma IA e sem contar nos limites do dia, e gravam só na pasta da sessão. Ligadas, o servidor do Bullpen vai às sessões mesmo com as IAs desligadas. Vale para as sessões abertas depois."),
+        tr!("O Claude Code ganha as ferramentas pixelizar_imagem (deixa uma imagem em pixel art limpo: a grade, a paleta e o fundo transparente) e comparar_imagens (acha o que mudou entre duas capturas de tela). Rodam só neste computador, sem nenhuma IA e sem contar nos limites do dia, e gravam só na pasta da sessão. Ligadas, o servidor do Office vai às sessões mesmo com as IAs desligadas. Vale para as sessões abertas depois."),
         p.outras_ias.imagens_locais(),
         |_, cx| Preferencias::mudar(cx, |p| p.outras_ias.imagens_locais = Some(!p.outras_ias.imagens_locais())),
     ));
@@ -840,7 +834,7 @@ fn item_suas_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Campos)
                 .when_some(rascunho.erro.clone(), |d, e| d.child(div().text_size(px(12.)).text_color(t.erro).child(e)))
                 .child(pequeno(
                     t,
-                    tr!("O endereço é o da API do serviço, sem o /responses (por exemplo https://api.exemplo.com/v1). A variável é o nome de uma variável de ambiente sua com a chave (por exemplo DEEPSEEK_API_KEY): no Windows, rode num terminal setx DEEPSEEK_API_KEY \"sua-chave\" e reabra o Bullpen. O nome da ferramenta (pedir_ao_…) sai do nome e não muda depois."),
+                    tr!("O endereço é o da API do serviço, sem o /responses (por exemplo https://api.exemplo.com/v1). A variável é o nome de uma variável de ambiente sua com a chave (por exemplo DEEPSEEK_API_KEY): no Windows, rode num terminal setx DEEPSEEK_API_KEY \"sua-chave\" e reabra o Office. O nome da ferramenta (pedir_ao_…) sai do nome e não muda depois."),
                 ))
                 .child(
                     div()
@@ -871,7 +865,7 @@ fn item_suas_ias(t: &Tema, p: &Preferencias, campos: &crate::outras_ias::Campos)
     Item::novo(
         Categoria::OutrasIas,
         tr!("Suas IAs"),
-        tr!("Outras IAs pelo seu Codex CLI: qualquer serviço que ofereça a Responses API da OpenAI (/v1/responses), porque a chamada passa pelo Codex CLI (os que só têm o Chat Completions não funcionam). A chave fica numa variável de ambiente que você cria; o Bullpen só confere se ela existe, sem ler nem guardar o valor. O pedido e os arquivos lidos vão para esse serviço. Cada uma vira uma ferramenta pedir_ao_… para o Claude Code, e em Quem faz o quê só entra se você escolher. Vale para as sessões abertas depois."),
+        tr!("Outras IAs pelo seu Codex CLI: qualquer serviço que ofereça a Responses API da OpenAI (/v1/responses), porque a chamada passa pelo Codex CLI (os que só têm o Chat Completions não funcionam). A chave fica numa variável de ambiente que você cria; o Office só confere se ela existe, sem ler nem guardar o valor. O pedido e os arquivos lidos vão para esse serviço. Cada uma vira uma ferramenta pedir_ao_… para o Claude Code, e em Quem faz o quê só entra se você escolher. Vale para as sessões abertas depois."),
         lista,
     )
 }
@@ -893,7 +887,7 @@ fn item_planos(t: &Tema, p: &Preferencias) -> Item {
     Item::novo(
         Categoria::OutrasIas,
         tr!("Seus planos"),
-        tr!("O plano que você tem em cada serviço. Ele decide quem o Bullpen recomenda para cada tarefa (em Quem faz o quê, mais abaixo) e o que o Claude fica sabendo de cada IA. Sem escolher, vale Gratuito se o programa está instalado e Nenhum se não está."),
+        tr!("O plano que você tem em cada serviço. Ele decide quem o Office recomenda para cada tarefa (em Quem faz o quê, mais abaixo) e o que o Claude fica sabendo de cada IA. Sem escolher, vale Gratuito se o programa está instalado e Nenhum se não está."),
         div()
             .flex()
             .flex_col()
@@ -1004,15 +998,14 @@ fn itens(
         v.push(Item::sim_nao(
             C::BarraLateral,
             tr!("Mostrar sempre as sessões de fora"),
-            tr!("Sessões do Claude abertas fora do Bullpen (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa."),
+            tr!("Sessões do Claude abertas fora do Office (num terminal do sistema) entram sozinhas na barra lateral. Desligado, elas esperam no ícone do canto de cima, que pergunta se importa."),
             todas,
             move |w, cx| ao_mostrar_todas(w, cx),
         ));
     }
     v.push(item_tema(t, p, cx));
-    v.push(item_logo(t, p));
     {
-        let opcoes = [("jogadores", tr!("Jogadores")), ("pessoas", tr!("Pessoas"))];
+        let opcoes = [("pessoas", tr!("Pessoas")), ("jogadores", tr!("Jogadores"))];
         let atual = if p.jogadores() { "jogadores" } else { "pessoas" };
         v.push(Item::novo(
             C::Aparencia,
@@ -1021,6 +1014,25 @@ fn itens(
             escolhas(t, "estilo-agentes", &opcoes, atual, |k, cx| {
                 let k = k.to_string();
                 Preferencias::mudar(cx, move |p| p.estilo_agentes = k)
+            }),
+        ));
+    }
+    {
+        // os nomes dos editores, iguais em todo idioma
+        let opcoes = [("zed", "Zed"), ("vscode", "VS Code")];
+        let atual = if p.icones_do_vscode() { "vscode" } else { "zed" };
+        let tema_do_zed = cx.try_global::<crate::ide::icones::IconesDoZed>().and_then(|z| z.0.para(t.escuro)).map(|t| t.nome.clone());
+        let descricao = match tema_do_zed {
+            Some(nome) => trf!("Na árvore de arquivos, nas abas, na busca e nas alterações. Zed: o tema de ícones do seu Zed ({nome}). VS Code: os coloridos do Material Icon Theme.", nome = nome),
+            None => tr!("Na árvore de arquivos, nas abas, na busca e nas alterações. Zed: ícones de uma cor só, na cor do tema, como os do Zed (com um tema de ícones de extensão escolhido no Zed, os dele). VS Code: os coloridos do Material Icon Theme.").to_string(),
+        };
+        v.push(Item::novo(
+            C::Aparencia,
+            tr!("Ícones dos arquivos"),
+            &descricao,
+            escolhas(t, "icones-arquivos", &opcoes, atual, |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.icones_arquivos = k)
             }),
         ));
     }
@@ -1067,7 +1079,7 @@ fn itens(
         v.push(Item::novo(
             C::Sessoes,
             tr!("Abrir sessões em"),
-            tr!("Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Bullpen, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta."),
+            tr!("Onde as sessões do Claude abrem. No terminal, o Claude Code inteiro, com a tela e todos os comandos dele. Na conversa, uma conversa desenhada pelo Office, como a extensão do VS Code: caixa de mensagem, comandos com /, cartões de permissão, modo, modelo e acesso pelo celular. Vale para as sessões abertas depois; o botão \"Abrir no terminal\" / \"Abrir na conversa\" troca uma sessão aberta."),
             escolhas(t, "abrir-sessoes", &opcoes, atual, |k, cx| {
                 let k = k.to_string();
                 Preferencias::mudar(cx, move |p| p.abrir_sessoes = k)
@@ -1165,7 +1177,7 @@ fn itens(
         v.push(Item::novo(
             C::Terminal,
             tr!("Onde as conversas do Claude abrem"),
-            trf!("Como no VS Code. Na aba do editor, cada sessão numa aba ao lado dos arquivos, em qualquer grupo (sem projeto aberto na IDE, no painel de baixo). No painel de baixo, embaixo do editor, numa aba ao lado dos terminais. Na janela solta, por cima da IDE. Uma sessão já aberta em algum lugar volta para a frente ali; \"Mover para\", na barra da conversa, e o arrastar da aba levam só ela para outro lugar. Os terminais comuns ficam sempre no painel de baixo, que abre e fecha com {tecla}.", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::AlternarPainel)),
+            trf!("Como no VS Code. Na aba do editor, cada sessão numa aba ao lado dos arquivos, em qualquer grupo (sem projeto aberto na IDE, no painel de baixo). No painel de baixo, embaixo do editor, numa aba, e o painel abre e fecha com {tecla}. Na janela solta, por cima da IDE. Uma sessão já aberta em algum lugar volta para a frente ali; \"Mover para\", no ⋯ da barra da conversa, e o arrastar da aba levam só ela para outro lugar.", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::AlternarPainel)),
             escolhas(t, "lugar-conversa", &opcoes, p.lugar().chave(), |k, cx| {
                 if let Some(l) = Lugar::de_chave(k) {
                     Preferencias::mudar(cx, move |p| p.mudar_lugar(l));
@@ -1173,32 +1185,6 @@ fn itens(
             }),
         ));
     }
-    {
-        // a escolha gravada que sumiu do computador aparece como Automático (é o que abre)
-        let shell = if shells_achados().iter().any(|o| o.chave == p.shell) { p.shell.as_str() } else { "" };
-        let opcoes: Vec<(&str, &str)> = std::iter::once(("", tr!("Automático"))).chain(shells_achados().iter().map(|o| (o.chave.as_str(), traducao::traduzir(&o.nome)))).collect();
-        v.push(Item::novo(
-            C::Terminal,
-            tr!("Shell do terminal"),
-            tr!("O programa que o terminal comum abre."),
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(escolhas(t, "shell", &opcoes, shell, |k, cx| {
-                    let k = k.to_string();
-                    Preferencias::mudar(cx, move |p| p.shell = k)
-                }))
-                .child(pequeno(t, dica_do_shell(shell))),
-        ));
-    }
-    v.push(Item::sim_nao(
-        C::Terminal,
-        tr!("Restaurar terminais ao abrir o app"),
-        tr!("Como o \"persistent sessions\" do VS Code. Fechar o app deixa os terminais rodando e eles voltam com a tela. Quando um terminal guardado não existe mais (o computador reiniciou, o processo caiu), ele volta como um terminal novo, na mesma pasta, com o mesmo nome, shell, cor e ícone, no mesmo lugar do painel ou do editor, com a linha \"Sessão restaurada\" em cima. Desligado, essas abas saem."),
-        p.restaurar_terminais,
-        |_, cx| Preferencias::mudar(cx, |p| p.restaurar_terminais = !p.restaurar_terminais),
-    ));
     v.push(Item {
         categoria: C::Atalhos,
         titulo: traducao::traduzir(TITULO_ATALHOS).to_string(),
@@ -1209,14 +1195,14 @@ fn itens(
     v.push(Item::sim_nao(
         C::Celular,
         tr!("Acesso pelo celular (Remote Control)"),
-        tr!("Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Bullpen. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Remote Control embaixo da caixa liga e desliga)."),
+        tr!("Abre as sessões com o Remote Control do Claude Code: dá para continuar a conversa pelo app Claude no celular ou em claude.ai/code. Quem conecta é o Claude Code, não o Office. Vale para as sessões abertas depois, no terminal e na conversa (o Novo agente também tem a opção; na conversa, o botão Remote Control embaixo da caixa liga e desliga)."),
         p.controle_remoto,
         |_, cx| Preferencias::mudar(cx, |p| p.controle_remoto = !p.controle_remoto),
     ));
     v.push(Item::sim_nao(
         C::Avisos,
         tr!("Notificações do sistema"),
-        tr!("Avisa quando alguém precisa de você ou conclui e a janela do Bullpen está em segundo plano."),
+        tr!("Avisa quando alguém precisa de você ou conclui e a janela do Office está em segundo plano."),
         p.notificacoes,
         |_, cx| Preferencias::mudar(cx, |p| p.notificacoes = !p.notificacoes),
     ));
@@ -1249,13 +1235,11 @@ fn itens(
         }),
     ));
     v.extend(itens_linguagens(t, p, &crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::RenomearSimbolo)));
-    if cfg!(windows) {
-        v.push(item_atualizacoes(t, p, ao_instalar, cx));
-    }
+    v.extend(itens_atualizacoes(t, p, ao_instalar, cx));
     v.push(Item {
         categoria: C::Sobre,
-        titulo: format!("Bullpen v{}", env!("CARGO_PKG_VERSION")),
-        descricao: tr!("Uso pessoal: roda só neste computador e não fala com nenhum serviço de fora.").into(),
+        titulo: format!("Office v{}", env!("CARGO_PKG_VERSION")),
+        descricao: tr!("O Office roda neste computador, sem conta nem telemetria. Você controla a consulta ao GitHub em Atualizações.").into(),
         controle: Controle::Nenhum,
         extra: String::new(),
     });
@@ -1330,7 +1314,7 @@ pub fn render(
     let termos = termos(&consulta);
     let buscando = !termos.is_empty();
     let todos = itens(t, p, mostrar_todas, volume, comando_editor, outras_ias, editor_atalhos, Rc::new(ao_mostrar_todas), Rc::new(ao_instalar), cx);
-    // as categorias que têm itens (a Barra lateral some sem o núcleo; Atualizações, fora do Windows)
+    // as categorias que têm itens (a Barra lateral some sem o núcleo)
     let visiveis: Vec<Categoria> = Categoria::TODAS.into_iter().filter(|c| todos.iter().any(|i| i.categoria == *c)).collect();
     let categoria = if visiveis.contains(&categoria) { categoria } else { visiveis.first().copied().unwrap_or_default() };
     let mostrados: Vec<Item> = todos

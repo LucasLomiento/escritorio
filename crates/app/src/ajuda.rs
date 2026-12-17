@@ -48,57 +48,66 @@ const IDE: [&str; 14] = [
     tm!("Na árvore, o botão direito cria arquivos e pastas, renomeia ({tree_rename}), recorta e cola para mover ({tree_cut}, {tree_paste}) e manda para a lixeira ({tree_delete}). Nada é apagado de vez."),
     tm!("Num .md, o botão Prévia, no canto das abas, mostra o texto formatado ao lado enquanto você escreve."),
     tm!("Arraste as abas para mudar a ordem. O botão de colunas no canto das abas (ou {ide_split_editor}) divide o editor: a aba ativa vai para um grupo à direita, cada um com as suas abas; arraste uma aba de um grupo para o outro, ou para a metade da direita do editor. Fechar a última aba de um grupo fecha o grupo; a árvore abre o arquivo no grupo em que você clicou por último."),
-    tm!("Tarefas: cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). Escreva e aperte Enter; #seção agrupa por área, @sexta (ou @05/12, @amanhã, @+3) põe prazo e !semana repete (também !dia e !mes). Clique duplo edita, o + junta checkpoints, o botão direito tem o resto. O botão de lista na barra de cima mostra as de todos os projetos por prazo; em Feitas (lá e na aba), o que foi feito em cada dia: hoje, ontem e antes."),
-    tm!("O Claude das sessões abertas pelo Bullpen recebe a lista do projeto: lê o que falta, anota quando você pedir (“anota como tarefa…”) e marca o que terminar (aparece com o ícone de robô). A lista é um Markdown em ~/.local/share/escritorio-rs/tarefas, fora do repositório."),
+    tm!("Tarefas: cada projeto tem a aba Tarefas na IDE (ao lado de Arquivos). Escreva e aperte Enter; #seção agrupa por área, @sexta (ou @05/12, @amanhã, @+3) põe prazo e !semana repete (também !dia e !mes). Clique duplo edita, o + junta checkpoints, o botão direito tem o resto. O botão de lista na barra de cima mostra as de todos os projetos por prazo; em Feitas (lá e na aba), o que foi feito em cada dia (hoje, ontem e antes), separado pelo tipo: adicionado, alterado, corrigido, removido, publicado, testado, conferido, aprovado."),
+    tm!("O Claude das sessões abertas pelo Office recebe a lista do projeto: lê o que falta, anota quando você pedir (“anota como tarefa…”) e marca o que terminar (aparece com o ícone de robô). A lista é um Markdown em ~/.local/share/escritorio-rs/tarefas, fora do repositório."),
 ];
 
-const TERMINAL: [&str; 21] = [
+const TERMINAL: [&str; 22] = [
     tm!("Nos detalhes de um projeto, “Nova sessão” abre um Claude Code novo na pasta e “Continuar conversa” retoma a última conversa dele."),
     tm!("Nos detalhes de um agente, “Abrir terminal” (ou a tecla {app_toggle_agent_terminal}) mostra o terminal. Nas sessões abertas aqui, ele é o Claude Code de verdade: dá para digitar e responder."),
     tm!("Sessão aberta em outro terminal: “Assumir daqui” fecha a sessão lá e continua a mesma conversa aqui."),
     tm!("As teclas são as do foot: Shift+Enter quebra a linha, {terminal_copy} copia, {terminal_paste} cola, Esc interrompe o Claude."),
-    tm!("Fechar a janela do terminal não encerra a sessão; “Encerrar” encerra (a conversa fica salva)."),
-    tm!("O terminal fica encaixado embaixo da IDE, como no VS Code: uma aba para cada terminal aberto (as sessões do Claude, com o boneco e o estado, e os terminais comuns). A borda de cima muda a altura; o botão de maximizar ocupa a área toda. O “×” de uma sessão do Claude (ou o botão do meio do mouse na aba) só a tira do painel (ela continua); o de um terminal comum o encerra. O “+” abre um terminal comum na pasta do projeto aberto na IDE, sem precisar de agente."),
-    tm!("{panel_toggle} (no teclado ABNT2, a tecla do ` é a da esquerda do 1) abre e fecha o terminal de qualquer lugar, até de dentro dele. Sem terminal aberto, abre um terminal comum na pasta do projeto. O botão de soltar, na barra do terminal, volta à janela flutuante por cima da IDE (e o de encaixar, nela, traz de volta); fica gravado em Configurações > Terminal."),
+    tm!("Fechar a janela do terminal não encerra a sessão; “Encerrar sessão”, no ⋯ da barra do terminal, encerra (a conversa fica salva)."),
+    tm!("O painel de baixo fica encaixado embaixo da IDE, como no VS Code: uma aba para cada sessão do Claude posta nele, com o boneco e o estado. A borda de cima muda a altura; o botão de maximizar ocupa a área toda. O “×” da aba (ou o botão do meio do mouse nela) só tira a sessão do painel: ela continua."),
+    tm!("{panel_toggle} (no teclado ABNT2, a tecla do ` é a da esquerda do 1) abre e fecha o painel de baixo de qualquer lugar, até de dentro dele. O botão de soltar, na barra do terminal, volta à janela flutuante por cima da IDE (e o de encaixar, nela, traz de volta); fica gravado em Configurações > Terminal."),
     tm!("Os agentes ficam no projeto depois que a sessão acaba (inclusive depois de reiniciar o computador), parados. Clique num deles: “Continuar conversa” retoma de onde parou. “Demitir”, no topo do painel do agente, tira do escritório (se ele estiver trabalhando, encerra a sessão antes; a conversa continua salva)."),
     tm!("Grupos: separe as conversas de trabalhos diferentes que partem do mesmo projeto. O ícone de pasta com + no nome do projeto (ou o botão direito nele) cria um, com uma subpasta opcional. Arraste um agente para o grupo (ou use o botão direito nele); o + do grupo abre uma sessão nova já dentro dele, na pasta do projeto. Clicar no grupo abre a IDE na subpasta dele; o ▾ recolhe. Apagar um grupo não apaga nenhuma conversa."),
-    tm!("O botão com a seta para fora, na barra do terminal, leva o terminal para uma janela separada, que dá para arrastar pela barra para qualquer lugar (até outro monitor); as próximas conversas abrem lá também, até o botão de voltar para dentro."),
+    tm!("Arrastar organiza a barra lateral: solte um agente em outro projeto (ou num grupo de outro projeto) para ele aparecer lá; a pasta dele não muda, ele continua trabalhando e é retomado onde começou (o botão direito tem também Mover para outro projeto…, que a tecla {app_move_agent} abre). Arraste o nome de um projeto ou de um grupo para mudar a ordem; Esc cancela o arrasto. O projeto que fica sem ninguém sai do escritório, a não ser que esteja fixado (botão direito nele, Fixar projeto)."),
+    tm!("“Levar para uma janela separada”, no ⋯ da barra do terminal, leva o terminal para uma janela separada, que dá para arrastar pela barra para qualquer lugar (até outro monitor); as próximas conversas abrem lá também, até o botão de voltar para dentro."),
     tm!("Solte um arquivo no terminal (do gerenciador de arquivos ou da árvore) para mandar o caminho ao Claude; imagem vai anexada."),
     tm!("No editor, selecione linhas e use {editor_mention_selection} (ou o botão direito, Mandar para o terminal) para escrever a menção do trecho no terminal da sessão do projeto."),
-    tm!("Fechar o Bullpen não fecha os terminais abertos aqui: eles voltam sozinhos, com a tela."),
+    tm!("Fechar o Office não fecha os terminais abertos aqui: eles voltam sozinhos, com a tela."),
     tm!("No terminal interativo, um caminho de arquivo ou pasta do projeto (relativo, completo ou com :linha) vira link: clique para abrir na IDE, já na linha."),
     tm!("Endereços da web na conversa e no terminal (https://…, localhost:3000) também viram link: o clique abre no seu navegador."),
-    tm!("Sessões do Claude abertas fora do Bullpen (num terminal do sistema) não entram sozinhas na barra lateral: o ícone no canto de cima, à direita, mostra quantas há e pergunta se importa cada uma. Configurações > Barra lateral volta ao jeito antigo."),
+    tm!("Sessões do Claude abertas fora do Office (num terminal do sistema) não entram sozinhas na barra lateral: o ícone no canto de cima, à direita, mostra quantas há e pergunta se importa cada uma. Configurações > Barra lateral volta ao jeito antigo."),
     tm!("O nome de cada agente é o da conversa (o título que o Claude dá). Para trocar: botão direito no agente, Renomear…, ou clique duplo no nome no painel do agente."),
-    tm!("Quando outro terminal precisa de você, um sino aparece no canto de cima da janela de terminal: o clique leva até ele. O botão de janela na barra do terminal (ou \"Abrir em outra janela\" no botão direito do agente) abre mais uma janela de terminal."),
-    tm!("Com mais de um terminal no projeto (uma bifurcação, por exemplo), a barra da janela ganha uma aba para cada um. O botão “Terminal” abre um terminal comum (sem o Claude) na pasta em que o agente roda, numa aba ao lado das dos agentes. “exit” fecha a aba."),
-    tm!("As sessões abertas aqui rodam no Claude Code de verdade, num terminal do Bullpen: a tela dele aparece inteira (permissões, perguntas, planos, /config, /usage, Shift+Tab para o modo, Esc para interromper, Ctrl+V cola imagem). Só prompts e Sem ferramentas mostram a conversa filtrada em cima (dá para selecionar e copiar com Ctrl+C) e, embaixo, a caixa de digitar do Claude; Tudo volta à tela inteira."),
+    tm!("Quando outro terminal precisa de você, um sino aparece no canto de cima da janela de terminal: o clique leva até ele. \"Abrir em outra janela\", no ⋯ da barra do terminal (ou no botão direito do agente), abre mais uma janela de terminal. O botão do terminal, ao lado do ⋯, abre o terminal do sistema na pasta da sessão, para rodar comandos sem o Claude."),
+    tm!("Com mais de uma sessão no projeto (uma bifurcação, por exemplo), a barra da janela ganha uma aba para cada uma."),
+    tm!("As sessões abertas aqui rodam no Claude Code de verdade, num terminal do Office: a tela dele aparece inteira (permissões, perguntas, planos, /config, /usage, Shift+Tab para o modo, Esc para interromper, Ctrl+V cola imagem). Só prompts e Sem ferramentas mostram a conversa filtrada em cima (dá para selecionar e copiar com Ctrl+C) e, embaixo, a caixa de digitar do Claude; Tudo volta à tela inteira."),
     tm!("Quando o limite de 5 horas ou da semana acaba, a sessão no terminal continua aberta: assim que o limite renova, é só mandar a próxima mensagem nela."),
 ];
 
 const PRIVACIDADE: [&str; 3] = [
-    tm!("Não há servidor: a interface e a leitura das sessões rodam dentro do app, neste computador, e nada abre conexão para fora."),
-    tm!("As sessões do Claude são só lidas (~/.claude); os dados do Bullpen ficam em ~/.local/share/escritorio-rs."),
-    tm!("Sem conta, login, telemetria ou consulta de versão. A IDE não sai da pasta do projeto e nunca apaga de vez: o que sai vai para a lixeira."),
+    tm!("A interface e a leitura das sessões rodam neste computador. Em Configurações > Atualizações você controla a consulta ao GitHub. O Office só baixa uma atualização se você aceitar."),
+    tm!("As sessões do Claude são só lidas (~/.claude); os dados do Office ficam em ~/.local/share/escritorio-rs."),
+    tm!("Sem conta, login ou telemetria. A IDE fica na pasta do projeto e manda os arquivos excluídos para a lixeira."),
 ];
 
-/// Os atalhos da tabela, com a tecla configurada (Configurações > Atalhos de teclado); o Esc em cascata é fixo.
-const ATALHOS: [Option<Acao>; 15] = [
-    Some(Acao::BuscarAgente),
-    Some(Acao::TerminalDoAgente),
-    Some(Acao::AlternarPainel),
-    Some(Acao::BuscarArquivo),
-    Some(Acao::BuscarNosArquivos),
-    Some(Acao::BuscarNoArquivo),
-    Some(Acao::TerminalBuscar),
-    Some(Acao::QuebraDeLinha),
-    Some(Acao::MencionarSelecao),
-    Some(Acao::ProximoPedido),
-    Some(Acao::MeuDia),
-    None,
-    Some(Acao::AlternarLateral),
-    Some(Acao::AlternarFeed),
-    Some(Acao::Ajuda),
+/// Uma linha da tabela de atalhos: a ação, com a tecla configurada (Configurações > Atalhos de teclado), ou uma tecla
+/// fixa (as setas, o Esc em cascata).
+enum Linha {
+    A(Acao),
+    Fixa(&'static str, &'static str),
+}
+
+const ATALHOS: [Linha; 17] = [
+    Linha::A(Acao::BuscarAgente),
+    Linha::Fixa("↑ ↓", tm!("Andar pelos agentes da barra lateral (Enter abre o terminal); num menu, marcar um item (Enter escolhe)")),
+    Linha::A(Acao::MoverAgente),
+    Linha::A(Acao::TerminalDoAgente),
+    Linha::A(Acao::AlternarPainel),
+    Linha::A(Acao::BuscarArquivo),
+    Linha::A(Acao::BuscarNosArquivos),
+    Linha::A(Acao::BuscarNoArquivo),
+    Linha::A(Acao::TerminalBuscar),
+    Linha::A(Acao::QuebraDeLinha),
+    Linha::A(Acao::MencionarSelecao),
+    Linha::A(Acao::ProximoPedido),
+    Linha::A(Acao::MeuDia),
+    Linha::Fixa("Esc", tm!("Fechar a busca do terminal, depois o terminal flutuante; depois, a gaveta e a seleção")),
+    Linha::A(Acao::AlternarLateral),
+    Linha::A(Acao::AlternarFeed),
+    Linha::A(Acao::Ajuda),
 ];
 
 fn cor_do_status(t: &Tema, s: &str) -> Hsla {
@@ -142,8 +151,8 @@ pub fn render(t: &Tema, ao_fechar: impl Fn(&mut Window, &mut App) + Clone + 'sta
     }));
     let atalhos = div().flex().flex_col().gap(px(6.)).children(ATALHOS.iter().map(|a| {
         let (tecla, texto) = match a {
-            Some(a) => (crate::atalhos::rotulo(cx, *a), a.def().nome().to_string()),
-            None => ("Esc".to_string(), tr!("Fechar a busca do terminal, depois o terminal flutuante; depois, a gaveta e a seleção").to_string()),
+            Linha::A(a) => (crate::atalhos::rotulo(cx, *a), a.def().nome().to_string()),
+            Linha::Fixa(tecla, texto) => (tecla.to_string(), traducao::traduzir(texto).to_string()),
         };
         div()
             .flex()
@@ -202,7 +211,7 @@ pub fn render(t: &Tema, ao_fechar: impl Fn(&mut Window, &mut App) + Clone + 'sta
                         .px(px(22.))
                         .border_b_1()
                         .border_color(t.linha)
-                        .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Como usar o Bullpen")))
+                        .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(tr!("Como usar o Office")))
                         .child(
                             div()
                                 .id("ajuda-fechar")

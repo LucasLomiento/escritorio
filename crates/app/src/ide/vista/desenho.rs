@@ -38,48 +38,28 @@ impl Ide {
                 Some(n) => format!("{rotulo} ({n})"),
                 None => rotulo.to_string(),
             };
+            // o número ao lado do ícone, sem selo por cima (no fundo transparente, o ícone aparecia por baixo dele)
+            let cor_n = if urgente { t.erro } else { t.vc_modificado };
             div()
                 .id(id)
                 .debug_selector(move || id.to_string())
                 .relative()
                 .flex_none()
-                .size(px(28.))
+                .h(px(28.))
+                .min_w(px(28.))
+                .when(n.is_some(), |d| d.pl(px(6.)).pr(px(7.)))
                 .flex()
                 .items_center()
                 .justify_center()
+                .gap(px(4.))
                 .rounded(px(6.))
                 .when(on, |d| d.bg(t.selecionado))
                 .when(!on, |d| d.hover(|d| d.bg(t.hover)))
                 .tooltip(crate::dica::dica(dica))
                 .on_click(cx.listener(move |this, _, _, cx| this.trocar_painel(p, cx)))
                 .child(ico(icone).size(px(16.)).text_color(if on { t.texto } else { t.apagado }))
+                .children(n.map(|n| div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(cor_n).child(if n > 99 { "99+".to_string() } else { n.to_string() })))
                 .when(on, |d| d.child(div().absolute().bottom(px(-3.)).left(px(7.)).right(px(7.)).h(px(2.)).rounded(px(1.)).bg(t.foco)))
-                .children(n.map(|n| {
-                    // o fundo claro do selo vai sobre o da barra (não deixa o ícone aparecer por baixo)
-                    let (fundo, cor) = if urgente { (t.erro.opacity(0.18), t.erro) } else { (t.vc_modificado_fundo, t.vc_modificado) };
-                    div()
-                        .absolute()
-                        .top(px(-4.))
-                        .right(px(-5.))
-                        .rounded(px(8.))
-                        .bg(t.titulo)
-                        .child(
-                            div()
-                                .min_w(px(15.))
-                                .h(px(15.))
-                                .px(px(3.))
-                                .rounded(px(8.))
-                                .bg(fundo)
-                                .text_color(cor)
-                                .text_size(px(9.5))
-                                .line_height(px(15.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(if n > 99 { "99+".to_string() } else { n.to_string() }),
-                        )
-                }))
         };
         let branch = self.git.clone().map(|g| {
             let b = g.branch.clone().or_else(|| g.head.as_ref().map(|h| format!("commit {h}"))).unwrap_or_else(|| tr!("sem commits").into());
@@ -243,7 +223,7 @@ impl Ide {
             let cor_nome = if c.is_none() && e.tipo == Tipo::Pasta && pastas_mudadas.contains(&e.caminho) { t.vc_modificado } else { cor };
             // ícones coloridos por tipo (como no VS Code); o link fica no traço do tema
             let icone = match e.tipo {
-                Tipo::Pasta => icones::icone(icones::da_pasta(&e.nome, aberta), 16., t.escuro).into_any_element(),
+                Tipo::Pasta => icones::de_pasta(&e.nome, aberta, 16., t.escuro).into_any_element(),
                 Tipo::Arquivo => icones::de_arquivo(&e.nome, 16., t.escuro).into_any_element(),
                 Tipo::Link => ico("link").flex_none().size(px(16.)).text_color(t.icone).into_any_element(),
             };
@@ -493,20 +473,17 @@ impl Ide {
                     .track_scroll(&self.rolagem_abas[g])
             .children(abas.iter().enumerate().filter(|(_, a)| a.grupo == g).map(|(i, a)| {
                 let on = Some(i) == ativa;
-                // a da conversa: o nome do agente (ou do terminal) e o ícone do Claude ou do terminal
+                // a da conversa: o nome do agente e o ícone do Claude ou do terminal
                 let conversa = match &a.vista {
                     Vista::Conversa(c) => Some(Ide::aba_da_conversa(c, on, t, cx)),
                     // a aba Git: o ícone do grafo
-                    Vista::Git => Some((ico("git-graph").flex_none().size(px(15.)).text_color(if on { t.foco } else { t.apagado }).into_any_element(), tr!("Git").to_string(), None)),
-                    Vista::GitHub(c) => {
-                        let (icone, nome) = Ide::aba_do_github(c, &a.caminho, on, t);
-                        Some((icone, nome, None))
-                    }
+                    Vista::Git => Some((ico("git-graph").flex_none().size(px(15.)).text_color(if on { t.foco } else { t.apagado }).into_any_element(), tr!("Git").to_string())),
+                    Vista::GitHub(c) => Some(Ide::aba_do_github(c, &a.caminho, on, t)),
                     _ => None,
                 };
-                let (icone_conversa, nome, risca) = match conversa {
-                    Some((icone, nome, risca)) => (Some(icone), nome, risca),
-                    None => (None, a.caminho.rsplit('/').next().unwrap_or(&a.caminho).to_string(), None),
+                let (icone_conversa, nome) = match conversa {
+                    Some((icone, nome)) => (Some(icone), nome),
+                    None => (None, a.caminho.rsplit('/').next().unwrap_or(&a.caminho).to_string()),
                 };
                 let eh_diff = a.diff.is_some();
                 // a aba de um arquivo alterado tem a cor do git dele, como na árvore (e no VS Code)
@@ -548,8 +525,8 @@ impl Ide {
                             this.fechar_aba(i, false, f32::from(p.x), f32::from(p.y) + 14., cx);
                         }
                     }))
-                    // botão direito: na aba de uma sessão do Claude, as opções da sessão e da aba; na de um terminal comum, as
-                    // do terminal; na de um arquivo, fechar e reabrir
+                    // botão direito: na aba de uma sessão do Claude, as opções da sessão e da aba; na de um arquivo, fechar e
+                    // reabrir
                     .on_mouse_down(MouseButton::Right, {
                         let id = a.id.clone();
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -576,11 +553,6 @@ impl Ide {
                     }))
                     .on_drop(cx.listener(|this, a: &ArrastoAba, window, cx| this.soltar_aba(a, window, cx)))
                     .when(on && marca_foco, |d| d.child(div().absolute().left_0().right_0().top_0().h(px(1.)).bg(t.foco)))
-                    // a cor dada ao terminal ("Mudar cor…"): uma risca embaixo da aba
-                    .when_some(risca, |d, c| {
-                        let id = a.id.clone();
-                        d.child(div().debug_selector(move || format!("aba-cor:{id}:{g}")).absolute().left_0().right_0().bottom_0().h(px(2.)).bg(c))
-                    })
                     .when(alvo.is_some_and(|x| x.antes == Some(i)), |d| d.child(marcador()))
                     .child(match icone_conversa {
                         Some(i) => i,
@@ -1195,10 +1167,9 @@ impl Render for Ide {
                             .h_full()
                             .flex()
                             .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<ArrastoAba>, _, cx| {
-                                // a sessão (ou o terminal comum) arrastada do painel de baixo ou da janela solta: os grupos
-                                // passam a recebê-la
+                                // a sessão arrastada do painel de baixo ou da janela solta: os grupos passam a recebê-la
                                 let a = ev.drag(cx);
-                                if a.de_fora() && (a.agente().is_some() || super::terminal_do_id(&a.id).is_some()) && this.arrasto.as_ref().is_none_or(|(id, de)| *id != a.id || *de != a.grupo) {
+                                if a.de_fora() && a.agente().is_some() && this.arrasto.as_ref().is_none_or(|(id, de)| *id != a.id || *de != a.grupo) {
                                     this.arrasto = Some((a.id.clone(), a.grupo));
                                     cx.notify();
                                 }

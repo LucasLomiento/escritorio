@@ -1,12 +1,12 @@
-//! O botão direito nas abas, como no VS Code: no painel de baixo, o menu da aba de um terminal comum (Renomear…,
-//! Mudar cor…, Mudar ícone…, Limpar terminal, Copiar caminho da pasta e os de fechar) e o da aba de uma sessão do Claude (Mover para, a troca de
-//! modo, Renomear sessão…, Bifurcar, Continuar ou Encerrar, Copiar id da sessão, Revelar no escritório, Fechar aba);
-//! o mesmo menu da sessão serve à aba dela no editor (`ide/vista/conversa_aba.rs`). E a setinha ao lado do "+" do
-//! painel, com os shells deste computador. Quais opções aparecem em cada estado fica em `painel.rs`.
+//! O botão direito nas abas, como no VS Code: no painel de baixo, o menu da aba de uma sessão do Claude (Mover para, a
+//! troca de modo, Renomear sessão…, Bifurcar, Continuar ou Encerrar, Copiar id da sessão, Revelar no escritório, Fechar
+//! aba); o mesmo menu serve à aba dela no editor (`ide/vista/conversa_aba.rs`). Quais opções aparecem em cada estado
+//! fica em `painel.rs`. O "⋯" da barra da conversa abre o mesmo menu para a sessão à vista, sem os de fechar abas e com
+//! os da janela.
 
 use super::*;
 use crate::menu::{Acao, ItemMenu, Menu};
-use crate::painel::{self, Aba, EstadoSessao, Modo, Opcao, TerminalNaFaixa};
+use crate::painel::{self, Aba, EstadoSessao, Modo, Opcao};
 use gpui::{anchored, deferred, point};
 
 impl Conversa {
@@ -75,166 +75,8 @@ impl Conversa {
         )
     }
 
-    // ------------------------------------------------------------ a aba do terminal comum
-
-    /// O nome da aba do terminal: o dado em "Renomear…" ou a pasta.
-    pub(super) fn nome_do_shell(&self, id: &str, cx: &App) -> String {
-        if let Some(n) = self.nomes_shell.get(id) {
-            return n.clone();
-        }
-        self.shells.iter().find(|s| s.id == id).map(|s| s.nome.clone()).or_else(|| self.pty_do_shell(id, cx).map(|p| crate::painel::nome_da_pasta(&p.cwd))).unwrap_or_else(|| "terminal".into())
-    }
-
-    /// O terminal na lista do escritório (o guardado de antes do app fechar, que ainda não ganhou a vista).
-    pub(super) fn pty_do_shell(&self, id: &str, cx: &App) -> Option<PtyInfo> {
-        self.escritorio.as_ref()?.read(cx).snapshot.ptys.iter().find(|p| p.id == id && p.shell).cloned()
-    }
-
-    /// A pasta do terminal.
-    pub(super) fn pasta_do_shell(&self, id: &str, cx: &App) -> Option<String> {
-        self.shells.iter().find(|s| s.id == id).map(|s| s.cwd.clone()).or_else(|| self.pty_do_shell(id, cx).map(|p| p.cwd))
-    }
-
-    /// Botão direito na aba de um terminal comum do painel (`cabeca`: o id da aba). Numa aba dividida, Renomear…,
-    /// Dividir, Limpar, Copiar e Fechar valem para o terminal ativo dela.
-    pub(super) fn menu_do_shell(&mut self, cabeca: String, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
-        let visiveis = self.abas_visiveis(cx);
-        let qual = Aba::Shell(cabeca.clone());
-        let grupo = painel::grupo_de(&self.divisoes, &cabeca).filter(|g| g.cabeca() == cabeca);
-        let id = grupo.map(|g| g.ativo().to_string()).unwrap_or_else(|| cabeca.clone());
-        let na_faixa = TerminalNaFaixa {
-            outras: !painel::outras(&visiveis, &qual).is_empty(),
-            a_direita: !painel::a_direita(&visiveis, &qual).is_empty(),
-            com_tela: self.shells.iter().any(|s| s.id == id),
-            dividido: grupo.is_some(),
-            editor: self.ao_mover_terminal.is_some() && self.editor_aberto.as_ref().is_some_and(|f| f(cx)),
-            reabrir: !self.fechados.is_empty(),
-        };
-        let este = cx.entity().downgrade();
-        let com = |f: fn(&mut Conversa, &str, &mut Window, &mut Context<Conversa>)| {
-            let (este, id) = (este.clone(), id.clone());
-            move |w: &mut Window, cx: &mut App| {
-                let _ = este.update(cx, |c, cx| f(c, &id, w, cx));
-            }
-        };
-        // "Mudar cor…" e "Mudar ícone…" trocam este menu pelo das cores / dos ícones, no mesmo ponto
-        let (mudar_cor, mudar_icone) = Conversa::itens_de_marca(este.clone(), &id, self.abrir_menu_no_lugar(x, y, cx));
-        let itens = painel::opcoes_do_terminal(na_faixa)
-            .into_iter()
-            .map(|o| match o {
-                Opcao::Renomear => ItemMenu::novo(tr!("Renomear…"), com(|c, id, w, cx| c.comecar_a_renomear(id.to_string(), w, cx))),
-                Opcao::MudarCor => mudar_cor.clone(),
-                Opcao::MudarIcone => mudar_icone.clone(),
-                // o ativo da aba (dividida, o marcado) ganha outro ao lado
-                Opcao::Dividir => ItemMenu::novo(tr!("Dividir terminal"), com(|c, id, _, cx| {
-                    c.mostrar_aba_de_shell(id, cx);
-                    c.dividir(cx);
-                }))
-                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::DividirTerminal)),
-                Opcao::Limpar => ItemMenu::novo(tr!("Limpar terminal"), com(|c, id, _, cx| c.limpar_shell(id, cx))),
-                Opcao::CopiarPasta => ItemMenu::novo(tr!("Copiar caminho da pasta"), com(|c, id, _, cx| {
-                    if let Some(p) = c.pasta_do_shell(id, cx) {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(p));
-                    }
-                }))
-                .dica(self.pasta_do_shell(&id, cx)),
-                Opcao::Fechar => ItemMenu::novo(tr!("Fechar"), com(|c, id, w, cx| c.fechar_terminal(id, w, cx))).dica(na_faixa.dividido.then(|| tr!("Só o terminal ativo; os outros do grupo ficam").to_string())),
-                Opcao::FecharGrupo => {
-                    let (este, qual) = (este.clone(), qual.clone());
-                    ItemMenu::novo(tr!("Fechar o grupo"), move |w, cx| {
-                        let _ = este.update(cx, |c: &mut Conversa, cx| c.fechar_aba(qual.clone(), w, cx));
-                    })
-                }
-                Opcao::FecharOutras => ItemMenu::novo(tr!("Fechar as outras"), com(|c, id, w, cx| {
-                    let qual = Aba::Shell(id.to_string());
-                    let fechar = painel::outras(&c.abas_visiveis(cx), &qual);
-                    c.fechar_varias(fechar, Some(qual), w, cx);
-                })),
-                Opcao::FecharDireita => ItemMenu::novo(tr!("Fechar as da direita"), com(|c, id, w, cx| {
-                    let qual = Aba::Shell(id.to_string());
-                    let fechar = painel::a_direita(&c.abas_visiveis(cx), &qual);
-                    c.fechar_varias(fechar, Some(qual), w, cx);
-                })),
-                Opcao::FecharTerminais => ItemMenu::novo(tr!("Fechar todos os terminais"), com(|c, _, w, cx| {
-                    let fechar = painel::terminais(&c.abas_visiveis(cx));
-                    c.fechar_varias(fechar, None, w, cx);
-                })),
-                // o terminal (na aba dividida, o ativo) vai para uma aba da área dos editores, pela principal
-                Opcao::MoverParaEditor => ItemMenu::novo(tr!("Mover para o editor"), com(|c, id, _, cx| {
-                    if let Some(f) = c.ao_mover_terminal.clone() {
-                        let id = id.to_string();
-                        cx.defer(move |cx| f(id, crate::lugar_conversa::Lugar::Editor, cx));
-                    }
-                }))
-                .dica(na_faixa.dividido.then(|| tr!("Só o terminal ativo; os outros do grupo ficam").to_string())),
-                Opcao::Reabrir => ItemMenu::novo(tr!("Reabrir aba fechada"), com(|c, _, _, cx| {
-                    c.reabrir_fechado(cx);
-                }))
-                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ReabrirAba)),
-                _ => ItemMenu::Sep,
-            })
-            .collect();
-        self.abrir_menu_aba(x, y, itens, window, cx);
-    }
-
-    /// "Limpar terminal": o histórico e a tela do shell somem, menos a linha do prompt (como no VS Code).
-    pub(super) fn limpar_shell(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(s) = self.shells.iter().find(|s| s.id == id) {
-            s.vista.update(cx, |v, cx| v.limpar_tela(cx));
-        }
-        self.focar_pendente = true;
-        cx.notify();
-    }
-
-    /// "Renomear…": o nome da aba vira um campo (Enter ou clicar fora guarda, Esc desiste).
-    pub(super) fn comecar_a_renomear(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let atual = self.nome_do_shell(&id, cx);
-        let campo = cx.new(|cx| {
-            let mut c = gpui_kit::component::input::InputState::new(window, cx).default_value(atual);
-            c.focus(window, cx);
-            c.select_all(window, cx);
-            c
-        });
-        let sub = cx.subscribe_in(&campo, window, |this: &mut Conversa, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::PressEnter { .. } | InputEvent::Blur => this.confirmar_nome(cx),
-            _ => {}
-        });
-        self.renomeando = Some((id, campo, sub));
-        // o teclado fica no campo (não volta ao terminal)
-        self.focar_pendente = false;
-        cx.notify();
-    }
-
-    /// Guarda o nome digitado (vazio, ou o da pasta: a aba volta ao nome da pasta).
-    pub(super) fn confirmar_nome(&mut self, cx: &mut Context<Self>) {
-        let Some((id, campo, _)) = self.renomeando.take() else { return };
-        let texto = campo.read(cx).value().to_string();
-        let pasta = self.shells.iter().find(|s| s.id == id).map(|s| s.nome.clone());
-        match painel::nome_dado(&texto).filter(|n| Some(n) != pasta.as_ref()) {
-            Some(n) => self.nomes_shell.insert(id, n),
-            None => self.nomes_shell.remove(&id),
-        };
-        self.focar_pendente = true;
-        self.avisar_mudanca(cx);
-        cx.notify();
-    }
-
-    /// Esc no campo de renomear: o nome fica como estava.
-    pub(super) fn cancelar_nome(&mut self, cx: &mut Context<Self>) {
-        if self.renomeando.take().is_some() {
-            self.focar_pendente = true;
-            cx.notify();
-        }
-    }
-
-    /// O campo da aba sendo renomeada (se for esta).
-    pub(super) fn campo_do_nome(&self, id: &str) -> Option<Entity<gpui_kit::component::input::InputState>> {
-        self.renomeando.as_ref().filter(|(r, _, _)| r == id).map(|(_, c, _)| c.clone())
-    }
-
-    /// Fecha várias abas de uma vez (Fechar as outras, as da direita, todos os terminais): as sessões do Claude saem do
-    /// painel (continuam rodando), os shells encerram. Se a aba à vista fechou, aparece `manter` (a do clique) ou a
-    /// primeira que sobrou; sem nenhuma, o painel fecha.
+    /// Fecha várias abas de uma vez ("Fechar as outras abas"): as sessões saem do painel (continuam rodando). Se a aba à
+    /// vista fechou, aparece `manter` (a do clique) ou a primeira que sobrou; sem nenhuma, o painel fecha.
     pub(super) fn fechar_varias(&mut self, fechar: Vec<Aba>, manter: Option<Aba>, window: &mut Window, cx: &mut Context<Self>) {
         if fechar.is_empty() {
             return;
@@ -243,53 +85,20 @@ impl Conversa {
         let atual = self.aba_ativa();
         for a in &fechar {
             self.painel.retain(|x| x != a);
-            match a {
-                Aba::Shell(id) => self.encerrar_aba_de_shell(id, cx),
-                Aba::Claude(id) if self.agente_id.as_deref() == Some(id.as_str()) => self.largar_agente(),
-                Aba::Claude(_) => {}
+            let Aba::Claude(id) = a;
+            if self.agente_id.as_deref() == Some(id.as_str()) {
+                self.largar_agente();
             }
         }
         let restantes: Vec<Aba> = visiveis.into_iter().filter(|a| !fechar.contains(a)).collect();
         if !atual.as_ref().is_some_and(|a| restantes.contains(a)) {
             match manter.filter(|m| restantes.contains(m)).or_else(|| restantes.first().cloned()) {
                 Some(a) => self.ativar(a, cx),
-                None => {
-                    self.shell_atual = None;
-                    self.fechar_janela(window, cx);
-                }
+                None => self.fechar_janela(window, cx),
             }
         }
         self.avisar_mudanca(cx);
         cx.notify();
-    }
-
-    // ------------------------------------------------------------ o "+" e a setinha
-
-    /// A setinha ao lado do "+": os shells deste computador (os das Configurações), o padrão marcado. Cada um abre um
-    /// terminal com ele na pasta do projeto.
-    pub(super) fn menu_dos_shells(&mut self, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
-        let padrao = crate::preferencias::Preferencias::global(cx).shell.clone();
-        let opcoes = sessoes::shells::opcoes(&sessoes::shells::Sistema::deste_computador());
-        let este = cx.entity().downgrade();
-        let mut itens: Vec<ItemMenu> = opcoes
-            .into_iter()
-            .map(|o| {
-                let marcado = o.chave == padrao;
-                let este = este.clone();
-                let shell = (o.programa.clone(), o.args.clone());
-                let item = ItemMenu::novo(traducao::traduzir(&o.nome).to_string(), move |_, cx| {
-                    let shell = shell.clone();
-                    let _ = este.update(cx, |c: &mut Conversa, cx| c.novo_shell_no_projeto_com(Some(shell), cx));
-                })
-                .dica(Some(o.programa.to_string_lossy().into_owned()));
-                (item, marcado)
-            })
-            .map(|(item, marcado)| if marcado { item.atalho(tr!("padrão")) } else { item })
-            .collect();
-        if itens.is_empty() {
-            itens.push(ItemMenu::novo(tr!("Nenhum shell achado (abre o automático)"), move |_, _| {}).desativado(true));
-        }
-        self.abrir_menu_aba(x, y, itens, window, cx);
     }
 
     // ------------------------------------------------------------ a aba de uma sessão do Claude
@@ -347,7 +156,7 @@ impl Conversa {
                     }
                     Opcao::AbrirNaConversa { esperar } => ItemMenu::novo(tr!("Abrir na conversa"), com(|c, id, _, cx| c.trocar_modo_do_agente(id, sessoes::ModoSessao::Nativo, cx)))
                         .desativado(esperar)
-                        .dica(Some(if esperar { tr!("Espere ele terminar o turno para trocar") } else { tr!("Continua esta conversa na conversa do Bullpen, como a extensão do VS Code") }.to_string())),
+                        .dica(Some(if esperar { tr!("Espere ele terminar o turno para trocar") } else { tr!("Continua esta conversa na conversa do Office, como a extensão do VS Code") }.to_string())),
                     Opcao::AbrirNoTerminal { esperar } => ItemMenu::novo(tr!("Abrir no terminal"), com(|c, id, _, cx| c.trocar_modo_do_agente(id, sessoes::ModoSessao::Terminal, cx)))
                         .desativado(esperar)
                         .dica(esperar.then(|| tr!("Espere ele terminar o turno para trocar").to_string())),
@@ -389,8 +198,6 @@ impl Conversa {
                         let f = fechar_outras.clone()?;
                         ItemMenu::novo(tr!("Fechar as outras abas"), move |w, cx| f(w, cx))
                     }
-                    // as do terminal comum não aparecem aqui
-                    _ => return None,
                 })
             })
             .collect()
@@ -423,20 +230,52 @@ impl Conversa {
                 let _ = este.update(cx, |c: &mut Conversa, cx| c.menu_da_sessao(agente.clone(), x, y, true, w, cx));
             })
         };
-        let mut itens = Self::itens_da_sessao(este.clone(), &agente, sessao, x, y, painel::opcoes_da_sessao(&estado), fechar, Some(fechar_outras), reabrir);
-        // o último terminal fechado no painel volta (Ctrl+Shift+T)
-        if !self.fechados.is_empty() {
-            itens.push(ItemMenu::Sep);
-            itens.push(
-                ItemMenu::novo(tr!("Reabrir aba fechada"), move |_, cx| {
-                    let _ = este.update(cx, |c: &mut Conversa, cx| {
-                        c.reabrir_fechado(cx);
-                    });
-                })
-                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::ReabrirAba)),
-            );
+        let itens = Self::itens_da_sessao(este, &agente, sessao, x, y, painel::opcoes_da_sessao(&estado), fechar, Some(fechar_outras), reabrir);
+        self.abrir_menu_aba(x, y, itens, window, cx);
+    }
+
+    /// O "⋯" da barra: as ações da sessão à vista (as do botão direito na aba, sem as de fechar abas) e as da janela
+    /// (mais uma janela, a janela separada). Volta com "Confirmar: encerrar a sessão" depois do primeiro clique em
+    /// Encerrar, como o da aba.
+    pub(super) fn menu_da_barra(&mut self, x: f32, y: f32, confirmando: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(agente) = self.agente_id.clone() else { return };
+        let (estado, sessao) = self.estado_da_sessao(&agente, false, confirmando, cx);
+        let este = cx.entity().downgrade();
+        let reabrir: Acao = {
+            let este = este.clone();
+            Rc::new(move |w, cx| {
+                let _ = este.update(cx, |c: &mut Conversa, cx| c.menu_da_barra(x, y, true, w, cx));
+            })
+        };
+        let opcoes = painel::sem_sobras(painel::opcoes_da_sessao(&estado).into_iter().filter(|o| !matches!(o, Opcao::FecharAba | Opcao::FecharOutrasAbas)).collect());
+        let mut itens = Self::itens_da_sessao(este.clone(), &agente, sessao, x, y, opcoes, Rc::new(|_, _| {}), None, reabrir);
+        let mut janela = Vec::new();
+        if let Some(f) = self.ao_outra_janela.clone() {
+            let id = agente.clone();
+            janela.push(ItemMenu::novo(tr!("Abrir em outra janela"), move |_, cx| f(id.clone(), cx)));
+        }
+        if self.fora.is_none()
+            && let Some(f) = self.ao_separar.clone()
+        {
+            let id = agente.clone();
+            janela.push(ItemMenu::novo(tr!("Levar para uma janela separada"), move |w, cx| f(Some(id.clone()), w, cx)));
+        }
+        if !janela.is_empty() {
+            if !itens.is_empty() {
+                itens.push(ItemMenu::Sep);
+            }
+            itens.extend(janela);
         }
         self.abrir_menu_aba(x, y, itens, window, cx);
+    }
+
+    /// O terminal do sistema (fora do Office, sem o Claude Code) na pasta da sessão (`terminal_externo.rs`).
+    pub(super) fn abrir_terminal_externo(&mut self, cx: &mut Context<Self>) {
+        let Some(pasta) = self.cwd.clone() else { return };
+        if let Err(e) = crate::terminal_externo::abrir(&pasta) {
+            self.msg = Some((e, true));
+            cx.notify();
+        }
     }
 
     /// "Abrir na conversa" / "Abrir no terminal" para a sessão de qualquer agente com sessão viva aqui (a barra só

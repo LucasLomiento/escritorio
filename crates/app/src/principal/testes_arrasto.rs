@@ -49,10 +49,6 @@ pub(super) fn janela(cx: &mut TestAppContext, snap: OfficeSnapshot, lugar: Lugar
         // o interface.json da pasta de dados é de todos os testes (rodam juntos): nada do painel guardado vale aqui
         p.painel.update(cx, |c, _| {
             c.painel.clear();
-            c.divisoes.clear();
-            c.nomes_shell.clear();
-            c.marcas_shell.clear();
-            c.guardados.clear();
         });
         p.terminal_separado = false;
         p.selecionado = primeiro;

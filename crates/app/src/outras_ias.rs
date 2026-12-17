@@ -4,7 +4,7 @@
 //! o guia pelo `--append-system-prompt`; ver o crate `ponte-ias`), os programas achados para as Configurações e os
 //! campos delas.
 //! As ferramentas de imagem locais (`pixelizar_imagem` e `comparar_imagens`, sem IA) vêm do mesmo servidor e estão
-//! ligadas por padrão: com elas, o servidor vai às sessões mesmo sem nenhuma IA ligada. Tudo desligado (ou sem os
+//! desligadas por padrão: ligadas, o servidor vai às sessões mesmo sem nenhuma IA ligada. Tudo desligado (ou sem os
 //! programas e sem as ferramentas de imagem): nenhum argumento, e o Claude Code abre como sempre.
 
 use std::cell::RefCell;
@@ -90,7 +90,7 @@ thread_local! {
 }
 
 /// Os argumentos que o app soma a cada sessão do Claude (o `Config::outras_ias` das sessões), lidos das Configurações
-/// a cada abertura: o servidor do Bullpen (as outras IAs, as ferramentas de imagem e o controle do computador) e o
+/// a cada abertura: o servidor do Office (as outras IAs, as ferramentas de imagem e o controle do computador) e o
 /// `--chrome` (o Claude in Chrome).
 pub fn args_do_claude(_cwd: &str) -> Vec<String> {
     let p = Preferencias::carregar();

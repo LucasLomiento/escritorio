@@ -14,7 +14,7 @@ pub struct ArrastoSala {
     pub id: String,
 }
 
-/// Um projeto vazio arrastado pelo cabeçalho na barra lateral (para mudar a ordem do primeiro nível).
+/// Um projeto vazio arrastado pelo cabeçalho na barra lateral (para mudar a ordem dos projetos vazios).
 #[derive(Clone)]
 pub struct ArrastoVazio {
     pub id: String,
@@ -33,24 +33,21 @@ impl Principal {
     }
 
     /// O primeiro nível da barra lateral: os projetos vazios e as salas de fora (buscando, a lista plana).
-    /// Na ordem dada arrastando (`ordem_lateral`).
     pub(super) fn itens_da_lateral(&self, snap: &OfficeSnapshot, filtro: &modelo::Filtro) -> Vec<ItemLateral> {
-        let mut itens = vz::itens_da_lateral(snap, filtro, Self::casa(snap).as_deref(), &self.soltas, &self.vazios);
-        crate::ordem_lateral::aplicar(&mut itens, &self.ordem_salas, &self.ordem_agentes);
+        // na ordem escolhida arrastando (`snap_na_ordem`; as conversas, `ordem_lateral`)
+        let mut itens = vz::itens_da_lateral(&self.snap_na_ordem(snap), filtro, Self::casa(snap).as_deref(), &self.soltas_pela_pasta(snap), &self.vazios);
+        crate::ordem_lateral::aplicar(&mut itens, &self.ordem_agentes);
         itens
     }
 
-    /// Um projeto (ou projeto vazio) solto sobre outro do mesmo nível na barra lateral: muda de lugar com ele (descendo,
-    /// fica depois; subindo, antes).
-    pub(super) fn reordenar_projeto(&mut self, arrastado: &str, alvo: &str, cx: &mut Context<Self>) {
-        let snap = self.escritorio.read(cx).snapshot.clone();
-        let filtro = modelo::Filtro { consulta: self.consulta.clone(), ..Default::default() };
-        let itens = self.itens_da_lateral(&snap, &filtro);
-        let Some((_, irmaos)) = crate::ordem_lateral::irmaos_de(&itens, alvo) else { return };
-        if crate::ordem_lateral::reordenar(&mut self.ordem_salas, &irmaos, arrastado, alvo) {
-            self.gravar_interface();
-            cx.notify();
-        }
+    /// Um projeto vazio solto sobre outro: muda de lugar com ele (descendo, fica depois; subindo, antes). Os projetos
+    /// vazios ficam em cima, na ordem do arquivo deles.
+    pub(super) fn reordenar_vazio(&mut self, arrastado: &str, alvo: &str, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.vazios.iter().map(|v| v.id.clone()).collect();
+        let Some(ordem) = mover_na_lista(ids, arrastado, alvo) else { return };
+        self.vazios.sort_by_key(|v| ordem.iter().position(|x| *x == v.id));
+        self.gravar_vazios(cx);
+        cx.notify();
     }
 
     /// Uma conversa solta sobre outra da mesma sala: muda de lugar com ela e, se a outra está noutro grupo (`projeto`),
@@ -74,10 +71,11 @@ impl Principal {
     /// Abre o que está acima da sala na barra lateral (as salas-mães e o projeto vazio), para ela aparecer.
     pub(super) fn abrir_caminho_da_sala(&mut self, snap: &OfficeSnapshot, sala_id: &str) {
         let casa = Self::casa(snap);
-        for m in vz::maes_na_lateral(snap, sala_id, casa.as_deref(), &self.soltas, &self.vazios) {
+        let soltas = self.soltas_pela_pasta(snap);
+        for m in vz::maes_na_lateral(snap, sala_id, casa.as_deref(), &soltas, &self.vazios) {
             self.recolhidas.remove(&m);
         }
-        if let Some(v) = vz::vazio_onde_aparece(snap, sala_id, casa.as_deref(), &self.soltas, &self.vazios) {
+        if let Some(v) = vz::vazio_onde_aparece(snap, sala_id, casa.as_deref(), &soltas, &self.vazios) {
             self.recolhidas.remove(&v);
         }
     }
@@ -85,7 +83,8 @@ impl Principal {
     /// A sala posta num projeto vazio sem a mãe dela (pela pasta): fica separada da mãe por isso, e o menu não oferece
     /// "Mostrar como projeto separado" nem "Mostrar dentro de …".
     pub(super) fn separada_pelo_vazio(&self, snap: &OfficeSnapshot, sala_id: &str) -> bool {
-        !self.soltas.contains(sala_id) && vz::soltas_efetivas(snap, Self::casa(snap).as_deref(), &self.soltas, &self.vazios).contains(sala_id)
+        let soltas = self.soltas_pela_pasta(snap);
+        !soltas.contains(sala_id) && vz::soltas_efetivas(snap, Self::casa(snap).as_deref(), &soltas, &self.vazios).contains(sala_id)
     }
 
     pub(super) fn item_da_lateral(&self, item: &ItemLateral, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> AnyElement {
@@ -126,18 +125,18 @@ impl Principal {
             .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                 this.menu_do_vazio(&menu, f32::from(e.position.x), f32::from(e.position.y), cx);
             }))
-            // arrastar o cabeçalho muda a ordem do primeiro nível (solto noutro projeto vazio ou num projeto de fora)
+            // arrastar o cabeçalho muda a ordem dos projetos vazios (solto noutro, com a linha de onde ele entra)
             .on_drag(ArrastoVazio { id: id.clone() }, {
                 let nome = v.nome.clone();
                 move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome.clone() })
             })
             .drag_over::<ArrastoVazio>({
-                let alvo = id.clone();
-                move |s, a, _, _| if a.id != alvo { s.bg(t.selecionado) } else { s }
+                let (alvo, ordem) = (id.clone(), self.vazios.iter().map(|v| v.id.clone()).collect::<Vec<_>>());
+                move |s, a, _, _| linha_de_soltar(s, &ordem, &a.id, &alvo, true, t.destaque)
             })
             .on_drop(cx.listener({
                 let alvo = id.clone();
-                move |this, a: &ArrastoVazio, _, cx| this.reordenar_projeto(&a.id, &alvo, cx)
+                move |this, a: &ArrastoVazio, _, cx| this.reordenar_vazio(&a.id, &alvo, cx)
             }))
             // soltar um projeto arrastado aqui o põe dentro
             .drag_over::<ArrastoSala>(move |s, _, _, _| s.bg(t.selecionado))

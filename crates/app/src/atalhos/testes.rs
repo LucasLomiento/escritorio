@@ -104,10 +104,6 @@ fn o_padrao_pega_as_mesmas_teclas_de_antes() {
     sim(Acao::AlternarPainel, ev("j", "c", None));
     nao(Acao::AlternarPainel, ev("j", "cs", None));
     nao(Acao::AlternarPainel, ev("j", "ca", None));
-    // Ctrl+Shift+5: com o 5 e Shift (Linux, testes) ou o % sem Shift (Windows)
-    sim(Acao::DividirTerminal, ev("5", "cs", None));
-    sim(Acao::DividirTerminal, ev("%", "c", None));
-    nao(Acao::DividirTerminal, ev("5", "c", None));
     sim(Acao::ReabrirAba, ev("t", "cs", None));
     nao(Acao::ReabrirAba, ev("t", "c", None));
     // Ctrl+> com o ponto e Shift, ou o > (e o Alt tolerado, como antes)
@@ -220,8 +216,6 @@ fn conflitos_no_mesmo_lugar() {
     assert!(a.conflitos(Acao::ArvoreRenomear, &Tecla::ler("f2").unwrap()).is_empty());
     // o "d" da janela pega o "D"
     assert_eq!(a.conflitos(Acao::AlternarFeed, &Tecla::ler("shift-d").unwrap()), vec![Acao::MeuDia]);
-    // Ctrl+% é o Ctrl+Shift+5
-    assert_eq!(a.conflitos(Acao::ReabrirAba, &Tecla::ler("ctrl-%").unwrap()), vec![Acao::DividirTerminal]);
     // trocar mesmo assim: sai da outra
     a.tirar_tecla(Acao::AlternarPainel, &j);
     a.definir(Acao::Salvar, vec![j.clone()]);

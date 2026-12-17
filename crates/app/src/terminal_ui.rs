@@ -1,6 +1,5 @@
 //! Liga o componente de terminal (crate `terminal`) a uma sessão viva (crate `sessoes`): a tela atual e a saída ao
-//! vivo entram na vista; as teclas e o tamanho voltam para o processo. Usado pelo terminal comum (shell) e pelo
-//! Claude no modo terminal.
+//! vivo entram na vista; as teclas e o tamanho voltam para o processo. Usado pelo Claude no modo terminal.
 
 use crate::tema::Tema;
 use gpui::{App, AppContext, Entity};

@@ -1,7 +1,7 @@
-//! A ordem que a pessoa deu na barra lateral arrastando: a dos projetos (as salas, os subprojetos e os projetos vazios)
-//! e a das conversas de cada projeto. Cada lista guarda ids; a ordem vale entre os do mesmo nível (os irmãos), e os
-//! que não estão na lista (novos) ficam depois, na ordem de sempre. Guardada no `interface.json` (`ordemLateral`,
-//! `ordemAgentes`).
+//! A ordem das conversas de cada projeto, dada arrastando na barra lateral: a lista guarda ids; a ordem vale entre as
+//! da mesma sala, e as que não estão na lista (novas) ficam depois, na ordem de sempre. Guardada no `interface.json`
+//! (`ordemAgentes`). A dos projetos fica no `principal` (`ordemDasSalas`, `ordemDosProjetos`); daqui ele usa a mãe de
+//! cada projeto ([`maes`]), para só trocar de lugar entre irmãos.
 
 use crate::modelo::{No, SalaArvore};
 use crate::vazios::ItemLateral;
@@ -45,48 +45,29 @@ pub fn id_do_item(i: &ItemLateral) -> &str {
     }
 }
 
-/// Aplica as duas ordens na árvore da barra lateral: o primeiro nível, os subprojetos e os de dentro dos projetos
-/// vazios, e as conversas de cada sala.
-pub fn aplicar(itens: &mut [ItemLateral], salas: &[String], agentes: &[String]) {
-    ordenar(itens, salas, id_do_item);
+/// Aplica a ordem das conversas em cada sala da árvore da barra lateral (as de fora, os subprojetos e os de dentro dos
+/// projetos vazios).
+pub fn aplicar(itens: &mut [ItemLateral], agentes: &[String]) {
+    if agentes.is_empty() {
+        return;
+    }
     for i in itens.iter_mut() {
         match i {
-            ItemLateral::Sala(s) => aplicar_na_sala(s, salas, agentes),
+            ItemLateral::Sala(s) => aplicar_na_sala(s, agentes),
             ItemLateral::Vazio(v) => {
-                ordenar(&mut v.filhos, salas, |s: &SalaArvore| &s.grupo.sala.id);
                 for s in &mut v.filhos {
-                    aplicar_na_sala(s, salas, agentes);
+                    aplicar_na_sala(s, agentes);
                 }
             }
         }
     }
 }
 
-fn aplicar_na_sala(s: &mut SalaArvore, salas: &[String], agentes: &[String]) {
+fn aplicar_na_sala(s: &mut SalaArvore, agentes: &[String]) {
     ordenar(&mut s.grupo.nos, agentes, |n: &No| &n.agente.id);
-    ordenar(&mut s.filhos, salas, |f: &SalaArvore| &f.grupo.sala.id);
     for f in &mut s.filhos {
-        aplicar_na_sala(f, salas, agentes);
+        aplicar_na_sala(f, agentes);
     }
-}
-
-/// Os irmãos de um projeto na barra lateral (os ids do mesmo nível, na ordem que aparece), e quem é a mãe: `""` no
-/// primeiro nível, senão o id da sala ou do projeto vazio de cima.
-pub fn irmaos_de(itens: &[ItemLateral], id: &str) -> Option<(String, Vec<String>)> {
-    let topo: Vec<String> = itens.iter().map(|i| id_do_item(i).to_string()).collect();
-    if topo.iter().any(|i| i == id) {
-        return Some((String::new(), topo));
-    }
-    fn nas_salas(mae: &str, salas: &[SalaArvore], id: &str) -> Option<(String, Vec<String>)> {
-        if salas.iter().any(|s| s.grupo.sala.id == id) {
-            return Some((mae.to_string(), salas.iter().map(|s| s.grupo.sala.id.clone()).collect()));
-        }
-        salas.iter().find_map(|s| nas_salas(&s.grupo.sala.id, &s.filhos, id))
-    }
-    itens.iter().find_map(|i| match i {
-        ItemLateral::Sala(s) => nas_salas(&s.grupo.sala.id, &s.filhos, id),
-        ItemLateral::Vazio(v) => nas_salas(&v.id, &v.filhos, id),
-    })
 }
 
 /// As conversas (do primeiro nível, sem os subagentes) de uma sala, na ordem que aparecem.

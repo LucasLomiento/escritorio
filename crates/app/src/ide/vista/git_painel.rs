@@ -318,8 +318,8 @@ impl Ide {
                 m.disco = !entrar;
             }
         }
-        let rotulo = if entrar { tr!("Incluindo no commit…") } else { tr!("Tirando do commit…") };
-        self.operar_simples(rotulo.into(), None, move |raiz| if entrar { ga::preparar(raiz, &caminhos) } else { ga::tirar(raiz, &caminhos, tem_head) }, cx);
+        // sem aviso de "ocupado": a caixa já mudou, e uma linha a mais empurraria a lista
+        self.operar_simples(String::new(), None, move |raiz| if entrar { ga::preparar(raiz, &caminhos) } else { ga::tirar(raiz, &caminhos, tem_head) }, cx);
     }
 
     // ------------------------------------------------------------ commit

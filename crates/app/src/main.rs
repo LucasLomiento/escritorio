@@ -15,6 +15,9 @@ mod ativacao;
 mod atualizacao;
 mod avatar;
 mod avisos;
+// o ícone na bandeja (StatusNotifierItem, só no Linux)
+#[cfg(target_os = "linux")]
+mod bandeja;
 mod colagem;
 mod configuracoes;
 mod ditado;
@@ -31,6 +34,7 @@ mod icone_emoji;
 mod ide;
 mod janela_conversa;
 mod janela_movel;
+mod janela_principal;
 mod links_ui;
 mod markdown;
 mod menu;
@@ -57,10 +61,14 @@ mod tarefas;
 mod tema;
 mod tema_semantico;
 mod tema_vscode;
+mod terminal_externo;
 mod terminal_ui;
+// um Office só por pasta de dados: abrir de novo entrega o pedido ao aberto (só no Linux; no Windows, `ativacao`)
+#[cfg(target_os = "linux")]
+mod unica;
 mod vazios;
 
-use gpui::{px, size, AppContext, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions};
+use gpui::{px, size, AnyWindowHandle, App, AppContext, Bounds, Entity, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions};
 
 /// Mensagens da GPUI e do wgpu no stderr, só com `ESCRITORIO_RS_LOG` (error, warn, info, debug ou trace): para
 /// entender uma janela que não desenha numa máquina diferente.
@@ -99,6 +107,11 @@ fn ligar_registro() {
 }
 
 fn main() {
+    // O atualizador testa o binário novo antes de trocar a instalação. Sem janela nem dados do usuário.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     // um panic vira registro em <dados>/panico.txt (no Windows, um panic no wndproc da GPUI fecha o app sem mensagem)
     panico::instalar();
     // o PATH de agora: o app que se atualiza sozinho herda o ambiente da versão de antes (pelo instalador), que pode ser
@@ -120,6 +133,13 @@ fn main() {
     #[cfg(windows)]
     let ativado = ativacao::da_linha_de_comando(&args);
     ligar_registro();
+    // com um Office já aberto (na bandeja, com a janela fechada, por exemplo), ele mostra a janela e este sai
+    #[cfg(target_os = "linux")]
+    let dono = match unica::comecar(&unica::base(&nucleo::Config::padrao().dados)) {
+        unica::Inicio::Entregue => return,
+        unica::Inicio::Dono(d) => Some(d),
+        unica::Inicio::Sem => None,
+    };
     #[cfg(windows)]
     {
         if let Some(url) = &ativado {
@@ -153,23 +173,37 @@ fn main() {
         notificacoes::iniciar(cx);
         // os servidores de linguagem da IDE (abrem quando um arquivo da linguagem abre)
         ide::iniciar_linguagens(cx);
-        // só no Windows: procura um instalador novo na pasta escolhida nas Configurações (ao abrir e a cada 30 min)
+        // GitHub ou, no Windows, a pasta de instaladores escolhida nas Configurações.
         principal::atualizacao_ui::iniciar(cx);
         let escritorio = escritorio::Escritorio::novo(cx);
-        let tamanho = size(px(1600.), px(1000.));
-        let opcoes = WindowOptions {
-            // abre maximizada (a tela toda, com a barra de tarefas); restaurada, volta ao tamanho de 1600x1000 no meio
-            window_bounds: Some(WindowBounds::Maximized(Bounds::centered(None, tamanho, cx))),
-            titlebar: Some(TitlebarOptions { title: Some("Bullpen".into()), ..Default::default() }),
-            window_background: WindowBackgroundAppearance::Transparent,
-            app_id: Some("escritorio-rs".into()),
-            ..Default::default()
-        };
-        gpui_kit::open_window(opcoes, cx, move |window, cx| {
-            // o logo escolhido no ícone da janela (o do executável é o home plate)
-            marca::icone_da_janela(window, marca::atual(cx));
-            cx.new(|cx| principal::Principal::novo(escritorio, window, cx))
-        })
-        .expect("abrir a janela");
+        abrir_principal(escritorio.clone(), cx).expect("abrir a janela");
+        // o clique nas notificações e os avisos com a janela fechada
+        janela_principal::ligar(&escritorio, cx);
+        #[cfg(target_os = "linux")]
+        bandeja::ligar(escritorio, dono, cx);
+        #[cfg(not(target_os = "linux"))]
+        let _ = escritorio;
     });
+}
+
+/// A janela principal (na abertura do app e de novo, pela bandeja ou pelo clique numa notificação, se ela foi fechada).
+pub(crate) fn abrir_principal(escritorio: Entity<escritorio::Escritorio>, cx: &mut App) -> Option<AnyWindowHandle> {
+    let tamanho = size(px(1600.), px(1000.));
+    let opcoes = WindowOptions {
+        // no Windows abre maximizada (a tela toda, com a barra de tarefas; restaurada, volta a 1600x1000 no meio); no
+        // Linux, do tamanho de sempre (num gerenciador lado a lado, maximizar cobre os vizinhos)
+        // nos testes, sem maximizar (a janela de teste da GPUI não sabe)
+        window_bounds: Some(if cfg!(windows) && !cfg!(test) { WindowBounds::Maximized(Bounds::centered(None, tamanho, cx)) } else { WindowBounds::Windowed(Bounds::centered(None, tamanho, cx)) }),
+        titlebar: Some(TitlebarOptions { title: Some("Office".into()), ..Default::default() }),
+        window_background: WindowBackgroundAppearance::Transparent,
+        app_id: Some("escritorio-rs".into()),
+        ..Default::default()
+    };
+    gpui_kit::open_window(opcoes, cx, move |window, cx| {
+        // o logo no ícone da janela
+        marca::icone_da_janela(window);
+        cx.new(|cx| principal::Principal::novo(escritorio, window, cx))
+    })
+    .ok()
+    .map(|(janela, _)| janela)
 }

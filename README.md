@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="crates/app/assets/brand/homeplate-512.png" width="96" alt="Bullpen">
+  <img src="crates/app/assets/brand/icon-512.png" width="96" alt="Office">
 </p>
 
-<h1 align="center">Bullpen</h1>
+<h1 align="center">Office</h1>
 
 <p align="center">
   <b>Os seus agentes do Claude Code num escritório em pixel art</b>, com uma IDE e o terminal de cada sessão na mesma janela.<br>
-  O nome vem do <i>bullpen</i> do beisebol: a sala onde a equipe trabalha junta e onde os reservas esperam para entrar.<br>
-  Nativo para Linux (e, em teste, Windows), escrito em Rust. Nada sai do seu computador.
+  Office é a equipe: cada sessão é alguém trabalhando no seu projeto, e você vê quem precisa de você.<br>
+  Nativo para Linux (e, em teste, Windows), escrito em Rust. Sem conta nem telemetria.
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/imagens/escritorio.png" alt="O Bullpen: a barra lateral com os projetos e os agentes, a IDE com o projeto aberto e o terminal do Claude Code trabalhando">
+  <img src="docs/imagens/escritorio.png" alt="O Office: a barra lateral com os projetos e os agentes, a IDE com o projeto aberto e o terminal do Claude Code trabalhando">
 </p>
 
 Cada projeto (uma pasta) fica na barra lateral e cada sessão do Claude Code vira um **personagem** que diz, em
@@ -48,16 +48,20 @@ três projetos e duas contas sem trocar de janela, e sabe na hora quem está par
   lateral mesmo sem nenhuma sessão, para cuidar de vários projetos em paralelo. O botão direito no projeto tem **Fixar
   projeto** e **Desafixar projeto**; o fixo vazio mostra "Nenhuma sessão" e, com um clique, abre a IDE na pasta e o
   painel com **Nova sessão**.
-- **Subprojetos**: o projeto cuja pasta fica dentro da de outro aparece dentro dele na barra lateral (Modelos ▸ 3D,
-  2D), com seta para recolher; recolhido, o de cima mostra quem precisa de você nos de dentro. O agente aberto em
-  Modelos enxerga as duas pastas; o aberto em Modelos/3D fica no 3D. **Adicionar subpasta…** (botão direito no
-  projeto) escolhe uma pasta dentro dele, e **Mostrar como projeto separado** tira um subprojeto de dentro.
+- **Subprojetos**: a subpasta de um repositório git que tem projeto próprio aparece dentro do projeto do repositório
+  na barra lateral (Modelos ▸ 3D, 2D), com seta para recolher; recolhido, o de cima mostra quem precisa de você nos
+  de dentro. O agente aberto em Modelos enxerga as duas pastas; o aberto em Modelos/3D fica no 3D. Um repositório
+  dentro da pasta de outro projeto, ou uma pasta fora de um repositório (os projetos dentro de `~/Work`, por
+  exemplo), continua no primeiro nível. **Adicionar subpasta…** (botão direito no projeto) escolhe uma pasta dentro
+  dele, **Mostrar dentro de …** põe um projeto dentro do de cima e **Mostrar como projeto separado** o tira.
+- **Arrastar para organizar**: um agente vai para outro projeto ou grupo (a pasta dele não muda: continua trabalhando
+  e é retomado onde começou), e os projetos e os grupos mudam de ordem.
 
 <br clear="right">
 
 ### O Claude Code de verdade, com filtros
 
-Toda sessão aberta pelo Bullpen roda no Claude Code de verdade, num terminal do próprio app: permissões, perguntas,
+Toda sessão aberta pelo Office roda no Claude Code de verdade, num terminal do próprio app: permissões, perguntas,
 planos, `/config`, `Shift+Tab`, `Ctrl+V` de imagem, tudo funciona como no seu terminal. Por cima dele, os filtros
 **Só prompts** e **Sem ferramentas** mostram a conversa limpa (lida do transcript) e deixam embaixo só a caixa de
 digitar do Claude.
@@ -79,7 +83,7 @@ digitar do Claude.
   abrem com o Remote Control do Claude Code
   (`--remote-control`) e a conversa continua pelo app Claude no celular ou em claude.ai/code, com o título que o
   próprio Claude Code dá a ela (ou o nome que você deu ao agente no app). Quem conecta é o Claude Code, na sua conta;
-  o Bullpen só passa a opção.
+  o Office só passa a opção.
 - **Outras IAs (opcional):** em Configurações > Outras IAs, o Claude Code pode pedir ajuda ao ChatGPT (o seu Codex
   CLI) e ao Gemini (o seu Antigravity CLI, o `agy`; sem ele, o Gemini CLI, que desde junho de 2026 só funciona com uma
   chave da API), se estiverem instalados: o Gemini para ler muita coisa de uma vez (um repositório inteiro, logs
@@ -87,17 +91,17 @@ digitar do Claude.
   decisão difícil. Para o Gemini com a conta pessoal do Google, instale o Antigravity CLI
   (https://antigravity.google/docs/install/) e rode `agy` uma vez no terminal para entrar. Cada IA fica Desligada (o padrão), "Só quando eu pedir" ou Automática, com
   um limite de chamadas por dia; elas só leem os arquivos do projeto, cada chamada passa pela permissão do Claude Code
-  e fica anotada num registro. O Bullpen entrega ao Claude Code um servidor MCP próprio (`--mcp-config`) e um guia de
+  e fica anotada num registro. O Office entrega ao Claude Code um servidor MCP próprio (`--mcp-config`) e um guia de
   quando delegar, sem mexer no `~/.claude`.
 - **Nemotron da NVIDIA (opcional, nas mesmas Configurações):** um terceiro ajudante para trabalho em volume ou
   mecânico (resumir logs longos e a saída de testes e builds, traduzir, extrair, rascunhar mensagens de commit), pelo
   seu Codex CLI apontado para a API da NVIDIA (`codex exec --ephemeral` com `-c model_provider=nvidia` e o provedor só
   daquela chamada; nada vai para o `~/.codex/config.toml`). Crie uma chave em https://build.nvidia.com/ e guarde-a como
   variável de ambiente do seu usuário (no Windows, `setx NVIDIA_API_KEY "nvapi-..."` num terminal, e reabra o
-  Bullpen): o Bullpen só confere se a variável existe, nunca lê nem guarda o valor; quem a usa é o Codex. O modelo se
+  Office): o Office só confere se a variável existe, nunca lê nem guarda o valor; quem a usa é o Codex. O modelo se
   escolhe nas Configurações (o padrão é o `nvidia/nemotron-3.5-super-vl-120b-a12b`, ou outro que a API sirva). O
   Codex 0.174 com o Responses API (`wire_api = "responses"`) e esse modelo foi conferido respondendo de verdade; os
-  outros modelos, não. Com o Codex do npm, o Bullpen roda o `codex.exe` do pacote direto (os argumentos não passam
+  outros modelos, não. Com o Codex do npm, o Office roda o `codex.exe` do pacote direto (os argumentos não passam
   pelo cmd.exe).
 - **O modelo de cada IA:** nas mesmas Configurações, o ChatGPT e o Gemini (pelo `agy`) têm um seletor de modelo:
   "Padrão do Codex"/"Padrão do Antigravity" (o programa escolhe), os modelos da documentação de cada um (os que o seu
@@ -107,18 +111,18 @@ digitar do Claude.
   Responses API da OpenAI (`/v1/responses`): o nome, o endereço `https://…/v1`, a variável de ambiente com a chave, o
   modelo, se aceita imagens e para que serve. Cada uma vira a ferramenta `pedir_ao_<id>`, que roda o seu Codex CLI
   com o provedor só daquela chamada, como o Nemotron, e entra em Quem faz o quê só se você escolher. Guarde a chave
-  com `setx NOME "valor"` num terminal e reabra o Bullpen; o Bullpen só confere se a variável existe. O pedido e os
+  com `setx NOME "valor"` num terminal e reabra o Office; o Office só confere se a variável existe. O pedido e os
   arquivos lidos vão para esse serviço. Serviços que só oferecem o Chat Completions não funcionam (o Codex não o usa
   mais). Nenhum serviço de terceiros foi conferido de verdade por esse caminho.
 - **Uma sessão com outra IA (opcional):** no painel do projeto (a setinha do "Nova sessão" troca a IA do botão: Claude Code, ChatGPT, Gemini, Nemotron ou uma cadastrada) e no
   menu do projeto na barra lateral, uma sessão que roda o programa da outra IA no terminal, na pasta do projeto, no
   lugar do Claude Code: o `codex` (ChatGPT), o `agy` (Gemini), o `codex` com o provedor da NVIDIA (Nemotron) ou o
   de uma IA que você cadastrou, cada uma com o modelo das Configurações. Só aparecem as prontas: o Codex achado, o
-  `agy` achado, o Codex e a variável da chave (`NVIDIA_API_KEY` ou a da cadastrada; o Bullpen só confere se ela
+  `agy` achado, o Codex e a variável da chave (`NVIDIA_API_KEY` ou a da cadastrada; o Office só confere se ela
   existe). É o programa de verdade, com a sua conta e as aprovações dele
-  (o Bullpen nunca passa opção que pule as aprovações). No escritório, o agente veste a camisa do outro time (verde do
+  (o Office nunca passa opção que pule as aprovações). No escritório, o agente veste a camisa do outro time (verde do
   ChatGPT, azul do Gemini, verde-amarelado da NVIDIA) e trabalha enquanto o terminal escreve. Fechado o app, a sessão
-  continua; depois de reiniciar o computador, volta nova, na mesma pasta (com "Restaurar terminais ao abrir o app"),
+  continua; depois de reiniciar o computador, volta nova, na mesma pasta,
   sem retomar a conversa de antes. Não há nela o que é do Claude Code: filtros e transcript, histórico da pasta,
   retomar e bifurcar, trocar de modo, a conversa nativa, a fila, os pedidos de permissão do app, o Remote Control e o
   aviso de "concluiu".
@@ -131,7 +135,8 @@ digitar do Claude.
   com a cor dominante de cada célula, passa para uma paleta `.gpl`/`.hex`/de imagem ou reduz a N cores e tira o fundo)
   e `comparar_imagens` (o que mudou entre duas capturas de tela: a porcentagem, as regiões e uma imagem da diferença).
   Rodam só no seu computador, sem IA nenhuma e sem limite do dia, gravam só na pasta da sessão e nunca por cima da
-  imagem de entrada. Vêm ligadas; para desligar, Configurações > Outras IAs > Ferramentas de imagem locais.
+  imagem de entrada. Vêm desligadas (ligadas, toda sessão ganha um servidor MCP a mais); para ligar, Configurações >
+  Outras IAs > Ferramentas de imagem locais.
 - **Conversa, como a extensão do VS Code (opcional):** em Configurações > Sessões, "Abrir sessões em: Conversa" abre
   as sessões novas numa conversa do próprio app, ligada ao mesmo Claude Code pelo modo SDK: o prompt numa caixa, cada
   ferramenta numa linha que abre com a entrada e a saída, as edições com o diff colorido, e embaixo da caixa anexar,
@@ -146,39 +151,22 @@ digitar do Claude.
 - As conversas novas abrem com o modo de permissão, o modelo e o esforço escolhidos em Configurações > Sessões ("Modo
   de permissão inicial", "Modelo inicial" e "Esforço inicial"; no padrão, vale o do Claude Code). Uma conversa
   retomada volta com o que tinha.
-- O terminal comum abre o shell escolhido em Configurações > Terminal (no Windows: PowerShell 7, Windows PowerShell,
-  Prompt de Comando, Git Bash ou WSL, os que houver). O "+" do painel de baixo abre um na pasta do projeto, e a setinha
-  ao lado dele, com outro desses shells.
-- **Terminal dividido**, como no VS Code: o botão das colunas ao lado do "+", "Dividir terminal" no botão direito da
-  aba ou `Ctrl+Shift+5` abre outro terminal ao lado do ativo, na mesma pasta e na mesma aba. A divisória entre eles se
-  arrasta; o clique num deles o faz ativo; fechar um deixa os outros. O botão da setinha na barra do painel (ou o
-  clique duplo na barra) maximiza o painel por cima do editor e volta à altura de antes. Com muitas abas, a faixa do
-  painel rola com a roda do mouse, com a aba ativa à vista.
-- **Terminal no editor**, como o "Move Terminal into Editor Area" do VS Code: arraste a aba de um terminal comum do
-  painel para a área dos editores (ou "Mover para o editor" no botão direito) e ele vira uma aba ao lado dos arquivos,
-  com o histórico e o processo; "Mover para o painel" (ou arrastar de volta) o devolve. Num grupo dividido, vai só o
-  terminal ativo. As abas de terminal ficam lembradas com o projeto enquanto o shell existir. `Ctrl+Shift+T` reabre a
-  última aba fechada do editor (o arquivo no mesmo lugar, a conversa do agente, ou um terminal novo na mesma pasta,
-  com o mesmo nome e o mesmo shell); com o teclado num terminal do painel, o último terminal fechado ali.
-- **Terminais que voltam**, como o "persistent sessions" do VS Code: fechar o app deixa os shells rodando, e eles
-  voltam com a tela ao reabrir. O que não existir mais (o computador reiniciou, o shell caiu com o app fechado) volta
-  como um terminal novo no mesmo lugar (a aba do painel, o grupo dividido, a aba do editor), na pasta em que abriu, com
-  o nome, o shell, a cor e o ícone, e uma linha discreta "Sessão restaurada" em cima; as últimas linhas do de antes
-  aparecem em cinza acima do prompt. Desligue em Configurações > Terminal > "Restaurar terminais ao abrir o app".
-- **Cor e ícone por aba**: "Mudar cor…" e "Mudar ícone…" no botão direito da aba de um terminal comum (no painel ou no
-  editor) pintam o ícone e uma risca na aba; ficam guardados com o nome.
-- **Botão direito nas abas**, como no VS Code. Na de um terminal comum: Renomear…, Mudar cor…, Mudar ícone…, Dividir terminal, Limpar terminal,
-  Copiar caminho da pasta, Mover para o editor e Fechar (numa aba dividida, também Fechar o grupo), Fechar as outras, Fechar as da direita, Fechar todos os terminais. Na de uma sessão do Claude (no
-  painel ou no editor): Mover para, Abrir na conversa / Abrir no terminal, Renomear sessão…, Bifurcar, Continuar
-  conversa ou Encerrar sessão (com a confirmação), Copiar id da sessão, Revelar no escritório, Fechar aba (a sessão
-  continua) e Fechar as outras abas. Em todas, "Reabrir aba fechada" quando há uma.
+- **Barra da sessão enxuta**: à direita ficam o histórico da pasta, a busca, o botão do terminal do sistema (abre o
+  terminal do seu computador na pasta da sessão, para rodar comandos sem o Claude: no Linux o da variável `TERMINAL`
+  ou o `xdg-terminal-exec`; no Windows o Windows Terminal ou o PowerShell; no macOS o Terminal) e o "⋯", com Mover
+  para, Abrir na conversa, Bifurcar, Encerrar, mais uma janela e a janela separada. "Continuar conversa" e "Assumir
+  daqui" aparecem na barra quando valem.
+- **Botão direito nas abas das sessões**, como no VS Code (no painel ou no editor): Mover para, Abrir na conversa /
+  Abrir no terminal, Renomear sessão…, Bifurcar, Continuar conversa ou Encerrar sessão (com a confirmação), Copiar id
+  da sessão, Revelar no escritório, Fechar aba (a sessão continua) e Fechar as outras abas. `Ctrl+Shift+T` reabre a
+  última aba fechada do editor (o arquivo no mesmo lugar, ou a conversa do agente).
 - **Onde cada conversa fica**, como na extensão do VS Code: cada sessão do Claude numa aba do editor da IDE (várias,
-  em qualquer grupo, ao lado dos arquivos), numa aba do painel de baixo (junto dos terminais comuns) ou numa janela
-  solta por cima da IDE. Abrir um agente que já está aberto o traz para a frente onde ele está; os novos abrem onde
+  em qualquer grupo, ao lado dos arquivos), numa aba do painel de baixo ou numa janela solta por cima da IDE. Abrir um agente que já está aberto o traz para a frente onde ele está; os novos abrem onde
   as Configurações dizem (Terminal > "Onde as conversas do Claude abrem"). Troque uma sessão de lugar pelo botão
   "Mover para" na barra dela ou arrastando a aba: do painel para a área dos editores vira aba (ou divide o editor), do
-  editor para o painel volta ao painel. `Ctrl+J` ou ``Ctrl+` `` abre e fecha só o painel de baixo. As abas do editor de
-  cada projeto ficam guardadas com ele.
+  editor para o painel volta ao painel. `Ctrl+J` ou ``Ctrl+` `` abre e fecha só o painel de baixo; o botão da setinha
+  na barra do painel (ou o clique duplo na barra) o maximiza por cima do editor e volta à altura de antes. As abas do
+  editor de cada projeto ficam guardadas com ele.
 
 ### Uma IDE em cada projeto, e o painel de cada agente
 
@@ -189,22 +177,21 @@ digitar do Claude.
 - **IDE**: árvore com as cores do git (o que mudou, o que é novo, o que foi apagado), editor com realce de sintaxe,
   **Alterações** lado a lado, **Histórico** de commits, `Ctrl+P` para buscar arquivo, `Ctrl+F`, salvar, lixeira,
   prévia de Markdown e "abrir no editor" (Zed, VS Code, Cursor, Windsurf ou outro, nas Configurações). Mande um trecho do código para o terminal com `Ctrl+>`.
-  `Ctrl+Shift+Enter` (ou "Rodar no terminal" no menu do editor) roda a seleção, ou a linha do cursor, no terminal
-  comum do painel de baixo, como o "Run Selected Text in Active Terminal" do VS Code (abre o painel, e um terminal na
-  pasta do projeto se não houver; nunca vai para uma sessão do Claude).
 - **As cores do seu editor**: o app segue o tema de cores do VS Code (o do `settings.json`, com as suas
   personalizações, e a fonte, o tamanho, a altura da linha e as ligaduras do editor) ou o do Zed, na interface, no
   realce do código e nas 16 cores do terminal. Em Configurações > Aparência dá para escolher outro tema instalado no
   VS Code (os embutidos e os das extensões) ou o padrão do app; trocar o tema no VS Code muda o app na hora. Ali também
-  fica o logo do app: o campo de beisebol (o padrão) ou o home plate com o `>_`.
+  fica o estilo dos agentes: as pessoas do escritório (o padrão) ou jogadores de beisebol. E os ícones dos arquivos:
+  Zed (o padrão: o tema de ícones do seu Zed, se for de uma extensão; senão, de uma cor só, na cor do tema) ou VS Code
+  (os coloridos do Material Icon Theme).
   Com o tema do VS Code, o editor também tem o realce semântico dos servidores de linguagem (rust-analyzer,
   TypeScript…), com as mesmas cores que o VS Code daria.
 - **Painel do agente** (botão direito num agente): o que ele está fazendo agora, a linha do tempo, os subagentes, os
   tokens e as linhas mexidas, e a caixa **Mandar mensagem**, que entra na sessão como se você tivesse digitado.
 - **Tarefas** de cada projeto, numa aba da IDE: seções, checkpoints, prazos em palavras ("amanhã", "sexta") e
   repetição. Ficam num Markdown fora do repositório, no formato do Tasks do Obsidian, e o Claude das sessões abertas
-  pelo Bullpen sabe onde está a lista e marca o que fez. Um botão na barra de cima junta as de todos os projetos, por
-  prazo, e as Feitas mostram o que foi feito em cada dia.
+  pelo Office sabe onde está a lista e marca o que fez. Um botão na barra de cima junta as de todos os projetos, por
+  prazo, e as Feitas mostram o que foi feito em cada dia, separado por tipo (adicionado, corrigido, removido…).
 - **Bifurcar**, **Assumir daqui** e **Encerrar** uma conversa; **Continuar** a última sessão do projeto. Com mais de um
   terminal no projeto (uma bifurcação, por exemplo), cada um ganha uma aba na janela.
 
@@ -238,6 +225,11 @@ os pedidos, as ferramentas e os tokens. Tecla `D`.
 Um binário nativo (GPUI, o motor do Zed, desenhando direto na GPU), sem navegador embutido nem servidor. Abre em
 fração de segundo mostrando a última tela enquanto lê as sessões, e fica em poucos por cento de CPU parado.
 
+Fica um ícone na bandeja do sistema. Fechar a janela (no X ou no atalho do sistema, como o Super+W) deixa o Office
+rodando ali, com o som e as notificações dos agentes; o clique no ícone, o clique numa notificação ou abrir o Office de
+novo pelo menu de aplicativos traz a janela como estava. O menu do ícone fecha o Office deixando as sessões rodando (elas
+voltam quando ele abre de novo) ou encerrando tudo. Sem uma barra que mostre a bandeja, fechar a janela fecha o Office.
+
 ## Instalar
 
 ```bash
@@ -248,7 +240,7 @@ O instalador baixa a última versão, confere o sha256 e instala **só para o se
 `~/.local/lib/escritorio-rs`, o comando `escritorio-rs` em `~/.local/bin` e o atalho no menu de aplicativos. No fim,
 ele confere o que falta na máquina e pergunta se você quer os plugins do Claude Code (opcionais, veja abaixo).
 
-Para atualizar, rode de novo. Para desinstalar: `~/.local/lib/escritorio-rs/instalar.sh --remover` (os seus dados, em
+Para atualizar, use [Atualizações](#atualizações) ou rode o instalador de novo. Para desinstalar: `~/.local/lib/escritorio-rs/instalar.sh --remover` (os seus dados, em
 `~/.local/share/escritorio-rs`, ficam).
 
 **Requisitos**
@@ -265,11 +257,31 @@ Outra arquitetura, musl ou glibc mais velha? [Compile do código](#compilar). A 
 `ESCRITORIO_RS_LOG=info escritorio-rs` num terminal e [abra uma issue](https://github.com/LucasLomiento/escritorio/issues)
 com a saída.
 
+### Atualizações
+
+Em **Configurações > Atualizações**, o Office mostra a versão atual e o resultado da consulta ao
+[GitHub Releases](https://github.com/LucasLomiento/escritorio/releases). Por padrão ele verifica a última versão
+estável ao abrir e a cada 30 minutos. Desligue **Procurar atualizações automaticamente** para usar só **Procurar agora**.
+
+Quando há uma versão mais nova para o seu sistema, o aviso mostra a versão e o tamanho do pacote. **Novidades** abre
+as notas da versão. **Depois** esconde o aviso até reabrir o app ou procurar manualmente. A oferta continua nas
+Configurações. **Baixar e instalar** pede uma confirmação extra com sessões abertas. Dá para cancelar durante o
+download. O Office confere o tamanho e o SHA-256 antes de instalar e reabre no fim. As sessões continuam nos guardiões.
+
+- No Linux x86_64 com glibc 2.35 ou mais recente, o Office testa o programa novo e troca a pasta
+  `~/.local/lib/escritorio-rs` inteira. Os dados ficam separados. Se você abriu o Office pelo código-fonte, aceitar
+  instala a versão pronta na pasta do usuário e reabre por ela. O clone continua como estava.
+- No Windows x64, o Office executa o instalador por usuário. Se você já selecionou uma pasta local, ela continua
+  sendo a fonte das atualizações. **Voltar ao GitHub** remove a seleção.
+- Quando falta o pacote do seu sistema, a tela informa isso. Em outras arquiteturas, [compile do código](#compilar).
+
+Versões anteriores a este recurso precisam de uma instalação manual para receber o atualizador pela primeira vez.
+
 ### Plugins do Claude Code (opcionais)
 
-Em [`plugins/`](plugins/), dois plugins pequenos que ligam as sessões ao Bullpen: o uso do plano (5 h e semana) nos
+Em [`plugins/`](plugins/), dois plugins pequenos que ligam as sessões ao Office: o uso do plano (5 h e semana) nos
 cartões da barra de cima, um aviso embaixo do prompt quando outra sessão precisa de você, e a caixa **Mandar mensagem**
-do painel do agente. Falam só com o Bullpen da sua máquina (`127.0.0.1`) e não leem a conversa. O instalador oferece;
+do painel do agente. Falam só com o Office da sua máquina (`127.0.0.1`) e não leem a conversa. O instalador oferece;
 à mão:
 
 ```bash
@@ -294,21 +306,25 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 | Tecla | O que faz |
 | --- | --- |
 | `/` | Buscar agente, projeto, grupo ou conta |
+| `↑` `↓` / `Enter` | Andar pelos agentes da barra lateral / abrir o terminal |
+| `M` | Mover o agente selecionado para outro projeto |
 | `T` | Abrir ou esconder o terminal do agente |
+| `M` | Mover o agente selecionado para outra sala |
 | `P` | Ir ao próximo agente que precisa de você |
 | `D` | Meu dia |
 | `[` `]` | Barra lateral, feed de atividade |
 | `Ctrl+P` / `Ctrl+F` | Buscar arquivo / buscar no arquivo |
 | `Ctrl+F` no terminal | Buscar no terminal (`Enter` próximo, `Shift+Enter` anterior, `Alt+C` maiúsculas, `Alt+R` regex, `Esc` fecha) |
-| `Ctrl+Shift+Enter` no editor | Rodar a seleção (ou a linha) no terminal do painel |
-| `Ctrl+Shift+T` | Reabrir a última aba fechada (no painel, o último terminal fechado ali) |
-| `Ctrl+W` | Fechar a aba do editor (com o foco fora do terminal; a de um terminal encerra o shell) |
+| `Ctrl+Shift+T` | Reabrir a última aba fechada do editor |
+| `Ctrl+W` | Fechar a aba do editor (com o foco fora do terminal) |
 | `?` | Ajuda |
 
 ## Privacidade
 
 - **Não há servidor nem conta.** A interface e a leitura das sessões rodam dentro do app, no seu computador. Sem
-  telemetria, sem checagem de versão, sem login.
+  telemetria nem login. A verificação de atualizações usa a API pública do GitHub por HTTPS. Ela não envia
+  conversas, caminhos, arquivos ou credenciais. Como em qualquer conexão, o GitHub recebe o endereço IP. O download
+  do pacote só começa com a sua aprovação. Você pode desligar a busca automática em Configurações > Atualizações.
 - **O `~/.claude` só é lido**, nunca escrito, e o app não instala hook nenhum no Claude Code. Os dados do próprio app
   ficam em `~/.local/share/escritorio-rs`.
 - **As pastas do VS Code e do Zed também só são lidas** (o tema, as fontes e as extensões de tema), nunca escritas.
@@ -318,7 +334,7 @@ export ESCRITORIO_ACCOUNTS='[{"id":".claude","name":"Pessoal","short":"P","color
 - As outras IAs vêm desligadas. Ligadas, quem fala com a OpenAI e o Google são o Codex CLI e o Antigravity CLI (ou o
   Gemini CLI) instalados por você, com as suas contas, e só quando o Claude Code chama a ferramenta (com a permissão
   dele). O Nemotron também vai pelo seu Codex CLI, para a API da NVIDIA, com a chave da sua variável de ambiente
-  (que o Bullpen não lê nem guarda): o pedido e os arquivos lidos vão para os servidores da NVIDIA. As IAs que você
+  (que o Office não lê nem guarda): o pedido e os arquivos lidos vão para os servidores da NVIDIA. As IAs que você
   cadastrar em Suas IAs vão do mesmo jeito para o endereço que você deu, com a chave da variável que você escolheu.
 - As ferramentas de imagem locais (pixelizar e comparar imagens) não falam com nada: leem e gravam arquivos neste
   computador.
@@ -339,9 +355,25 @@ cargo build && cargo run -p escritorio   # o cargo build compila também o escri
 `ferramentas/empacotar.sh` gera o pacote de lançamento num Ubuntu 22.04 (via Docker), para a glibc mínima ficar baixa.
 Como o código está organizado em [`docs/PLANO.md`](docs/PLANO.md).
 
+### Preparar uma release
+
+O fluxo [Pacotes do Office](.github/workflows/pacotes.yml) do GitHub Actions gera os pacotes Linux e Windows.
+Para testar a compilação sem criar uma release, rode o fluxo manualmente. Para distribuir uma versão, atualize
+`workspace.package.version` no `Cargo.toml`, atualize o `Cargo.lock` com `cargo build` e inclua os dois no commit.
+Ao enviar a tag correspondente `vX.Y.Z`, o fluxo confere a versão e os hashes e prepara um **rascunho** com os
+quatro arquivos abaixo. Revise as notas e publique como versão estável mais recente para o Office encontrá-la.
+
+| Sistema | Pacote | Verificação |
+| --- | --- | --- |
+| Linux x86_64 | `escritorio-rs-x86_64-linux.tar.gz` | `escritorio-rs-x86_64-linux.tar.gz.sha256` |
+| Windows x64 | `Escritorio-X.Y.Z-setup.exe` | `Escritorio-X.Y.Z-setup.exe.sha256` |
+
+O app compara a tag com a versão embutida no executável. Ele baixa da tag aceita e usa o SHA-256 do GitHub ou
+o arquivo `.sha256` correspondente. Quando os dois estão disponíveis, eles precisam coincidir.
+
 ### Windows (em teste)
 
-O Bullpen também roda no Windows 10 (1809 ou mais novo) e no Windows 11 (x64). Precisa do Claude Code (o
+O Office também roda no Windows 10 (1809 ou mais novo) e no Windows 11 (x64). Precisa do Claude Code (o
 `claude.exe` do instalador nativo, em `~\.local\bin`, ou o do npm; outro lugar: `ESCRITORIO_CLAUDE_BIN`) e, para
 compilar, do Rust (estável, com as ferramentas de build do Visual Studio).
 
@@ -366,16 +398,16 @@ O `gerar.ps1` compila com o perfil `release` (recompila em cerca de 1 min depois
 `-Distribuicao`, usa o perfil `distribuicao` do `Cargo.toml` (o `release` com LTO completo e uma unidade de código só):
 o executável sai uns 4% menor, mas cada compilação refaz o LTO inteiro (uns 6 a 9 min).
 
-O instalador não pede administrador: põe o Bullpen só para o seu usuário em `%LOCALAPPDATA%\Programs\Escritorio`
+O instalador não pede administrador: põe o Office só para o seu usuário em `%LOCALAPPDATA%\Programs\Escritorio`
 (um executável só, com o runtime do C embutido, e as licenças), com atalho no menu Iniciar e, se você marcar, na área
-de trabalho e "Abrir o Bullpen com o Windows". Desinstala por Configurações > Aplicativos (ou "Adicionar ou remover
+de trabalho e "Abrir o Office com o Windows". Desinstala por Configurações > Aplicativos (ou "Adicionar ou remover
 programas"), que pergunta antes de apagar os seus dados. Os plugins do Claude Code são uma opção desmarcada: o
 instalador só os copia para `plugins\` e mostra os comandos `claude plugin …` para instalá-los, sem tocar no
 `~\.claude`. Sem janelas: `Escritorio-<versão>-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER` (e
 `/TASKS="areadetrabalho,abrircomwindows,plugins"` para marcar as opções); desinstalar:
 `& "$env:LOCALAPPDATA\Programs\Escritorio\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES` (assim, os dados ficam).
 
-**Atualizar a partir de uma pasta.** O app não procura versões na internet: em Configurações > Atualizações você
+**Atualizar a partir de uma pasta.** Para usar uma pasta local no lugar do GitHub, em Configurações > Atualizações você
 escolhe uma pasta (por exemplo o `target\pacote` do seu clone) e ele olha ali, ao abrir e a cada 30 minutos (ou em
 "Procurar agora"), o `Escritorio-<versão>-setup.exe` mais novo que a versão instalada. Só oferece um instalador com o
 `.sha256` ao lado e que confira com ele. O ciclo:
@@ -385,14 +417,13 @@ escolhe uma pasta (por exemplo o `target\pacote` do seu clone) e ele olha ali, a
    da raiz (o `Cargo.lock` acompanha na compilação) e gera o instalador. Sem `-SubirVersao`, a versão fica a mesma e o
    app instalado não vê o instalador novo como atualização (o `gerar.ps1` avisa quando já existe um da mesma versão);
 3. o app avisa no canto de baixo: "Versão X disponível", com Instalar e Depois (Depois: não avisa de novo dessa versão
-   até o app fechar);
+   até o app fechar ou você procurar manualmente);
 4. Instalar: com sessões abertas, pede confirmação; depois abre o instalador calado
    (`/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART /REABRIR=1`, fora do Job Object do app) e fecha o app. As
    sessões seguem rodando (o guardião roda de uma cópia do programa) e voltam quando o instalador, no fim, abre o app de
    novo (o `/REABRIR=1`).
 
-No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object, e o terminal comum abre o PowerShell
-(o `pwsh`, se tiver; senão o Windows PowerShell), ou o shell escolhido nas Configurações. Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os
+No Windows, as sessões rodam num pseudoconsole (ConPTY) dentro de um Job Object. Os dados ficam em `%USERPROFILE%\.local\share\escritorio-rs` e os
 guardiões das sessões em `%TEMP%\escritorio-rs`. O app abre sem console; para ver as mensagens de diagnóstico, rode-o
 de um terminal depois de `$env:ESCRITORIO_RS_LOG = "warn"`. Copiar um arquivo na árvore da IDE (Ctrl+C ou Copiar
 arquivo) e colar no Explorador, no Slack ou num e-mail cola o próprio arquivo; o contrário também: arquivos copiados no
@@ -401,9 +432,9 @@ cola como no VS Code: arquivos copiados viram os caminhos, e um print vira um ar
 cujo caminho vai colado, e o Claude Code anexa a imagem. Com a janela sem foco ou minimizada,
 "precisa de você" e "concluiu" viram notificações do Windows (clicar traz a janela e mostra o agente, mesmo com o app
 já fechado: a notificação abre o endereço `escritorio-rs://agente/…`, e o programa aberto por ele entrega o clique ao
-app aberto, por um cano local, ou abre o app); o app se registra como "Bullpen" em
+app aberto, por um cano local, ou abre o app); o app se registra como "Office" em
 `HKCU\Software\Classes\AppUserModelId\Escritorio.EscritorioRs` e o esquema em `HKCU\Software\Classes\escritorio-rs`
-(nada em HKLM; o desinstalador tira os dois; um Bullpen de teste, com outro `XDG_DATA_HOME`, usa
+(nada em HKLM; o desinstalador tira os dois; um Office de teste, com outro `XDG_DATA_HOME`, usa
 `Escritorio.EscritorioRs.Teste` e `escritorio-rs-teste:`), e elas se desligam
 nas Configurações do app ou em Configurações > Sistema > Notificações do Windows (o "Não incomodar" do Windows também
 as segura). Ainda faltam as funções do Hyprland. Opcionais: `git`, e `ffmpeg` com o `whisper-cli` para o ditado.
@@ -421,20 +452,20 @@ foram achados, onde e qual o app usa.
 
 ## Créditos
 
-O Bullpen é uma reescrita, do zero e em Rust, do [**Habblaud**](https://github.com/marmottajr/habblaud), de
+O Office é uma reescrita, do zero e em Rust, do [**Habblaud**](https://github.com/marmottajr/habblaud), de
 **Márcio Junior**: a ideia, o desenho do escritório, os personagens em pixel art (aqui redesenhados por código) e os
 plugins do Claude Code vêm de lá. Interface em [GPUI](https://github.com/zed-industries/zed) com o
 [gpui-component](https://github.com/longbridge/gpui-kit), terminal com o `alacritty_terminal`, fontes IBM Plex
-Sans, Lilex e Noto Sans Symbols, ícones de arquivos do
+Sans, Lilex e Noto Sans Symbols, ícones do Lucide (ISC) e ícones coloridos de arquivos do
 [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT). Detalhes em
 [`NOTICE.md`](NOTICE.md).
 
-Até a versão 0.1.19 o app se chamava Escritório. O nome que aparece mudou; o resto ficou, para quem já usa não
+Até a versão 0.1.19 o app se chamava Escritório, e na 0.2.0 e na 0.2.1, Crew. O nome que aparece mudou; o resto ficou, para quem já usa não
 perder nada: o programa (`escritorio-rs`), a pasta de dados (`~/.local/share/escritorio-rs`), as variáveis
 `ESCRITORIO_*`, os plugins (`escritorio`, `escritorio-mensagens`), a pasta de instalação e o nome do instalador no
 Windows (`Escritorio-<versão>-setup.exe`).
 
-O Bullpen não é afiliado à Anthropic. "Claude" e "Claude Code" são marcas da Anthropic.
+O Office não é afiliado à Anthropic nem à Microsoft. "Claude" e "Claude Code" são marcas da Anthropic.
 
 ## Licença
 
@@ -444,13 +475,14 @@ O Bullpen não é afiliado à Anthropic. "Claude" e "Claude Code" são marcas da
 
 ## English
 
-**Bullpen** (named after the baseball bullpen, where the team works together and the relievers wait to go in; it used
-to be called Escritório) is a native Linux app that shows your Claude Code agents as pixel-art characters in an office:
+**Office** (it used to be called Escritório, then Crew) is a native Linux app that shows your Claude Code agents as pixel-art characters in an office:
 each project (a folder) sits in the sidebar, each session is a character that tells you in plain words what it is
 doing (working, running tests, waiting on a shell, **waiting for you**). Click an agent and its project opens in a built-in IDE (git colors,
 side-by-side diffs, commit history, quick open, per-project task lists) next to the real Claude Code running in the app's own terminal, with
 optional filters that show the clean conversation from the transcript. Pin any folder as a project (the `+` next to the search) to keep it in
-the sidebar with no session open. It also tracks subagents, multiple accounts with
+the sidebar with no session open, drag agents between projects and groups to organize the sidebar (a session keeps
+running in the folder it started in) and reorder projects and groups. On Linux, a tray icon brings the window back and
+quits either leaving the sessions running or ending them first. It also tracks subagents, multiple accounts with
 plan usage (5-hour and weekly limits), a "My day" report of how long agents waited for you, desktop notifications and a
 character editor. The UI, the code highlighting and the terminal follow your VS Code color theme (or Zed's), read-only.
 Written in Rust with GPUI; no server, no telemetry, `~/.claude` is only ever read.
@@ -461,8 +493,13 @@ Install (x86_64, glibc 2.35+, a recent Vulkan driver such as Mesa 24+, Claude Co
 curl -fsSL https://raw.githubusercontent.com/LucasLomiento/escritorio/main/instalar.sh | sh
 ```
 
-Windows 10 (1809+) and 11 are supported from source for now (`cargo run -p escritorio`, or build a per-user installer
-with Inno Setup 6: `pacote\windows\gerar.ps1`); see [Windows](#windows-em-teste).
+For Windows 10 (1809+) and 11 x64, look for `Escritorio-X.Y.Z-setup.exe` on the
+[releases page](https://github.com/LucasLomiento/escritorio/releases) or [build from source](#windows-em-teste).
+
+On Linux and Windows, **Settings > Updates** checks GitHub for the latest stable release at startup and every 30 minutes.
+You can turn automatic checks off and use **Check Now**. Office only downloads a package when you choose **Download and
+Install**. It verifies the size and SHA-256 before installing and reopens afterward. Selecting an updates folder on
+Windows switches to local checks.
 
 The UI is in English or Brazilian Portuguese (Settings > Language; "Automatic" follows the system). A from-scratch Rust rewrite of [Habblaud](https://github.com/marmottajr/habblaud)
 by Márcio Junior. MIT licensed.

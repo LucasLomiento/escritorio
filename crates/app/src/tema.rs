@@ -103,7 +103,6 @@ pub struct Tema {
     pub vc_apagado: Hsla,
     pub vc_conflito: Hsla,
     pub vc_ignorado: Hsla,
-    pub vc_modificado_fundo: Hsla,
     /// Painéis da IDE (árvore) e as abas.
     pub painel: Hsla,
     pub abas: Hsla,
@@ -121,6 +120,16 @@ impl Tema {
     pub fn global(cx: &App) -> &Tema {
         cx.global::<Tema>()
     }
+
+    /// Um véu por cima do fundo (realce, faixa sutil): branco no tema escuro, preto no claro.
+    pub fn tinta(&self, alfa: f32) -> Hsla {
+        tinta(self.escuro, alfa)
+    }
+}
+
+/// Um véu por cima do fundo: branco no tema escuro, preto (um pouco mais leve) no claro.
+pub fn tinta(escuro: bool, alfa: f32) -> Hsla {
+    if escuro { gpui::hsla(0., 0., 1., alfa) } else { gpui::hsla(0., 0., 0., alfa * 0.8) }
 }
 
 /// `#rgb`, `#rgba`, `#rrggbb` ou `#rrggbbaa`.
@@ -296,7 +305,8 @@ pub fn montar(tema: Option<&Map<String, Value>>, escuro: bool, fontes: Fontes) -
         dica: pega(&["hint", "text.muted"], "#9aa4b8"),
     };
     Tema {
-        escuro,
+        // sem tema do Zed, as cores são as padrão (escuras), mesmo com o sistema no modo claro
+        escuro: escuro || tema.is_none(),
         fontes,
         janela: pega(&["background"], "#0f1117"),
         titulo: pega(&["title_bar.background", "elevated_surface.background"], "#151821"),
@@ -327,7 +337,6 @@ pub fn montar(tema: Option<&Map<String, Value>>, escuro: bool, fontes: Fontes) -
         vc_apagado: pega(&["deleted", "version_control.deleted"], "#e06c75"),
         vc_conflito: pega(&["conflict", "version_control.conflict"], "#e5c07b"),
         vc_ignorado: pega(&["ignored", "version_control.ignored"], "#5c6370"),
-        vc_modificado_fundo: pega(&["version_control.modified_background", "modified.background"], "#e5c07b26"),
         painel: pega(&["panel.background"], "#21252b"),
         abas: pega(&["tab_bar.background"], "#21252b"),
         aba_ativa: pega(&["tab.active_background"], "#282c34"),
@@ -514,6 +523,12 @@ pub fn carregar(cx: &mut App) {
     gpui_kit::component::Theme::sync_base(cx);
     cx.set_global(t);
     cx.set_global(SemanticoDoTema(semantico));
+    // os ícones do Zed seguem o settings.json dele, qualquer que seja a origem das cores
+    crate::ide::icones::carregar_do_zed(&pasta_zed, cx);
+    let settings_zed = pasta_zed.join("settings.json");
+    if tem_zed && !vigiados.contains(&settings_zed) {
+        vigiados.push(settings_zed);
+    }
     cx.set_global(EstadoDoTema {
         origem: Some(origem),
         automatica: Some(automatica),

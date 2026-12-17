@@ -202,6 +202,10 @@ pub fn wav(som: Som, ganho: f32) -> Vec<u8> {
 /// Toca o som (numa thread, direto da memória, pelo `PlaySoundW` do Windows).
 #[cfg(windows)]
 pub fn tocar(som: Som, ganho: f32) {
+    // os testes nunca tocam som (a janela de teste recebe avisos como a de verdade)
+    if cfg!(test) {
+        return;
+    }
     std::thread::spawn(move || {
         use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
         let dados = wav(som, ganho);
@@ -213,6 +217,10 @@ pub fn tocar(som: Som, ganho: f32) {
 /// Toca o som (numa thread: grava o WAV na pasta do app em `$XDG_RUNTIME_DIR` e chama o `pw-play`, ou o `paplay`).
 #[cfg(not(windows))]
 pub fn tocar(som: Som, ganho: f32) {
+    // os testes nunca tocam som (a janela de teste recebe avisos como a de verdade)
+    if cfg!(test) {
+        return;
+    }
     std::thread::spawn(move || {
         let pasta = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("escritorio-rs");
         let _ = std::fs::create_dir_all(&pasta);
@@ -235,7 +243,7 @@ pub fn tocar(som: Som, ganho: f32) {
 #[cfg(not(windows))]
 pub fn notificar(titulo: &str, corpo: &str, icone: Option<&str>) -> bool {
     let mut c = std::process::Command::new("notify-send");
-    c.args(["-a", "Bullpen", "-A", &format!("default={}", tr!("Abrir"))]);
+    c.args(["-a", "Office", "-A", &format!("default={}", tr!("Abrir"))]);
     if let Some(i) = icone {
         c.args(["-i", i]);
     }

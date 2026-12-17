@@ -7,7 +7,7 @@ use crate::meu_dia as md;
 use nucleo::estatisticas::DayStats;
 
 const ATUALIZA_MS: u64 = 30_000;
-const NOTA: &str = tm!("Tempo de agentes é a soma de todos eles: dois agentes trabalhando por 1 hora contam 2 horas. “Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). O Bullpen só conta o que acontece enquanto ele está rodando.");
+const NOTA: &str = tm!("Tempo de agentes é a soma de todos eles: dois agentes trabalhando por 1 hora contam 2 horas. “Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). O Office só conta o que acontece enquanto ele está rodando.");
 
 /// Uma linha da dica: o status (nenhum no total), o tempo e o rótulo.
 type LinhaDaDica = (Option<usize>, String, String);
@@ -147,7 +147,7 @@ impl Principal {
                     div()
                         .py(px(20.))
                         .text_color(t.apagado)
-                        .child(if hoje { tr!("Ainda não há tempo registrado hoje. Os números aparecem assim que algum agente trabalhar com o Bullpen aberto.") } else { tr!("Nada registrado neste dia.") })
+                        .child(if hoje { tr!("Ainda não há tempo registrado hoje. Os números aparecem assim que algum agente trabalhar com o Office aberto.") } else { tr!("Nada registrado neste dia.") })
                         .into_any_element(),
                 );
             } else {
@@ -440,7 +440,7 @@ impl Principal {
                 .flex_col()
                 .justify_end()
                 .items_center()
-                .when(ja, |d| d.bg(gpui::rgba(0xffffff08)))
+                .when(ja, |d| d.bg(t.tinta(0.03)))
                 .on_hover(cx.listener(move |this, sim: &bool, _, cx| {
                     if let Some(m) = this.meu_dia.as_mut() {
                         m.dica = sim.then(|| (titulo.clone(), linhas.clone()));

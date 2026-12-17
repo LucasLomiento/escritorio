@@ -64,7 +64,7 @@ impl Ide {
                             .child(tr!("Iniciar repositório")),
                     )
                 })
-                .children(ocupado.map(|o| div().text_size(pequeno).child(o)))
+                .children(ocupado.filter(|o| !o.is_empty()).map(|o| div().text_size(pequeno).child(o)))
                 .children(self.erro_git_el(t, cx))
                 .into_any_element();
         };
@@ -112,9 +112,9 @@ impl Ide {
             .child(div().flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().children(self.sincronia_el(t, cx))).child(self.botao_mais_topo_el(t, cx)))
             // o GitHub (só com remoto do github.com): a aba, os checks, criar pull request, abrir no site
             .children(self.github_lateral_el(t, cx))
-            // a aba Git (o grafo, comparar, o blame...; `git_aba`)
-            .child(self.abrir_aba_git_el(t, cx))
-            .children(self.ocupado_el(t))
+            // a aba Git (o grafo, comparar, o blame...; `git_aba`) e, na mesma linha, a operação em andamento (numa
+            // linha própria, ela empurrava a lista)
+            .child(div().flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(self.abrir_aba_git_el(t, cx))).children(self.ocupado_el(t)))
             .children(self.erro_git_el(t, cx))
             // de volta à branch onde as alterações ficaram (`git_trocar.rs`)
             .children(self.deixadas_el(t, cx))
@@ -126,10 +126,14 @@ impl Ide {
         div().size_full().flex().flex_col().child(topo).children((!seletor).then_some(commit)).child(meio).into_any_element()
     }
 
+    /// A operação em andamento (o rótulo vazio é uma operação sem aviso, como incluir no commit).
     pub(super) fn ocupado_el(&self, t: &Tema) -> Option<AnyElement> {
-        let o = self.gp.ocupado.clone()?;
+        let o = self.gp.ocupado.clone().filter(|o| !o.is_empty())?;
         Some(
             div()
+                .flex_none()
+                .max_w(px(170.))
+                .truncate()
                 .flex()
                 .items_center()
                 .gap(px(6.))

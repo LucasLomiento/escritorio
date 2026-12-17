@@ -333,7 +333,7 @@ fn conversa_nativa_mensagem_resposta_permissao_pergunta_recusa_e_interrupcao() {
     let p = s.pedidos()[0].clone();
     assert_eq!(s.responder(&p.id, Decisao::Recusar { motivo: Some("agora não".into()), interromper: false }), ResultadoDecisao::Ok);
     assert!(parado(&s, &info.id, 10_000));
-    assert!(amb.transcripts().contains("Entendido, não rodei. (Recusado pelo usuário no Bullpen: agora não)"));
+    assert!(amb.transcripts().contains("Entendido, não rodei. (Recusado pelo usuário no Office: agora não)"));
 
     // interromper uma resposta longa
     s.nativo_enviar(&info.id, "um texto longo", vec![]).unwrap();
@@ -378,6 +378,7 @@ fn conversa_nativa_sobrevive_ao_app_com_o_pedido_em_aberto() {
     assert!(esperar(5_000, || s2.estado(&info.id).is_ok_and(|e| e.ocupado && !e.comandos.is_empty())));
     assert!(esperar(5_000, || s2.pedidos().len() == 1));
     let e = s2.estado(&info.id).unwrap();
+    assert!(e.fila.is_empty(), "a mensagem já lida antes de fechar não volta à fila");
     assert_eq!(e.modelo.as_deref(), Some("claude-opus-5-5"));
     let p = s2.pedidos()[0].clone();
     assert_eq!(p.tool, "Bash");

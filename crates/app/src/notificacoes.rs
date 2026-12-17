@@ -155,7 +155,7 @@ pub fn pedido(n: &Notice, agente: Option<&AgentInfo>) -> Option<Pedido> {
     // antes da marca, o emoji e o nome ("✋ Ana precisa de você em loja: …")
     let nome_do_texto = n.text[..i].split_once(' ').map_or(&n.text[..i], |(_, r)| r).trim();
     let titulo = agente.map(|a| a.name.trim()).filter(|s| !s.is_empty()).unwrap_or(nome_do_texto);
-    let titulo = if titulo.is_empty() { "Bullpen" } else { titulo };
+    let titulo = if titulo.is_empty() { "Office" } else { titulo };
     let mut corpo = maiuscula(n.text[i + 1..].trim_end_matches([' ', ':']));
     if let Some(p) = agente.and_then(|a| a.permission.as_ref()).filter(|_| tipo == Tipo::Precisa) {
         let o_que = if p.title.trim().is_empty() { p.tool.trim() } else { p.title.trim() };
@@ -273,9 +273,9 @@ pub fn clicou(c: Clique) {
 }
 
 /// A identidade do app para o toast: o AppUserModelID do processo e o registro dele em
-/// `HKCU\Software\Classes\AppUserModelId\<AUMID>` (nome "Bullpen" e o ícone, o logo escolhido, gravado na pasta de
+/// `HKCU\Software\Classes\AppUserModelId\<AUMID>` (nome "Office" e o ícone, o logo escolhido, gravado na pasta de
 /// dados), para funcionar também sem o atalho do instalador; e o esquema `escritorio-rs:` do clique (ver `ativacao`).
-/// Chamar antes de abrir a janela. Um Bullpen de teste (outra pasta de dados) usa uma identidade só dele
+/// Chamar antes de abrir a janela. Um Office de teste (outra pasta de dados) usa uma identidade só dele
 /// (`Escritorio.EscritorioRs.Teste`, `escritorio-rs-teste:`) e nunca regrava a do de verdade.
 #[cfg(windows)]
 pub fn iniciar(cx: &mut gpui::App) {
@@ -285,9 +285,11 @@ pub fn iniciar(cx: &mut gpui::App) {
     if let Err(e) = gravou {
         log::warn!("não deu para registrar o AppUserModelID das notificações: {e}");
     }
-    icone(crate::marca::atual(cx));
-    // o ícone de antes do logo escolhido (um nome só): o Windows o guardava pelo caminho
-    let _ = std::fs::remove_file(id.dados.join("notificacao.png"));
+    icone();
+    // os ícones de antes (o do Escritório, os dois logos do Bullpen e o do Crew): o Windows os guardava pelo caminho
+    for velho in ["notificacao.png", "notificacao-campo.png", "notificacao-homeplate.png", "notificacao-crew.png"] {
+        let _ = std::fs::remove_file(id.dados.join(velho));
+    }
     crate::ativacao::registrar_protocolo();
     // o AppUserModelID do processo (SetCurrentProcessExplicitAppUserModelID): a barra de tarefas e o toast usam o mesmo
     cx.set_app_identity(id.aumid, id.nome);
@@ -296,17 +298,17 @@ pub fn iniciar(cx: &mut gpui::App) {
 #[cfg(not(windows))]
 pub fn iniciar(_cx: &mut gpui::App) {}
 
-/// O ícone das notificações: o PNG do logo na pasta de dados (um arquivo por logo, porque o Windows guarda o ícone
-/// pelo caminho) e o `IconUri` do AppUserModelID apontando para ele. Ao abrir e ao trocar o logo nas Configurações.
+/// O ícone das notificações: o PNG do logo na pasta de dados (o Windows guarda o ícone pelo caminho) e o `IconUri`
+/// do AppUserModelID apontando para ele. Ao abrir.
 #[cfg(windows)]
-pub fn icone(logo: crate::marca::Logo) {
+pub fn icone() {
     let id = crate::ativacao::identidade();
-    let arquivo = id.dados.join(logo.arquivo_da_notificacao());
-    if std::fs::read(&arquivo).ok().as_deref() != Some(logo.png()) {
+    let arquivo = id.dados.join(crate::marca::ARQUIVO_DA_NOTIFICACAO);
+    if std::fs::read(&arquivo).ok().as_deref() != Some(crate::marca::PNG) {
         if let Some(d) = arquivo.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(&arquivo, logo.png());
+        let _ = std::fs::write(&arquivo, crate::marca::PNG);
     }
     if !arquivo.is_file() {
         return;
@@ -317,20 +319,25 @@ pub fn icone(logo: crate::marca::Logo) {
     }
 }
 
-/// No Linux, a notificação usa um ícone do sistema.
-#[cfg(not(windows))]
-pub fn icone(_logo: crate::marca::Logo) {}
 
 /// Mostra a notificação; o clique volta por `cliques()`. No Windows, o toast (sem som: o app toca o dele) numa thread
 /// só dele: o `Show` do WinRT na thread da interface processa mensagens da janela no meio de uma atualização da GPUI.
 #[cfg(windows)]
 pub fn mostrar(p: &Pedido) {
+    // os testes nunca mostram notificação na área de trabalho
+    if cfg!(test) {
+        return;
+    }
     toast::mandar(toast::Ordem::Mostrar(p.clone()));
 }
 
 /// No Linux, o `notify-send` (numa thread: ele espera a notificação sumir).
 #[cfg(not(windows))]
 pub fn mostrar(p: &Pedido) {
+    // os testes nunca mostram notificação na área de trabalho
+    if cfg!(test) {
+        return;
+    }
     let p = p.clone();
     std::thread::spawn(move || {
         if crate::avisos::notificar(&p.titulo, &p.corpo, Some("utilities-terminal")) {

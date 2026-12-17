@@ -1,5 +1,5 @@
 #!/bin/sh
-# Instalador do Bullpen (Linux x86_64). Instala só para o seu usuário, sem sudo:
+# Instalador do Office (Linux x86_64). Instala só para o seu usuário, sem sudo:
 #   programa em ~/.local/lib/escritorio-rs, comando em ~/.local/bin/escritorio-rs, atalho no menu de aplicativos.
 #
 #   curl -fsSL https://raw.githubusercontent.com/LucasLomiento/escritorio/main/instalar.sh | sh
@@ -38,7 +38,7 @@ perguntar() {
   case "$resp" in s|S|sim|Sim|y|Y|yes) return 0 ;; *) return 1 ;; esac
 }
 
-COMPILAR=0; PACOTE=""; PLUGINS=perguntar; REMOVER=0
+COMPILAR=0; PACOTE=""; PLUGINS=perguntar; REMOVER=0; ATALHOS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --compilar) COMPILAR=1 ;;
@@ -46,6 +46,7 @@ while [ $# -gt 0 ]; do
     --plugins) PLUGINS=sim ;;
     --sem-plugins) PLUGINS=nao ;;
     --remover) REMOVER=1 ;;
+    --atalhos) ATALHOS=1; PLUGINS=nao ;;
     -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) erro "opção desconhecida: $1 (veja --help)" ;;
   esac
@@ -58,7 +59,7 @@ if [ "$REMOVER" = 1 ]; then
   rm -rf "$DESTINO"
   rm -f "$ATALHO" "$ICONE"
   tem update-desktop-database && update-desktop-database "$DADOS/applications" >/dev/null 2>&1 || true
-  ok "Bullpen removido."
+  ok "Office removido."
   info "Os seus dados continuam em $DADOS/escritorio-rs (apague a pasta se não quiser mais)."
   # os plugins eram lidos da pasta que acabou de sair: tira os dois e o catálogo (da conta ${CLAUDE_CONFIG_DIR:-~/.claude})
   if tem claude && claude plugin list 2>/dev/null | grep -q "@escritorio-rs"; then
@@ -70,7 +71,7 @@ if [ "$REMOVER" = 1 ]; then
 fi
 
 # --- conferir a máquina --------------------------------------------------------------------------------------------
-[ "$(uname -s)" = Linux ] || erro "o Bullpen roda só no Linux."
+[ "$(uname -s)" = Linux ] || erro "o Office roda só no Linux."
 ARQ="$(uname -m)"
 if [ "$COMPILAR" = 0 ] && [ "$ARQ" != x86_64 ]; then
   erro "o pacote pronto é só para x86_64 (aqui é $ARQ). Compile do código: git clone https://github.com/$REPO && cd escritorio && ./instalar.sh --compilar"
@@ -90,7 +91,12 @@ AQUI="$(cd "$(dirname "$0")" 2>/dev/null && pwd || true)"
 TEMP="$(mktemp -d "${TMPDIR:-/tmp}/escritorio-rs.XXXXXX")"
 trap 'rm -rf "$TEMP"' EXIT INT TERM
 
-if [ "$COMPILAR" = 1 ]; then
+if [ "$ATALHOS" = 1 ]; then
+  # A atualização dentro do Office já trocou a pasta inteira. Só registra os atalhos.
+  [ -x "$DESTINO/libexec/escritorio-rs" ] || erro "não achei o Office instalado"
+  [ ! -e "$BINARIOS/escritorio-rs" ] || [ -L "$BINARIOS/escritorio-rs" ] || erro "já existe um arquivo no lugar do atalho"
+  ORIGEM="$DESTINO"
+elif [ "$COMPILAR" = 1 ]; then
   [ -f "$AQUI/Cargo.toml" ] && [ -d "$AQUI/crates/app" ] || erro "--compilar roda de dentro do repositório (git clone https://github.com/$REPO)."
   tem cargo || erro "precisa do Rust (cargo): https://rustup.rs"
   info "Compilando (alguns minutos na primeira vez)…"
@@ -109,7 +115,7 @@ elif [ -x "$AQUI/libexec/escritorio-rs" ] && [ -z "$PACOTE" ]; then
 else
   if [ -z "$PACOTE" ]; then
     PACOTE="$TEMP/$ARQUIVO"
-    info "Baixando o Bullpen…"
+    info "Baixando o Office…"
     if tem curl; then
       curl -fL --progress-bar -o "$PACOTE" "$URL" || erro "não consegui baixar $URL"
       curl -fsSL -o "$PACOTE.sha256" "$URL.sha256" 2>/dev/null || true
@@ -143,15 +149,15 @@ chmod 755 "$DESTINO/bin/escritorio-rs" "$DESTINO/bin/abrir-escritorio" "$DESTINO
 # o servidor das outras IAs (um pacote antigo não tem)
 [ -f "$DESTINO/libexec/escritorio-ias" ] && chmod 755 "$DESTINO/libexec/escritorio-ias"
 mkdir -p "$BINARIOS" "$(dirname "$ATALHO")" "$(dirname "$ICONE")"
-ln -sf "$DESTINO/bin/escritorio-rs" "$BINARIOS/escritorio-rs"
+ln -sfnT "$DESTINO/bin/escritorio-rs" "$BINARIOS/escritorio-rs"
 cp "$DESTINO/share/escritorio-rs.png" "$ICONE"
 cat > "$ATALHO" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Bullpen
+Name=Office
 GenericName=A sala dos agentes do Claude Code
 Comment=Os agentes do Claude Code num escritório em pixel art, com IDE e terminal
-Exec=$DESTINO/bin/abrir-escritorio
+Exec="$DESTINO/bin/abrir-escritorio"
 Icon=escritorio-rs
 Terminal=false
 Categories=Development;IDE;
@@ -160,18 +166,20 @@ StartupWMClass=escritorio-rs
 DESKTOP
 tem update-desktop-database && update-desktop-database "$DADOS/applications" >/dev/null 2>&1 || true
 tem gtk-update-icon-cache && gtk-update-icon-cache -q "$DADOS/icons/hicolor" >/dev/null 2>&1 || true
-ok "Bullpen $(cat "$DESTINO/VERSION" 2>/dev/null) instalado em $DESTINO"
+ok "Office $(cat "$DESTINO/VERSION" 2>/dev/null) instalado em $DESTINO"
+
+[ "$ATALHOS" = 0 ] || exit 0
 
 # --- o que falta na máquina ----------------------------------------------------------------------------------------
 FALTA=$(ldd "$DESTINO/libexec/escritorio-rs" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')
 [ -z "$FALTA" ] || aviso "faltam bibliotecas: $FALTA(instale libxkbcommon-x11 e libxcb pelo gerenciador de pacotes)"
 if ! { ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1'; } && ! ls /usr/lib*/libvulkan.so.1 /usr/lib/*/libvulkan.so.1 >/dev/null 2>&1; then
-  aviso "não achei o Vulkan (libvulkan.so.1): o Bullpen desenha pela GPU. Instale o vulkan-loader e o driver da sua placa (mesa-vulkan-drivers / vulkan-radeon / vulkan-intel / nvidia-utils)."
+  aviso "não achei o Vulkan (libvulkan.so.1): o Office desenha pela GPU. Instale o vulkan-loader e o driver da sua placa (mesa-vulkan-drivers / vulkan-radeon / vulkan-intel / nvidia-utils)."
 fi
 if tem claude; then
   ok "Claude Code: $(claude --version 2>/dev/null | head -1)"
 else
-  aviso "não achei o Claude Code (comando claude). O Bullpen mostra as sessões dele: veja https://github.com/anthropics/claude-code"
+  aviso "não achei o Claude Code (comando claude). O Office mostra as sessões dele: veja https://github.com/anthropics/claude-code"
 fi
 OPCIONAIS=""
 tem git || OPCIONAIS="$OPCIONAIS git (cores e histórico na IDE);"
@@ -201,7 +209,7 @@ if tem claude && [ "$PLUGINS" != nao ]; then
   elif [ "$PLUGINS" = sim ] || {
     info ""
     info "${N}Plugins do Claude Code (opcionais):${R} o uso do plano (5 h e semana) nos cartões da barra de cima, o aviso"
-    info "embaixo do prompt quando outra sessão precisa de você e a caixa \"Mandar mensagem\". Falam só com o Bullpen"
+    info "embaixo do prompt quando outra sessão precisa de você e a caixa \"Mandar mensagem\". Falam só com o Office"
     info "desta máquina (127.0.0.1). Vão para a conta ${CLAUDE_CONFIG_DIR:-~/.claude}."
     perguntar "Instalar os plugins?"
   }; then
@@ -210,5 +218,5 @@ if tem claude && [ "$PLUGINS" != nao ]; then
 fi
 
 info ""
-info "${N}Pronto.${R} Abra o Bullpen pelo menu de aplicativos ou com: escritorio-rs"
-info "Para atualizar, rode o instalador de novo; para desinstalar: $DESTINO/instalar.sh --remover"
+info "${N}Pronto.${R} Abra o Office pelo menu de aplicativos ou com: escritorio-rs"
+info "Para atualizar, abra Configurações > Atualizações no Office. Para desinstalar: $DESTINO/instalar.sh --remover"
