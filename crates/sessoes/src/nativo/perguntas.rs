@@ -32,6 +32,15 @@ pub enum Pergunta {
     Exportar,
     /// Uma pergunta de lado (o `/btw`): respondida sem entrar na conversa.
     DeLado(String),
+    /// Os arquivos como estavam antes de uma mensagem sua (o `/rewind`). `so_ver`: só diz o que mudaria.
+    VoltarArquivos { mensagem: String, so_ver: bool },
+    /// Os plugins de agora valendo já nesta sessão (parada: no meio de um turno, o Claude Code recusa).
+    RecarregarPlugins,
+    Sandbox,
+    /// Os estilos de resposta que existem (relidos do disco).
+    Estilos,
+    /// Escolhe o estilo de resposta (fica nas configurações deste projeto, só neste computador).
+    Estilo(String),
 }
 
 impl Pergunta {
@@ -50,6 +59,11 @@ impl Pergunta {
             Pergunta::Permissoes => json!({"subtype": "list_permission_rules"}),
             Pergunta::Exportar => json!({"subtype": "export_conversation"}),
             Pergunta::DeLado(p) => json!({"subtype": "side_question", "question": p}),
+            Pergunta::VoltarArquivos { mensagem, so_ver } => json!({"subtype": "rewind_files", "user_message_id": mensagem, "dry_run": so_ver}),
+            Pergunta::RecarregarPlugins => json!({"subtype": "reload_plugins", "refuse_if_busy": true}),
+            Pergunta::Sandbox => json!({"subtype": "get_sandbox_dialog"}),
+            Pergunta::Estilos => json!({"subtype": "reload_output_styles"}),
+            Pergunta::Estilo(e) => json!({"subtype": "update_settings", "source": "localSettings", "settings": {"outputStyle": e}}),
         }
     }
 
@@ -57,7 +71,7 @@ impl Pergunta {
     pub fn prazo(&self) -> Duration {
         Duration::from_secs(match self {
             Pergunta::DeLado(_) => 300,
-            Pergunta::McpLigar { .. } | Pergunta::McpReconectar { .. } | Pergunta::McpEntrar { .. } | Pergunta::McpEndereco { .. } => 90,
+            Pergunta::McpLigar { .. } | Pergunta::McpReconectar { .. } | Pergunta::McpEntrar { .. } | Pergunta::McpEndereco { .. } | Pergunta::VoltarArquivos { .. } | Pergunta::RecarregarPlugins => 90,
             _ => 30,
         })
     }

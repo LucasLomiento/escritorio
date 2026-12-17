@@ -2,14 +2,17 @@
 //! entrar na conta de um servidor), `/status`, `/memory`, `/hooks`, `/skills`, `/permissions`, `/export` e `/btw`. Cada um
 //! pergunta ao Claude Code da sessão pelo canal dela (`sessoes::Pergunta`) e mostra a resposta num cartão em cima da
 //! caixa. Quem conecta, guarda a conta e grava a configuração é o Claude Code, num clique seu; o app não lê nem guarda
-//! chave nenhuma. O que o Claude Code só deixa mudar na tela dele tem o "Abrir no terminal". As leituras das respostas
-//! estão em `nativo_paineis.rs`.
+//! chave nenhuma. As leituras das respostas estão em `nativo_paineis.rs`; as mudanças, os plugins e a volta a uma
+//! mensagem, em `paineis/edicao.rs`.
+
+mod edicao;
+pub(super) use edicao::texto_para;
 
 use super::*;
 use crate::nativo_paineis::{self as np, AoClicar, EntradaMcp, EstadoMcp, Grupo, Painel, ServidorMcp};
 use gpui_kit::component::input::{Input, InputState};
 use serde_json::Value;
-use sessoes::Pergunta;
+use sessoes::{Edicao, Pergunta};
 use std::time::Duration;
 
 /// De quanto em quanto a lista se relê com um servidor conectando ou com a entrada na conta aberta no navegador.
@@ -23,7 +26,9 @@ const CONECTORES: &str = "https://claude.ai/customize/connectors";
 enum Dados {
     Nada,
     Mcp(Vec<ServidorMcp>),
-    Grupos(Vec<Grupo>, Option<&'static str>),
+    Grupos(Vec<Grupo>, Option<String>),
+    /// As suas mensagens (o id e o texto), para voltar a uma.
+    Mensagens(Vec<(String, String)>),
     Exportada { texto: String, nome: String },
     Resposta(Option<String>),
 }
@@ -51,9 +56,37 @@ pub(super) struct PainelAberto {
     relendo: bool,
     releituras: u32,
     rolagem: gpui::ScrollHandle,
+    // ---- as mudanças (`paineis/edicao.rs`)
+    /// A linha com as escolhas à vista (o grupo e a posição). No servidor MCP aberto, "Tirar" esperando a confirmação.
+    expandida: Option<(usize, usize)>,
+    forma: Option<edicao::FormaAberta>,
+    /// Os eventos que aceitam hook.
+    eventos: Vec<crate::nativo_formas::Evento>,
+    /// O comando que uma loja quer rodar, esperando você aceitar, e a instalação que ele completa.
+    aceite: Option<(String, Edicao)>,
+    falta: Option<edicao::Falta>,
+    lojas: Option<edicao::LojasAbertas>,
+    volta: Option<edicao::VoltaAberta>,
+    /// O estilo de resposta escolhido agora.
+    estilo: Option<String>,
 }
 
 impl PainelAberto {
+    /// Numa tela de dentro (o Esc volta para a lista).
+    fn dentro(&self) -> bool {
+        self.servidor.is_some() || self.forma.is_some() || self.aceite.is_some() || self.lojas.is_some() || self.volta.is_some()
+    }
+
+    fn titulo(&self) -> String {
+        if let Some(f) = &self.forma {
+            return f.qual.titulo().into();
+        }
+        if self.aceite.is_some() || self.lojas.is_some() {
+            return tr!("Instalar um plugin").into();
+        }
+        self.servidor.clone().unwrap_or_else(|| titulo(self.qual).to_string())
+    }
+
     fn servidor_aberto(&self) -> Option<&ServidorMcp> {
         let nome = self.servidor.as_ref()?;
         match &self.dados {
@@ -73,6 +106,10 @@ fn titulo(p: Painel) -> &'static str {
         Painel::Permissoes => tr!("Permissões"),
         Painel::Exportar => tr!("Exportar a conversa"),
         Painel::DeLado => tr!("Pergunta de lado"),
+        Painel::Plugins => tr!("Plugins"),
+        Painel::Voltar => tr!("Voltar a uma mensagem"),
+        Painel::Sandbox => tr!("Sandbox"),
+        Painel::Estilos => tr!("Estilo das respostas"),
     }
 }
 
@@ -81,6 +118,7 @@ fn vazio(p: Painel) -> &'static str {
         Painel::Mcp => tr!("Nenhum servidor MCP nesta sessão."),
         Painel::Hooks => tr!("Nenhum hook nesta sessão."),
         Painel::Skills => tr!("Nenhuma skill nesta sessão."),
+        Painel::Plugins => tr!("Nenhum plugin instalado."),
         _ => tr!("Nada para mostrar."),
     }
 }
@@ -111,6 +149,14 @@ impl Conversa {
             relendo: false,
             releituras: 0,
             rolagem: gpui::ScrollHandle::new(),
+            expandida: None,
+            forma: None,
+            eventos: Vec::new(),
+            aceite: None,
+            falta: None,
+            lojas: None,
+            volta: None,
+            estilo: None,
         });
         self.ler_painel(cx);
     }
@@ -123,12 +169,16 @@ impl Conversa {
         tinha
     }
 
-    /// O Esc no painel: volta da tela do servidor para a lista; na lista, fecha.
+    /// O Esc no painel: volta da tela de dentro (o servidor, o formulário, a loja) para a de antes; na lista, fecha.
     pub(super) fn esc_do_painel(&mut self, cx: &mut Context<Self>) -> bool {
         match self.comando_aberto.as_mut() {
-            Some(p) if p.servidor.is_some() => {
-                p.servidor = None;
-                p.campo = None;
+            Some(p) if p.dentro() => {
+                p.erro = None;
+                p.expandida = None;
+                if p.aceite.take().is_none() && p.forma.take().is_none() && p.lojas.take().is_none() && p.volta.take().is_none() {
+                    p.servidor = None;
+                    p.campo = None;
+                }
                 cx.notify();
                 true
             }
@@ -158,6 +208,19 @@ impl Conversa {
         let Some(p) = self.comando_aberto.as_mut() else { return };
         p.lendo = true;
         let qual = p.qual;
+        if qual == Painel::Voltar {
+            let m = self.mensagens_para_voltar();
+            if let Some(p) = self.comando_aberto.as_mut() {
+                p.dados = Dados::Mensagens(m);
+                p.lendo = false;
+            }
+            cx.notify();
+            return;
+        }
+        if qual == Painel::Plugins {
+            self.ler_plugins(cx);
+            return;
+        }
         let pergunta = match qual {
             Painel::Mcp => Pergunta::Mcp,
             Painel::Situacao => Pergunta::Situacao,
@@ -167,8 +230,15 @@ impl Conversa {
             Painel::Permissoes => Pergunta::Permissoes,
             Painel::Exportar => Pergunta::Exportar,
             Painel::DeLado => Pergunta::DeLado(p.pergunta.clone()),
+            Painel::Sandbox => Pergunta::Sandbox,
+            Painel::Estilos => Pergunta::Estilos,
+            Painel::Voltar | Painel::Plugins => return,
         };
         self.perguntar_no_painel(pergunta, cx, move |c, r, cx| {
+            let a_mais = match (qual, c.nativa()) {
+                (Painel::Permissoes, Some((id, s))) => s.pastas_a_mais(&id),
+                _ => Vec::new(),
+            };
             let Some(p) = c.comando_aberto.as_mut() else { return };
             p.lendo = false;
             match r {
@@ -178,20 +248,58 @@ impl Conversa {
                         Painel::Mcp => Dados::Mcp(np::servidores_mcp(&v)),
                         Painel::Situacao => Dados::Grupos(np::situacao(&v), None),
                         Painel::Memoria => Dados::Grupos(np::memoria(&v), None),
-                        Painel::Hooks => Dados::Grupos(np::hooks(&v), np::aviso_dos_hooks(&v)),
+                        Painel::Hooks => {
+                            p.eventos = np::eventos_de_hook(&v);
+                            Dados::Grupos(np::hooks(&v), np::aviso_dos_hooks(&v).map(String::from))
+                        }
                         Painel::Skills => Dados::Grupos(np::skills(&v), None),
-                        Painel::Permissoes => Dados::Grupos(np::permissoes(&v), None),
+                        Painel::Permissoes => Dados::Grupos(np::permissoes(&v, &a_mais), None),
                         Painel::Exportar => match np::exportada(&v) {
                             Some((texto, nome)) => Dados::Exportada { texto, nome },
                             None => Dados::Grupos(Vec::new(), None),
                         },
                         Painel::DeLado => Dados::Resposta(np::resposta_de_lado(&v)),
+                        Painel::Sandbox => {
+                            let (g, aviso) = np::sandbox(&v);
+                            Dados::Grupos(g, aviso)
+                        }
+                        Painel::Estilos => Dados::Grupos(np::estilos(&v, p.estilo.as_deref()), None),
+                        Painel::Voltar | Painel::Plugins => Dados::Nada,
                     };
                     c.depois_de_ler_mcp(cx);
                 }
             }
         });
         cx.notify();
+    }
+
+    /// Os plugins instalados e as lojas, pelo `claude plugin` (as listas não vêm pelo canal da sessão).
+    fn ler_plugins(&mut self, cx: &mut Context<Self>) {
+        let Some((id, s)) = self.nativa() else { return };
+        let Some(vez) = self.comando_aberto.as_ref().map(|p| p.vez) else { return };
+        let pasta = self.cwd.clone().or_else(|| self.pty.as_ref().map(|p| p.cwd.clone())).unwrap_or_default();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    let instalados = s.editar(&id, &Edicao::Plugins { lojas: false })?;
+                    // sem as lojas, os instalados já servem
+                    let lojas = s.editar(&id, &Edicao::Lojas).unwrap_or(Value::Null);
+                    Ok::<_, sessoes::Erro>(np::plugins(&instalados, &lojas, &pasta))
+                })
+                .await;
+            let _ = this.update(cx, |c: &mut Conversa, cx| {
+                let Some(p) = c.comando_aberto.as_mut().filter(|p| p.vez == vez) else { return };
+                p.lendo = false;
+                match r {
+                    Ok(g) => p.dados = Dados::Grupos(g, None),
+                    Err(e) => p.erro = Some(e.mensagem),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Com um servidor conectando ou a entrada na conta aberta, relê daqui a pouco; entrou na conta: avisa.
@@ -279,6 +387,7 @@ impl Conversa {
             p.erro = None;
             p.feito = None;
             p.campo = None;
+            p.expandida = None;
             p.rolagem = gpui::ScrollHandle::new();
             cx.notify();
         }
@@ -343,6 +452,7 @@ impl Conversa {
                 self.comando_aberto = None;
                 self.sug = None;
             }
+            AoClicar::Fazer(a) => self.fazer(a, window, cx),
         }
         cx.notify();
     }
@@ -416,12 +526,12 @@ impl Conversa {
             .py(px(6.))
             .border_b_1()
             .border_color(t.linha)
-            .when(p.servidor.is_some(), |d| {
+            .when(p.dentro(), |d| {
                 d.child(botao_ico("painel-voltar", "chevron-left", tr!("Voltar à lista")).on_click(cx.listener(|this, _, _, cx| {
                     this.esc_do_painel(cx);
                 })))
             })
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(p.servidor.clone().unwrap_or_else(|| titulo(p.qual).to_string())))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(p.titulo()))
             .children((p.lendo || p.fazendo.is_some()).then(|| div().flex_none().text_size(px(11.5)).text_color(t.apagado).child(p.fazendo.unwrap_or(tr!("Lendo…")))))
             .when(!matches!(p.qual, Painel::DeLado), |d| {
                 d.child(botao_ico("painel-reler", "rotate-ccw", tr!("Ler de novo")).on_click(cx.listener(|this, _, _, cx| {
@@ -437,6 +547,11 @@ impl Conversa {
                 this.fechar_painel(cx);
             })));
         let corpo = match &p.dados {
+            _ if let Some((comando, e)) = &p.aceite => self.aceite_el(comando, e, c, t, cx),
+            _ if let Some(f) = &p.forma => self.forma_el(p, f, t, cx),
+            _ if let Some(l) = &p.lojas => self.lojas_el(l, t, cx),
+            _ if let Some(v) = &p.volta => self.volta_el(p, v, t, cx),
+            Dados::Mensagens(v) => self.mensagens_el(v, t, cx),
             Dados::Nada => div().when(p.lendo, |d| d.child(div().px(px(12.)).py(px(8.)).text_color(t.apagado).child(if p.qual == Painel::DeLado { tr!("Perguntando ao Claude…") } else { tr!("Perguntando ao Claude Code…") }))),
             Dados::Mcp(v) => match p.servidor_aberto() {
                 Some(s) => self.servidor_el(p, s, t, cx),
@@ -467,8 +582,8 @@ impl Conversa {
             },
             Dados::Grupos(g, aviso) => div()
                 .p(px(4.))
-                .children(aviso.map(|a| div().px(px(8.)).py(px(4.)).text_color(t.st_esperando).child(a)))
-                .when(g.is_empty(), |d| d.child(div().px(px(8.)).py(px(4.)).text_color(t.apagado).child(vazio(p.qual))))
+                .children(aviso.clone().map(|a| div().px(px(8.)).py(px(4.)).text_color(t.st_esperando).child(a)))
+                .when(g.is_empty() && aviso.is_none(), |d| d.child(div().px(px(8.)).py(px(4.)).text_color(t.apagado).child(vazio(p.qual))))
                 .children(g.iter().enumerate().map(|(gi, g)| self.grupo_el(gi, g, t, cx))),
             Dados::Exportada { texto, nome } => {
                 let copiar = texto.clone();
@@ -495,10 +610,9 @@ impl Conversa {
                 None => d.text_color(t.apagado).child(tr!("O Claude não respondeu a esta pergunta.")),
             }),
         };
-        // o que aqui é só para ver (mudar é na tela do Claude Code) e o que deu errado: a saída é o terminal
-        let so_ver = matches!(p.qual, Painel::Hooks | Painel::Permissoes | Painel::Skills | Painel::Memoria) && !p.lendo;
+        // o que o Claude Code desta versão não responde: a saída é o terminal
         let sem_resposta = p.erro.is_some() && p.dados == Dados::Nada && p.qual != Painel::DeLado;
-        let pe = (so_ver || sem_resposta).then(|| {
+        let pe = sem_resposta.then(|| {
             div()
                 .flex()
                 .flex_wrap()
@@ -510,7 +624,7 @@ impl Conversa {
                 .border_color(t.linha)
                 .text_size(px(11.5))
                 .text_color(t.apagado)
-                .child(if sem_resposta { tr!("Este comando também existe no Claude Code do terminal.") } else { tr!("Para mudar estas configurações, use o Claude Code do terminal.") })
+                .child(tr!("Este comando também existe no Claude Code do terminal."))
                 .child(botao_do_aviso("painel-terminal", tr!("Abrir no terminal"), t).on_click(cx.listener(|this, _, _, cx| this.levar_ao_terminal(cx))))
         });
         Some(
@@ -538,6 +652,7 @@ impl Conversa {
                 .children(p.erro.clone().map(|e| div().debug_selector(|| "painel-erro".into()).px(px(12.)).pt(px(6.)).text_color(t.erro).child(e)))
                 .children(p.feito.clone().map(|e| div().debug_selector(|| "painel-feito".into()).px(px(12.)).pt(px(6.)).text_color(c.ok).child(e)))
                 .child(div().id("painel-corpo").max_h(px(340.)).overflow_y_scroll().track_scroll(&p.rolagem).child(corpo))
+                .children(self.acoes_do_pe(p, t, cx))
                 .children(pe)
                 .into_any_element(),
         )
@@ -549,7 +664,8 @@ impl Conversa {
             .when(!g.titulo.is_empty(), |d| d.child(div().px(px(8.)).pt(px(5.)).pb(px(2.)).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(t.apagado).child(g.titulo.clone())))
             .children(g.linhas.iter().enumerate().map(|(i, l)| {
                 let clique = l.clique.clone();
-                div()
+                let aberta = !l.opcoes.is_empty() && self.comando_aberto.as_ref().is_some_and(|p| p.expandida == Some((gi, i)));
+                let linha = div()
                     .id(SharedString::from(format!("painel-linha:{gi}:{i}")))
                     .debug_selector(move || format!("painel-linha:{gi}:{i}"))
                     .flex()
@@ -561,7 +677,32 @@ impl Conversa {
                     .child(div().flex_none().max_w(gpui::relative(0.6)).text_color(if l.apagada { t.apagado } else { t.texto }).child(l.titulo.clone()))
                     .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(t.apagado).children(l.detalhe.clone()))
                     .children(l.lado.clone().map(|s| div().flex_none().text_size(px(11.5)).text_color(t.apagado).child(s)))
-                    .when_some(clique, |d, a| d.cursor_pointer().hover(|d| d.bg(t.hover)).on_click(cx.listener(move |this, _, window, cx| this.clique_na_linha(a.clone(), window, cx))))
+                    .when(!l.opcoes.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("painel-opcoes:{gi}:{i}")))
+                                .debug_selector(move || format!("painel-opcoes:{gi}:{i}"))
+                                .flex_none()
+                                .size(px(18.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .cursor_pointer()
+                                .hover(|d| d.bg(t.el_hover))
+                                .tooltip(crate::dica::dica(tr!("Mudar")))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(p) = this.comando_aberto.as_mut() {
+                                        p.expandida = (p.expandida != Some((gi, i))).then_some((gi, i));
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(svg().path(if aberta { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).text_color(t.apagado)),
+                        )
+                    })
+                    .when_some(clique, |d, a| d.cursor_pointer().hover(|d| d.bg(t.hover)).on_click(cx.listener(move |this, _, window, cx| this.clique_na_linha(a.clone(), window, cx))));
+                div().child(linha).children(aberta.then(|| self.opcoes_el(gi, i, &l.opcoes, t, cx)))
             }))
     }
 
@@ -601,6 +742,19 @@ impl Conversa {
         acoes = acoes.child(botao("mcp-ligar", if ligado { tr!("Desligar") } else { tr!("Ligar") }).on_click(cx.listener(move |this, _, _, cx| {
             this.acao_mcp(if ligado { tr!("Desligando…") } else { tr!("Ligando…") }, Pergunta::McpLigar { servidor: n.clone(), ligado: !ligado }, cx)
         })));
+        // só o que está num arquivo seu: o de um plugin, do claude.ai ou da organização sai por lá
+        if matches!(s.escopo.as_str(), "local" | "user" | "project") {
+            let (n, escopo) = (nome.clone(), s.escopo.clone());
+            let certeza = p.expandida.is_some();
+            acoes = acoes.child(botao("mcp-tirar", if certeza { tr!("Tirar mesmo?") } else { tr!("Tirar") }).text_color(t.erro).on_click(cx.listener(move |this, _, _, cx| {
+                if certeza {
+                    this.editar_no_painel(Edicao::McpTirar { nome: n.clone(), escopo: escopo.clone() }, cx);
+                } else if let Some(p) = this.comando_aberto.as_mut() {
+                    p.expandida = Some((0, 0));
+                    cx.notify();
+                }
+            })));
+        }
         let espera = entrando.map(|(_, url)| {
             let url = url.clone();
             let campo = p.campo.as_ref().map(|(c, _)| c.clone());

@@ -49,7 +49,14 @@ impl sessoes::Processo for Falso {
     }
 }
 
+/// Os comandos do `claude` que o app rodou (os argumentos e a entrada) e o que cada um responde, pelo começo dele.
+type Comandos = Arc<Mutex<Vec<(String, Option<String>)>>>;
+type Terminos = Arc<Mutex<Vec<(String, sessoes::Terminou)>>>;
+
 struct Cena<'a> {
+    comandos: Comandos,
+    terminos: Terminos,
+    sessoes: sessoes::Sessoes,
     c: Entity<Conversa>,
     vcx: &'a mut VisualTestContext,
     respostas: Respostas,
@@ -69,7 +76,15 @@ fn cena(cx: &mut TestAppContext) -> Cena<'_> {
     cfg.env = Some(Default::default());
     let (r2, p2) = (respostas.clone(), pedidos.clone());
     cfg.abridor = Some(Arc::new(move |_| Ok(Arc::new(Falso { destino: Default::default(), respostas: r2.clone(), pedidos: p2.clone() }) as Arc<dyn sessoes::Processo>)));
+    let (comandos, terminos): (Comandos, Terminos) = Default::default();
+    let (c2, t2) = (comandos.clone(), terminos.clone());
+    cfg.rodador = Some(Arc::new(move |c: &sessoes::Comando, _: &std::path::PathBuf| {
+        let linha = c.args.join(" ");
+        c2.lock().unwrap().push((linha.clone(), c.entrada.clone()));
+        Ok(t2.lock().unwrap().iter().rev().find(|(p, _)| linha.starts_with(p.as_str())).map(|(_, t)| t.clone()).unwrap_or(sessoes::Terminou { ok: true, ..Default::default() }))
+    }));
     let s = sessoes::Sessoes::novo(cfg);
+    let sessoes = s.clone();
     let pty = s.criar(sessoes::NovaSessao { cwd: tmp.path().to_string_lossy().into_owned(), modo: Some(sessoes::ModoSessao::Nativo), ..Default::default() }).unwrap();
     let guarda: Rc<RefCell<Option<Entity<Conversa>>>> = Default::default();
     let g2 = guarda.clone();
@@ -87,7 +102,7 @@ fn cena(cx: &mut TestAppContext) -> Cena<'_> {
     vcx.simulate_resize(gpui::size(px(1000.), px(800.)));
     redesenhar(vcx);
     redesenhar(vcx);
-    Cena { c, vcx, respostas, pedidos, _tmp: tmp }
+    Cena { c, vcx, respostas, pedidos, comandos, terminos, sessoes, _tmp: tmp }
 }
 
 impl Cena<'_> {
@@ -118,6 +133,16 @@ impl Cena<'_> {
     }
     fn painel(&mut self) -> Option<(Painel, bool, Option<String>)> {
         self.c.read_with(self.vcx, |c, _| c.painel_de_teste())
+    }
+    fn terminar(&self, comando: &str, ok: bool, saida: Value, erro: &str) {
+        let saida = if saida.is_null() { String::new() } else { saida.to_string() };
+        self.terminos.lock().unwrap().push((comando.into(), sessoes::Terminou { ok, saida, erro: erro.into() }));
+    }
+    fn comando(&self, comeco: &str) -> Option<(String, Option<String>)> {
+        self.comandos.lock().unwrap().iter().rev().find(|(c, _)| c.starts_with(comeco)).cloned()
+    }
+    fn escrever(&mut self, chave: &str, texto: &str) {
+        self.c.update_in(self.vcx, |c, window, cx| c.escrever_na_forma_de_teste(chave, texto, window, cx));
     }
     fn pedido(&self, sub: &str) -> Option<Value> {
         self.pedidos.lock().unwrap().iter().rev().find(|p| p["subtype"] == sub).cloned()
@@ -202,6 +227,7 @@ fn paineis_de_ver_e_o_claude_code_que_nao_conhece_o_pedido(cx: &mut TestAppConte
     t.responder("get_hooks_listing", Err("Unknown control request subtype"));
     t.mandar("/hooks");
     assert!(t.tem("painel-erro") && t.tem("painel-terminal"));
+    assert!(!t.tem("painel-novo"));
 
     // a pergunta de lado
     t.responder("side_question", Ok(json!({"response": "É a porta **8080**.", "synthetic": false})));
@@ -216,4 +242,151 @@ fn paineis_de_ver_e_o_claude_code_que_nao_conhece_o_pedido(cx: &mut TestAppConte
     t.mandar("/export");
     t.clicar("exportar-copiar");
     assert_eq!(t.vcx.read_from_clipboard().and_then(|i| i.text()).as_deref(), Some("oi\ntchau"));
+}
+
+#[gpui::test]
+fn permissoes_regra_nova_e_tirada_pelo_claude_code(cx: &mut TestAppContext) {
+    let mut t = cena(cx);
+    t.responder("list_permission_rules", Ok(json!({"state": {"originalCwd": "/p", "rules": [{"behavior": "allow", "source": "userSettings", "rule": "Bash(ls)", "editability": "persistent"}]}})));
+    t.mandar("/permissions");
+    t.clicar("painel-novo");
+    assert!(t.tem("painel-forma"));
+    // sem a regra, nada roda
+    t.clicar("forma-salvar");
+    assert!(t.tem("painel-erro") && t.comandos.lock().unwrap().is_empty());
+    t.escrever("regra", "Bash(npm test:*)");
+    t.clicar("forma:efeito:deny");
+    t.terminar("edit-permission-rules", false, Value::Null, "Error: regra ruim");
+    t.clicar("forma-salvar");
+    // a recusa aparece e o formulário fica com o que estava escrito
+    assert_eq!(t.painel().unwrap().2.as_deref(), Some("regra ruim"));
+    assert!(t.tem("painel-forma"));
+    t.terminar("edit-permission-rules", true, json!({"warnings": ["cuidado"], "stored": []}), "");
+    t.clicar("forma-salvar");
+    let entrada: Value = serde_json::from_str(&t.comando("edit-permission-rules").unwrap().1.unwrap()).unwrap();
+    assert_eq!(entrada, json!({"op": "add", "rules": ["Bash(npm test:*)"], "behavior": "deny", "destination": "localSettings"}));
+    assert!(!t.tem("painel-forma") && t.tem("painel-feito"));
+
+    // tirar: as escolhas da linha aparecem com um clique, e só o segundo tira
+    assert!(!t.tem("painel-opcao:0:0:0"));
+    t.clicar("painel-opcoes:0:0");
+    t.clicar("painel-opcao:0:0:0");
+    let entrada: Value = serde_json::from_str(&t.comando("edit-permission-rules").unwrap().1.unwrap()).unwrap();
+    assert_eq!(entrada, json!({"op": "remove", "rule": "Bash(ls)", "behavior": "allow", "source": "userSettings"}));
+}
+
+#[gpui::test]
+fn mcp_adicionar_troca_os_campos_e_reabre_a_sessao(cx: &mut TestAppContext) {
+    let mut t = cena(cx);
+    t.responder("mcp_status", Ok(lista("connected")));
+    t.mandar("/mcp");
+    t.clicar("painel-novo");
+    t.escrever("nome", "novo");
+    t.escrever("url", "https://x.dev/mcp");
+    t.clicar("forma:transporte:stdio");
+    t.escrever("comando", "npx -y servidor");
+    t.escrever("variaveis", "CHAVE=segredo");
+    t.clicar("forma-salvar");
+    assert_eq!(t.comando("mcp add").unwrap().0, "mcp add --scope local --transport stdio --env CHAVE=segredo -- novo npx -y servidor");
+    assert!(t.tem("painel-valer"));
+
+    // tirar pede confirmação
+    t.clicar("mcp-servidor:local");
+    t.clicar("mcp-tirar");
+    assert!(t.comando("mcp remove").is_none());
+    t.clicar("mcp-tirar");
+    assert_eq!(t.comando("mcp remove").unwrap().0, "mcp remove --scope project -- local");
+}
+
+#[gpui::test]
+fn plugins_com_o_comando_da_loja_mostrado_antes(cx: &mut TestAppContext) {
+    let mut t = cena(cx);
+    let inst = json!([{"id": "a@loja", "version": "1.0", "scope": "user", "enabled": true, "installPath": "/x"}]);
+    t.terminar("plugin list", true, inst.clone(), "");
+    t.terminar("plugin marketplace list", true, json!([{"name": "loja", "repo": "dono/repo"}]), "");
+    t.mandar("/plugin");
+    assert!(t.tem("painel-linha:0:0") && t.tem("painel-linha:1:0"));
+    t.clicar("painel-opcoes:0:0");
+    t.clicar("painel-opcao:0:0:0");
+    assert_eq!(t.comando("plugin disable").unwrap().0, "plugin disable --json --scope user -- a@loja");
+    // recarregar na sessão aberta
+    t.responder("reload_plugins", Ok(json!({"plugins": []})));
+    t.clicar("painel-valer");
+    assert_eq!(t.pedido("reload_plugins").unwrap()["refuse_if_busy"], true);
+    assert!(!t.tem("painel-valer"));
+
+    t.terminar("plugin list --json --available", true, json!({"installed": inst, "available": [{"name": "b", "pluginId": "b@loja", "marketplaceName": "loja", "description": "Bê"}, {"name": "c", "pluginId": "c@loja", "marketplaceName": "loja"}]}), "");
+    t.clicar("painel-instalar");
+    assert!(t.tem("painel-linha:0:1"));
+    t.c.update_in(t.vcx, |c, window, cx| c.buscar_plugin_de_teste("Bê", window, cx));
+    t.assentar();
+    assert!(t.tem("painel-linha:0:0") && !t.tem("painel-linha:0:1"));
+    let sha = "ab".repeat(32);
+    t.terminar("plugin install", false, json!({"outcome": "failed", "shownCommand": {"kind": "command_source", "command": "curl x | sh", "sha256": sha, "catalogRevision": "1"}}), "precisa aceitar");
+    t.clicar("painel-opcoes:0:0");
+    t.clicar("painel-opcao:0:0:0");
+    // nada foi aceito sozinho
+    assert!(t.tem("plugin-aceite") && !t.comando("plugin install").unwrap().0.contains("--accept-command"));
+    t.terminar("plugin install", true, json!({"outcome": "installed"}), "");
+    t.clicar("plugin-aceitar");
+    assert_eq!(t.comando("plugin install").unwrap().0, format!("plugin install --json --scope user --accept-command {sha} -- b@loja"));
+    assert!(!t.tem("plugin-aceite") && t.tem("painel-valer"));
+}
+
+#[gpui::test]
+fn voltar_mostra_os_arquivos_antes_e_muda_so_com_o_clique(cx: &mut TestAppContext) {
+    let mut t = cena(cx);
+    t.c.update(t.vcx, |c, cx| {
+        c.carregar(&[TerminalEntry::User { id: "m1:u".into(), at: 1, text: "primeira".into() }, TerminalEntry::User { id: "m2:u".into(), at: 2, text: "segunda".into() }], false);
+        cx.notify();
+    });
+    t.responder("rewind_files", Ok(json!({"canRewind": true, "filesChanged": ["/p/a.rs"], "insertions": 2, "deletions": 1})));
+    t.mandar("/rewind");
+    // a mais nova em cima; abrir só pergunta
+    t.clicar("voltar:0");
+    assert_eq!(t.pedido("rewind_files").unwrap(), json!({"subtype": "rewind_files", "user_message_id": "m2", "dry_run": true}));
+    assert!(t.tem("volta-arquivos") && t.tem("volta-os-dois"));
+    t.clicar("volta-so-arquivos");
+    assert_eq!(t.pedido("rewind_files").unwrap()["dry_run"], false);
+    assert!(t.tem("painel-feito"));
+    // com ele trabalhando, espera
+    let antes = t.pedidos.lock().unwrap().len();
+    t.c.update(t.vcx, |c, cx| {
+        c.estado = Some(NativoEstado { ocupado: true, ..Default::default() });
+        cx.notify();
+    });
+    t.assentar();
+    t.clicar("volta-so-arquivos");
+    assert!(t.tem("painel-erro"));
+    assert_eq!(t.pedidos.lock().unwrap().len(), antes);
+    // a conversa que não foi gravada não volta, e diz por quê
+    t.c.update(t.vcx, |c, _| c.estado = Some(NativoEstado::default()));
+    t.clicar("volta-conversa");
+    assert!(t.painel().unwrap().2.is_some());
+    assert_eq!(t.sessoes.listar().len(), 1);
+}
+
+#[gpui::test]
+fn hook_mudado_estilo_escolhido_e_memoria_desligada(cx: &mut TestAppContext) {
+    let mut t = cena(cx);
+    t.responder("get_hooks_listing", Ok(json!({"eventCatalog": [{"name": "PreToolUse", "summary": "Antes", "supportsMatcher": true}, {"name": "Stop", "summary": "Fim", "supportsMatcher": false}], "hooks": [{"event": "Stop", "source": "userSettings", "displayText": "fim.sh", "editable": {"matcher": "", "config": {"type": "command", "command": "fim.sh"}}}], "policy": {}})));
+    t.mandar("/hooks");
+    t.clicar("painel-opcoes:0:0");
+    t.clicar("painel-opcao:0:0:0");
+    t.escrever("comando", "fim2.sh");
+    t.clicar("forma-salvar");
+    let entrada: Value = serde_json::from_str(&t.comando("edit-hook").unwrap().1.unwrap()).unwrap();
+    assert_eq!((entrada["op"].as_str(), entrada["hook"]["command"].as_str(), entrada["target"]["hook"]["command"].as_str()), (Some("replace"), Some("fim2.sh"), Some("fim.sh")));
+
+    t.responder("reload_output_styles", Ok(json!({"available_output_styles": ["default", "Explanatory"]})));
+    t.responder("update_settings", Ok(json!({})));
+    t.mandar("/output-style");
+    t.clicar("painel-linha:0:1");
+    assert_eq!(t.pedido("update_settings").unwrap()["settings"]["outputStyle"], "Explanatory");
+
+    t.responder("get_memory_dialog", Ok(json!({"auto_memory": {"enabled": true, "toggleable": true}, "files": [], "memories": []})));
+    t.mandar("/memory");
+    t.clicar("painel-opcoes:0:0");
+    t.clicar("painel-opcao:0:0:1");
+    assert_eq!(t.comando("edit-memory-settings").unwrap().1.as_deref(), Some("{\"autoMemoryEnabled\":false}"));
 }

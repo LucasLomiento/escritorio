@@ -491,6 +491,64 @@ fn da_nativa_para_o_terminal_e_de_volta_continuando_a_conversa() {
     assert!(args.iter().any(|x| x == "--input-format"));
 }
 
+fn com_transcript(b: &Banco, linhas: &[Value]) {
+    let proj = b.conta_dir().join("projects").join("-x");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join(format!("{SID}.jsonl")), linhas.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+}
+
+#[test]
+fn voltar_a_uma_mensagem_abre_outra_conversa_ate_antes_dela() {
+    let b = banco(|_| {});
+    com_transcript(
+        &b,
+        &[
+            json!({"type": "user", "uuid": "m1", "parentUuid": null}),
+            json!({"type": "assistant", "uuid": "r1", "parentUuid": "m1"}),
+            json!({"type": "assistant", "uuid": "lateral", "parentUuid": null, "isSidechain": true}),
+            json!({"type": "system", "subtype": "turn_duration", "uuid": "s1", "parentUuid": "r1"}),
+            json!({"type": "user", "uuid": "m2", "parentUuid": "s1"}),
+        ],
+    );
+    let a = b.sessoes.criar(nova(&b)).unwrap();
+    // cada arquivo é guardado antes de mudar, para dar para voltar
+    assert_eq!(b.spec(0).env.get("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING").map(String::as_str), Some("true"));
+    b.proc(0).out(init());
+    let v = b.sessoes.voltar_conversa(&a.id, "m2").unwrap();
+    let args = b.spec(1).args.join(" ");
+    assert!(args.contains(&format!("--resume {SID} --fork-session")), "{args}");
+    assert!(args.contains("--resume-session-at r1"), "{args}");
+    assert!(v.nativo && v.forked_from.as_deref() == Some(SID));
+    // a de agora continua
+    assert!(!b.proc(0).morto.load(Ordering::SeqCst));
+    // antes da primeira mensagem não há nada: uma conversa nova
+    b.sessoes.voltar_conversa(&a.id, "m1").unwrap();
+    assert!(!b.spec(2).args.iter().any(|x| x.starts_with("--resume")), "{:?}", b.spec(2).args);
+    assert_eq!(b.sessoes.voltar_conversa(&a.id, "nao-existe").unwrap_err().status, 404);
+    com_transcript(&b, &[json!({"type": "user", "uuid": "m1"}), json!({"type": "system", "subtype": "compact_boundary", "uuid": "c"}), json!({"type": "user", "uuid": "m2", "parentUuid": "c"})]);
+    assert_eq!(b.sessoes.voltar_conversa(&a.id, "m1").unwrap_err().status, 409);
+}
+
+#[test]
+fn mais_uma_pasta_reabre_no_mesmo_modo_e_fica_lembrada() {
+    let b = banco(|_| {});
+    com_transcript(&b, &[json!({})]);
+    let a = b.sessoes.criar(nova(&b)).unwrap();
+    b.proc(0).out(init());
+    let pasta = b.conta_dir().to_string_lossy().into_owned();
+    assert!(b.sessoes.mudar_pastas(&a.id, Some("nao/absoluta"), None).is_err());
+    assert!(!b.proc(0).morto.load(Ordering::SeqCst));
+    let n = b.sessoes.mudar_pastas(&a.id, Some(&pasta), None).unwrap();
+    assert!(b.proc(0).morto.load(Ordering::SeqCst));
+    assert!(n.nativo && n.resumed.as_deref() == Some(SID));
+    assert!(b.spec(1).args.contains(&format!("--add-dir={pasta}")));
+    assert_eq!(b.sessoes.pastas_a_mais(&n.id), std::slice::from_ref(&pasta));
+    // tirar
+    let n = b.sessoes.mudar_pastas(&n.id, None, Some(&pasta)).unwrap();
+    assert!(!b.spec(2).args.iter().any(|x| x.starts_with("--add-dir")));
+    assert!(b.sessoes.pastas_a_mais(&n.id).is_empty());
+}
+
 #[test]
 fn app_reaberto_o_diario_remonta_o_estado_e_o_pedido_em_aberto_volta() {
     let b = banco(|_| {});
@@ -894,7 +952,7 @@ fn agente_info(id: &str, sessao: &str, modo: Option<&str>, modelo: Option<&str>)
 }
 
 fn ajustes(modo: Option<&str>, remoto: Option<bool>, modelo: Option<&str>, esforco: Option<&str>) -> crate::AjustesDaConversa {
-    crate::AjustesDaConversa { modo: modo.map(String::from), remoto, modelo: modelo.map(String::from), esforco: esforco.map(String::from), em: 0 }
+    crate::AjustesDaConversa { modo: modo.map(String::from), remoto, modelo: modelo.map(String::from), esforco: esforco.map(String::from), em: 0, pastas: None }
 }
 
 fn sem_data(a: Option<crate::AjustesDaConversa>) -> Option<crate::AjustesDaConversa> {

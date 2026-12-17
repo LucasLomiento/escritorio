@@ -43,6 +43,8 @@ pub const ARGS_NATIVO: [&str; 10] = [
 /// Variável que o hook de permissões do app original (escritorio-permissoes) olha para não disputar os pedidos com a
 /// sessão nativa. A sessão nativa deste app também a leva: o hook do app original continua instalado.
 pub const VAR_NATIVO: &str = "ESCRITORIO_NATIVO";
+/// Guarda como cada arquivo estava antes de uma mensagem sua (o que o Claude Code do terminal já faz), para o `/rewind`.
+pub const VAR_PONTOS: &str = "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING";
 
 /// Id do pedido `initialize` (a resposta traz comandos, modelos e o modo).
 pub const ID_INICIO: &str = "escritorio-inicio";
