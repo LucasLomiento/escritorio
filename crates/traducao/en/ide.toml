@@ -76,6 +76,7 @@
 [colagem.rs]
 "imagem que não deu para ler: {e}" = "couldn't read the image: {e}"
 "não deu para mandar para a lixeira: {r}" = "couldn't move to the Trash: {r}"
+"esta pasta não pode ir para a lixeira" = "this folder cannot go to the trash"
 
 [ide/busca.rs]
 "Expressão regular inválida: {linha}" = "Invalid regular expression: {linha}"

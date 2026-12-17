@@ -123,6 +123,31 @@ pub fn juntar(mut todos: Vec<Registro>, novo: Registro) -> Vec<Registro> {
     todos
 }
 
+/// Esquece um projeto cuja pasta foi para a lixeira: o registro das abas dele em `ide-abas.json` e o texto não salvo
+/// guardado das abas dele.
+pub fn esquecer_projeto(raiz: &Path) {
+    let dados = nucleo::Config::padrao().dados;
+    esquecer_em(&dados.join(ARQUIVO), &super::nao_salvos::Guarda::em(dados.join(super::nao_salvos::PASTA)), raiz);
+}
+
+pub(super) fn esquecer_em(arquivo: &Path, guarda: &super::nao_salvos::Guarda, raiz: &Path) {
+    let c = chave(raiz);
+    if let Ok(texto) = std::fs::read_to_string(arquivo) {
+        let mut todos = ler_de(&texto);
+        let antes = todos.len();
+        todos.retain(|r| r.raiz != c);
+        if todos.len() != antes {
+            let tmp = arquivo.with_extension("json.tmp");
+            if std::fs::write(&tmp, escrever_em(todos)).is_ok() {
+                let _ = std::fs::rename(&tmp, arquivo);
+            }
+        }
+    }
+    for g in guarda.da_sala(&c) {
+        guarda.apagar(&c, &g.caminho);
+    }
+}
+
 pub fn escrever_em(todos: Vec<Registro>) -> String {
     serde_json::to_string_pretty(&Arquivo { versao: 1, projetos: todos }).unwrap_or_default()
 }
@@ -548,6 +573,28 @@ mod testes {
         assert_eq!(r.abas[2].id(), "diff:abc123:novo.rs");
         assert_eq!(painel_de(&r.painel), Painel::Alteracoes);
         assert_eq!(painel_de("Busca que ainda não existe"), Painel::Arquivos);
+    }
+
+    #[test]
+    fn esquecer_o_projeto_tira_as_abas_e_o_texto_nao_salvo_so_dele() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/teste/esquecer-projeto").join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (arquivo, guarda) = (dir.join(ARQUIVO), super::super::nao_salvos::Guarda::em(dir.join("nao-salvos")));
+        let (vai, fica) = (Path::new("/projetos/Vai"), Path::new("/projetos/Fica"));
+        std::fs::write(&arquivo, escrever_em(vec![reg(&chave(vai), 2), reg(&chave(fica), 1)])).unwrap();
+        for (raiz, caminho) in [(vai, "a.rs"), (vai, "b.rs"), (fica, "a.rs")] {
+            let g = super::super::nao_salvos::Guardado { raiz: chave(raiz), caminho: caminho.into(), texto: "x".into(), ..Default::default() };
+            assert!(guarda.gravar(&g));
+        }
+        esquecer_em(&arquivo, &guarda, vai);
+        let sobra: Vec<String> = ler_de(&std::fs::read_to_string(&arquivo).unwrap()).into_iter().map(|r| r.raiz).collect();
+        assert_eq!(sobra, vec![chave(fica)]);
+        assert!(guarda.da_sala(&chave(vai)).is_empty());
+        assert_eq!(guarda.da_sala(&chave(fica)).len(), 1);
+        // de novo, sem nada a esquecer: nada quebra
+        esquecer_em(&arquivo, &guarda, vai);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

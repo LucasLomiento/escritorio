@@ -9,7 +9,7 @@ use crate::conversa::CoresTerm;
 use crate::markdown;
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
-use gpui::{div, px, AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
+use gpui::{div, px, svg, AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
 use nucleo::tipos::{AgentInfo, AgentKind, AgentStatus, Ms, NativoCache, NativoEstado, NativoModelo, PermissionRequestInfo};
 use std::rc::Rc;
 
@@ -392,6 +392,8 @@ pub enum Escolha {
     UsarOutro,
     /// Fecha o campo do "Outro" sem mudar a resposta.
     FecharOutro,
+    /// Mostra a pergunta (a aba dela, o "Voltar", o "Próxima").
+    IrPara(usize),
     /// Plano aprovado, passando para outro modo (na mesma resposta).
     AprovarPlano(String),
     /// Abre o campo do motivo (recusar com motivo; no plano, "Continuar planejando" com o que mudar).
@@ -449,6 +451,19 @@ fn respondida(m: &Marcadas, q: &nucleo::tipos::AskQuestion) -> bool {
 /// A pergunta que os números do teclado escolhem: a primeira sem resposta (todas respondidas: a última).
 pub fn pergunta_ativa<'a>(p: &'a PermissionRequestInfo, m: &Marcadas) -> Option<&'a nucleo::tipos::AskQuestion> {
     p.questions.iter().find(|q| !respondida(m, q)).or(p.questions.last())
+}
+
+/// A pergunta à vista no cartão: a da aba escolhida (`aba`, se ainda é uma das perguntas) ou a ativa.
+pub fn pergunta_visivel<'a>(p: &'a PermissionRequestInfo, m: &Marcadas, aba: Option<usize>) -> Option<&'a nucleo::tipos::AskQuestion> {
+    aba.and_then(|a| p.questions.iter().find(|q| q.index == a)).or_else(|| pergunta_ativa(p, m))
+}
+
+/// Para onde o cartão vai depois de responder a pergunta `atual`: a próxima sem resposta (depois dela; senão, desde o
+/// começo). Todas respondidas: fica nela.
+pub fn depois_de_responder(p: &PermissionRequestInfo, m: &Marcadas, atual: usize) -> usize {
+    let pos = p.questions.iter().position(|q| q.index == atual).unwrap_or(0);
+    let (antes, depois) = p.questions.split_at((pos + 1).min(p.questions.len()));
+    depois.iter().chain(antes.iter()).find(|q| !respondida(m, q)).map_or(atual, |q| q.index)
 }
 
 /// Uma pergunta só, de uma escolha só: escolher já responde (sem o "Responder").
@@ -539,10 +554,10 @@ pub fn opcoes_do_pedido(p: &PermissionRequestInfo) -> Vec<Opcao> {
     v
 }
 
-/// O que o número `n` (1–9) do teclado escolhe no cartão: nas perguntas, a opção da pergunta ativa.
-pub fn escolha_do_numero(p: &PermissionRequestInfo, m: &Marcadas, n: usize) -> Option<Escolha> {
+/// O que o número `n` (1–9) do teclado escolhe no cartão: nas perguntas, a opção da pergunta à vista.
+pub fn escolha_do_numero(p: &PermissionRequestInfo, m: &Marcadas, aba: Option<usize>, n: usize) -> Option<Escolha> {
     let i = n.checked_sub(1).filter(|_| n <= 9)?;
-    let opcoes = if p.questions.is_empty() { opcoes_do_pedido(p) } else { opcoes_da_pergunta(p, pergunta_ativa(p, m)?) };
+    let opcoes = if p.questions.is_empty() { opcoes_do_pedido(p) } else { opcoes_da_pergunta(p, pergunta_visivel(p, m, aba)?) };
     opcoes.into_iter().nth(i).map(|o| o.escolha)
 }
 
@@ -653,6 +668,7 @@ fn linha(o: Opcao, numero: Option<usize>, marca: Marca, t: &Tema, c: &CoresTerm,
 }
 
 /// O cartão com a moldura: o ícone na cor do pedido, o título, um texto à direita e o corpo.
+/// `icone`: o nome do ícone do Lucide (`hand`, `play`, `circle-question-mark`).
 fn moldura(icone: &'static str, titulo: String, direita: Option<String>, corpo: gpui::Div, t: &Tema, c: &CoresTerm) -> AnyElement {
     let cor = t.st_esperando;
     div()
@@ -685,8 +701,7 @@ fn moldura(icone: &'static str, titulo: String, direita: Option<String>, corpo: 
                                 .bg(cor.opacity(0.18))
                                 .text_color(cor)
                                 .text_size(px(12.))
-                                .font_weight(FontWeight::BOLD)
-                                .child(icone),
+                                .child(svg().path(SharedString::from(format!("icons/{icone}.svg"))).size(px(13.)).text_color(cor)),
                         )
                         .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(c.forte).child(titulo))
                         .children(direita.map(|d| div().flex_none().text_size(px(11.5)).text_color(c.dim).child(d))),
@@ -747,6 +762,8 @@ pub struct EstadoDoCartao<'a> {
     pub motivo: Option<&'a Campo>,
     /// O campo do "Outro" aberto: a pergunta e o campo.
     pub outro: Option<(usize, &'a Campo)>,
+    /// A pergunta escolhida nas abas (nada: a primeira sem resposta).
+    pub aba: Option<usize>,
 }
 
 /// O cartão do pedido de permissão (ou das perguntas, ou do plano), acima da caixa de mensagem.
@@ -782,7 +799,7 @@ pub fn cartao(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c: &CoresT
                     .child(markdown::render(&plano, &c.md)),
             )
             .child(acoes);
-        return moldura("▶", tr!("Terminou de planejar e quer começar").into(), None, corpo, t, c);
+        return moldura("play", tr!("Terminou de planejar e quer começar").into(), None, corpo, t, c);
     }
     // pedido de permissão comum
     let (nome, args) = crate::conversa::split_tool_title(&p.title);
@@ -813,67 +830,111 @@ pub fn cartao(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c: &CoresT
         Some(campo) => corpo.child(campo_do_motivo(&id, campo, tr!("Recusar").into(), t, c, ao)),
         None => corpo.child(div().flex().flex_col().gap(px(4.)).children(numeradas(opcoes_do_pedido(p), &ao)).child(rodape(vec![], c))),
     };
-    moldura("✋", trf!("Permitir {ferramenta}?", ferramenta = nome), direita, corpo, t, c)
+    moldura("hand", trf!("Permitir {ferramenta}?", ferramenta = nome), direita, corpo, t, c)
 }
 
 fn cartao_de_perguntas(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c: &CoresTerm, ao: AoEscolher) -> AnyElement {
     let id = p.id.clone();
     let m = e.marcadas;
-    let ativa = pergunta_ativa(p, m).map(|q| q.index);
     let total = p.questions.len();
     let feitas = p.questions.iter().filter(|q| respondida(m, q)).count();
-    let mut corpo = div().flex().flex_col().gap(px(14.));
-    for q in &p.questions {
-        let qi = q.index;
-        let resposta = m.get(&qi);
-        let numerar = ativa == Some(qi);
-        let opcoes = opcoes_da_pergunta(p, q);
-        let n_opcoes = opcoes.len();
-        let mut linhas: Vec<AnyElement> = Vec::new();
-        for (i, mut o) in opcoes.into_iter().enumerate() {
-            let numero = numerar.then_some(i + 1);
-            let e_outro = i + 1 == n_opcoes;
-            if e_outro {
-                // o campo aberto fica no lugar do "Outro…"
-                if let Some((_, campo)) = e.outro.filter(|(pq, _)| *pq == qi) {
-                    linhas.push(campo_com_botoes((format!("outro-ok:{id}:{qi}"), format!("outro-x:{id}:{qi}")), campo, tr!("Usar").into(), (Escolha::UsarOutro, Escolha::FecharOutro), t, c, ao.clone()));
-                    continue;
-                }
-                let escrito = resposta.and_then(|r| r.outro.clone());
-                if let Some(texto) = &escrito {
-                    o.rotulo = trf!("Outro: {texto}", texto = texto);
-                    o.descricao = Some(tr!("Clique para mudar").into());
-                }
-                let marca = if q.multi_select { Marca::Caixa(escrito.is_some()) } else { Marca::Circulo(escrito.is_some()) };
-                linhas.push(linha(o, numero, marca, t, c, ao.clone()));
+    // várias perguntas: uma por vez, com as abas em cima (como na extensão do Claude Code); o cartão não cresce além da
+    // tela com muitas perguntas ou opções
+    let Some(q) = pergunta_visivel(p, m, e.aba) else { return div().into_any_element() };
+    let pos = p.questions.iter().position(|x| x.index == q.index).unwrap_or(0);
+    let qi = q.index;
+    let resposta = m.get(&qi);
+    let opcoes = opcoes_da_pergunta(p, q);
+    let n_opcoes = opcoes.len();
+    let mut linhas: Vec<AnyElement> = Vec::new();
+    for (i, mut o) in opcoes.into_iter().enumerate() {
+        let numero = Some(i + 1);
+        if i + 1 == n_opcoes {
+            // o campo aberto fica no lugar do "Outro…"
+            if let Some((_, campo)) = e.outro.filter(|(pq, _)| *pq == qi) {
+                linhas.push(campo_com_botoes((format!("outro-ok:{id}:{qi}"), format!("outro-x:{id}:{qi}")), campo, tr!("Usar").into(), (Escolha::UsarOutro, Escolha::FecharOutro), t, c, ao.clone()));
                 continue;
             }
-            let oi = i;
-            let marcada = resposta.is_some_and(|r| r.opcoes.contains(&q.options[oi].index));
-            let marca = if q.multi_select { Marca::Caixa(marcada) } else { Marca::Circulo(marcada) };
+            let escrito = resposta.and_then(|r| r.outro.clone());
+            if let Some(texto) = &escrito {
+                o.rotulo = trf!("Outro: {texto}", texto = texto);
+                o.descricao = Some(tr!("Clique para mudar").into());
+            }
+            let marca = if q.multi_select { Marca::Caixa(escrito.is_some()) } else { Marca::Circulo(escrito.is_some()) };
             linhas.push(linha(o, numero, marca, t, c, ao.clone()));
+            continue;
         }
-        corpo = corpo.child(
+        let marcada = resposta.is_some_and(|r| r.opcoes.contains(&q.options[i].index));
+        let marca = if q.multi_select { Marca::Caixa(marcada) } else { Marca::Circulo(marcada) };
+        linhas.push(linha(o, numero, marca, t, c, ao.clone()));
+    }
+    let chip = |h: String| div().flex_none().px(px(7.)).py(px(1.)).rounded(px(4.)).bg(t.st_esperando.opacity(0.16)).text_size(px(11.5)).text_color(t.st_esperando).child(h);
+    let pergunta = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
             div()
                 .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .children(q.header.clone().map(|h| div().flex_none().px(px(7.)).py(px(1.)).rounded(px(4.)).bg(t.st_esperando.opacity(0.16)).text_size(px(11.5)).text_color(t.st_esperando).child(h)))
-                        .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(c.forte).child(q.question.clone()))
-                        .when(total > 1 && respondida(m, q), |d| d.child(div().flex_none().text_color(c.ok).child("✓"))),
-                )
-                .when(q.multi_select, |d| d.child(div().text_size(px(11.5)).text_color(c.dim).child(tr!("Escolha uma ou mais"))))
-                .child(div().flex().flex_col().gap(px(4.)).children(linhas)),
-        );
+                .items_center()
+                .gap(px(8.))
+                // com abas, o título curto já está na aba
+                .when(total == 1, |d| d.children(q.header.clone().map(chip)))
+                .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(c.forte).child(q.question.clone())),
+        )
+        .when(q.multi_select, |d| d.child(div().text_size(px(11.5)).text_color(c.dim).child(tr!("Escolha uma ou mais"))))
+        // as opções rolam quando passam da altura (a janela pequena, muitas opções)
+        .child(div().id(SharedString::from(format!("opcoes:{id}:{qi}"))).debug_selector({
+            let s = format!("opcoes:{id}:{qi}");
+            move || s
+        }).max_h(px(360.)).overflow_y_scroll().flex().flex_col().gap(px(4.)).children(linhas));
+    let mut corpo = div().flex().flex_col().gap(px(10.));
+    // as abas: o título curto de cada pergunta (ou o número), com o ✓ das respondidas
+    if total > 1 {
+        let abas = p.questions.iter().enumerate().map(|(i, x)| {
+            let (on, feita) = (x.index == qi, respondida(m, x));
+            let aid = format!("aba-perg:{id}:{}", x.index);
+            let seletor = aid.clone();
+            let a = ao.clone();
+            let ir = x.index;
+            div()
+                .id(SharedString::from(aid))
+                .debug_selector(move || seletor)
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .px(px(9.))
+                .py(px(3.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(if on { t.destaque } else { t.linha })
+                .bg(if on { t.selecionado } else { t.el_fundo })
+                .hover(|d| d.bg(t.el_hover))
+                .cursor_pointer()
+                .text_size(px(12.))
+                .text_color(if on { c.forte } else { c.dim })
+                .on_click(move |_, w, cx| a(Escolha::IrPara(ir), w, cx))
+                .child(x.header.clone().unwrap_or_else(|| trf!("Pergunta {n}", n = i + 1)))
+                .when(feita, |d| d.child(div().text_color(c.ok).child("✓")))
+                .into_any_element()
+        });
+        corpo = corpo.child(div().flex().flex_wrap().gap(px(6.)).children(abas));
     }
-    // uma pergunta só, de uma escolha só: o clique já responde; senão, o "Responder" manda tudo
+    corpo = corpo.child(pergunta);
+    // os botões: Voltar e Próxima (com abas), Responder (manda tudo; uma pergunta só, de uma escolha só, o clique já
+    // responde) e Não responder
     let mut botoes: Vec<AnyElement> = Vec::new();
-    if !p.questions.first().is_some_and(|q| responde_na_hora(p, q)) {
+    if total > 1 {
+        if let Some(antes) = pos.checked_sub(1).and_then(|i| p.questions.get(i)) {
+            let (a, ir) = (ao.clone(), antes.index);
+            botoes.push(botao(format!("voltar:{id}"), tr!("Voltar").into(), false, t, move |w, cx| a(Escolha::IrPara(ir), w, cx)).into_any_element());
+        }
+        if let Some(depois) = p.questions.get(pos + 1) {
+            let (a, ir) = (ao.clone(), depois.index);
+            botoes.push(botao(format!("proxima:{id}"), tr!("Próxima").into(), false, t, move |w, cx| a(Escolha::IrPara(ir), w, cx)).into_any_element());
+        }
+    }
+    if !responde_na_hora(p, q) {
         let prontas = respostas(p, m);
         let ok = prontas.is_some();
         let a = ao.clone();
@@ -893,7 +954,7 @@ fn cartao_de_perguntas(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c
     corpo = corpo.child(rodape(botoes, c));
     let titulo = if total == 1 { tr!("O Claude tem uma pergunta").to_string() } else { trf!("O Claude tem {n} perguntas", n = total) };
     let direita = (total > 1).then(|| trf!("{feitas} de {total} respondidas", feitas = feitas, total = total));
-    moldura("?", titulo, direita, corpo, t, c)
+    moldura("circle-question-mark", titulo, direita, corpo, t, c)
 }
 
 #[cfg(test)]
@@ -936,19 +997,40 @@ mod testes {
     }
 
     #[test]
+    fn a_pergunta_a_vista_e_a_seguinte() {
+        let q = |i: usize| serde_json::json!({"index": i, "question": "?", "options": [{"index": 0, "label": "a"}]});
+        let p = pedido_de_teste(serde_json::json!({"id": "t", "tool": "AskUserQuestion", "questions": [q(0), q(1), q(2)]}));
+        let mut m = Marcadas::new();
+        // sem aba escolhida, a primeira sem resposta; a aba de uma pergunta que não existe não vale
+        assert_eq!(pergunta_visivel(&p, &m, None).map(|q| q.index), Some(0));
+        assert_eq!(pergunta_visivel(&p, &m, Some(2)).map(|q| q.index), Some(2));
+        assert_eq!(pergunta_visivel(&p, &m, Some(9)).map(|q| q.index), Some(0));
+        // respondeu a do meio: vai para a seguinte; respondeu a última: volta à primeira sem resposta
+        marcar(&mut m, 1, 0, false);
+        assert_eq!(depois_de_responder(&p, &m, 1), 2);
+        marcar(&mut m, 2, 0, false);
+        assert_eq!(depois_de_responder(&p, &m, 2), 0);
+        // todas respondidas: fica onde está
+        marcar(&mut m, 0, 0, false);
+        assert_eq!(depois_de_responder(&p, &m, 0), 0);
+    }
+
+    #[test]
     fn numeros_e_respostas_das_perguntas() {
         let p = duas_perguntas();
         let mut m = Marcadas::new();
         assert_eq!(pergunta_ativa(&p, &m).map(|q| q.index), Some(0));
-        assert_eq!(escolha_do_numero(&p, &m, 2), Some(Escolha::Marcar { pergunta: 0, opcao: 1, varias: false }));
+        assert_eq!(escolha_do_numero(&p, &m, None, 2), Some(Escolha::Marcar { pergunta: 0, opcao: 1, varias: false }));
         // o último número é o Outro; além dele, nada
-        assert_eq!(escolha_do_numero(&p, &m, 3), Some(Escolha::AbrirOutro(0)));
-        assert_eq!(escolha_do_numero(&p, &m, 4), None);
-        assert_eq!(escolha_do_numero(&p, &m, 0), None);
+        assert_eq!(escolha_do_numero(&p, &m, None, 3), Some(Escolha::AbrirOutro(0)));
+        assert_eq!(escolha_do_numero(&p, &m, None, 4), None);
+        assert_eq!(escolha_do_numero(&p, &m, None, 0), None);
         assert_eq!(respostas(&p, &m), None);
         marcar(&mut m, 0, 1, false);
         assert_eq!(pergunta_ativa(&p, &m).map(|q| q.index), Some(1));
-        assert_eq!(escolha_do_numero(&p, &m, 1), Some(Escolha::Marcar { pergunta: 1, opcao: 0, varias: true }));
+        assert_eq!(escolha_do_numero(&p, &m, None, 1), Some(Escolha::Marcar { pergunta: 1, opcao: 0, varias: true }));
+        // com a aba de volta na primeira, o número vale nela
+        assert_eq!(escolha_do_numero(&p, &m, Some(0), 1), Some(Escolha::Marcar { pergunta: 0, opcao: 0, varias: false }));
         marcar(&mut m, 1, 0, true);
         // todas respondidas: os números ficam na última; as respostas vão na ordem das perguntas
         assert_eq!(pergunta_ativa(&p, &m).map(|q| q.index), Some(1));
@@ -956,7 +1038,7 @@ mod testes {
         assert_eq!(r.iter().map(|r| (r.pergunta, r.opcoes.clone())).collect::<Vec<_>>(), vec![(0, vec![1]), (1, vec![0])]);
         // uma pergunta só, de uma escolha: o número já responde
         let uma = pedido_de_teste(serde_json::json!({"id": "u", "tool": "AskUserQuestion", "questions": [{"index": 0, "question": "?", "options": [{"index": 0, "label": "a"}]}]}));
-        assert_eq!(escolha_do_numero(&uma, &Marcadas::new(), 1), Some(Escolha::Responder(vec![sessoes::Resposta { pergunta: 0, opcoes: vec![0], outro: None }])));
+        assert_eq!(escolha_do_numero(&uma, &Marcadas::new(), None, 1), Some(Escolha::Responder(vec![sessoes::Resposta { pergunta: 0, opcoes: vec![0], outro: None }])));
     }
 
     #[test]
@@ -967,14 +1049,14 @@ mod testes {
         assert_eq!(o.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["ok:p", "sug:p:0", "sug:p:1", "rec:p", "recm:p"]);
         assert_eq!(o[1].descricao.as_deref(), Some("Bash(npm test:*) (neste projeto, só para você)"));
         let m = Marcadas::new();
-        assert_eq!(escolha_do_numero(&p, &m, 1), Some(Escolha::Aprovar(None)));
-        assert_eq!(escolha_do_numero(&p, &m, 3), Some(Escolha::Aprovar(Some(1))));
-        assert_eq!(escolha_do_numero(&p, &m, 4), Some(Escolha::Recusar));
-        assert_eq!(escolha_do_numero(&p, &m, 5), Some(Escolha::AbrirMotivo));
-        assert_eq!(escolha_do_numero(&p, &m, 6), None);
+        assert_eq!(escolha_do_numero(&p, &m, None, 1), Some(Escolha::Aprovar(None)));
+        assert_eq!(escolha_do_numero(&p, &m, None, 3), Some(Escolha::Aprovar(Some(1))));
+        assert_eq!(escolha_do_numero(&p, &m, None, 4), Some(Escolha::Recusar));
+        assert_eq!(escolha_do_numero(&p, &m, None, 5), Some(Escolha::AbrirMotivo));
+        assert_eq!(escolha_do_numero(&p, &m, None, 6), None);
         let plano = pedido_de_teste(serde_json::json!({"id": "x", "tool": "ExitPlanMode"}));
-        assert_eq!(escolha_do_numero(&plano, &m, 1), Some(Escolha::AprovarPlano("acceptEdits".into())));
-        assert_eq!(escolha_do_numero(&plano, &m, 3), Some(Escolha::AbrirMotivo));
+        assert_eq!(escolha_do_numero(&plano, &m, None, 1), Some(Escolha::AprovarPlano("acceptEdits".into())));
+        assert_eq!(escolha_do_numero(&plano, &m, None, 3), Some(Escolha::AbrirMotivo));
     }
 
     #[test]

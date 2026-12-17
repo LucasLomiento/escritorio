@@ -48,6 +48,7 @@ mod testes_git_mais;
 
 pub use conversa_aba::{agente_do_id, id_da_conversa, AoConversa, NovaConversa, PedidoConversa, DE_FORA, DE_PAINEL};
 pub use fechadas::Fechada;
+pub use lembrar::esquecer_projeto;
 pub use lsp::{iniciar as iniciar_linguagens, mudar_rigor_python, rigor_python_do_vscode, RenomearSimbolo, StatusLsp};
 use grupos::{Alvo, NoGrupo, MAX_GRUPOS};
 use provisoria::Destino;

@@ -493,3 +493,29 @@ fn ao_abrir_a_aba_a_escolha_feita_fica_e_o_commit_vem_antes_da_lista() {
     clicar(vcx, "ide-p-alteracoes");
     assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt\nb.txt");
 }
+
+#[test]
+fn a_aba_do_arquivo_alterado_tem_a_cor_do_git() {
+    let d = repo("aba-cor", &[("a.txt", "a\n"), ("b.txt", "b\n")]);
+    escrever(&d, "a.txt", "a mudado\n");
+    escrever(&d, "novo.txt", "n\n");
+    let mut cx = TestAppContext::single();
+    preparar(&mut cx);
+    let (ide, vcx) = janela_com_ide(&mut cx, &d);
+    redesenhar(vcx);
+    for a in ["a.txt", "b.txt", "novo.txt"] {
+        super::testes_arrasto::abrir(&ide, vcx, a);
+    }
+    redesenhar(vcx);
+    let tipos = ide.read_with(vcx, |i, _| i.abas.iter().map(|a| (a.caminho.clone(), i.tipo_git_da_aba(a))).collect::<Vec<_>>());
+    assert_eq!(tipos, vec![("a.txt".into(), Some(TipoGit::Modificado)), ("b.txt".into(), None), ("novo.txt".into(), Some(TipoGit::Novo))]);
+    // o nome está na aba (a cor vem desse estado)
+    let id = ide.read_with(vcx, |i, _| i.abas[0].id.clone());
+    assert!(vcx.debug_bounds(Box::leak(format!("aba-nome:{id}:0").into_boxed_str())).is_some());
+    // depois do commit, a aba volta à cor de sempre
+    g(&d, &["add", "-A"]);
+    g(&d, &["commit", "-q", "-m", "Tudo"]);
+    ide.update(vcx, |i, cx| i.reler_git(cx));
+    redesenhar(vcx);
+    assert!(ide.read_with(vcx, |i, _| i.abas.iter().all(|a| i.tipo_git_da_aba(a).is_none())));
+}

@@ -231,6 +231,22 @@ pub fn para_lixeira(raiz: &Path, rels: &[String]) -> Result<Vec<String>, String>
     Ok(foram)
 }
 
+/// Manda uma pasta inteira para a lixeira (dá para recuperar de lá), tentando por alguns segundos: no Windows, um
+/// programa que acabou de sair dela pode segurá-la um pouco.
+pub fn pasta_para_lixeira(pasta: &Path) -> Result<(), String> {
+    let (Some(pai), Some(nome)) = (pasta.parent(), pasta.file_name()) else { return Err(tr!("esta pasta não pode ir para a lixeira").into()) };
+    let nome = nome.to_string_lossy().to_string();
+    let mut erro = String::new();
+    for _ in 0..15 {
+        match para_lixeira(pai, std::slice::from_ref(&nome)) {
+            Ok(_) => return Ok(()),
+            Err(e) => erro = e,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Err(erro)
+}
+
 /// Um item para a lixeira: o `gio trash` no Linux; no Windows, a Lixeira do sistema (`SHFileOperationW` com desfazer,
 /// sem perguntar nem mostrar progresso).
 #[cfg(all(not(windows), not(test)))]

@@ -151,6 +151,9 @@
 "Não responder" = "Don't answer"
 "O Claude tem uma pergunta" = "Claude has a question"
 "O Claude tem {n} perguntas" = "Claude has {n} questions"
+"Voltar" = "Back"
+"Próxima" = "Next"
+"Pergunta {n}" = "Question {n}"
 "{feitas} de {total} respondidas" = "{feitas} of {total} answered"
 
 [ditado]

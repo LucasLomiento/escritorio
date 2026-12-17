@@ -585,6 +585,9 @@ pub struct Conversa {
     com_ao_vivo: bool,
     /// As respostas marcadas no cartão de perguntas (o id do pedido e as respostas por pergunta).
     marcadas: (String, crate::nativo_ui::Marcadas),
+    /// A pergunta à vista no cartão de várias perguntas (a aba; vale para o pedido de `marcadas`). Nada: a primeira sem
+    /// resposta.
+    aba_pergunta: Option<usize>,
     // ---- terminais
     /// A pasta e a conta do agente.
     pub cwd: Option<String>,
@@ -976,6 +979,7 @@ impl Conversa {
             erro: None,
             com_ao_vivo: false,
             marcadas: (String::new(), HashMap::new()),
+            aba_pergunta: None,
             cwd: None,
             conta: None,
             term_rodape: None,
@@ -2129,6 +2133,18 @@ impl Conversa {
             Escolha::Marcar { pergunta, opcao, varias } => {
                 self.marcadas_de(&pedido);
                 crate::nativo_ui::marcar(&mut self.marcadas.1, pergunta, opcao, varias);
+                // uma escolha só: o cartão passa para a próxima pergunta sem resposta (nas de várias, a pessoa segue
+                // marcando e usa o "Próxima")
+                if !varias {
+                    self.ir_depois_de(&pedido, pergunta);
+                }
+                cx.notify();
+                return;
+            }
+            Escolha::IrPara(pergunta) => {
+                self.marcadas_de(&pedido);
+                self.aba_pergunta = Some(pergunta);
+                self.campo_outro = None;
                 cx.notify();
                 return;
             }
@@ -2163,7 +2179,7 @@ impl Conversa {
                     Escolha::AprovarPlano(modo) => {
                         s.responder(&pedido, sessoes::Decisao::AprovarPlano { modo });
                     }
-                    Escolha::Marcar { .. } | Escolha::AbrirOutro(_) | Escolha::UsarOutro | Escolha::FecharOutro | Escolha::AbrirMotivo | Escolha::FecharMotivo => {}
+                    Escolha::Marcar { .. } | Escolha::IrPara(_) | Escolha::AbrirOutro(_) | Escolha::UsarOutro | Escolha::FecharOutro | Escolha::AbrirMotivo | Escolha::FecharMotivo => {}
                 }
             })
             .detach();
@@ -2194,6 +2210,14 @@ impl Conversa {
     fn marcadas_de(&mut self, pedido: &str) {
         if self.marcadas.0 != pedido {
             self.marcadas = (pedido.to_string(), HashMap::new());
+            self.aba_pergunta = None;
+        }
+    }
+
+    /// Depois de responder a pergunta, o cartão mostra a próxima sem resposta (todas respondidas: fica nela).
+    fn ir_depois_de(&mut self, pedido: &str, pergunta: usize) {
+        if let Some(p) = self.agente.as_ref().and_then(|a| a.permission.as_ref()).filter(|p| p.id == pedido) {
+            self.aba_pergunta = Some(crate::nativo_ui::depois_de_responder(p, &self.marcadas.1, pergunta));
         }
     }
 
@@ -2234,6 +2258,9 @@ impl Conversa {
         }
         self.marcadas_de(&pedido);
         crate::nativo_ui::escrever_outro(&mut self.marcadas.1, pergunta, &texto, q.multi_select);
+        if !q.multi_select && !texto.is_empty() {
+            self.ir_depois_de(&pedido, pergunta);
+        }
         self.fechar_outro(window, cx);
     }
 
@@ -2248,7 +2275,7 @@ impl Conversa {
     }
 
     /// Com a caixa de mensagem vazia e um pedido no cartão, os números 1–9 escolhem a opção, como no Claude Code (nas
-    /// perguntas, a da primeira pergunta ainda sem resposta).
+    /// perguntas, a da pergunta à vista).
     fn numero_do_cartao(&mut self, k: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let m = &k.modifiers;
         if m.control || m.alt || m.platform || m.function || m.shift {
@@ -2260,8 +2287,8 @@ impl Conversa {
         }
         let Some(p) = self.agente.as_ref().and_then(|a| a.permission.clone()).filter(|p| p.nativo) else { return false };
         let vazias = HashMap::new();
-        let marcadas = if self.marcadas.0 == p.id { &self.marcadas.1 } else { &vazias };
-        let Some(e) = crate::nativo_ui::escolha_do_numero(&p, marcadas, n) else { return false };
+        let (marcadas, aba) = if self.marcadas.0 == p.id { (&self.marcadas.1, self.aba_pergunta) } else { (&vazias, None) };
+        let Some(e) = crate::nativo_ui::escolha_do_numero(&p, marcadas, aba, n) else { return false };
         self.escolher(p.id.clone(), e, window, cx);
         true
     }
@@ -3035,9 +3062,10 @@ impl Conversa {
             let pid = p.id.clone();
             let f = fraca.clone();
             let vazias = HashMap::new();
-            let marcadas = if self.marcadas.0 == p.id { &self.marcadas.1 } else { &vazias };
+            let (marcadas, aba) = if self.marcadas.0 == p.id { (&self.marcadas.1, self.aba_pergunta) } else { (&vazias, None) };
             let estado = nu::EstadoDoCartao {
                 marcadas,
+                aba,
                 motivo: self.recusa.as_ref().map(|(_, campo, _)| campo),
                 outro: self.campo_outro.as_ref().map(|(_, q, campo, _)| (*q, campo)),
             };
@@ -3093,7 +3121,7 @@ impl Conversa {
                 _ => None,
             }))
             .children(fila.into_iter().map(|f| {
-                div().px(px(16.)).pt(px(4.)).flex().gap(px(8.)).text_color(c.dim).child("⏳").child(div().min_w_0().truncate().child(f))
+                div().px(px(16.)).pt(px(4.)).flex().items_center().gap(px(8.)).text_color(c.dim).children(crate::icone_emoji::icone("⏳", 12., c.dim, t)).child(div().min_w_0().truncate().child(f))
             }))
             .children(fila_local)
             .when(!self.anexos.is_empty(), |d| {
@@ -3392,7 +3420,7 @@ impl Conversa {
                     .px(px(4.))
                     .pb(px(8.))
                     .text_color(cor_texto)
-                    .child(div().text_color(cor_glifo).child(glifo))
+                    .child(glifo_do_pe(glifo, cor_glifo, t))
                     .child(div().min_w_0().truncate().child(r.texto))
                     .children(tempo.map(|x| div().flex_none().text_color(c.dim).child(x))),
             )
@@ -3447,8 +3475,20 @@ impl Conversa {
             .pb(px(2.))
             .text_size(px(12.5))
             .text_color(c.dim)
-            .child(mono_sistema(div()).text_color(cor_glifo).child(glifo))
+            .child(match crate::icone_emoji::nome(glifo) {
+                Some(_) => glifo_do_pe(glifo, cor_glifo, t),
+                None => mono_sistema(div()).text_color(cor_glifo).child(glifo).into_any_element(),
+            })
             .child(div().min_w_0().truncate().child(texto))
+    }
+}
+
+/// O sinal do estado no pé da conversa: ✋ e ⏳ viram o ícone (mão, ampulheta); ✻ ○ ■ ficam como texto.
+fn glifo_do_pe(glifo: &'static str, cor: Hsla, t: &Tema) -> AnyElement {
+    if crate::icone_emoji::nome(glifo).is_some() {
+        div().flex().items_center().children(crate::icone_emoji::icone(glifo, 13., cor, t)).into_any_element()
+    } else {
+        div().text_color(cor).child(glifo).into_any_element()
     }
 }
 

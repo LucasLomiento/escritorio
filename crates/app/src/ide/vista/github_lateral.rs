@@ -290,14 +290,38 @@ impl Ide {
             .flex()
             .items_center()
             .gap(px(6.))
+            // o botão dividido: à esquerda a aba do GitHub (pelo gh); à direita, abrir no GitHub (o navegador)
             .child(
-                botao("gh-abrir", t)
-                    .debug_selector(|| "gh-abrir".into())
-                    .text_color(t.texto)
-                    .tooltip(crate::dica::dica(tr!("Pull requests e issues numa aba (pelo gh)")))
-                    .on_click(cx.listener(|this, _, _, cx| this.abrir_github(cx)))
-                    .child(ico("github").size(px(13.)).text_color(t.texto))
-                    .child(tr!("GitHub")),
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_stretch()
+                    .child(
+                        botao("gh-abrir", t)
+                            .debug_selector(|| "gh-abrir".into())
+                            .rounded_none()
+                            .rounded_l(px(6.))
+                            .text_color(t.texto)
+                            .tooltip(crate::dica::dica(tr!("Pull requests e issues numa aba (pelo gh)")))
+                            .on_click(cx.listener(|this, _, _, cx| this.abrir_github(cx)))
+                            .child(ico("github").size(px(13.)).text_color(t.texto))
+                            .child(tr!("GitHub")),
+                    )
+                    .child(
+                        botao("gh-abrir-no-github", t)
+                            .debug_selector(|| "gh-abrir-no-github".into())
+                            .rounded_none()
+                            .rounded_r(px(6.))
+                            .px(px(7.))
+                            .border_l_1()
+                            .border_color(t.linha_forte)
+                            .tooltip(crate::dica::dica(tr!("Abrir no GitHub")))
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                this.menu_abrir_no_github(f32::from(ev.position.x), f32::from(ev.position.y), cx);
+                                cx.stop_propagation();
+                            }))
+                            .child(ico("external-link").size(px(13.)).text_color(t.texto)),
+                    ),
             )
             .child(
                 div()
@@ -330,21 +354,6 @@ impl Ide {
                     .tooltip(crate::dica::dica(tr!("Atualizar os checks")))
                     .on_click(cx.listener(|this, _, _, cx| this.atualizar_checks(cx)))
                     .child(ico("refresh-cw").size(px(13.)).text_color(t.apagado)),
-            )
-            .child(
-                div()
-                    .id("gh-abrir-no-github")
-                    .debug_selector(|| "gh-abrir-no-github".into())
-                    .flex_none()
-                    .p(px(4.))
-                    .rounded(px(4.))
-                    .hover(|d| d.bg(t.hover))
-                    .tooltip(crate::dica::dica(tr!("Abrir no GitHub")))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
-                        this.menu_abrir_no_github(f32::from(ev.position.x), f32::from(ev.position.y), cx);
-                        cx.stop_propagation();
-                    }))
-                    .child(ico("external-link").size(px(13.)).text_color(t.apagado)),
             );
         let lista = self.gh.checks_abertos.then(|| {
             let dentro: AnyElement = if sem_gh {

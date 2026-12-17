@@ -290,14 +290,26 @@ fn cartao_de_perguntas_com_numeros_outro_e_varias_escolhas(cx: &mut TestAppConte
     let (c, vcx) = janela(cx, estado());
     c.update(vcx, |c, _| c.agente.as_mut().unwrap().permission = Some(perguntas("q1", true)));
     redesenhar(vcx);
-    assert!(tem(vcx, "opc:q1:0:1") && tem(vcx, "outro:q1:1") && tem(vcx, "resp:q1"));
+    // uma pergunta por vez, com as abas em cima: só a primeira à vista, sem Voltar
+    assert!(tem(vcx, "opc:q1:0:1") && tem(vcx, "outro:q1:0") && tem(vcx, "resp:q1"));
+    assert!(tem(vcx, "aba-perg:q1:0") && tem(vcx, "aba-perg:q1:1") && tem(vcx, "proxima:q1"));
+    assert!(!tem(vcx, "opc:q1:1:0") && !tem(vcx, "voltar:q1"));
+    // Próxima e Voltar andam entre as perguntas; a aba leva direto
+    clicar(vcx, "proxima:q1");
+    assert!(tem(vcx, "opc:q1:1:0") && !tem(vcx, "opc:q1:0:0") && tem(vcx, "voltar:q1") && !tem(vcx, "proxima:q1"));
+    clicar(vcx, "voltar:q1");
+    assert!(tem(vcx, "opc:q1:0:0"));
+    clicar(vcx, "aba-perg:q1:1");
+    assert!(tem(vcx, "opc:q1:1:0"));
+    clicar(vcx, "aba-perg:q1:0");
     let marcadas = |vcx: &mut VisualTestContext| c.read_with(vcx, |c, _| c.marcadas.1.clone());
-    // com a caixa vazia, o número escolhe na primeira pergunta sem resposta; depois, na seguinte
+    // com a caixa vazia, o número escolhe na pergunta à vista; escolher (uma escolha só) passa para a seguinte
     let caixa_texto = c.read_with(vcx, |c, _| c.caixa.clone().unwrap());
     caixa_texto.update_in(vcx, |t, window, cx| t.focus(window, cx));
     vcx.simulate_keystrokes("2");
     redesenhar(vcx);
     assert_eq!(marcadas(vcx).get(&0).map(|r| r.opcoes.clone()), Some(vec![1]));
+    assert!(tem(vcx, "opc:q1:1:0") && !tem(vcx, "opc:q1:0:0"), "foi para a segunda pergunta");
     // a segunda é de várias escolhas: os números ligam e desligam
     vcx.simulate_keystrokes("1");
     redesenhar(vcx);
@@ -313,6 +325,8 @@ fn cartao_de_perguntas_com_numeros_outro_e_varias_escolhas(cx: &mut TestAppConte
     redesenhar(vcx);
     assert_eq!(marcadas(vcx).get(&0).map(|r| r.opcoes.clone()), Some(vec![1]));
     caixa_texto.update_in(vcx, |t, window, cx| t.set_value("", window, cx));
+    // de volta à primeira pergunta pela aba
+    clicar(vcx, "aba-perg:q1:0");
     // "Outro…": o campo no lugar dele; Enter usa o texto, que vale no lugar da opção (uma escolha só)
     clicar(vcx, "outro:q1:0");
     assert!(tem(vcx, "outro-ok:q1:0") && !tem(vcx, "outro:q1:0"));
@@ -323,6 +337,7 @@ fn cartao_de_perguntas_com_numeros_outro_e_varias_escolhas(cx: &mut TestAppConte
     let r = marcadas(vcx).get(&0).cloned().unwrap();
     assert_eq!((r.opcoes, r.outro.as_deref()), (vec![], Some("Sépia")));
     assert!(c.read_with(vcx, |c, _| c.campo_outro.is_none()));
+    // todas respondidas: o cartão fica na pergunta
     assert!(tem(vcx, "outro:q1:0"));
     // Esc no campo desiste sem mudar a resposta
     clicar(vcx, "outro:q1:0");
@@ -348,4 +363,27 @@ fn cartao_de_permissao_numerado(cx: &mut TestAppContext) {
     redesenhar(vcx);
     assert!(tem(vcx, "mot-ok:perm3"));
     assert!(c.read_with(vcx, |c, _| c.recusa.is_some()));
+}
+
+#[gpui::test]
+fn cartao_de_muitas_perguntas_rola_e_cabe_na_tela(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, estado());
+    // 4 perguntas de 12 opções: uma pergunta à vista e as opções rolando dentro de uma altura máxima
+    let q = |i: usize| {
+        let opcoes: Vec<_> = (0..12).map(|o| serde_json::json!({"index": o, "label": format!("Opção {o}"), "description": "uma explicação"})).collect();
+        serde_json::json!({"index": i, "question": format!("Pergunta {i}?"), "header": format!("P{i}"), "options": opcoes})
+    };
+    let p: nucleo::tipos::PermissionRequestInfo = serde_json::from_value(serde_json::json!({"id": "mq", "tool": "AskUserQuestion", "title": "AskUserQuestion", "nativo": true, "questions": [q(0), q(1), q(2), q(3)]})).unwrap();
+    c.update(vcx, |c, _| c.agente.as_mut().unwrap().permission = Some(p));
+    redesenhar(vcx);
+    let lista = caixa(vcx, "opcoes:mq:0".to_string());
+    assert!(f32::from(lista.size.height) <= 361., "a lista de opções tem altura máxima: {:?}", lista.size.height);
+    // os botões do rodapé aparecem (não ficam para fora do cartão)
+    assert!(tem(vcx, "resp:mq") && tem(vcx, "proxima:mq") && tem(vcx, "rec:mq"));
+    assert!(caixa(vcx, "proxima:mq".to_string()).origin.y > lista.origin.y + lista.size.height);
+    // escolher em cada uma anda até a última; o Responder manda as quatro
+    for i in 0..4 {
+        clicar(vcx, &format!("opc:mq:{i}:0"));
+    }
+    assert_eq!(c.read_with(vcx, |c, _| c.marcadas.1.len()), 4);
 }

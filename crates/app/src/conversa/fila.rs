@@ -249,7 +249,7 @@ impl Conversa {
                     .items_center()
                     .gap(px(8.))
                     .text_color(c.dim)
-                    .child(div().flex_none().child("⏸"))
+                    .child(gpui::svg().path("icons/pause.svg").flex_none().size(px(13.)).text_color(c.dim))
                     .child(div().id(SharedString::from(format!("fila-texto:{id}"))).flex_1().min_w_0().truncate().tooltip(crate::dica::dica(tr!("Na fila do Office: vai para o Claude quando ele terminar o turno"))).child(texto))
                     .child(botao(format!("fila-mandar:{id}"), "arrow-up", tr!("Mandar agora (ele lê no meio do trabalho)")).on_click(cx.listener(move |this, _, _, cx| this.mandar_da_fila(id, cx))))
                     .child(botao(format!("fila-editar:{id}"), "pencil", tr!("Editar (volta para a caixa)")).on_click(cx.listener(move |this, _, window, cx| this.editar_da_fila(id, window, cx))))

@@ -147,7 +147,7 @@ pub fn render(t: &Tema, ao_fechar: impl Fn(&mut Window, &mut App) + Clone + 'sta
             .child(div().flex_1().min_w_0().flex().flex_col().child(div().font_weight(FontWeight::SEMIBOLD).child(traducao::traduzir(nome).to_string())).child(div().text_color(t.apagado).child(traducao::traduzir(texto).to_string())))
     }));
     let icones = div().flex().flex_wrap().children(ICONES.iter().map(|(i, x)| {
-        div().w_1_2().flex().items_center().gap(px(10.)).h(px(24.)).child(div().w(px(18.)).child(i.to_string())).child(traducao::traduzir(x).to_string())
+        div().w_1_2().flex().items_center().gap(px(10.)).h(px(24.)).child(div().flex().flex_none().w(px(18.)).children(crate::icone_emoji::icone(i, 14., t.texto, t))).child(traducao::traduzir(x).to_string())
     }));
     let atalhos = div().flex().flex_col().gap(px(6.)).children(ATALHOS.iter().map(|a| {
         let (tecla, texto) = match a {

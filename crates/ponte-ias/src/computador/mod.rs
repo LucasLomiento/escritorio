@@ -78,6 +78,33 @@ pub trait Maquina {
     fn tecla(&self, t: Tecla, apertada: bool) -> Result<(), String>;
     fn digitar(&self, texto: &str) -> Result<(), String>;
     fn esperar(&self, d: Duration);
+    /// A janela no ponto (em pixels de verdade) é do Office, o app que abriu a sessão?
+    fn app_no_ponto(&self, _x: i32, _y: i32) -> bool {
+        false
+    }
+    /// O Office está em foco (o teclado iria para ele)?
+    fn app_em_foco(&self) -> bool {
+        false
+    }
+    /// Minimiza as janelas do Office que estão à vista.
+    fn tirar_o_app(&self) {}
+}
+
+/// O Office no caminho da ação: o ponto cai numa janela dele (sem ponto: ele está em foco e o teclado iria para ele).
+/// Uma janela da frente que se fecha ou se esconde faz o Windows ativar a seguinte, que costuma ser o Office (onde a
+/// pessoa estava): o clique cairia na lista de agentes e o texto na caixa de mensagem. Ele é minimizado antes e a ação
+/// segue na janela que estava atrás; se ainda estiver lá, a ação não acontece. A nota para o resultado.
+fn sair_do_caminho(m: &dyn Maquina, pontos: &[(i32, i32)]) -> Result<&'static str, String> {
+    let no_caminho = |m: &dyn Maquina| if pontos.is_empty() { m.app_em_foco() } else { pontos.iter().any(|&(x, y)| m.app_no_ponto(x, y)) };
+    if !no_caminho(m) {
+        return Ok("");
+    }
+    m.tirar_o_app();
+    m.esperar(Duration::from_millis(400));
+    if no_caminho(m) {
+        return Err("Office (the app running this session) is in front at that spot and could not be minimized, so nothing was done. Bring the target window to the front (for example, click its taskbar button), take a screenshot and try again.".into());
+    }
+    Ok(" Office (the app running this session) was in front and was minimized first.")
 }
 
 /// A redução da tela para a captura: o maior lado até [`MAX_LADO`] e até [`MAX_PIXELS`] (nunca aumenta).
@@ -303,6 +330,7 @@ pub fn chamar(nome: &str, a: &Value, m: &dyn Maquina) -> Result<Saida, String> {
             let (px, py) = para_a_tela(tela, x, y)?;
             let b = botao_de(a)?;
             let vezes = a.get("clicks").and_then(Value::as_u64).unwrap_or(1).clamp(1, 3);
+            let nota = sair_do_caminho(m, &[(px, py)])?;
             m.mover(px, py)?;
             com_modificadores(m, a, || {
                 for _ in 0..vezes {
@@ -311,13 +339,14 @@ pub fn chamar(nome: &str, a: &Value, m: &dyn Maquina) -> Result<Saida, String> {
                 }
                 Ok(())
             })?;
-            depois(m, a, format!("Clicked ({x}, {y}) {vezes}x."))
+            depois(m, a, format!("Clicked ({x}, {y}) {vezes}x.{nota}"))
         }
         ARRASTAR => {
             let tela = m.tela()?;
             let (de, para) = (ponto(a, "from")?, ponto(a, "to")?);
             let (x0, y0) = para_a_tela(tela, de.0, de.1)?;
             let (x1, y1) = para_a_tela(tela, para.0, para.1)?;
+            let nota = sair_do_caminho(m, &[(x0, y0), (x1, y1)])?;
             m.mover(x0, y0)?;
             com_modificadores(m, a, || {
                 m.botao(Botao::Esquerdo, true)?;
@@ -334,7 +363,7 @@ pub fn chamar(nome: &str, a: &Value, m: &dyn Maquina) -> Result<Saida, String> {
                 }
                 m.botao(Botao::Esquerdo, false)
             })?;
-            depois(m, a, format!("Dragged from ({}, {}) to ({}, {}).", de.0, de.1, para.0, para.1))
+            depois(m, a, format!("Dragged from ({}, {}) to ({}, {}).{nota}", de.0, de.1, para.0, para.1))
         }
         ROLAR => {
             let tela = m.tela()?;
@@ -348,9 +377,10 @@ pub fn chamar(nome: &str, a: &Value, m: &dyn Maquina) -> Result<Saida, String> {
                 "right" => (0, n),
                 d => return Err(format!("unknown direction \"{d}\" (up, down, left or right)")),
             };
+            let nota = sair_do_caminho(m, &[(px, py)])?;
             m.mover(px, py)?;
             com_modificadores(m, a, || m.rolar(dy, dx))?;
-            depois(m, a, format!("Scrolled at ({x}, {y})."))
+            depois(m, a, format!("Scrolled at ({x}, {y}).{nota}"))
         }
         DIGITAR => {
             let texto = a.get("text").and_then(Value::as_str).ok_or("missing \"text\"")?;
@@ -360,12 +390,15 @@ pub fn chamar(nome: &str, a: &Value, m: &dyn Maquina) -> Result<Saida, String> {
             if texto.chars().count() > MAX_TEXTO {
                 return Err(format!("text too long (at most {MAX_TEXTO} characters per call)"));
             }
+            let nota = sair_do_caminho(m, &[])?;
             m.digitar(texto)?;
-            depois(m, a, format!("Typed {} characters.", texto.chars().count()))
+            depois(m, a, format!("Typed {} characters.{nota}", texto.chars().count()))
         }
         TECLAS => {
             let texto = a.get("keys").and_then(Value::as_str).ok_or("missing \"keys\" (like ctrl+s or enter)")?;
-            for combo in ler_teclas(texto)? {
+            let combos = ler_teclas(texto)?;
+            let nota = sair_do_caminho(m, &[])?;
+            for combo in combos {
                 for t in &combo {
                     m.tecla(*t, true)?;
                 }
@@ -374,7 +407,7 @@ pub fn chamar(nome: &str, a: &Value, m: &dyn Maquina) -> Result<Saida, String> {
                 }
                 m.esperar(Duration::from_millis(30));
             }
-            depois(m, a, format!("Pressed {texto}."))
+            depois(m, a, format!("Pressed {texto}.{nota}"))
         }
         ESPERAR => {
             let s = a.get("seconds").and_then(Value::as_f64).unwrap_or(1.0);
@@ -388,11 +421,12 @@ pub fn chamar(nome: &str, a: &Value, m: &dyn Maquina) -> Result<Saida, String> {
     }
 }
 
-/// Uma chamada de verdade: na máquina deste computador, anotada no registro (sem o texto digitado).
-pub fn atender(nome: &str, a: &Value, pasta: &Path, dados: &Path) -> Value {
+/// Uma chamada de verdade: na máquina deste computador, anotada no registro (sem o texto digitado). `app`: o PID do
+/// Office que abriu a sessão (0: um app de antes, sem ele), que sai da frente das ações.
+pub fn atender(nome: &str, a: &Value, pasta: &Path, dados: &Path, app: u32) -> Value {
     let em = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
     let inicio = Instant::now();
-    let r = rodar(nome, a);
+    let r = rodar(nome, a, app);
     let e = EntradaLocal { em, ferramenta: nome.to_string(), pasta: pasta.display().to_string(), caminhos: Vec::new(), ms: inicio.elapsed().as_millis() as u64, erro: r.as_ref().err().cloned() };
     if let Err(e) = registro::anotar_local(dados, &e) {
         eprintln!("escritorio-ias: não consegui anotar no registro: {e}");
@@ -404,12 +438,12 @@ pub fn atender(nome: &str, a: &Value, pasta: &Path, dados: &Path) -> Value {
 }
 
 #[cfg(windows)]
-fn rodar(nome: &str, a: &Value) -> Result<Saida, String> {
-    chamar(nome, a, &windows::Windows::nova())
+fn rodar(nome: &str, a: &Value, app: u32) -> Result<Saida, String> {
+    chamar(nome, a, &windows::Windows::nova(app))
 }
 
 #[cfg(not(windows))]
-fn rodar(_nome: &str, _a: &Value) -> Result<Saida, String> {
+fn rodar(_nome: &str, _a: &Value, _app: u32) -> Result<Saida, String> {
     Err("controlling the computer is only available on Windows for now".into())
 }
 
@@ -490,11 +524,15 @@ mod testes {
     struct Falsa {
         tela: Retangulo,
         feito: RefCell<Vec<String>>,
+        /// Onde está a janela do Office (e se ele tem o foco); `teimoso`: minimizar não tira ele da frente.
+        app: std::cell::Cell<Option<Retangulo>>,
+        app_foco: std::cell::Cell<bool>,
+        teimoso: bool,
     }
 
     impl Falsa {
         fn nova(x: i32, y: i32, w: u32, h: u32) -> Self {
-            Falsa { tela: Retangulo { x, y, w, h }, feito: RefCell::default() }
+            Falsa { tela: Retangulo { x, y, w, h }, feito: RefCell::default(), app: Default::default(), app_foco: Default::default(), teimoso: false }
         }
         fn feito(&self) -> Vec<String> {
             self.feito.take()
@@ -533,6 +571,59 @@ mod testes {
             Ok(())
         }
         fn esperar(&self, _d: Duration) {}
+        fn app_no_ponto(&self, x: i32, y: i32) -> bool {
+            self.app.get().is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.w as i32 && y < r.y + r.h as i32)
+        }
+        fn app_em_foco(&self) -> bool {
+            self.app_foco.get()
+        }
+        fn tirar_o_app(&self) {
+            self.feito.borrow_mut().push("minimizar o Office".into());
+            if !self.teimoso {
+                self.app.set(None);
+                self.app_foco.set(false);
+            }
+        }
+    }
+
+    #[test]
+    fn o_office_na_frente_sai_antes_do_clique_e_da_tecla() {
+        let m = Falsa::nova(0, 0, 800, 600);
+        // o Office ocupa a esquerda: o clique ali minimiza ele antes e segue
+        m.app.set(Some(Retangulo { x: 0, y: 0, w: 300, h: 600 }));
+        let s = chamar(CLICAR, &json!({"x": 32, "y": 52, "screenshot": false}), &m).unwrap();
+        assert_eq!(m.feito(), ["minimizar o Office", "mover 32 52", "Esquerdo baixo", "Esquerdo cima"]);
+        assert!(s.texto.contains("was minimized first"), "{}", s.texto);
+        // fora dele, nada muda
+        m.app.set(Some(Retangulo { x: 0, y: 0, w: 300, h: 600 }));
+        let s = chamar(CLICAR, &json!({"x": 500, "y": 52, "screenshot": false}), &m).unwrap();
+        assert_eq!(m.feito(), ["mover 500 52", "Esquerdo baixo", "Esquerdo cima"]);
+        assert!(!s.texto.contains("minimized"));
+        // o arrasto que termina nele e a rolagem em cima dele também
+        assert!(chamar(ARRASTAR, &json!({"from": [500, 10], "to": [10, 10], "screenshot": false}), &m).is_ok());
+        assert_eq!(m.feito().first().map(String::as_str), Some("minimizar o Office"));
+        // o teclado: só com o Office em foco
+        let s = chamar(DIGITAR, &json!({"text": "oi", "screenshot": false}), &m).unwrap();
+        assert_eq!(m.feito(), ["digitar oi"]);
+        assert!(!s.texto.contains("minimized"));
+        m.app_foco.set(true);
+        let s = chamar(TECLAS, &json!({"keys": "enter", "screenshot": false}), &m).unwrap();
+        assert_eq!(m.feito().first().map(String::as_str), Some("minimizar o Office"));
+        assert!(s.texto.contains("was minimized first"));
+    }
+
+    #[test]
+    fn o_office_que_nao_sai_da_frente_impede_a_acao() {
+        let mut m = Falsa::nova(0, 0, 800, 600);
+        m.teimoso = true;
+        m.app.set(Some(Retangulo { x: 0, y: 0, w: 800, h: 600 }));
+        let Err(e) = chamar(CLICAR, &json!({"x": 32, "y": 52}), &m) else { panic!("o clique aconteceu") };
+        assert!(e.contains("nothing was done"), "{e}");
+        // nem o mouse se mexeu
+        assert_eq!(m.feito(), ["minimizar o Office"]);
+        m.app_foco.set(true);
+        assert!(chamar(DIGITAR, &json!({"text": "oi"}), &m).is_err());
+        assert_eq!(m.feito(), ["minimizar o Office"]);
     }
 
     #[test]
