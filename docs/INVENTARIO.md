@@ -615,3 +615,6 @@ os ajustes para o que a 0.2.0 e a 0.2.1 já tinham decidido:
   repetida que a main tira (`resposta_repetida`) e a rolagem que não volta ao fim (`diferenca` + `splice`).
 - No Windows, a janela de teste abre sem maximizar (a da GPUI não sabe) e o recurso do ícone usa
   `std::ptr::without_provenance` (o clippy 1.100): a suíte e o clippy passam inteiros no Windows.
+- Atualizações: a pasta do Windows deixou de substituir o GitHub e virou a segunda fonte. Com ela escolhida, o app
+  procura nas duas e oferece a versão mais nova (com a mesma nas duas, a do GitHub; `atualizacao::combinar`); um
+  instalador da pasta recusado aparece, para quem compila saber. A consulta automática ao GitHub continua desligável.

@@ -74,6 +74,9 @@ fn procurar(manual: bool, cx: &mut App) {
     if !manual && pasta.is_empty() && (!prefs.consultar_github || !at::github::suportado()) {
         return;
     }
+    // o GitHub é a fonte principal; a pasta local, a segunda (o que se compila aqui). Sem pasta, o GitHub sempre (o
+    // "Procurar agora" também com a consulta automática desligada); com ela, o GitHub se ligado (ou no clique)
+    let usar_github = pasta.is_empty() || (at::github::suportado() && (prefs.consultar_github || manual));
     let Some(e) = cx.try_global::<Atualizacoes>() else { return };
     if !matches!(e.etapa, Etapa::Livre) && !(manual && matches!(e.etapa, Etapa::Falha(_))) {
         return;
@@ -88,7 +91,9 @@ fn procurar(manual: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         let r = cx
             .background_spawn(async move {
-                if pasta.is_empty() { at::github::procurar(Versao::atual()) } else { at::procurar(std::path::Path::new(&pasta), Versao::atual()) }
+                let github = usar_github.then(|| at::github::procurar(Versao::atual()));
+                let local = (!pasta.is_empty()).then(|| at::procurar(std::path::Path::new(&pasta), Versao::atual()));
+                at::combinar(github, local)
             })
             .await;
         if !cancelada.load(Ordering::Relaxed) {
