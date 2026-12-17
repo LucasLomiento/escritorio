@@ -116,9 +116,13 @@ Name: "plugins"; Description: "{cm:TarefaPlugins}"; GroupDescription: "{cm:Grupo
 Type: filesandordirs; Name: "{app}\plugins"
 ; desmarcado ao atualizar: tira o atalho que uma instalação anterior pôs
 Type: files; Name: "{autodesktop}\Office.lnk"; Tasks: not areadetrabalho
-; os atalhos dos nomes de antes (o app se chamava Escritório e depois Crew): os novos têm outro nome
+; os atalhos dos nomes de antes (o app se chamava Escritório, Bullpen e Crew): os novos têm outro nome. O do
+; Bullpen tem o mesmo AppUserModelID do Office, e com ele no menu Iniciar a barra de tarefas mostrava o ícone dele
 Type: files; Name: "{autodesktop}\Crew.lnk"
 Type: files; Name: "{autoprograms}\Crew.lnk"
+Type: files; Name: "{autodesktop}\Bullpen.lnk"
+Type: files; Name: "{autoprograms}\Bullpen.lnk"
+Type: files; Name: "{app}\bullpen.ico"
 Type: files; Name: "{autodesktop}\Escritório.lnk"
 Type: files; Name: "{autoprograms}\Escritório.lnk"
 

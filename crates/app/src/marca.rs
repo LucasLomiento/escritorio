@@ -64,4 +64,18 @@ mod testes {
         // a imagem da interface é a mesma a cada pedido (a GPUI não recarrega)
         assert!(Arc::ptr_eq(&imagem(), &imagem()));
     }
+
+    /// Um atalho de um nome de antes que fica no menu Iniciar tem o mesmo AppUserModelID do Office, e a barra de
+    /// tarefas mostra o ícone dele: o instalador apaga os atalhos de todos os nomes antigos.
+    #[test]
+    fn o_instalador_tira_os_atalhos_dos_nomes_de_antes() {
+        let iss = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pacote/windows/escritorio.iss");
+        let iss = std::fs::read_to_string(iss).unwrap();
+        for nome in ["Escritório", "Bullpen", "Crew"] {
+            for lugar in ["autodesktop", "autoprograms"] {
+                let linha = format!("Type: files; Name: \"{{{lugar}}}\\{nome}.lnk\"");
+                assert!(iss.contains(&linha), "falta no [InstallDelete]: {linha}");
+            }
+        }
+    }
 }
