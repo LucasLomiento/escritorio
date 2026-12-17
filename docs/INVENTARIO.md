@@ -626,3 +626,16 @@ os ajustes para o que a 0.2.0 e a 0.2.1 já tinham decidido:
   AppUserModelID do Office, e a barra de tarefas mostrava o ícone dele (`bullpen.ico`). O `[InstallDelete]` tira agora
   o atalho do Bullpen (menu Iniciar e área de trabalho) e o `bullpen.ico`; um teste confere os atalhos de todos os nomes
   de antes.
+
+## Sessões novas, o terminal e o `/mcp` (0.2.6)
+
+- "Abrir no terminal" (e "Abrir na conversa") antes da primeira mensagem: ainda não há conversa gravada, e o
+  `claude --resume` não acharia nada. A troca abre uma sessão nova na mesma pasta, no outro modo (como o Continuar já
+  fazia).
+- A sessão nova (o "+" do projeto, o Novo agente, a de outra IA) abre com a IDE do projeto dela no centro. Antes, com a
+  IDE de outro projeto aberta, a aba ia para lá e sumia ao voltar; sem IDE, ia para o painel de baixo.
+- O painel de baixo sem sessão tem o botão "Nova sessão no terminal": o Claude Code de verdade, no próprio painel, na
+  pasta do projeto, qualquer que seja o "Abrir sessões em".
+- `/mcp` na conversa: o Claude Code só responde quantos servidores há e manda ao terminal. O app agora avisa, com o
+  botão "Abrir no terminal" ao lado (também nos outros comandos que só existem lá). Com argumentos, o comando segue
+  para o Claude Code.

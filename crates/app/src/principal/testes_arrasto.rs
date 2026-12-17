@@ -350,3 +350,48 @@ fn abas_guardadas_da_sala_voltam_com_a_conversa_da_principal() {
     let c = ide.read_with(vcx, |i, _| i.conversa_de("ag1")).unwrap();
     assert!(c.read_with(vcx, |c, _| c.ao_mover.is_some() && c.agente_id.as_deref() == Some("ag1")));
 }
+
+/// A sessão nova abre na IDE do projeto dela, mesmo com a de outro no centro e antes de o agente aparecer no
+/// escritório; voltar para o outro projeto e de novo para este não a perde.
+#[test]
+fn sessao_nova_abre_na_ide_do_projeto_dela() {
+    let (pasta, vazia) = (pasta_com(&["a.txt"]), pasta_com(&[]));
+    let mut cx = TestAppContext::single();
+    let mut snap = snapshot(pasta.path(), &["ag1"]);
+    snap.rooms.push(serde_json::from_value(serde_json::json!({ "id": "vazia", "name": "vazia", "path": vazia.path().to_string_lossy(), "account": null })).unwrap());
+    let (p, vcx) = janela(&mut cx, snap, Lugar::Editor);
+    let sala = |p: &Entity<Principal>, vcx: &mut VisualTestContext| p.read_with(vcx, |p, _| p.ide.as_ref().map(|(id, _)| id.clone()));
+    assert_eq!(sala(&p, vcx).as_deref(), Some("sala"));
+    p.update(vcx, |p, cx| p.mostrar_sessao_nova("novo".into(), "vazia", None, cx));
+    redesenhar(vcx);
+    assert_eq!(sala(&p, vcx).as_deref(), Some("vazia"));
+    assert_eq!(onde(&p, vcx, "novo"), Some(Lugar::Editor));
+    assert_eq!(grupo_de(&ide_de(&p, vcx), vcx, "conversa:novo"), vec![0]);
+    // sem IDE nenhuma no centro, também na do projeto (e não no painel)
+    p.update(vcx, |p, cx| {
+        p.ide = None;
+        p.mostrar_sessao_nova("outro".into(), "vazia", None, cx);
+    });
+    redesenhar(vcx);
+    assert_eq!(onde(&p, vcx, "outro"), Some(Lugar::Editor));
+}
+
+/// O painel de baixo sem sessão nenhuma oferece abrir uma no terminal, que fica nele.
+#[test]
+fn painel_vazio_oferece_uma_sessao_no_terminal() {
+    let pasta = pasta_com(&[]);
+    let mut cx = TestAppContext::single();
+    let (p, vcx) = janela(&mut cx, snapshot(pasta.path(), &[]), Lugar::Editor);
+    p.update(vcx, |p, cx| p.abrir_sala("sala", cx));
+    p.update_in(vcx, |p, window, cx| p.alternar_painel(window, cx));
+    redesenhar(vcx);
+    let b = caixa(vcx, "painel-nova-no-terminal".into()).center();
+    vcx.simulate_click(b, gpui::Modifiers::none());
+    redesenhar(vcx);
+    // nos testes não há sessões de verdade: o pedido chegou à sala (o aviso dela), sem abrir nada
+    assert!(p.read_with(vcx, |p, _| p.erro_sala.is_some()));
+    p.update(vcx, |p, cx| p.mostrar_sessao_nova("novo".into(), "sala", Some(Lugar::Embaixo), cx));
+    redesenhar(vcx);
+    assert_eq!(onde(&p, vcx, "novo"), Some(Lugar::Embaixo));
+    assert!(vcx.debug_bounds("painel-nova-no-terminal").is_none());
+}

@@ -1254,7 +1254,8 @@ impl Sessoes {
     }
 
     /// Troca a sessão de modo, continuando a mesma conversa: da nativa para o Claude Code de verdade num terminal (para o
-    /// que só existe lá) ou de volta. Encerra o processo atual, espera ele sair e retoma (`--resume`) no outro modo.
+    /// que só existe lá) ou de volta. Encerra o processo atual, espera ele sair e retoma (`--resume`) no outro modo. Antes
+    /// da primeira mensagem não há conversa gravada para retomar: abre uma sessão nova na mesma pasta.
     pub fn trocar_modo(&self, id: &str, a: Abrir) -> Result<PtyInfo, Erro> {
         let pty = self.rodando(id)?;
         if trava(&pty).info.outra_ia.is_some() {
@@ -1280,7 +1281,10 @@ impl Sessoes {
         }
         let falhou = |e: Erro| Erro::novo(500, trf!("a sessão foi encerrada, mas não abriu no outro modo ({e}); para continuar: claude --resume {sessao}", e, sessao));
         let (plano, _vaga) = self.planejar(&info.cwd, Some(&info.account), a.cols, a.rows).map_err(falhou)?;
-        self.abrir(plano, Abertura { resume: Some(sessao.clone()), from: Some(info.agent_id.clone()), nativo, agente: Some(info.agent_id.clone()), ..Default::default() }).map_err(falhou)
+        let gravada = conversa_gravada(&plano.conta.dir, &sessao);
+        // sem nada gravado nem lembrado, valem os ajustes iniciais das Configurações, como em toda sessão nova
+        let origem = (!gravada && self.int.memoria.ler(&sessao).is_some()).then(|| sessao.clone());
+        self.abrir(plano, Abertura { resume: gravada.then(|| sessao.clone()), origem, from: Some(info.agent_id.clone()), nativo, agente: Some(info.agent_id.clone()), ..Default::default() }).map_err(falhou)
     }
 
     // ------------------------------------------------------------------ permissões

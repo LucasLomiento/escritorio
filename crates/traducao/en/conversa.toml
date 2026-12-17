@@ -307,6 +307,7 @@
 
 [conversa/proximo_pedido]
 "Tab para usar" = "Tab to use"
+"Nova sessão no terminal" = "New session in the terminal"
 "Nenhuma sessão no painel. Abra um agente ou comece uma sessão nova" = "No session in the panel. Open an agent or start a new session"
 "Abrir um terminal nesta pasta (o do sistema, fora do Office)" = "Open a terminal in this folder (the system one, outside Office)"
 "A pasta não existe mais: {pasta}" = "The folder no longer exists: {pasta}"

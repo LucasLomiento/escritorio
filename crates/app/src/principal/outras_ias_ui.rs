@@ -56,9 +56,8 @@ impl Principal {
             let _ = this.update(cx, |p: &mut Principal, cx| {
                 match r {
                     Ok(pty) => {
-                        p.selecionado = Some(pty.agent_id.clone());
                         p.gaveta_sala = None;
-                        p.abrir_conversa(cx);
+                        p.mostrar_sessao_nova(pty.agent_id.clone(), &sala_id, None, cx);
                     }
                     Err(e) => {
                         p.erro_sala = Some(trf!("{ia} não abriu: {erro}", ia = ia.nome(), erro = e.mensagem));

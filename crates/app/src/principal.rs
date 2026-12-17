@@ -2202,6 +2202,11 @@ impl Principal {
 
     /// "Nova sessão" (`continuar: false`) ou "Continuar conversa" numa sala: abre o Claude Code num terminal e o mostra.
     fn sessao_na_sala(&mut self, sala_id: String, continuar: bool, cx: &mut Context<Self>) {
+        self.abrir_sessao_na_sala(sala_id, continuar, None, cx);
+    }
+
+    /// Como [`Self::sessao_na_sala`], com o modo e o lugar pedidos (`None`: os das Configurações).
+    fn abrir_sessao_na_sala(&mut self, sala_id: String, continuar: bool, como: Option<(sessoes::ModoSessao, Lugar)>, cx: &mut Context<Self>) {
         let (snap, s) = {
             let e = self.escritorio.read(cx);
             (e.snapshot.clone(), e.sessoes())
@@ -2218,6 +2223,7 @@ impl Principal {
         };
         let prompt = std::env::var("ESCRITORIO_RS_PROMPT").ok().filter(|_| !continuar);
         self.erro_sala = None;
+        let (modo, lugar) = como.unzip();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
@@ -2225,18 +2231,23 @@ impl Principal {
                     if continuar {
                         s.continuar_ultima(&caminho, conta.as_deref(), sessoes::Abrir::default())
                     } else {
-                        s.criar(sessoes::NovaSessao { cwd: caminho.clone(), conta, prompt, ..Default::default() })
+                        s.criar(sessoes::NovaSessao { cwd: caminho.clone(), conta, prompt, modo, ..Default::default() })
                     }
                 })
                 .await;
             let _ = this.update(cx, |p: &mut Principal, cx| {
                 match r {
                     Ok(pty) => {
-                        p.selecionado = Some(pty.agent_id.clone());
                         p.gaveta_sala = None;
-                        p.abrir_conversa(cx);
+                        p.mostrar_sessao_nova(pty.agent_id.clone(), &sala_id, lugar, cx);
                     }
-                    Err(e) => p.erro_sala = Some(e.mensagem),
+                    Err(e) => {
+                        // pedida do painel de baixo, o painel do projeto (onde o erro aparece) pode estar fechado
+                        if lugar.is_some() {
+                            p.avisar(trf!("Não deu: {erro}", erro = e.mensagem), cx);
+                        }
+                        p.erro_sala = Some(e.mensagem);
+                    }
                 }
                 cx.notify();
             });
@@ -2301,8 +2312,7 @@ impl Principal {
                 match r {
                     Ok(pty) => {
                         p.novo = None;
-                        p.selecionado = Some(pty.agent_id.clone());
-                        p.abrir_conversa(cx);
+                        p.mostrar_sessao_nova(pty.agent_id.clone(), &pty.cwd, None, cx);
                     }
                     Err(e) => {
                         if let Some(n) = p.novo.as_mut() {
