@@ -742,3 +742,12 @@ de fora.
 - Testes na janela de teste da GPUI (`principal/testes_shells.rs`): o terminal ao lado da sessão, trocar de aba, o "+",
   o "×", o Ctrl+J que reabre com o mesmo terminal e a pasta do terminal novo. Não conferido com um shell de verdade na
   tela.
+
+## O PowerShell 7 da Microsoft Store no terminal comum (0.2.11)
+
+- O terminal comum escolhe o `pwsh` (PowerShell 7) antes do Windows PowerShell 5.1, procurando no PATH. Uma aspa
+  sem par no PATH do sistema (`C:\Program Files\Tailscale"`, deixada por um instalador) fazia o `split_paths` juntar
+  todas as pastas depois dela numa só: a `WindowsApps`, onde mora o `pwsh` da Microsoft Store, sumia, e abria o 5.1.
+- `sessoes::ambiente::juntar_path` (o PATH que o app usa desde o começo do `main` e passa aos programas que abre) tira
+  as aspas de cada pasta no Windows; a procura do shell (`Sessoes::shell_bin`) separa o PATH só pelo `;`, sem aspas.
+- Teste: `uma_aspa_sem_par_nao_esconde_as_pastas_seguintes`. Não conferido com o app aberto.

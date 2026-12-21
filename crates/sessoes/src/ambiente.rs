@@ -8,6 +8,9 @@ use std::ffi::OsString;
 
 /// O PATH do processo com, no fim, as pastas de `registro` que faltam nele (sem repetir; no Windows, sem diferença de
 /// maiúsculas nem da barra do fim). A ordem do processo fica: quem abriu o app com um PATH próprio continua mandando.
+/// No Windows, as aspas saem de cada pasta: uma aspa sem par no PATH do sistema (`C:\Program Files\Tailscale"`, deixada
+/// por um instalador) faz o `std::env::split_paths` juntar todas as pastas depois dela numa só, e o que mora nelas (o
+/// `pwsh` da Microsoft Store, em `WindowsApps`) some para o app e para os programas que ele abre.
 pub fn juntar_path(processo: &str, registro: &[String], windows: bool) -> String {
     let sep = if windows { ';' } else { ':' };
     let chave = |d: &str| {
@@ -22,7 +25,7 @@ pub fn juntar_path(processo: &str, registro: &[String], windows: bool) -> String
             continue;
         }
         vistas.push(k);
-        saida.push(d.trim().to_string());
+        saida.push(if windows { d.trim().replace('"', "") } else { d.trim().to_string() });
     }
     saida.join(&sep.to_string())
 }
@@ -79,10 +82,25 @@ mod testes {
         let registro = [r"C:\Windows\system32;C:\Windows".to_string(), r"C:\Users\eu\.local\bin\;C:\Users\eu\AppData\Roaming\npm;".to_string()];
         assert_eq!(juntar_path(processo, &registro, true), r"C:\Windows\system32;C:\Users\eu\.local\bin;C:\Program Files\Git\cmd;C:\Windows;C:\Users\eu\AppData\Roaming\npm");
         // sem diferença de maiúsculas no Windows; vazios e aspas não contam
-        assert_eq!(juntar_path(r#"C:\A;;"C:\B""#, &[r"c:\a\;C:\C".to_string()], true), r#"C:\A;"C:\B";C:\C"#);
+        assert_eq!(juntar_path(r#"C:\A;;"C:\B""#, &[r"c:\a\;C:\C".to_string()], true), r"C:\A;C:\B;C:\C");
         // nos outros sistemas, ':' e maiúsculas contam
         assert_eq!(juntar_path("/usr/bin:/bin", &["/usr/bin:/Bin:/opt/x".to_string()], false), "/usr/bin:/bin:/Bin:/opt/x");
         assert_eq!(juntar_path("", &[], true), "");
+    }
+
+    /// Uma aspa sem par (`C:\Program Files\Tailscale"`) não engole as pastas depois dela: o `split_paths` volta a ver
+    /// cada uma (a `WindowsApps`, onde mora o `pwsh` da Microsoft Store).
+    #[test]
+    fn uma_aspa_sem_par_nao_esconde_as_pastas_seguintes() {
+        let processo = r#"C:\Windows\System32\WindowsPowerShell\v1.0\;C:\Program Files\Tailscale";C:\Users\eu\AppData\Local\Microsoft\WindowsApps"#;
+        let p = juntar_path(processo, &[], true);
+        assert_eq!(p, r"C:\Windows\System32\WindowsPowerShell\v1.0\;C:\Program Files\Tailscale;C:\Users\eu\AppData\Local\Microsoft\WindowsApps");
+        #[cfg(windows)]
+        {
+            let pastas: Vec<_> = std::env::split_paths(&p).collect();
+            assert_eq!(pastas.len(), 3);
+            assert_eq!(pastas[2], std::path::PathBuf::from(r"C:\Users\eu\AppData\Local\Microsoft\WindowsApps"));
+        }
     }
 
     /// O PATH do sistema no registro (só lido): existe em todo Windows e vem com as variáveis trocadas.

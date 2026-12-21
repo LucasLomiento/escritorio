@@ -807,7 +807,11 @@ impl Sessoes {
     #[cfg(windows)]
     fn shell_bin(&self, env: &BTreeMap<String, String>) -> Result<PathBuf, Erro> {
         let var = |k: &str| env.iter().find(|(c, _)| c.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone());
-        let no_path = |nome: &str| -> Option<PathBuf> { var("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(nome)).find(|f| e_executavel(f))) };
+        // separado só pelo ';' e sem aspas: uma aspa sem par no PATH (o `split_paths` juntaria o resto numa pasta só)
+        // não esconde o `pwsh` das pastas seguintes
+        let no_path = |nome: &str| -> Option<PathBuf> {
+            var("PATH").and_then(|p| p.split(';').map(|d| d.trim().replace('"', "")).filter(|d| !d.is_empty()).map(|d| Path::new(&d).join(nome)).find(|f| e_executavel(f)))
+        };
         let raiz = var("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
         let candidatos = [
             self.int.cfg.shell.clone(),
