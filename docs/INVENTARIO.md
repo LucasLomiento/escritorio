@@ -407,7 +407,7 @@ Quem faz o quê entre as outras IAs passa a seguir os planos de cada pessoa (`cr
 - [x] Um shell que uma versão anterior deixou rodando não aparece mais na janela; a bandeja ainda o conta, e "Fechar e
   encerrar" o encerra (pelo PID, como sempre)
 - [x] Ctrl+J e Ctrl+` só abrem e fecham o painel (sem aba, ele abre vazio, com o aviso de abrir um agente);
-  Ctrl+Shift+T reabre a última aba fechada do editor
+  Ctrl+Shift+T reabre a última aba fechada do editor (o terminal comum do painel voltou na 0.2.10, abaixo)
 - [x] Terminal do sistema (`app/src/terminal_externo.rs`): o botão do terminal na barra da sessão abre o terminal do
   computador (fora do app, sem o Claude Code) na pasta da sessão. Linux: `TERMINAL`, `xdg-terminal-exec`,
   `x-terminal-emulator` ou o primeiro conhecido no PATH (GNOME Terminal, Konsole e WezTerm com a pasta nos argumentos);
@@ -660,3 +660,109 @@ os ajustes para o que a 0.2.0 e a 0.2.1 já tinham decidido:
 - O clique no aviso de atualização, nos outros avisos e nos menus da conversa não passa mais para o que está embaixo.
 - [ ] Fora, por enquanto: argumentos e variáveis para o script, rodar só a seleção, depurar, projetos de Rust (`cargo`);
   conferir no Linux.
+
+## Os comandos do Claude Code dentro da conversa (0.2.8)
+
+A conversa nativa faz como a extensão do VS Code: o que antes mandava abrir o terminal aparece num painel em cima da
+caixa, com a resposta do próprio Claude Code da sessão, pelo canal dela (`control_request`).
+
+- `sessoes/src/nativo/perguntas.rs` (`Pergunta`, `Sessoes::perguntar`): a pergunta e o prazo dela; a resposta volta só a
+  quem perguntou, sem passar pelo estado da conversa nem pelo diário do guardião (a lista dos servidores MCP traz a
+  configuração deles, que pode ter chaves). Sem resposta no prazo, o pedido é cancelado.
+- `app/src/nativo_paineis.rs` (puro) lê as respostas, com tolerância a campos que faltam. De um servidor MCP só ficam o
+  tipo e o endereço sem o que vem depois do "?" (ou o programa, sem os argumentos).
+- `app/src/conversa/paineis.rs`: os painéis. O Esc volta da tela do servidor para a lista, fecha o painel e só depois
+  interrompe o Claude. Funcionam com ele trabalhando.
+- `/mcp`: os servidores, com o estado e as ferramentas de cada um; ligar e desligar, reconectar, entrar na conta (o
+  endereço que o Claude Code devolve abre no navegador; depois, "Verificar a conexão"; se a página der erro, dá para
+  colar o endereço) e sair. Os conectores do claude.ai se ligam na página da conta. Quem conecta, guarda a conta e grava
+  a configuração é o Claude Code, num clique; o app não lê nem guarda chave. `/mcp` com argumentos segue para o Claude.
+- `/status`, `/memory` (o clique abre o arquivo na IDE), `/hooks`, `/skills` (o clique põe a skill na caixa) e
+  `/permissions` (para mudar por aqui, ver a 0.2.9, abaixo).
+- `/export` (copiar ou salvar em arquivo), `/copy` (a última resposta), `/resume` (o histórico da pasta) e
+  `/btw <pergunta>` (a pergunta de lado, sem entrar na conversa).
+- Um comando que o Claude Code já responde na conversa continua indo para ele. Uma versão que não conhece o pedido
+  mostra o erro no painel, com o "Abrir no terminal".
+- O que continua só no terminal está na lista `SO_NO_TERMINAL` (ver a 0.2.9, abaixo).
+- Testes com um Claude Code falso que responde pelo canal (`conversa/testes_paineis.rs`, `sessoes/src/testes.rs`).
+  Falta conferir com o Claude Code de verdade.
+
+## Mudar as configurações, plugins e voltar atrás pela conversa (0.2.9)
+
+Os painéis da 0.2.8 passam a mudar o que mostram. Quem lê, confere e grava os arquivos é o Claude Code, num clique: o app
+roda o `claude` da sessão (a pasta, a conta e o executável dela) com o comando que a extensão do VS Code usa, ou pede pelo
+canal. O app continua sem escrever no `~/.claude`.
+
+- `sessoes/src/nativo/edicoes.rs` (`Edicao`, `Sessoes::editar`): `edit-permission-rules`, `edit-hook`,
+  `edit-memory-settings`, `edit-skill-overrides`, `edit-sandbox-settings`, `mcp add|remove` e `plugin …`, com o JSON pela
+  entrada e prazo (30 s; 3 min no que baixa). As variáveis, os cabeçalhos e os argumentos de um servidor MCP não aparecem
+  nos erros nem ficam guardados.
+- `app/src/nativo_formas.rs` (puro): os formulários. Num hook mudado, o que o formulário não mostra fica como estava, e os
+  valores dos cabeçalhos só mudam se você mexer neles.
+- `/permissions`: adicionar e tirar regra, adicionar pasta. `/hooks`: adicionar, mudar e tirar. `/skills`: quem usa cada
+  uma. `/memory`: ligar e desligar a memória automática. `/sandbox`: o modo, a saída quando ele barra e os comandos de
+  fora (no Windows, o Claude Code não tem sandbox). `/output-style`: o estilo das respostas. O botão à direita da linha
+  abre as escolhas dela.
+- `/mcp`: adicionar e tirar servidor. Vale quando a sessão abre de novo ("Reabrir agora": `Sessoes::reabrir`, a mesma
+  conversa).
+- `/plugin`: os instalados (ligar, desligar, atualizar, desinstalar), as lojas (adicionar, atualizar, tirar) e os plugins
+  delas, com busca. Uma loja que instala rodando um comando: ele aparece inteiro e só roda com "Rodar e instalar" (o
+  `--accept-command` do sha256 mostrado). "Valer já nesta" recarrega os plugins na sessão aberta. As opções próprias de
+  um plugin (`plugin configure`) ficam no terminal.
+- `/rewind` (ou o botão que aparece na sua mensagem): mostra que arquivos voltariam e só muda no clique. Os arquivos: o
+  `rewind_files` (as sessões nativas abrem com `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`; uma aberta antes desta versão
+  não tem o que voltar). A conversa: outra sessão com `--resume-session-at` no ponto logo antes da mensagem
+  (`ultima.rs`, `antes_da_mensagem`) e o texto dela na caixa; a de agora continua. Não volta para antes de um resumo
+  (`/compact`).
+- `/add-dir [pasta]`: reabre a sessão com mais uma pasta, lembrada só para esta conversa (`ajustes-das-conversas.json`).
+  `/release-notes` abre no navegador.
+- Reabrir, voltar e recarregar esperam o turno acabar.
+- Só no terminal: `/login` e `/logout` (o app não faz login), `/ide`, `/vim`, `/statusline`, `/terminal-setup`,
+  `/keybindings` (são da tela do terminal), `/exit`, `/bug`, `/install-github-app` e `/privacy-settings`.
+- Testes com um Claude Code e um `claude` falsos. Falta conferir com o Claude Code de verdade.
+
+## O terminal comum de volta no painel de baixo (0.2.10)
+
+O Ctrl+J abria o painel vazio desde a 0.2.0 ("Só o Claude Code", acima). O terminal comum volta só no painel, como o
+terminal integrado do VS Code; o resto que saiu (dividir, a aba no editor, a cor e o ícone, a escolha do shell) continua
+de fora.
+
+- `app/src/conversa/shells.rs`: o shell do sistema (`Sessoes::criar_shell`, o mesmo guardião das sessões) numa aba do
+  painel, ao lado das sessões do Claude (`painel::Aba::Shell`, guardada com as outras no `interface.json`). A aba tem o
+  ícone do terminal e o nome da pasta; a dica, a pasta inteira.
+- Ctrl+J (e Ctrl+`) com o painel sem aba nenhuma abre um terminal na pasta do projeto em foco na IDE (o subprojeto, se
+  for o caso); sem IDE, na do projeto do agente selecionado; sem nenhum, na pasta pessoal
+  (`Principal::pasta_do_projeto`). Com abas, reabre como estava.
+- O "+" na barra do painel abre mais um, na mesma pasta. Com um terminal à vista, as ações da sessão do Claude saem da
+  barra; a sessão continua na aba dela.
+- O "×", o botão do meio e "Fechar" encerram o shell pelo id do pty, no guardião. O `exit` tira a aba; o último que
+  fecha fecha o painel. Um terminal guardado volta ao reabrir o app enquanto o shell existir; um que não aparece em 20 s
+  sai das abas.
+- A aba do terminal muda de ordem no painel; a área dos editores não a recebe.
+- Testes na janela de teste da GPUI (`principal/testes_shells.rs`): o terminal ao lado da sessão, trocar de aba, o "+",
+  o "×", o Ctrl+J que reabre com o mesmo terminal e a pasta do terminal novo. Não conferido com um shell de verdade na
+  tela.
+
+## O PowerShell 7 da Microsoft Store no terminal comum (0.2.11)
+
+- O terminal comum escolhe o `pwsh` (PowerShell 7) antes do Windows PowerShell 5.1, procurando no PATH. Uma aspa
+  sem par no PATH do sistema (`C:\Program Files\Tailscale"`, deixada por um instalador) fazia o `split_paths` juntar
+  todas as pastas depois dela numa só: a `WindowsApps`, onde mora o `pwsh` da Microsoft Store, sumia, e abria o 5.1.
+- `sessoes::ambiente::juntar_path` (o PATH que o app usa desde o começo do `main` e passa aos programas que abre) tira
+  as aspas de cada pasta no Windows; a procura do shell (`Sessoes::shell_bin`) separa o PATH só pelo `;`, sem aspas.
+- Teste: `uma_aspa_sem_par_nao_esconde_as_pastas_seguintes`. Não conferido com o app aberto.
+
+## A fila e o rascunho da conversa sobrevivem à troca de projeto (0.2.12)
+
+- Trocar de projeto cria a IDE do outro do zero (`Principal::garantir_ide`): as conversas nas abas do editor da
+  anterior são largadas e voltam novas quando o projeto volta. A fila do app (as mensagens que esperam o Claude
+  terminar o turno) morava na conversa: ia embora com ela, e o vigia que entregava também. A mensagem sumia sem
+  chegar ao Claude.
+- `conversa/fila.rs`: a fila é do app (`Filas`, um `Global`), com o vigia no app. Ele lê o estado da sessão pelo
+  escritório e entrega com a aba fechada. A conversa que volta para a mesma sessão mostra as mensagens dela, com os
+  botões. O erro de uma entrega aparece na conversa, se ela ainda estiver aberta.
+- O texto escrito na caixa e ainda não mandado também fica no app, por sessão (`Rascunhos`): a caixa nova da sessão
+  começa com ele. Ao mandar, ele sai. No painel de baixo, trocar de aba troca a caixa para o rascunho da outra sessão
+  (antes, o texto passava de uma sessão para a outra). As imagens coladas não entram no rascunho.
+- Testes (`conversa/testes_fila.rs`): a mensagem na fila depois da conversa largada, o rascunho que volta e o que foi
+  mandado que não volta. Não conferido com o app aberto.

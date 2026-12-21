@@ -25,6 +25,9 @@ mod barra_caixa;
 #[cfg(test)]
 mod testes_barra_caixa;
 mod menu_abas;
+mod paineis;
+#[cfg(test)]
+mod testes_paineis;
 // ↑/↓ na caixa: os prompts já digitados nesta conversa e no projeto
 mod setas;
 // "Tentando de novo…" e "Limite de uso…" em cima da caixa da conversa nativa
@@ -41,6 +44,7 @@ mod proximo_pedido;
 mod testes_proximo_pedido;
 // Ctrl+Alt+↑/↓ entre os seus prompts e o foco na caixa (os atalhos da conversa)
 mod navegar;
+mod shells;
 // o caminho de uma edição ou leitura abre na IDE (o diff, ou o arquivo na linha)
 mod abrir_ferramenta;
 #[cfg(test)]
@@ -552,6 +556,9 @@ pub type AoSeparar = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
 /// A caixa da conversa mudou.
 pub type AoMudarCaixa = Rc<dyn Fn(&mut App)>;
 
+/// A pasta (e a conta) do terminal comum novo do painel: a do projeto aberto na IDE.
+pub type PastaNova = Rc<dyn Fn(&App) -> (String, Option<String>)>;
+
 /// Um botão pequeno com texto, ao lado de um aviso.
 fn botao_do_aviso(id: &'static str, rotulo: &'static str, t: &Tema) -> gpui::Stateful<gpui::Div> {
     let hover = t.el_hover;
@@ -634,6 +641,16 @@ pub struct Conversa {
     pub conta: Option<String>,
     /// O Claude no modo terminal: o terminal de verdade no rodapé (id do pty, vista).
     term_rodape: Option<(String, Entity<TerminalView>)>,
+    /// Os terminais comuns (shells) do painel, na ordem em que abriram, e o que está à vista no lugar da sessão do
+    /// Claude (`conversa/shells.rs`).
+    shells: Vec<shells::ShellAberto>,
+    shell_atual: Option<String>,
+    /// A pasta do terminal comum novo (o "+" e o Ctrl+J com o painel vazio).
+    pub pasta_nova: Option<PastaNova>,
+    /// Quando a conversa nasceu: os terminais guardados que não reaparecem em 20 s saem das abas.
+    nasceu: std::time::Instant,
+    /// A conversa passou a mostrar outra sessão: a caixa troca para o rascunho dela no próximo desenho.
+    trocar_rascunho: bool,
     /// As abas da barra (os terminais da sala); com uma só, a barra mostra só o nome.
     abas: Vec<AbaDaSala>,
     // ---- o lugar e o painel embaixo da IDE
@@ -708,6 +725,9 @@ pub struct Conversa {
     aviso: Option<String>,
     /// O aviso vem com o botão "Abrir no terminal".
     aviso_do_terminal: bool,
+    /// O painel de um comando (`/mcp`, `/status`…), em cima da caixa (`conversa/paineis.rs`), e a vez dele.
+    comando_aberto: Option<paineis::PainelAberto>,
+    vez_painel: u64,
     /// Os arquivos da pasta da sessão para o "@" (pasta, quando leu, a lista) e se está lendo.
     arquivos_sessao: Option<(String, std::time::Instant, Rc<Vec<String>>)>,
     lendo_arquivos: bool,
@@ -716,7 +736,6 @@ pub struct Conversa {
     /// Imagens coladas ou soltas para a próxima mensagem (o envio e a miniatura).
     anexos: Vec<(sessoes::Imagem, std::sync::Arc<gpui::Image>)>,
     /// As mensagens mandadas com o Claude trabalhando, seguras no app até o turno acabar (`conversa/fila.rs`).
-    fila_local: fila::FilaLocal,
     /// Uma mensagem saindo: a caixa e os anexos só se limpam quando ela sai (e outro Enter não a manda de novo).
     enviando: bool,
     /// Separar (na principal) / voltar para dentro (na separada).
@@ -864,10 +883,15 @@ pub fn sugestoes_de_comandos(est: &NativoEstado, termo: &str) -> Vec<Sugestao> {
             aliases: vec!["rc".into()],
         });
     }
+    for (nome, oque, argumento, apelidos) in crate::nativo_paineis::comandos_do_app() {
+        if !cmds.iter().any(|c| c.name == nome) {
+            cmds.push(nucleo::tipos::NativoComando { name: nome.into(), description: oque.into(), argument_hint: argumento.map(Into::into), aliases: apelidos.iter().map(|a| a.to_string()).collect() });
+        }
+    }
     filtrar_comandos(&cmds, termo)
         .into_iter()
         .map(|c| {
-            let so_terminal = est.comandos_terminal.contains(&c.name);
+            let so_terminal = est.comandos_terminal.contains(&c.name) && !crate::nativo_paineis::comandos_do_app().iter().any(|(n, ..)| *n == c.name);
             let argumentos = c.argument_hint.clone().filter(|h| !h.trim().is_empty());
             let apelidos = if c.aliases.is_empty() { String::new() } else { format!(" (/{})", c.aliases.join(", /")) };
             let detalhe = format!("{}{apelidos}", c.description.lines().next().unwrap_or("").trim());
@@ -884,10 +908,11 @@ pub fn sugestoes_de_comandos(est: &NativoEstado, termo: &str) -> Vec<Sugestao> {
 }
 
 /// Comandos do Claude Code que só existem na tela dele no terminal (não vêm na lista do modo SDK).
-const SO_NO_TERMINAL: [&str; 26] = [
-    "add-dir", "allowed-tools", "btw", "bug", "checkpoint", "continue", "copy", "exit", "export", "hooks", "ide", "install-github-app", "keybindings", "login", "logout", "memory",
-    "permissions", "plugin", "privacy-settings", "quit", "release-notes", "resume", "rewind", "statusline", "terminal-setup", "vim",
-];
+const SO_NO_TERMINAL: [&str; 12] =
+    ["bug", "exit", "ide", "install-github-app", "keybindings", "login", "logout", "privacy-settings", "quit", "statusline", "terminal-setup", "vim"];
+
+/// As novidades de cada versão do Claude Code (`/release-notes`).
+const NOVIDADES: &str = "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md";
 
 /// Um comando com "/" que o app trata em vez de mandar ao Claude (como a extensão do VS Code).
 #[derive(Clone, Debug, PartialEq)]
@@ -900,6 +925,18 @@ pub enum ComandoDoApp {
     Ajuda,
     /// `/remote-control`: liga ou desliga o acesso pelo celular.
     Remoto,
+    /// `/mcp`, `/status`, `/memory`…: o painel na conversa (`conversa/paineis.rs`).
+    Painel(crate::nativo_paineis::Painel),
+    /// `/btw <pergunta>`: a pergunta de lado.
+    DeLado(String),
+    /// `/copy`: copia a última resposta.
+    Copiar,
+    /// `/resume`: o histórico de conversas da pasta.
+    Retomar,
+    /// `/add-dir [pasta]`: mais uma pasta para o Claude trabalhar (vazio = escolher).
+    MaisPasta(String),
+    /// `/release-notes`: abre no navegador.
+    Novidades,
     /// De tela cheia, só no terminal: avisa e oferece "Abrir no terminal".
     SoNoTerminal(String),
 }
@@ -919,13 +956,24 @@ pub fn comando_do_app(texto: &str, est: &NativoEstado) -> Option<ComandoDoApp> {
     // o nome de verdade (um apelido vale como o comando)
     let lista = est.comandos.iter().find(|c| c.name == nome || c.aliases.iter().any(|a| a == nome));
     let canonico = lista.map(|c| c.name.as_str()).unwrap_or(nome);
+    // o Claude Code não responde este comando na conversa (não o lista ou diz que é da tela dele)
+    let fora = lista.is_none() || est.comandos_terminal.iter().any(|n| n == canonico);
     match canonico {
         "model" if args.is_empty() => Some(ComandoDoApp::AbrirModelos),
         "model" => Some(ComandoDoApp::Modelo(args.to_string())),
         "help" if lista.is_none() => Some(ComandoDoApp::Ajuda),
         "remote-control" | "rc" if lista.is_none() => Some(ComandoDoApp::Remoto),
-        // na conversa, o Claude Code só responde quantos servidores há: a tela deles (entrar, reconectar) é do terminal
-        "mcp" if args.is_empty() => Some(ComandoDoApp::SoNoTerminal("mcp".into())),
+        // na conversa, o Claude Code só responderia quantos servidores há
+        "mcp" if args.is_empty() => Some(ComandoDoApp::Painel(crate::nativo_paineis::Painel::Mcp)),
+        // os outros painéis: quando o Claude Code não responde o comando por conta própria (aí ele segue para o Claude)
+        c if args.is_empty() && fora && let Some(p) = crate::nativo_paineis::painel_do_comando(c) => Some(ComandoDoApp::Painel(p)),
+        "btw" if fora => Some(ComandoDoApp::DeLado(args.to_string())),
+        "copy" if fora && args.is_empty() => Some(ComandoDoApp::Copiar),
+        "resume" | "continue" if fora && args.is_empty() => Some(ComandoDoApp::Retomar),
+        "add-dir" if fora => Some(ComandoDoApp::MaisPasta(args.trim_matches('"').to_string())),
+        "release-notes" if fora => Some(ComandoDoApp::Novidades),
+        // com argumentos, o que o painel não faz (ex.: /export arquivo) é com o terminal
+        c if fora && c != "mcp" && crate::nativo_paineis::comandos_do_app().iter().any(|(n, _, _, a)| *n == c || a.contains(&c)) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
         c if est.comandos_terminal.iter().any(|n| n == c) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
         c if lista.is_none() && SO_NO_TERMINAL.contains(&c) => Some(ComandoDoApp::SoNoTerminal(c.to_string())),
         _ => None,
@@ -1029,6 +1077,11 @@ impl Conversa {
             cwd: None,
             conta: None,
             term_rodape: None,
+            shells: Vec::new(),
+            shell_atual: None,
+            pasta_nova: None,
+            nasceu: std::time::Instant::now(),
+            trocar_rascunho: false,
             abas: Vec::new(),
             lugar: Lugar::Janela,
             painel: Vec::new(),
@@ -1069,11 +1122,12 @@ impl Conversa {
             rolagem_sug: gpui::ScrollHandle::new(),
             aviso: None,
             aviso_do_terminal: false,
+            comando_aberto: None,
+            vez_painel: 0,
             sessao_historico: None,
             arquivos_sessao: None,
             lendo_arquivos: false,
             anexos: Vec::new(),
-            fila_local: Default::default(),
             enviando: false,
             ao_separar: None,
             ao_outra_janela: None,
@@ -1104,9 +1158,14 @@ impl Conversa {
     /// Abre a conversa de um agente e acompanha o transcript dele (o fim ao abrir e o que for novo a cada 400 ms).
     pub fn seguir(&mut self, id: String, cx: &mut Context<Self>) {
         self.sessao_historico = None;
+        self.shell_atual = None;
         // o agente escolhido aparece e, no painel, ganha uma aba
         if self.encaixada() {
             self.abrir_aba(crate::painel::Aba::Claude(id.clone()), cx);
+        }
+        // outra sessão na mesma caixa (o painel de baixo): cada uma com o seu rascunho
+        if self.caixa.is_some() && self.agente_id.as_deref() != Some(id.as_str()) {
+            self.trocar_rascunho = true;
         }
         self.agente_id = Some(id.clone());
         self.seguindo = true;
@@ -1505,7 +1564,7 @@ impl Conversa {
     pub fn terminal_em_foco(&self, window: &Window, cx: &App) -> bool {
         use gpui::Focusable;
         let em_foco = |v: &Entity<TerminalView>| v.read(cx).focus_handle(cx).is_focused(window);
-        self.term_rodape.iter().any(|(_, v)| em_foco(v))
+        self.term_rodape.iter().any(|(_, v)| em_foco(v)) || self.shells.iter().any(|s| em_foco(&s.vista))
     }
 
     /// As sessões do app: as do agente ou, sem agente, as do escritório.
@@ -1589,10 +1648,12 @@ impl Conversa {
             self.largar_agente();
         }
         // a vizinha aparece aqui mesmo (sem passar pela principal: a seleção na barra lateral não muda)
-        if (atual.as_ref() == Some(&aba) || atual.is_none())
-            && let Some(Aba::Claude(c)) = proxima
-        {
-            self.seguir(c, cx);
+        if atual.as_ref() == Some(&aba) || atual.is_none() {
+            match proxima {
+                Some(Aba::Claude(c)) => self.seguir(c, cx),
+                Some(s @ Aba::Shell(_)) => self.ativar(s, cx),
+                None => {}
+            }
         }
         self.avisar_mudanca(cx);
         cx.notify();
@@ -1647,24 +1708,31 @@ impl Conversa {
         (nome, self.term_rodape.is_some() && self.nativa().is_none())
     }
 
-    /// Nada para mostrar: sem agente e sem sessão do histórico.
+    /// Nada para mostrar: sem agente, sem sessão do histórico e sem terminal comum.
     fn vazia(&self) -> bool {
-        self.agente_id.is_none() && self.sessao_historico.is_none()
+        self.agente_id.is_none() && self.sessao_historico.is_none() && self.shell_atual.is_none()
     }
 
-    /// A aba à vista: a sessão do agente acompanhado.
+    /// A aba à vista: o terminal comum escolhido ou a sessão do agente acompanhado.
     pub fn aba_ativa(&self) -> Option<crate::painel::Aba> {
+        if let Some(s) = &self.shell_atual {
+            return Some(crate::painel::Aba::Shell(s.clone()));
+        }
         self.agente_id.clone().filter(|_| self.sessao_historico.is_none()).map(crate::painel::Aba::Claude)
     }
 
-    /// As abas do painel que aparecem: as sessões do Claude que o escritório conhece.
+    /// As abas do painel que aparecem: as sessões do Claude que o escritório conhece e os terminais comuns abertos (ou
+    /// vivos na lista, os guardados de antes do app fechar).
     fn abas_visiveis(&self, cx: &App) -> Vec<crate::painel::Aba> {
         use crate::painel::Aba;
         let Some(esc) = &self.escritorio else { return Vec::new() };
         let snap = &esc.read(cx).snapshot;
         self.painel
             .iter()
-            .filter(|Aba::Claude(id)| snap.agents.iter().any(|x| x.id == *id) || self.agente_id.as_deref() == Some(id.as_str()))
+            .filter(|a| match a {
+                Aba::Claude(id) => snap.agents.iter().any(|x| x.id == *id) || self.agente_id.as_deref() == Some(id.as_str()),
+                Aba::Shell(id) => self.shells.iter().any(|s| s.id == *id) || snap.ptys.iter().any(|p| p.id == *id && p.shell && p.exited_at.is_none()),
+            })
             .cloned()
             .collect()
     }
@@ -1683,7 +1751,14 @@ impl Conversa {
     pub fn retomar(&mut self, cx: &mut Context<Self>) {
         self.focar_pendente = true;
         if let Some(id) = self.agente_id.clone().filter(|_| self.sessao_historico.is_none()) {
+            // o terminal comum que estava à vista continua à vista
+            let shell = self.shell_atual.take();
             self.seguir(id, cx);
+            self.shell_atual = shell.filter(|s| self.shells.iter().any(|x| x.id == *s));
+            return;
+        }
+        if self.shell_atual.is_some() {
+            cx.notify();
             return;
         }
         if self.sessao_historico.is_none()
@@ -1695,12 +1770,26 @@ impl Conversa {
         cx.notify();
     }
 
-    /// Mostra a aba da sessão do Claude pela principal (que também a seleciona na barra lateral).
+    /// Mostra a aba: um terminal comum aqui mesmo; uma sessão do Claude pela principal (que também a seleciona na barra
+    /// lateral).
     fn ativar(&mut self, aba: crate::painel::Aba, cx: &mut Context<Self>) {
-        let crate::painel::Aba::Claude(id) = aba;
         self.focar_pendente = true;
-        if self.agente_id.as_deref() != Some(id.as_str()) || self.sessao_historico.is_some() {
-            self.abrir_agente(id, cx);
+        match aba {
+            crate::painel::Aba::Shell(id) => {
+                self.garantir_vista_do_shell(&id, cx);
+                if self.shells.iter().any(|s| s.id == id) {
+                    self.shell_atual = Some(id);
+                }
+            }
+            crate::painel::Aba::Claude(id) => {
+                let escondida = self.shell_atual.take().is_some();
+                if self.agente_id.as_deref() != Some(id.as_str()) || self.sessao_historico.is_some() {
+                    self.abrir_agente(id, cx);
+                } else if escondida {
+                    // a sessão volta à vista no lugar do terminal comum
+                    self.focado = None;
+                }
+            }
         }
         cx.notify();
     }
@@ -1715,7 +1804,8 @@ impl Conversa {
         })
     }
 
-    /// Fecha a aba: ela só sai do painel (a sessão continua). Sem aba nenhuma, o painel fecha.
+    /// Fecha a aba: a de uma sessão do Claude só sai do painel (a sessão continua); a de um terminal comum encerra o
+    /// shell. Sem aba nenhuma, o painel fecha.
     fn fechar_aba(&mut self, aba: crate::painel::Aba, window: &mut Window, cx: &mut Context<Self>) {
         if !self.encaixada() {
             if self.vazia() {
@@ -1729,15 +1819,19 @@ impl Conversa {
         let atual = self.aba_ativa();
         let proxima = crate::painel::depois_de_fechar(&visiveis, &aba, atual.as_ref());
         self.painel.retain(|a| *a != aba);
-        // a sessão continua; a janela só para de acompanhar (reabrir não traz a aba de volta)
-        let crate::painel::Aba::Claude(id) = &aba;
-        if self.agente_id.as_deref() == Some(id.as_str()) {
-            self.largar_agente();
+        match &aba {
+            crate::painel::Aba::Shell(id) => self.encerrar_shell(id, cx),
+            // a sessão continua; a janela só para de acompanhar (reabrir não traz a aba de volta)
+            crate::painel::Aba::Claude(id) if self.agente_id.as_deref() == Some(id.as_str()) => self.largar_agente(),
+            crate::painel::Aba::Claude(_) => {}
         }
         if atual.as_ref() == Some(&aba) || atual.is_none() {
             match proxima {
                 Some(a) => self.ativar(a, cx),
-                None => self.fechar_janela(window, cx),
+                None => {
+                    self.shell_atual = None;
+                    self.fechar_janela(window, cx);
+                }
             }
         }
         self.avisar_mudanca(cx);
@@ -1852,6 +1946,43 @@ impl Conversa {
                     self.alternar_remoto(cx);
                 }
                 ComandoDoApp::Ajuda => self.abrir_comandos(window, cx),
+                ComandoDoApp::Painel(p) => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    self.abrir_painel(p, String::new(), cx);
+                }
+                ComandoDoApp::DeLado(p) if p.is_empty() => self.aviso = Some(tr!("Escreva a pergunta depois do /btw.").into()),
+                ComandoDoApp::DeLado(p) => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    self.abrir_painel(crate::nativo_paineis::Painel::DeLado, p, cx);
+                }
+                ComandoDoApp::Copiar => {
+                    let ultima = self.log.itens.iter().rev().find_map(|i| match i {
+                        Item::Entrada { entry: TerminalEntry::Assistant { text, .. }, .. } if !text.trim().is_empty() => Some(text.clone()),
+                        _ => None,
+                    });
+                    self.aviso = Some(match ultima {
+                        Some(texto) => {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(texto));
+                            caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                            tr!("A última resposta foi copiada.").into()
+                        }
+                        None => tr!("Ainda não há resposta para copiar.").into(),
+                    });
+                }
+                ComandoDoApp::Retomar => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    self.historico_pasta = None;
+                    let t = window.viewport_size();
+                    self.alternar_historico_pasta((f32::from(t.width) / 3., f32::from(t.height) / 6.), window, cx);
+                }
+                ComandoDoApp::MaisPasta(p) => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    self.mais_pasta(p, cx);
+                }
+                ComandoDoApp::Novidades => {
+                    caixa.update(cx, |c, cx| c.set_value("", window, cx));
+                    crate::links_ui::abrir(NOVIDADES, true, None, cx);
+                }
                 // fica na caixa: "Abrir no terminal" leva a conversa para lá, onde ele roda
                 ComandoDoApp::SoNoTerminal(nome) => {
                     self.aviso = Some(trf!("/{nome} só existe no Claude Code do terminal: use \"Abrir no terminal\" para rodar.", nome));
@@ -2027,6 +2158,10 @@ impl Conversa {
                 }
                 _ => {}
             }
+        }
+        // Esc com um painel de comando aberto: fecha o painel (interromper é o próximo Esc)
+        if k.key == "escape" && !m.shift && !m.control && !m.alt && self.esc_do_painel(cx) {
+            return true;
         }
         if self.numero_do_cartao(k, window, cx) {
             return true;
@@ -2489,7 +2624,9 @@ impl Conversa {
             None => self.agente.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
         };
         // as ações valem para o agente principal do Claude; Assumir só quando a sessão não roda aqui
-        let principal_claude = self.de_outra_ia().is_none() && self.agente.as_ref().is_some_and(|a| a.kind == nucleo::tipos::AgentKind::Main && a.do_claude());
+        // com um terminal comum à vista, as ações da sessão do Claude (escondida) saem da barra
+        let com_shell = self.shell_atual.is_some();
+        let principal_claude = !com_shell && self.de_outra_ia().is_none() && self.agente.as_ref().is_some_and(|a| a.kind == nucleo::tipos::AgentKind::Main && a.do_claude());
         let parado = self.agente.as_ref().is_some_and(|a| a.status == AgentStatus::Offline);
         let daqui = self.pty.is_some();
         let confirma = self.confirmar.filter(|(_, ate)| std::time::Instant::now() < *ate).map(|(q, _)| q);
@@ -2555,8 +2692,10 @@ impl Conversa {
             };
             // o "×" da aba: fecha só ela (a sessão do Claude continua)
             let fechar = |id: SharedString, qual: Aba, dica: &'static str, cx: &mut Context<Self>| {
+                let seletor = id.to_string();
                 div()
                     .id(id)
+                    .debug_selector(move || seletor)
                     .flex_none()
                     .px(px(3.))
                     .rounded(px(3.))
@@ -2585,7 +2724,10 @@ impl Conversa {
                 // a sessão recém-aberta ainda sem transcript não tem nome
                 let nomes: Vec<String> = visiveis
                     .iter()
-                    .map(|Aba::Claude(id)| agentes.iter().find(|x| x.id == *id).or(self.agente.as_ref().filter(|x| x.id == *id)).map(|x| x.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Claude".into()))
+                    .map(|a| match a {
+                        Aba::Claude(id) => agentes.iter().find(|x| x.id == *id).or(self.agente.as_ref().filter(|x| x.id == *id)).map(|x| x.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Claude".into()),
+                        Aba::Shell(id) => self.nome_do_shell(id, cx),
+                    })
                     .collect();
                 let numeros = crate::painel::numerar(nomes.iter().map(|n| n.as_str()));
                 // arrastando uma aba: ela fica apagada e uma risca marca onde cai
@@ -2602,8 +2744,20 @@ impl Conversa {
                         let ativa = ativa_agora.as_ref() == Some(a);
                         let qual = a.clone();
                         let nome_arrasto = nome.clone();
-                        let el = {
-                                let Aba::Claude(id) = a;
+                        let el = match a {
+                            Aba::Shell(id) => {
+                                let dica_aba = match self.pasta_do_shell(id) {
+                                    Some(p) => trf!("Terminal · {pasta}", pasta = p),
+                                    None => tr!("Terminal").to_string(),
+                                };
+                                aba(SharedString::from(format!("aba-shell:{id}")), ativa)
+                                    .tooltip(crate::dica::dica(dica_aba))
+                                    .child(svg().path("icons/terminal.svg").flex_none().size(px(14.)).text_color(if ativa { t.texto } else { t.apagado }))
+                                    .child(div().min_w_0().truncate().child(nome))
+                                    .when_some(numero, |d, n| d.child(div().flex_none().text_size(px(11.5)).text_color(t.apagado).child(n.to_string())))
+                                    .child(fechar(SharedString::from(format!("fechar-shell:{id}")), qual.clone(), tr!("Fechar o terminal (encerra o shell)"), cx))
+                            }
+                            Aba::Claude(id) => {
                                 let ag = agentes.iter().find(|x| x.id == *id).or(self.agente.as_ref().filter(|x| x.id == *id));
                                 let sala = ag.and_then(|g| salas.iter().find(|r| r.id == g.room_id)).map(|r| r.name.clone()).unwrap_or_default();
                                 let status = ag.map(|g| g.status).unwrap_or(AgentStatus::Offline);
@@ -2621,6 +2775,7 @@ impl Conversa {
                                     .child(div().min_w_0().truncate().child(nome))
                                     .when_some(numero, |d, n| d.child(div().flex_none().text_size(px(11.5)).text_color(t.apagado).child(n.to_string())))
                                     .child(fechar(SharedString::from(format!("fechar-aba:{id}")), qual.clone(), tr!("Tirar do painel (a sessão continua)"), cx))
+                            }
                         };
                         let q2 = qual.clone();
                         let fraca = cx.entity().downgrade();
@@ -2663,8 +2818,9 @@ impl Conversa {
                                 cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                                     cx.stop_propagation();
                                     let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
-                                    let Aba::Claude(id) = &q3;
-                                    this.menu_da_sessao(id.clone(), x, y, false, window, cx);
+                                    if let Aba::Claude(id) = &q3 {
+                                        this.menu_da_sessao(id.clone(), x, y, false, window, cx);
+                                    }
                                 }),
                             )
                             .into_any_element()
@@ -2681,6 +2837,23 @@ impl Conversa {
                             // fora das abas, a aba arrastada não cai em lugar nenhum
                             .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<crate::ide::ArrastoAba>, _, cx| this.definir_alvo_painel(None, cx)))
                             .children(itens),
+                    )
+                    // o "+": um terminal comum novo na pasta do projeto, como o do painel do VS Code
+                    .child(
+                        div()
+                            .id("painel-novo-terminal")
+                            .debug_selector(|| "painel-novo-terminal".into())
+                            .flex_none()
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .hover(|d| d.bg(t.hover))
+                            .tooltip(crate::dica::dica(tr!("Novo terminal (na pasta do projeto)")))
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| this.novo_shell_no_projeto(cx)))
+                            .child(svg().path("icons/plus.svg").size(px(15.)).text_color(t.texto)),
                     )
                     .into_any_element()
             } else {
@@ -2818,7 +2991,7 @@ impl Conversa {
             .border_color(t.linha)
             .child(alca)
             // o histórico de conversas da pasta (o relógio da extensão do VS Code): retomar uma fechada
-            .when(hist.is_none() && self.de_outra_ia().is_none() && self.cwd.is_some() && self.agente.is_some(), |d| {
+            .when(!com_shell && hist.is_none() && self.de_outra_ia().is_none() && self.cwd.is_some() && self.agente.is_some(), |d| {
                 d.child(
                     icone_btn("historico-pasta", "rotate-ccw-clock")
                         .debug_selector(|| "conversa-historico-pasta".into())
@@ -2830,7 +3003,7 @@ impl Conversa {
                         })),
                 )
             })
-            .when(!self.claude_na_tela() && !self.vazia(), |d| d.child(icone_btn("buscar", "search").tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Buscar na conversa"), crate::atalhos::Acao::ConversaBuscar))).on_click(cx.listener(|this, _, window, cx| {
+            .when(!com_shell && !self.claude_na_tela() && !self.vazia(), |d| d.child(icone_btn("buscar", "search").tooltip(crate::dica::dica(crate::atalhos::com_tecla(cx, tr!("Buscar na conversa"), crate::atalhos::Acao::ConversaBuscar))).on_click(cx.listener(|this, _, window, cx| {
                 if this.busca_aberta {
                     this.fechar_busca(cx);
                 } else {
@@ -2852,11 +3025,11 @@ impl Conversa {
                     }),
             )
             // o terminal do sistema na pasta da sessão, para rodar comandos sem o Claude
-            .when(hist.is_none() && self.cwd.is_some() && self.agente_id.is_some(), |d| {
+            .when(!com_shell && hist.is_none() && self.cwd.is_some() && self.agente_id.is_some(), |d| {
                 d.child(icone_btn("terminal-externo", "terminal").debug_selector(|| "barra-terminal-externo".into()).tooltip(crate::dica::dica(tr!("Abrir um terminal nesta pasta (o do sistema, fora do Office)"))).on_click(cx.listener(|this, _, _, cx| this.abrir_terminal_externo(cx))))
             })
             // o "⋯": as ações da sessão (as do botão direito na aba) e as da janela
-            .when(hist.is_none() && self.agente_id.is_some(), |d| {
+            .when(!com_shell && hist.is_none() && self.agente_id.is_some(), |d| {
                 d.child(icone_btn("mais", "ellipsis").debug_selector(|| "barra-mais".into()).tooltip(crate::dica::dica(tr!("Mais ações"))).on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
                     let p = e.position();
                     this.menu_da_barra(f32::from(p.x) - 200., f32::from(p.y) + 14., false, window, cx);
@@ -3062,6 +3235,11 @@ impl Conversa {
             let caixa = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true).auto_grow(1, 8).placeholder(crate::nativo_ui::texto_da_caixa_vazia(false, false, false, "default")));
             self._sub_caixa = Some(cx.subscribe_in(&caixa, window, |this: &mut Conversa, caixa, ev: &InputEvent, window, cx| {
                 if let InputEvent::Change = ev {
+                    // o rascunho fica guardado no app: a aba desmontada (trocar de projeto) volta com ele
+                    if let Some(a) = this.agente_id.clone() {
+                        let texto = caixa.read(cx).value().to_string();
+                        fila::guardar_rascunho(cx, &a, &texto);
+                    }
                     this.atualizar_sugestoes(cx);
                     cx.notify();
                 }
@@ -3092,10 +3270,27 @@ impl Conversa {
                     }
                 });
             }));
+            // a caixa nova de uma sessão que tinha texto escrito (a aba que voltou) começa com ele
+            if let Some(r) = self.agente_id.as_deref().and_then(|a| fila::rascunho(cx, a)) {
+                caixa.update(cx, |c, cx| c.set_value(r, window, cx));
+            }
             self.caixa = Some(caixa);
         }
         let caixa = self.caixa.clone().expect("criada acima");
-        let colar = std::mem::take(&mut self.colar_pendente);
+        if std::mem::take(&mut self.trocar_rascunho) {
+            let r = self.agente_id.as_deref().and_then(|a| fila::rascunho(cx, a)).unwrap_or_default();
+            caixa.update(cx, |c, cx| c.set_value(r, window, cx));
+        }
+        // o rascunho guardado acompanha a caixa (também quando o app a limpa, ao mandar: aí ele sai)
+        if let Some(a) = self.agente_id.clone() {
+            let texto = caixa.read(cx).value().to_string();
+            if fila::rascunho(cx, &a).unwrap_or_default() != texto {
+                fila::guardar_rascunho(cx, &a, &texto);
+            }
+        }
+        let mut colar = std::mem::take(&mut self.colar_pendente);
+        // a mensagem a que a conversa voltou (`/rewind`), para você mudar e mandar de novo
+        colar.extend(self.agente_id.as_deref().and_then(|a| paineis::texto_para(a, cx)));
         if !colar.is_empty() {
             caixa.update(cx, |c, cx| {
                 for texto in &colar {
@@ -3180,6 +3375,7 @@ impl Conversa {
         let fila_local = self.fila_local_el(t, c, cx);
         let microfone = (!fim).then(|| self.microfone(t, cx));
         let cartao_ditado = self.cartao_ditado(t, cx);
+        let painel = self.painel_el(t, c, cx);
         let barra = self.barra_da_caixa(t, &est, cx);
         let veu = t.tinta(0.04);
         div()
@@ -3191,6 +3387,7 @@ impl Conversa {
             .on_drop(cx.listener(|this, p: &gpui::ExternalPaths, window, cx| this.soltar(p.paths(), window, cx)))
             .drag_over::<crate::ide::ArrastoArquivo>(move |s, _, _, _| s.bg(veu))
             .on_drop(cx.listener(|this, a: &crate::ide::ArrastoArquivo, window, cx| this.soltar(std::slice::from_ref(&a.caminho), window, cx)))
+            .children(painel)
             .children(cartao)
             .children(cartao_ditado)
             .children(self.erro.clone().or(est.erro.clone()).map(|e| div().px(px(16.)).pt(px(6.)).text_color(t.erro).child(e)))
@@ -3202,17 +3399,7 @@ impl Conversa {
                 }
                 d.child(
                     botao_do_aviso("nat-aviso-terminal", tr!("Abrir no terminal"), t)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            // no meio de um turno, trocar mataria a resposta
-                            if this.estado.as_ref().is_some_and(|e| e.ocupado) {
-                                this.aviso = Some(tr!("Espere ele terminar o turno para trocar").into());
-                                cx.notify();
-                                return;
-                            }
-                            this.aviso = None;
-                            this.aviso_do_terminal = false;
-                            this.trocar_modo(sessoes::ModoSessao::Terminal, cx);
-                        })),
+                        .on_click(cx.listener(|this, _, _, cx| this.levar_ao_terminal(cx))),
                 )
             }))
             // ligado, só a pílula do botão Remote Control diz (o link fica no menu dele, para copiar); aqui, só o erro
@@ -4154,6 +4341,11 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
         Item::Avulso { result: TerminalEntry::Result { text, .. }, .. } => Some(text.clone()),
         _ => None,
     };
+    // numa mensagem sua: voltar a conversa (ou os arquivos) até antes dela
+    let voltar = match it {
+        Item::Entrada { entry: TerminalEntry::User { id, text, .. }, .. } if nativa => id.strip_suffix(":u").map(|u| (u.to_string(), text.clone())),
+        _ => None,
+    };
     let grupo = SharedString::from(format!("linha:{}", it.key()));
     // 12 px entre as linhas
     div()
@@ -4185,7 +4377,33 @@ fn render_item(it: &Item, ix: usize, abertos: &HashSet<String>, c: &CoresTerm, t
                     .text_color(c.dim)
                     .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(texto.clone())))
                     .child(svg().path("icons/copy.svg").size(px(12.)).text_color(c.dim))
-            })),
+            }))
+                .children(voltar.map(|(uuid, texto)| {
+                    let conversa = conversa.clone();
+                    let sel = format!("voltar-aqui:{uuid}");
+                    div()
+                        .id(SharedString::from(sel.clone()))
+                        .debug_selector(move || sel.clone())
+                        .absolute()
+                        .top_0()
+                        .right(px(28.))
+                        .h(px(22.))
+                        .px(px(5.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(5.))
+                        .border_1()
+                        .border_color(c.borda)
+                        .bg(c.fundo)
+                        .opacity(0.)
+                        .group_hover(grupo.clone(), |s| s.opacity(1.))
+                        .cursor_pointer()
+                        .tooltip(crate::dica::dica(tr!("Voltar até aqui")))
+                        .on_click(move |_, _, cx| {
+                            let _ = conversa.update(cx, |this, cx| this.abrir_volta(uuid.clone(), texto.clone(), cx));
+                        })
+                        .child(svg().path("icons/rotate-ccw.svg").size(px(12.)).text_color(c.dim))
+                })),
         )
         .into_any_element()
 }
@@ -4231,7 +4449,10 @@ impl Render for Conversa {
             self.recebendo = false;
         }
         let recebendo = self.recebendo;
-        let claude = self.terminal_do_rodape(cx);
+        self.sincronizar_shells(window, cx);
+        // um terminal comum à vista no painel: ele ocupa o lugar da sessão do Claude (que continua, na aba dela)
+        let shell = self.shell_visto().map(|s| s.vista.clone());
+        let claude = if shell.is_some() { None } else { self.terminal_do_rodape(cx) };
         let tela_do_claude = claude.is_some();
         // o menu da aba fechou com o teclado nele (Esc, clique fora): volta ao terminal
         if let Some(f) = self.foco_do_menu.take()
@@ -4241,7 +4462,7 @@ impl Render for Conversa {
         }
         // a aba escolhida (ou o painel reaberto) leva o teclado para o terminal à vista
         if std::mem::take(&mut self.focar_pendente)
-            && let Some(v) = claude.clone()
+            && let Some(v) = shell.clone().or_else(|| claude.clone())
         {
             window.defer(cx, move |window, cx| v.update(cx, |v, cx| v.focar(window, cx)));
         }
@@ -4343,6 +4564,8 @@ impl Render for Conversa {
         // a lista vai no fluxo (a conversa lida) ou por cima do terminal do Claude (com um filtro ligado)
         let (lista_no_fluxo, lista_sobre_o_claude) = if altura_viva.is_some() {
             (None, Some(lista))
+        } else if shell.is_some() {
+            (None, None)
         } else if !tela_do_claude {
             (Some(lista), None)
         } else {
@@ -4415,8 +4638,12 @@ impl Render for Conversa {
             .text_color(c.texto)
             .text_size(px(13.))
             .child(self.barra(&t, cx))
-            .when(!self.vazia(), |d| d.child(self.ferramentas(&t, claude.is_some(), cx)))
-            .when(!tela_do_claude, |d| d.children(self.barra_busca(&t, cx)))
+            .when(!self.vazia() && shell.is_none(), |d| d.child(self.ferramentas(&t, claude.is_some(), cx)))
+            .when(!tela_do_claude && shell.is_none(), |d| d.children(self.barra_busca(&t, cx)))
+            // o terminal comum à vista: a tela dele ocupa o painel embaixo da barra das abas
+            .children(shell.clone().map(|v| {
+                div().debug_selector(|| "painel-shell".into()).absolute().top(px(34.)).bottom_0().left_0().right_0().pt(px(6.)).pr(px(6.)).pb(px(6.)).pl(px(16.)).bg(c.fundo).child(v)
+            }))
             .child(
                 div()
                     .flex_1()
@@ -4473,7 +4700,7 @@ impl Render for Conversa {
                         .children(nova.map(|f| botao_do_aviso("painel-nova-no-terminal", tr!("Nova sessão no terminal"), &t).on_click(move |_, _, cx| f(cx)))),
                 )
             })
-            .child(if tela_do_claude || self.vazia() {
+            .child(if tela_do_claude || self.vazia() || shell.is_some() {
                 // com um terminal à vista, o rodapé da conversa sai (ele ocupa a janela toda)
                 div().into_any_element()
             } else if self.nativa().is_some() {
@@ -4550,16 +4777,17 @@ mod testes {
     fn menu_de_barra_filtra_por_nome_apelido_e_meio() {
         let e = est_com_comandos();
         let nomes = |t: &str| sugestoes_de_comandos(&e, t).into_iter().map(|s| s.rotulo).collect::<Vec<_>>();
-        assert_eq!(nomes("").len(), 6);
+        // os 6 do Claude Code e os que o app trata
+        assert_eq!(nomes("").len(), 6 + crate::nativo_paineis::comandos_do_app().len());
         // o /remote-control entra quando o Claude Code diz que dá para ligar
         let com_rc = NativoEstado { remoto_disponivel: true, ..est_com_comandos() };
         assert_eq!(sugestoes_de_comandos(&com_rc, "rem").into_iter().map(|s| s.rotulo).collect::<Vec<_>>(), ["/remote-control"]);
         assert!(sugestoes_de_comandos(&com_rc, "rem")[0].executa);
-        assert_eq!(nomes("co"), ["/compact", "/context"]);
+        assert_eq!(nomes("co"), ["/compact", "/context", "/copy", "/resume"]);
         // o apelido acha o comando
-        assert_eq!(nomes("res"), ["/clear"]);
+        assert_eq!(nomes("res")[..2], ["/resume", "/clear"]);
         // no meio do nome (o comando de plugin)
-        assert_eq!(nomes("cad"), ["/text-to-cad:cad"]);
+        assert_eq!(nomes("cad")[0], "/text-to-cad:cad");
         let s = sugestoes_de_comandos(&e, "c");
         let compact = s.iter().find(|x| x.rotulo == "/compact").unwrap();
         // pede argumentos: o Enter só completa
@@ -4573,6 +4801,7 @@ mod testes {
 
     #[test]
     fn comandos_que_o_app_trata() {
+        use crate::nativo_paineis::Painel;
         let e = est_com_comandos();
         assert_eq!(comando_do_app("/model", &e), Some(ComandoDoApp::AbrirModelos));
         assert_eq!(comando_do_app("  /model  sonnet ", &e), Some(ComandoDoApp::Modelo("sonnet".into())));
@@ -4580,8 +4809,25 @@ mod testes {
         assert_eq!(comando_do_app("/remote-control", &e), Some(ComandoDoApp::Remoto));
         assert_eq!(comando_do_app("/rc", &e), Some(ComandoDoApp::Remoto));
         assert_eq!(comando_do_app("/doctor", &e), Some(ComandoDoApp::SoNoTerminal("doctor".into())));
-        assert_eq!(comando_do_app("/resume", &e), Some(ComandoDoApp::SoNoTerminal("resume".into())));
-        assert_eq!(comando_do_app("/mcp", &e), Some(ComandoDoApp::SoNoTerminal("mcp".into())));
+        assert_eq!(comando_do_app("/resume", &e), Some(ComandoDoApp::Retomar));
+        assert_eq!(comando_do_app("/mcp", &e), Some(ComandoDoApp::Painel(Painel::Mcp)));
+        assert_eq!(comando_do_app("/allowed-tools", &e), Some(ComandoDoApp::Painel(Painel::Permissoes)));
+        assert_eq!(comando_do_app("/btw que horas são?", &e), Some(ComandoDoApp::DeLado("que horas são?".into())));
+        assert_eq!(comando_do_app("/copy", &e), Some(ComandoDoApp::Copiar));
+        assert_eq!(comando_do_app("/login", &e), Some(ComandoDoApp::SoNoTerminal("login".into())));
+        assert_eq!(comando_do_app("/plugins", &e), Some(ComandoDoApp::Painel(Painel::Plugins)));
+        assert_eq!(comando_do_app("/plugin install x", &e), Some(ComandoDoApp::SoNoTerminal("plugin".into())));
+        assert_eq!(comando_do_app("/checkpoint", &e), Some(ComandoDoApp::Painel(Painel::Voltar)));
+        assert_eq!(comando_do_app("/add-dir ../x", &e), Some(ComandoDoApp::MaisPasta("../x".into())));
+        assert_eq!(comando_do_app("/release-notes", &e), Some(ComandoDoApp::Novidades));
+        assert_eq!(comando_do_app("/export a.txt", &e), Some(ComandoDoApp::SoNoTerminal("export".into())));
+        // o que o Claude Code lista e responde na conversa vai para ele; o que ele diz ser do terminal, para o painel
+        let mut com = est_com_comandos();
+        com.comandos.push(cmd("status", "", &[]));
+        assert_eq!(comando_do_app("/status", &com), None);
+        com.comandos_terminal.push("status".into());
+        assert_eq!(comando_do_app("/status", &com), Some(ComandoDoApp::Painel(Painel::Situacao)));
+        assert!(!sugestoes_de_comandos(&com, "status")[0].so_terminal);
         assert_eq!(comando_do_app("/mcp reconnect x", &e), None);
         // os do modo SDK, as skills, os desconhecidos e o texto comum vão ao Claude
         for t in ["/compact foco no app", "/context", "/reset", "/text-to-cad:cad", "/nao-existe", "oi", "/usr/bin/x roda"] {

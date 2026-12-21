@@ -37,6 +37,9 @@ pub struct AjustesDaConversa {
     /// O esforço escolhido (`low` … `max`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub esforco: Option<String>,
+    /// As pastas a mais em que ele trabalha (`--add-dir`); como mudança, a lista inteira.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pastas: Option<Vec<String>>,
     /// Quando mudou por último (as mais antigas saem do arquivo primeiro).
     pub em: Ms,
 }
@@ -44,7 +47,7 @@ pub struct AjustesDaConversa {
 impl AjustesDaConversa {
     /// Nada a dizer.
     pub fn vazio(&self) -> bool {
-        self.modo.is_none() && self.remoto.is_none() && self.modelo.is_none() && self.esforco.is_none()
+        self.modo.is_none() && self.remoto.is_none() && self.modelo.is_none() && self.esforco.is_none() && self.pastas.is_none()
     }
 
     /// Aplica uma mudança (os campos `Some`; texto vazio apaga). Diz se mudou alguma coisa.
@@ -60,6 +63,10 @@ impl AjustesDaConversa {
         if let Some(r) = d.remoto {
             mudou |= self.remoto != Some(r);
             self.remoto = Some(r);
+        }
+        if let Some(p) = &d.pastas {
+            mudou |= self.pastas.as_ref() != Some(p);
+            self.pastas = Some(p.clone());
         }
         mudou
     }
@@ -77,6 +84,8 @@ impl AjustesDaConversa {
         if let Some(e) = self.esforco.as_deref().filter(|e| ESFORCOS.contains(e)) {
             a.extend(["--effort".to_string(), e.to_string()]);
         }
+        // a opção leva uma lista: uma por pasta, com o "=" para não engolir o que vem depois
+        a.extend(self.pastas.iter().flatten().map(|p| format!("--add-dir={p}")));
         a
     }
 }
@@ -171,7 +180,7 @@ mod testes {
     const B: &str = "11111111-2222-4333-8444-555555555555";
 
     fn ajustes(modo: Option<&str>, remoto: Option<bool>, modelo: Option<&str>, esforco: Option<&str>) -> AjustesDaConversa {
-        AjustesDaConversa { modo: modo.map(String::from), remoto, modelo: modelo.map(String::from), esforco: esforco.map(String::from), em: 0 }
+        AjustesDaConversa { modo: modo.map(String::from), remoto, modelo: modelo.map(String::from), esforco: esforco.map(String::from), em: 0, pastas: None }
     }
 
     #[test]

@@ -63,7 +63,7 @@ fn na_caixa(c: &Entity<Conversa>, vcx: &mut VisualTestContext) -> String {
 }
 
 fn na_fila(c: &Entity<Conversa>, vcx: &mut VisualTestContext) -> Vec<String> {
-    c.read_with(vcx, |c, _| c.fila_local.itens.iter().map(|s| s.texto.clone()).collect())
+    c.read_with(vcx, |_, cx| super::fila::textos(cx))
 }
 
 /// O Enter da caixa como a caixa avisa (`ctrl`: com o Ctrl). O `simulate_keystrokes` da janela de teste também
@@ -150,4 +150,56 @@ fn com_ctrl_enter_o_enter_quebra_a_linha(cx: &mut TestAppContext) {
 fn caixa_fim(vcx: &mut VisualTestContext) {
     vcx.simulate_keystrokes("ctrl-end");
     redesenhar(vcx);
+}
+
+/// Trocar de projeto desmonta a aba da conversa: a mensagem que esperava fica na fila do app e aparece, com os botões,
+/// na conversa que volta para a mesma sessão.
+#[gpui::test]
+fn a_mensagem_na_fila_sobrevive_a_conversa_desmontada(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, true);
+    escrever(&c, vcx, "espera por mim");
+    enter(&c, vcx, false);
+    assert_eq!(na_fila(&c, vcx), ["espera por mim"]);
+    // a aba some (a janela fecha e a conversa é largada)
+    vcx.update(|window, _| window.remove_window());
+    drop(c);
+    cx.run_until_parked();
+    // a conversa nova da mesma sessão mostra a mensagem, com os botões
+    let (c2, vcx2) = janela(cx, true);
+    assert_eq!(na_fila(&c2, vcx2), ["espera por mim"]);
+    assert!(vcx2.debug_bounds("fila-tirar:1").is_some());
+    clicar(vcx2, "fila-tirar:1");
+    assert!(na_fila(&c2, vcx2).is_empty());
+}
+
+/// O texto escrito na caixa e ainda não mandado volta na conversa nova da mesma sessão.
+#[gpui::test]
+fn o_rascunho_volta_na_conversa_nova_da_mesma_sessao(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, false);
+    // digitado de verdade (a caixa avisa a mudança)
+    escrever(&c, vcx, "");
+    vcx.simulate_input("ainda pensando");
+    redesenhar(vcx);
+    vcx.update(|window, _| window.remove_window());
+    drop(c);
+    cx.run_until_parked();
+    let (c2, vcx2) = janela(cx, false);
+    assert_eq!(na_caixa(&c2, vcx2), "ainda pensando");
+}
+
+/// A mensagem que saiu (para a fila do app) não volta como rascunho.
+#[gpui::test]
+fn o_que_foi_mandado_nao_volta_como_rascunho(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, true);
+    escrever(&c, vcx, "");
+    vcx.simulate_input("vai");
+    redesenhar(vcx);
+    enter(&c, vcx, false);
+    assert_eq!(na_fila(&c, vcx), ["vai"]);
+    vcx.update(|window, _| window.remove_window());
+    drop(c);
+    cx.run_until_parked();
+    let (c2, vcx2) = janela(cx, true);
+    assert_eq!(na_caixa(&c2, vcx2), "");
+    assert_eq!(na_fila(&c2, vcx2), ["vai"]);
 }

@@ -80,6 +80,10 @@ impl Diario {
         }
         if t == Some("control_response") {
             let id = o.get("response").and_then(|r| r.get("request_id")).and_then(Value::as_str).unwrap_or("");
+            // a resposta a uma pergunta do app é só de quem perguntou (e pode trazer chaves dos servidores MCP)
+            if id.starts_with(super::perguntas::ID_PERGUNTA) {
+                return;
+            }
             if id.starts_with(ID_REMOTO_LIGAR) || id.starts_with(ID_REMOTO_DESLIGAR) {
                 self.remoto = Some(linha.to_string());
                 self.ponte = None;

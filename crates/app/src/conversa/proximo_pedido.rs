@@ -83,7 +83,7 @@ impl Conversa {
             ligada: crate::preferencias::Preferencias::global(cx).sugestoes_de_pedido,
             vazia: caixa.read(cx).value().is_empty(),
             menu_aberto: self.sug.is_some(),
-            segurando: self.fila_local.tem_da(&pty.id),
+            segurando: super::fila::tem_da(cx, &pty.id),
             dispensada: self.sugestao_dispensada.as_deref(),
         };
         visivel(self.estado.as_ref(), c).map(str::to_string)

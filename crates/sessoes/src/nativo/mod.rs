@@ -3,6 +3,8 @@
 
 pub mod avisos;
 pub mod diario;
+pub mod edicoes;
+pub mod perguntas;
 pub mod protocolo;
 pub mod sessao;
 

@@ -43,6 +43,8 @@ pub const ARGS_NATIVO: [&str; 10] = [
 /// Variável que o hook de permissões do app original (escritorio-permissoes) olha para não disputar os pedidos com a
 /// sessão nativa. A sessão nativa deste app também a leva: o hook do app original continua instalado.
 pub const VAR_NATIVO: &str = "ESCRITORIO_NATIVO";
+/// Guarda como cada arquivo estava antes de uma mensagem sua (o que o Claude Code do terminal já faz), para o `/rewind`.
+pub const VAR_PONTOS: &str = "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING";
 
 /// Id do pedido `initialize` (a resposta traz comandos, modelos e o modo).
 pub const ID_INICIO: &str = "escritorio-inicio";
@@ -194,6 +196,8 @@ pub enum Efeito {
     AjusteAceito(String),
     /// Mandar esta resposta ao Claude (um pedido que o Escritório não atende: recusado na hora, para ele não esperar).
     Mandar(Value),
+    /// A resposta a uma pergunta do app ([`super::perguntas`]), para quem perguntou: o corpo ou o erro do Claude Code.
+    Respondida { id: String, resposta: Result<Value, String> },
 }
 
 /// Texto mais longo guardado da resposta ao vivo (o resto chega pelo transcript).
@@ -843,6 +847,15 @@ impl Leitor {
         let id = texto(r.get("request_id"));
         let erro = r.get("subtype").and_then(Value::as_str) == Some("error");
         if let Some(i) = id {
+            // uma pergunta do app: só interessa a quem perguntou (o erro também, sem ir para a conversa)
+            if i.starts_with(super::perguntas::ID_PERGUNTA) {
+                let resposta = if erro {
+                    Err(texto(r.get("error")).map(|e| corta(e, 600)).unwrap_or_else(|| tr!("o Claude recusou o pedido").into()))
+                } else {
+                    Ok(r.get("response").cloned().unwrap_or(Value::Null))
+                };
+                return Some(Efeito::Respondida { id: i.to_string(), resposta });
+            }
             if i.starts_with(ID_REMOTO_LIGAR) {
                 self.resposta_remoto(true, r);
                 return None;

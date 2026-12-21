@@ -86,7 +86,7 @@ fn tab_com_a_caixa_vazia_poe_a_sugestao_sem_mandar(cx: &mut TestAppContext) {
     tecla(vcx, "tab");
     assert_eq!(caixa_agora(&c, vcx), (SUGESTAO.to_string(), SUGESTAO.len()));
     // não mandou nada (nem para a fila do app, nem erro de envio)
-    assert!(c.read_with(vcx, |c, _| c.fila_local.itens.is_empty() && c.erro.is_none()));
+    assert!(c.read_with(vcx, |c, cx| super::fila::textos(cx).is_empty() && c.erro.is_none()));
     // com a caixa cheia, ela some; o Tab de novo não a repete
     assert_eq!(mostrada(&c, vcx), None);
     tecla(vcx, "tab");

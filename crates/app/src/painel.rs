@@ -1,19 +1,20 @@
-//! O terminal encaixado embaixo da IDE (como o painel do VS Code): as abas das sessões do Claude abertas nele, qual fica
+//! O terminal encaixado embaixo da IDE (como o painel do VS Code): as abas das sessões do Claude e dos terminais comuns
+//! abertos nele, qual fica
 //! à vista depois de fechar uma e a altura do painel. Só a lógica: quem desenha é a
 //! conversa (`conversa.rs`, a mesma vista da janela flutuante) e a principal (o lugar e a borda de arrastar).
 
 use crate::lugar_conversa::Lugar;
 use serde::{Deserialize, Serialize};
 
-/// Uma aba do painel: a sessão do Claude de um agente.
+/// Uma aba do painel: a sessão do Claude de um agente ou um terminal comum (o id do pty do shell).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "tipo", content = "id", rename_all = "camelCase")]
 pub enum Aba {
     Claude(String),
+    Shell(String),
 }
 
-/// As abas guardadas no `interface.json`: as que não são de uma sessão do Claude (os terminais comuns das versões que
-/// os tinham) ficam de fora, sem estragar as outras.
+/// As abas guardadas no `interface.json`: uma de um tipo desconhecido fica de fora, sem estragar as outras.
 pub fn abas_guardadas(v: &serde_json::Value) -> Vec<Aba> {
     v.as_array().map(|l| l.iter().filter_map(|a| serde_json::from_value(a.clone()).ok()).collect()).unwrap_or_default()
 }
@@ -39,14 +40,26 @@ pub fn depois_de_fechar(abas: &[Aba], fechada: &Aba, atual: Option<&Aba>) -> Opt
 
 /// O id da aba no arrasto (`crate::ide::ArrastoAba`, o mesmo das abas do editor): `conversa:<agente>`, como a aba da
 /// sessão no editor (arrastada para lá, vira uma).
+/// O terminal comum é `shell:<pty>` (só muda de ordem no painel: a área dos editores não o recebe).
 pub fn id_de_arrasto(a: &Aba) -> String {
-    let Aba::Claude(id) = a;
-    crate::ide::id_da_conversa(id)
+    match a {
+        Aba::Claude(id) => crate::ide::id_da_conversa(id),
+        Aba::Shell(id) => format!("shell:{id}"),
+    }
 }
 
 /// A aba de volta pelo id do arrasto.
 pub fn aba_do_arrasto(id: &str) -> Option<Aba> {
+    if let Some(s) = id.strip_prefix("shell:") {
+        return Some(Aba::Shell(s.to_string()));
+    }
     crate::ide::agente_do_id(id).map(|a| Aba::Claude(a.to_string()))
+}
+
+/// O nome da aba de um terminal comum: a última parte da pasta em que ele abriu.
+pub fn nome_da_pasta(cwd: &str) -> String {
+    let p = cwd.trim_end_matches(['/', '\\']);
+    p.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(p).to_string()
 }
 
 /// Onde a aba arrastada cai: antes desta aba ou, `None`, no fim.
@@ -327,7 +340,9 @@ mod testes {
         assert_eq!(id_de_arrasto(&c("ag1")), crate::ide::id_da_conversa("ag1"));
         assert_eq!(aba_do_arrasto("arquivo:a.rs"), None);
         assert_eq!(aba_do_arrasto("conversa:"), None);
-        assert_eq!(aba_do_arrasto("shell:7"), None);
+        // o terminal comum só muda de ordem no painel (a área dos editores não reconhece o id dele)
+        assert_eq!(aba_do_arrasto("shell:7"), Some(Aba::Shell("7".into())));
+        assert_eq!(crate::ide::agente_do_id("shell:7"), None);
     }
 
     #[test]
@@ -412,14 +427,22 @@ mod testes {
     }
 
     #[test]
-    fn abas_guardadas_em_json_sem_os_terminais_comuns() {
-        let v = vec![c("x"), c("y")];
+    fn abas_guardadas_em_json_com_os_terminais_comuns() {
+        let v = vec![c("x"), Aba::Shell("7".into()), c("y")];
         let j = serde_json::to_string(&v).unwrap();
-        assert_eq!(j, r#"[{"tipo":"claude","id":"x"},{"tipo":"claude","id":"y"}]"#);
+        assert_eq!(j, r#"[{"tipo":"claude","id":"x"},{"tipo":"shell","id":"7"},{"tipo":"claude","id":"y"}]"#);
         assert_eq!(abas_guardadas(&serde_json::from_str(&j).unwrap()), v);
-        // o terminal comum de uma versão anterior sai; as sessões ficam
-        let antigas: serde_json::Value = serde_json::from_str(r#"[{"tipo":"claude","id":"x"},{"tipo":"shell","id":"7"},{"tipo":"claude","id":"y"}]"#).unwrap();
-        assert_eq!(abas_guardadas(&antigas), v);
+        // um tipo desconhecido sai; as outras ficam
+        let outras: serde_json::Value = serde_json::from_str(r#"[{"tipo":"claude","id":"x"},{"tipo":"outra","id":"9"},{"tipo":"claude","id":"y"}]"#).unwrap();
+        assert_eq!(abas_guardadas(&outras), vec![c("x"), c("y")]);
         assert!(abas_guardadas(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn o_terminal_comum_vai_e_volta_pelo_arrasto_e_tem_o_nome_da_pasta() {
+        let s = Aba::Shell("p7".into());
+        assert_eq!(aba_do_arrasto(&id_de_arrasto(&s)), Some(s));
+        assert_eq!(nome_da_pasta("C:\\proj\\meu-app\\"), "meu-app");
+        assert_eq!(nome_da_pasta("/home/x/site"), "site");
     }
 }
