@@ -5,6 +5,8 @@ pub(crate) mod atualizacao_ui;
 #[cfg(test)]
 mod testes_arrasto;
 #[cfg(test)]
+mod testes_shells;
+#[cfg(test)]
 mod testes_menu_abas;
 #[cfg(test)]
 mod testes_busca;

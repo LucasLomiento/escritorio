@@ -85,9 +85,10 @@ impl Conversa {
         let atual = self.aba_ativa();
         for a in &fechar {
             self.painel.retain(|x| x != a);
-            let Aba::Claude(id) = a;
-            if self.agente_id.as_deref() == Some(id.as_str()) {
-                self.largar_agente();
+            match a {
+                Aba::Shell(id) => self.encerrar_shell(id, cx),
+                Aba::Claude(id) if self.agente_id.as_deref() == Some(id.as_str()) => self.largar_agente(),
+                Aba::Claude(_) => {}
             }
         }
         let restantes: Vec<Aba> = visiveis.into_iter().filter(|a| !fechar.contains(a)).collect();

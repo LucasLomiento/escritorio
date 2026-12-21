@@ -126,3 +126,8 @@
 "a sessão foi encerrada, mas não abriu de novo ({e}); para continuar: claude --resume {sessao}" = "the session was closed but didn't reopen ({e}); to continue: claude --resume {sessao}"
 "não entendi a resposta do Claude Code" = "couldn't understand Claude Code's answer"
 "o Claude Code recusou a mudança" = "Claude Code refused the change"
+"O terminal só abre com o app lendo o ~/.claude (sem os modos de desenvolvimento)." = "The terminal only opens with the app reading ~/.claude (not in the development modes)."
+"O terminal não abriu: {e}" = "The terminal didn't open: {e}"
+"Terminal · {pasta}" = "Terminal · {pasta}"
+"Fechar o terminal (encerra o shell)" = "Close the terminal (ends the shell)"
+"Novo terminal (na pasta do projeto)" = "New terminal (in the project folder)"

@@ -74,9 +74,15 @@ pub(super) fn criar_conversa(lugar: Lugar, escritorio: Entity<Escritorio>, eu: g
                     let _ = f.update(cx, |p: &mut Principal, cx| p.nova_sessao_no_painel(cx));
                 });
             }));
+            // o terminal comum do "+" e do Ctrl+J abre na pasta do projeto em foco na IDE
+            let f = eu.clone();
+            c.pasta_nova = Some(Rc::new(move |cx| f.upgrade().map(|p| p.read(cx).pasta_do_projeto(cx)).unwrap_or_else(|| (nucleo::caminhos::casa(), None))));
             let f = eu;
-            c.ao_receber = Some(Rc::new(move |Aba::Claude(agente), antes, cx| {
-                let _ = f.update(cx, |p: &mut Principal, cx| p.receber_no_painel(agente, antes, cx));
+            c.ao_receber = Some(Rc::new(move |aba, antes, cx| {
+                // só a sessão do Claude vem de outro lugar (o terminal comum mora no painel)
+                if let Aba::Claude(agente) = aba {
+                    let _ = f.update(cx, |p: &mut Principal, cx| p.receber_no_painel(agente, antes, cx));
+                }
             }));
         }
         c
@@ -316,16 +322,48 @@ impl Principal {
         cx.notify();
     }
 
-    /// Ctrl+` e Ctrl+J: abrem e fecham o painel de baixo (só ele; as abas do editor ficam). Reabre como estava.
+    /// Ctrl+` e Ctrl+J: abrem e fecham o painel de baixo (só ele; as abas do editor ficam). Reabre como estava; sem
+    /// aba nenhuma, abre um terminal comum na pasta do projeto, como o do VS Code.
     pub(super) fn alternar_painel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.painel_aberto {
             self.fechar_painel(cx);
             window.focus(&self.foco, cx);
         } else {
             self.painel_aberto = true;
-            self.painel.update(cx, |c, cx| c.retomar(cx));
+            // a pasta sai daqui (dentro do update do painel, a principal não pode ser lida)
+            let pasta = self.pasta_do_projeto(cx);
+            self.painel.update(cx, |c, cx| {
+                if c.tem_terminal(cx) {
+                    c.retomar(cx);
+                } else {
+                    c.novo_shell(pasta.0, pasta.1, cx);
+                }
+            });
         }
         cx.notify();
+    }
+
+    /// A pasta (e a conta) do terminal comum novo: a do projeto em foco na IDE (o subprojeto, se for o caso); sem IDE,
+    /// a do projeto do agente selecionado; sem nenhum, a pasta pessoal.
+    pub(crate) fn pasta_do_projeto(&self, cx: &gpui::App) -> (String, Option<String>) {
+        let snap = &self.escritorio.read(cx).snapshot;
+        if let Some((sala_id, ide)) = &self.ide {
+            let i = ide.read(cx);
+            let pasta = match i.foco_atual() {
+                Some((sub, _)) if !sub.is_empty() => i.raiz.join(sub.replace('/', std::path::MAIN_SEPARATOR_STR)),
+                _ => i.raiz.clone(),
+            };
+            if pasta.is_dir() {
+                let conta = snap.rooms.iter().find(|r| r.id == *sala_id).and_then(|r| r.account.clone());
+                return (pasta.to_string_lossy().into_owned(), conta);
+            }
+        }
+        if let Some(sala) = self.sala_da_vez(cx).and_then(|id| snap.rooms.iter().find(|r| r.id == id))
+            && std::path::Path::new(&sala.path).is_dir()
+        {
+            return (sala.path.clone(), sala.account.clone());
+        }
+        (nucleo::caminhos::casa(), None)
     }
 
     /// A conversa para a aba guardada de um agente que volta com as abas da sala (`None`: o agente não existe mais ou

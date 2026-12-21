@@ -407,7 +407,7 @@ Quem faz o quê entre as outras IAs passa a seguir os planos de cada pessoa (`cr
 - [x] Um shell que uma versão anterior deixou rodando não aparece mais na janela; a bandeja ainda o conta, e "Fechar e
   encerrar" o encerra (pelo PID, como sempre)
 - [x] Ctrl+J e Ctrl+` só abrem e fecham o painel (sem aba, ele abre vazio, com o aviso de abrir um agente);
-  Ctrl+Shift+T reabre a última aba fechada do editor
+  Ctrl+Shift+T reabre a última aba fechada do editor (o terminal comum do painel voltou na 0.2.10, abaixo)
 - [x] Terminal do sistema (`app/src/terminal_externo.rs`): o botão do terminal na barra da sessão abre o terminal do
   computador (fora do app, sem o Claude Code) na pasta da sessão. Linux: `TERMINAL`, `xdg-terminal-exec`,
   `x-terminal-emulator` ou o primeiro conhecido no PATH (GNOME Terminal, Konsole e WezTerm com a pasta nos argumentos);
@@ -720,3 +720,25 @@ canal. O app continua sem escrever no `~/.claude`.
 - Só no terminal: `/login` e `/logout` (o app não faz login), `/ide`, `/vim`, `/statusline`, `/terminal-setup`,
   `/keybindings` (são da tela do terminal), `/exit`, `/bug`, `/install-github-app` e `/privacy-settings`.
 - Testes com um Claude Code e um `claude` falsos. Falta conferir com o Claude Code de verdade.
+
+## O terminal comum de volta no painel de baixo (0.2.10)
+
+O Ctrl+J abria o painel vazio desde a 0.2.0 ("Só o Claude Code", acima). O terminal comum volta só no painel, como o
+terminal integrado do VS Code; o resto que saiu (dividir, a aba no editor, a cor e o ícone, a escolha do shell) continua
+de fora.
+
+- `app/src/conversa/shells.rs`: o shell do sistema (`Sessoes::criar_shell`, o mesmo guardião das sessões) numa aba do
+  painel, ao lado das sessões do Claude (`painel::Aba::Shell`, guardada com as outras no `interface.json`). A aba tem o
+  ícone do terminal e o nome da pasta; a dica, a pasta inteira.
+- Ctrl+J (e Ctrl+`) com o painel sem aba nenhuma abre um terminal na pasta do projeto em foco na IDE (o subprojeto, se
+  for o caso); sem IDE, na do projeto do agente selecionado; sem nenhum, na pasta pessoal
+  (`Principal::pasta_do_projeto`). Com abas, reabre como estava.
+- O "+" na barra do painel abre mais um, na mesma pasta. Com um terminal à vista, as ações da sessão do Claude saem da
+  barra; a sessão continua na aba dela.
+- O "×", o botão do meio e "Fechar" encerram o shell pelo id do pty, no guardião. O `exit` tira a aba; o último que
+  fecha fecha o painel. Um terminal guardado volta ao reabrir o app enquanto o shell existir; um que não aparece em 20 s
+  sai das abas.
+- A aba do terminal muda de ordem no painel; a área dos editores não a recebe.
+- Testes na janela de teste da GPUI (`principal/testes_shells.rs`): o terminal ao lado da sessão, trocar de aba, o "+",
+  o "×", o Ctrl+J que reabre com o mesmo terminal e a pasta do terminal novo. Não conferido com um shell de verdade na
+  tela.
