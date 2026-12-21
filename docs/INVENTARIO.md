@@ -751,3 +751,18 @@ de fora.
 - `sessoes::ambiente::juntar_path` (o PATH que o app usa desde o começo do `main` e passa aos programas que abre) tira
   as aspas de cada pasta no Windows; a procura do shell (`Sessoes::shell_bin`) separa o PATH só pelo `;`, sem aspas.
 - Teste: `uma_aspa_sem_par_nao_esconde_as_pastas_seguintes`. Não conferido com o app aberto.
+
+## A fila e o rascunho da conversa sobrevivem à troca de projeto (0.2.12)
+
+- Trocar de projeto cria a IDE do outro do zero (`Principal::garantir_ide`): as conversas nas abas do editor da
+  anterior são largadas e voltam novas quando o projeto volta. A fila do app (as mensagens que esperam o Claude
+  terminar o turno) morava na conversa: ia embora com ela, e o vigia que entregava também. A mensagem sumia sem
+  chegar ao Claude.
+- `conversa/fila.rs`: a fila é do app (`Filas`, um `Global`), com o vigia no app. Ele lê o estado da sessão pelo
+  escritório e entrega com a aba fechada. A conversa que volta para a mesma sessão mostra as mensagens dela, com os
+  botões. O erro de uma entrega aparece na conversa, se ela ainda estiver aberta.
+- O texto escrito na caixa e ainda não mandado também fica no app, por sessão (`Rascunhos`): a caixa nova da sessão
+  começa com ele. Ao mandar, ele sai. No painel de baixo, trocar de aba troca a caixa para o rascunho da outra sessão
+  (antes, o texto passava de uma sessão para a outra). As imagens coladas não entram no rascunho.
+- Testes (`conversa/testes_fila.rs`): a mensagem na fila depois da conversa largada, o rascunho que volta e o que foi
+  mandado que não volta. Não conferido com o app aberto.

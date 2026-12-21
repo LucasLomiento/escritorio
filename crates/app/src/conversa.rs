@@ -649,6 +649,8 @@ pub struct Conversa {
     pub pasta_nova: Option<PastaNova>,
     /// Quando a conversa nasceu: os terminais guardados que não reaparecem em 20 s saem das abas.
     nasceu: std::time::Instant,
+    /// A conversa passou a mostrar outra sessão: a caixa troca para o rascunho dela no próximo desenho.
+    trocar_rascunho: bool,
     /// As abas da barra (os terminais da sala); com uma só, a barra mostra só o nome.
     abas: Vec<AbaDaSala>,
     // ---- o lugar e o painel embaixo da IDE
@@ -734,7 +736,6 @@ pub struct Conversa {
     /// Imagens coladas ou soltas para a próxima mensagem (o envio e a miniatura).
     anexos: Vec<(sessoes::Imagem, std::sync::Arc<gpui::Image>)>,
     /// As mensagens mandadas com o Claude trabalhando, seguras no app até o turno acabar (`conversa/fila.rs`).
-    fila_local: fila::FilaLocal,
     /// Uma mensagem saindo: a caixa e os anexos só se limpam quando ela sai (e outro Enter não a manda de novo).
     enviando: bool,
     /// Separar (na principal) / voltar para dentro (na separada).
@@ -1080,6 +1081,7 @@ impl Conversa {
             shell_atual: None,
             pasta_nova: None,
             nasceu: std::time::Instant::now(),
+            trocar_rascunho: false,
             abas: Vec::new(),
             lugar: Lugar::Janela,
             painel: Vec::new(),
@@ -1126,7 +1128,6 @@ impl Conversa {
             arquivos_sessao: None,
             lendo_arquivos: false,
             anexos: Vec::new(),
-            fila_local: Default::default(),
             enviando: false,
             ao_separar: None,
             ao_outra_janela: None,
@@ -1161,6 +1162,10 @@ impl Conversa {
         // o agente escolhido aparece e, no painel, ganha uma aba
         if self.encaixada() {
             self.abrir_aba(crate::painel::Aba::Claude(id.clone()), cx);
+        }
+        // outra sessão na mesma caixa (o painel de baixo): cada uma com o seu rascunho
+        if self.caixa.is_some() && self.agente_id.as_deref() != Some(id.as_str()) {
+            self.trocar_rascunho = true;
         }
         self.agente_id = Some(id.clone());
         self.seguindo = true;
@@ -3230,6 +3235,11 @@ impl Conversa {
             let caixa = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true).auto_grow(1, 8).placeholder(crate::nativo_ui::texto_da_caixa_vazia(false, false, false, "default")));
             self._sub_caixa = Some(cx.subscribe_in(&caixa, window, |this: &mut Conversa, caixa, ev: &InputEvent, window, cx| {
                 if let InputEvent::Change = ev {
+                    // o rascunho fica guardado no app: a aba desmontada (trocar de projeto) volta com ele
+                    if let Some(a) = this.agente_id.clone() {
+                        let texto = caixa.read(cx).value().to_string();
+                        fila::guardar_rascunho(cx, &a, &texto);
+                    }
                     this.atualizar_sugestoes(cx);
                     cx.notify();
                 }
@@ -3260,9 +3270,24 @@ impl Conversa {
                     }
                 });
             }));
+            // a caixa nova de uma sessão que tinha texto escrito (a aba que voltou) começa com ele
+            if let Some(r) = self.agente_id.as_deref().and_then(|a| fila::rascunho(cx, a)) {
+                caixa.update(cx, |c, cx| c.set_value(r, window, cx));
+            }
             self.caixa = Some(caixa);
         }
         let caixa = self.caixa.clone().expect("criada acima");
+        if std::mem::take(&mut self.trocar_rascunho) {
+            let r = self.agente_id.as_deref().and_then(|a| fila::rascunho(cx, a)).unwrap_or_default();
+            caixa.update(cx, |c, cx| c.set_value(r, window, cx));
+        }
+        // o rascunho guardado acompanha a caixa (também quando o app a limpa, ao mandar: aí ele sai)
+        if let Some(a) = self.agente_id.clone() {
+            let texto = caixa.read(cx).value().to_string();
+            if fila::rascunho(cx, &a).unwrap_or_default() != texto {
+                fila::guardar_rascunho(cx, &a, &texto);
+            }
+        }
         let mut colar = std::mem::take(&mut self.colar_pendente);
         // a mensagem a que a conversa voltou (`/rewind`), para você mudar e mandar de novo
         colar.extend(self.agente_id.as_deref().and_then(|a| paineis::texto_para(a, cx)));

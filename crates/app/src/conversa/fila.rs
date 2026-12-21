@@ -9,11 +9,19 @@
 //!
 //! Cada mensagem guarda a sessão (o pty) para onde vai: a conversa pode passar a mostrar outro agente (o painel de
 //! baixo) e a mensagem continua indo para a sessão certa, sem aparecer na do outro.
+//!
+//! A fila é do app ([`Filas`], uma só), não da vista: trocar de projeto desmonta as abas do editor (a conversa à vista
+//! some e volta outra ao reabrir), e a mensagem que esperava continua esperando, é entregue com a aba fechada e
+//! aparece de novo na conversa da sessão dela.
 
 use super::{Conversa, CoresTerm};
+use crate::escritorio::Escritorio;
 use crate::tema::Tema;
-use gpui::{div, px, AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
+use gpui::{div, px, AnyElement, App, Context, Global, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window};
 use nucleo::tipos::NativoEstado;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,8 +45,62 @@ pub struct FilaLocal {
     seq: u64,
     /// Quando a última saiu daqui para o Claude: a próxima espera ele aparecer trabalhando (ou `ESPERA_ENTREGA`).
     entregue_em: Option<Instant>,
-    /// O vigia que entrega quando o turno acaba (vive enquanto houver mensagem esperando).
-    tarefa: Option<gpui::Task<()>>,
+    /// O vigia que entrega quando o turno acaba está rodando (até a fila esvaziar).
+    vigiando: bool,
+    /// De onde vêm o estado e as sessões de cada pty (a última conversa que segurou uma mensagem para ele).
+    origens: HashMap<String, Origem>,
+}
+
+/// O que o vigia precisa para entregar a mensagem de uma sessão sem a conversa que a segurou.
+#[derive(Clone)]
+struct Origem {
+    conversa: WeakEntity<Conversa>,
+    escritorio: Option<WeakEntity<Escritorio>>,
+    sessoes: Option<sessoes::Sessoes>,
+}
+
+/// A fila do app (uma para todas as conversas).
+#[derive(Default)]
+pub struct Filas(pub Rc<RefCell<FilaLocal>>);
+
+impl Global for Filas {}
+
+/// A fila do app (criada na primeira vez).
+pub fn do_app(cx: &mut App) -> Rc<RefCell<FilaLocal>> {
+    cx.default_global::<Filas>().0.clone()
+}
+
+/// Há mensagem na fila do app para a sessão `pty`? (Sem a fila criada: não.)
+pub fn tem_da(cx: &App, pty: &str) -> bool {
+    cx.try_global::<Filas>().is_some_and(|f| f.0.borrow().tem_da(pty))
+}
+
+/// O que está escrito na caixa de cada sessão (pelo agente), ainda sem mandar: a conversa nova da mesma sessão (a aba
+/// que volta depois de trocar de projeto) começa com ele.
+#[derive(Default)]
+pub struct Rascunhos(HashMap<String, String>);
+
+impl Global for Rascunhos {}
+
+/// Guarda (vazio: esquece) o rascunho da caixa da sessão do agente.
+pub fn guardar_rascunho(cx: &mut App, agente: &str, texto: &str) {
+    let r = &mut cx.default_global::<Rascunhos>().0;
+    if texto.is_empty() {
+        r.remove(agente);
+    } else {
+        r.insert(agente.to_string(), texto.to_string());
+    }
+}
+
+/// O rascunho guardado da sessão do agente.
+pub fn rascunho(cx: &App, agente: &str) -> Option<String> {
+    cx.try_global::<Rascunhos>().and_then(|r| r.0.get(agente).cloned())
+}
+
+/// Os textos na fila do app, na ordem (os testes).
+#[cfg(test)]
+pub fn textos(cx: &App) -> Vec<String> {
+    cx.try_global::<Filas>().map(|f| f.0.borrow().itens.iter().map(|s| s.texto.clone()).collect()).unwrap_or_default()
 }
 
 impl FilaLocal {
@@ -97,18 +159,30 @@ impl Conversa {
         self.pty.as_ref().filter(|p| p.nativo && p.exited_at.is_none()).map(|p| p.id.clone())
     }
 
+    /// Guarda na fila do app e lembra de onde vêm o estado e as sessões desta sessão (para o vigia entregar sem esta
+    /// conversa, se ela for desmontada).
+    fn segurar_no_app(&mut self, pty: &str, texto: String, anexos: Vec<(sessoes::Imagem, Arc<gpui::Image>)>, cx: &mut Context<Self>) {
+        let fila = do_app(cx);
+        let origem = Origem { conversa: cx.entity().downgrade(), escritorio: self.escritorio.as_ref().map(|e| e.downgrade()), sessoes: self.sessoes_para_entregar(cx) };
+        {
+            let mut f = fila.borrow_mut();
+            f.origens.insert(pty.to_string(), origem);
+            f.segurar(pty, texto, anexos);
+        }
+        vigiar(cx);
+    }
+
     /// Com o Claude trabalhando, a mensagem da caixa (e as imagens) fica na fila do app e a caixa esvazia. `false`: não
     /// segurou (manda como sempre).
     pub(super) fn segurar_se_ocupado(&mut self, texto: &str, caixa: &gpui::Entity<gpui_kit::component::input::TextareaState>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(pty) = self.pty_nativo() else { return false };
-        if !segura(self.estado.as_ref(), &self.fila_local, &pty) {
+        if !segura(self.estado.as_ref(), &do_app(cx).borrow(), &pty) {
             return false;
         }
         let anexos = std::mem::take(&mut self.anexos);
         caixa.update(cx, |c, cx| c.set_value("", window, cx));
         self.guardar_no_historico(texto);
-        self.fila_local.segurar(&pty, texto.to_string(), anexos);
-        self.vigiar_fila(cx);
+        self.segurar_no_app(&pty, texto.to_string(), anexos, cx);
         cx.notify();
         true
     }
@@ -117,86 +191,35 @@ impl Conversa {
     /// app; senão, já. `false`: não há sessão nativa viva aqui.
     pub fn mandar_prompt(&mut self, texto: String, cx: &mut Context<Self>) -> bool {
         let Some(pty) = self.pty_nativo() else { return false };
-        if segura(self.estado.as_ref(), &self.fila_local, &pty) {
-            self.fila_local.segurar(&pty, texto, Vec::new());
-            self.vigiar_fila(cx);
+        if segura(self.estado.as_ref(), &do_app(cx).borrow(), &pty) {
+            self.segurar_no_app(&pty, texto, Vec::new(), cx);
         } else {
-            self.entregar(Segurada { id: 0, pty, texto, anexos: Vec::new() }, cx);
+            let sessoes = self.sessoes_para_entregar(cx);
+            entregar(Segurada { id: 0, pty, texto, anexos: Vec::new() }, sessoes, Some(cx.entity().downgrade()), cx);
         }
         cx.notify();
         true
     }
 
-    /// O estado vivo da sessão `pty`: o do escritório (atualizado mesmo com a conversa fora da tela) ou, se é a desta
-    /// conversa, o último que ela viu.
-    fn estado_de(&self, pty: &str, cx: &gpui::App) -> Option<NativoEstado> {
-        let do_escritorio = self.escritorio.as_ref().and_then(|e| e.read(cx).nativos.get(pty).cloned());
-        do_escritorio.or_else(|| self.estado.clone().filter(|_| self.pty.as_ref().is_some_and(|p| p.id == pty)))
-    }
-
-    /// Liga o vigia: a cada passo, se o turno acabou, entrega a próxima. Para sozinho com a fila vazia ou a sessão
-    /// encerrada (as mensagens ficam, com os botões).
-    fn vigiar_fila(&mut self, cx: &mut Context<Self>) {
-        if self.fila_local.tarefa.is_some() {
-            return;
-        }
-        self.fila_local.tarefa = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(PASSO).await;
-                let continua = this.update(cx, |c: &mut Conversa, cx| c.tentar_entregar(cx)).unwrap_or(false);
-                if !continua {
-                    break;
-                }
-            }
-            let _ = this.update(cx, |c: &mut Conversa, _| c.fila_local.tarefa = None);
-        }));
-    }
-
-    /// Entrega a próxima se a sessão dela estiver livre. `false`: o vigia pode parar.
-    fn tentar_entregar(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(pty) = self.fila_local.itens.first().map(|s| s.pty.clone()) else { return false };
-        let Some(est) = self.estado_de(&pty, cx) else { return false };
-        if est.encerrado.is_some() {
-            return false;
-        }
-        if let Some(s) = self.fila_local.proxima(ocioso(&est), Instant::now()) {
-            self.entregar(s, cx);
-            cx.notify();
-        }
-        !self.fila_local.itens.is_empty()
-    }
-
-    /// Manda a mensagem ao Claude Code (à sessão dela); não indo, ela volta para a frente da fila com o erro embaixo.
-    fn entregar(&mut self, s: Segurada, cx: &mut Context<Self>) {
-        let Some(sessoes) = self.sessoes.clone().or_else(|| self.escritorio.as_ref().and_then(|e| e.read(cx).sessoes())) else {
-            self.fila_local.devolver(s);
-            return;
-        };
-        let (pty, texto, imagens) = (s.pty.clone(), s.texto.clone(), s.anexos.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>());
-        cx.spawn(async move |this, cx| {
-            let r = cx.background_executor().spawn(async move { sessoes.nativo_enviar(&pty, &texto, imagens) }).await;
-            if let Err(e) = r {
-                let _ = this.update(cx, |c: &mut Conversa, cx| {
-                    c.erro = Some(e.mensagem.clone());
-                    c.fila_local.devolver(s);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+    /// As sessões do app por onde a mensagem vai: as desta conversa ou as do escritório.
+    fn sessoes_para_entregar(&self, cx: &App) -> Option<sessoes::Sessoes> {
+        self.sessoes.clone().or_else(|| self.escritorio.as_ref().and_then(|e| e.read(cx).sessoes()))
     }
 
     /// "Mandar agora": vai já para o Claude Code, que a lê no meio do trabalho.
     pub(super) fn mandar_da_fila(&mut self, id: u64, cx: &mut Context<Self>) {
-        if let Some(s) = self.fila_local.tirar(id) {
-            self.entregar(s, cx);
+        let s = do_app(cx).borrow_mut().tirar(id);
+        if let Some(s) = s {
+            let sessoes = self.sessoes_para_entregar(cx);
+            entregar(s, sessoes, Some(cx.entity().downgrade()), cx);
         }
         cx.notify();
     }
 
     /// "Editar": o texto volta para a caixa (antes do que estiver nela) e as imagens para os anexos; sai da fila.
     pub(super) fn editar_da_fila(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = self.fila_local.tirar(id) else { return };
+        let s = do_app(cx).borrow_mut().tirar(id);
+        let Some(s) = s else { return };
         if let Some(caixa) = self.caixa.clone() {
             caixa.update(cx, |c, cx| {
                 let atual = c.value().to_string();
@@ -212,7 +235,7 @@ impl Conversa {
     }
 
     pub(super) fn tirar_da_fila(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.fila_local.tirar(id);
+        do_app(cx).borrow_mut().tirar(id);
         cx.notify();
     }
 
@@ -234,8 +257,9 @@ impl Conversa {
                 .tooltip(crate::dica::dica(dica))
                 .child(gpui::svg().path(SharedString::from(format!("icons/{icone}.svg"))).size(px(13.)).text_color(c.dim))
         };
-        self.fila_local
-            .itens
+        let Some(fila) = cx.try_global::<Filas>().map(|f| f.0.clone()) else { return Vec::new() };
+        let fila = fila.borrow();
+        fila.itens
             .iter()
             .filter(|s| s.pty == pty)
             .map(|s| {
@@ -258,6 +282,85 @@ impl Conversa {
             })
             .collect()
     }
+}
+
+/// O estado vivo da sessão `pty`: o do escritório (atualizado mesmo com a conversa fora da tela) ou o último que a
+/// conversa que segurou a mensagem viu (sem escritório: os testes).
+fn estado_de(o: &Origem, pty: &str, cx: &App) -> Option<NativoEstado> {
+    let do_escritorio = o.escritorio.as_ref().and_then(|e| e.upgrade()).and_then(|e| e.read(cx).nativos.get(pty).cloned());
+    do_escritorio.or_else(|| {
+        let c = o.conversa.upgrade()?;
+        let c = c.read(cx);
+        c.estado.clone().filter(|_| c.pty.as_ref().is_some_and(|p| p.id == pty))
+    })
+}
+
+/// Liga o vigia do app: a cada passo, se o turno acabou, entrega a próxima. Para sozinho com a fila vazia ou a sessão
+/// encerrada (as mensagens ficam, com os botões). Não depende de conversa nenhuma à vista.
+fn vigiar(cx: &mut App) {
+    let fila = do_app(cx);
+    if std::mem::replace(&mut fila.borrow_mut().vigiando, true) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(PASSO).await;
+            let continua = cx.update(tentar_entregar);
+            if !continua {
+                break;
+            }
+        }
+        fila.borrow_mut().vigiando = false;
+    })
+    .detach();
+}
+
+/// Entrega a próxima se a sessão dela estiver livre. `false`: o vigia pode parar.
+fn tentar_entregar(cx: &mut App) -> bool {
+    let fila = do_app(cx);
+    let primeira = fila.borrow().itens.first().map(|s| s.pty.clone());
+    let Some(pty) = primeira else { return false };
+    let Some(origem) = fila.borrow().origens.get(&pty).cloned() else { return false };
+    let Some(est) = estado_de(&origem, &pty, cx) else { return false };
+    if est.encerrado.is_some() {
+        return false;
+    }
+    let proxima = fila.borrow_mut().proxima(ocioso(&est), Instant::now());
+    if let Some(s) = proxima {
+        let sessoes = origem.sessoes.clone().or_else(|| origem.escritorio.as_ref().and_then(|e| e.upgrade()).and_then(|e| e.read(cx).sessoes()));
+        entregar(s, sessoes, Some(origem.conversa.clone()), cx);
+        if let Some(c) = origem.conversa.upgrade() {
+            c.update(cx, |_, cx| cx.notify());
+        }
+    }
+    let vazia = fila.borrow().itens.is_empty();
+    !vazia
+}
+
+/// Manda a mensagem ao Claude Code (à sessão dela); não indo, ela volta para a frente da fila, com o erro embaixo na
+/// conversa (se ainda estiver aberta).
+fn entregar(s: Segurada, sessoes: Option<sessoes::Sessoes>, conversa: Option<WeakEntity<Conversa>>, cx: &mut App) {
+    let fila = do_app(cx);
+    let Some(sessoes) = sessoes else {
+        fila.borrow_mut().devolver(s);
+        return;
+    };
+    let (pty, texto, imagens) = (s.pty.clone(), s.texto.clone(), s.anexos.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>());
+    cx.spawn(async move |cx| {
+        let r = cx.background_executor().spawn(async move { sessoes.nativo_enviar(&pty, &texto, imagens) }).await;
+        if let Err(e) = r {
+            fila.borrow_mut().devolver(s);
+            cx.update(|cx| {
+                if let Some(c) = conversa.and_then(|c| c.upgrade()) {
+                    c.update(cx, |c, cx| {
+                        c.erro = Some(e.mensagem.clone());
+                        cx.notify();
+                    });
+                }
+            });
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]
