@@ -9,6 +9,8 @@ mod testes_shells;
 #[cfg(test)]
 mod testes_ide_arvore;
 #[cfg(test)]
+mod testes_guardados;
+#[cfg(test)]
 mod testes_menu_abas;
 #[cfg(test)]
 mod testes_busca;
@@ -1020,12 +1022,11 @@ impl Principal {
                             .child("/"),
                     ),
             )
-            .child(
+            .child(div().relative().flex_1().min_h_0().child(
                 div()
                     .id("lista-de-salas")
                     .debug_selector(|| "lista-de-salas".into())
-                    .flex_1()
-                    .min_h_0()
+                    .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.lateral_rolagem)
                     // arrastando perto da borda de cima ou de baixo, a lista rola sozinha (para alcançar a sala fora da vista)
@@ -1057,6 +1058,13 @@ impl Principal {
                             ),
                     ),
             )
+            // a barra de rolagem à vista (aparece com o mouse em cima ou rolando), que também se arrasta
+            .child(div().absolute().inset_0().child(
+                gpui_kit::component::scroll::Scrollbar::vertical(&self.lateral_rolagem)
+                    .id("lista-de-salas-barra")
+                    .mode(gpui_kit::component::scroll::ScrollbarMode::Hover)
+                    .viewport_from_layout(),
+            )))
             // a borda direita puxa a largura (guardada ao soltar)
             .child(self.alca_lateral(&t, cx))
     }

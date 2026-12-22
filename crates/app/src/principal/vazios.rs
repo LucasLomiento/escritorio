@@ -37,6 +37,11 @@ impl Principal {
         // na ordem escolhida arrastando (`snap_na_ordem`; as conversas, `ordem_lateral`)
         let mut itens = vz::itens_da_lateral(&self.snap_na_ordem(snap), filtro, Self::casa(snap).as_deref(), &self.soltas_pela_pasta(snap), &self.vazios);
         crate::ordem_lateral::aplicar(&mut itens, &self.ordem_agentes);
+        // os Guardados ficam sempre embaixo (vazios até o primeiro projeto ser arrastado para lá); buscando, não
+        let filtrando = !filtro.consulta.trim().is_empty() || !filtro.contas_ocultas.is_empty();
+        if !filtrando && !self.vazios.iter().any(|v| v.id == vz::GUARDADOS) {
+            itens.push(ItemLateral::Vazio(VazioArvore { id: vz::GUARDADOS.into(), nome: vz::nome_visivel(vz::GUARDADOS, ""), filhos: Vec::new() }));
+        }
         itens
     }
 
@@ -99,7 +104,9 @@ impl Principal {
     fn vazio(&self, v: &VazioArvore, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> AnyElement {
         let t = Tema::global(cx).clone();
         let id = v.id.clone();
-        let recolhido = self.recolhidas.contains(&id);
+        // os Guardados: sem arrastar para mudar de lugar, sem o "+"; vazios, só o cabeçalho (onde se solta)
+        let guardados = id == vz::GUARDADOS;
+        let recolhido = self.recolhidas.contains(&id) || (guardados && v.filhos.is_empty());
         let esperando = recolhido && v.alguem_esperando();
         let grupo = SharedString::from(format!("vazio-g:{id}"));
         let (alternar, menu, mais, soltar, soltar_marca) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
@@ -126,18 +133,21 @@ impl Principal {
                 this.menu_do_vazio(&menu, f32::from(e.position.x), f32::from(e.position.y), cx);
             }))
             // arrastar o cabeçalho muda a ordem dos projetos vazios (solto noutro, com a linha de onde ele entra)
-            .on_drag(ArrastoVazio { id: id.clone() }, {
-                let nome = v.nome.clone();
-                move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome.clone() })
+            .when(!guardados, |d| {
+                d.on_drag(ArrastoVazio { id: id.clone() }, {
+                    let nome = v.nome.clone();
+                    move |_, _, _, cx| cx.new(|_| FantasmaAgente { nome: nome.clone() })
+                })
+                .drag_over::<ArrastoVazio>({
+                    let (alvo, ordem) = (id.clone(), self.vazios.iter().map(|v| v.id.clone()).collect::<Vec<_>>());
+                    move |s, a, _, _| linha_de_soltar(s, &ordem, &a.id, &alvo, true, t.destaque)
+                })
+                .on_drop(cx.listener({
+                    let alvo = id.clone();
+                    move |this, a: &ArrastoVazio, _, cx| this.reordenar_vazio(&a.id, &alvo, cx)
+                }))
             })
-            .drag_over::<ArrastoVazio>({
-                let (alvo, ordem) = (id.clone(), self.vazios.iter().map(|v| v.id.clone()).collect::<Vec<_>>());
-                move |s, a, _, _| linha_de_soltar(s, &ordem, &a.id, &alvo, true, t.destaque)
-            })
-            .on_drop(cx.listener({
-                let alvo = id.clone();
-                move |this, a: &ArrastoVazio, _, cx| this.reordenar_vazio(&a.id, &alvo, cx)
-            }))
+            .when(guardados, |d| d.tooltip(crate::dica::dica(tr!("Arraste projetos para cá para escondê-los"))))
             // soltar um projeto arrastado aqui o põe dentro
             .drag_over::<ArrastoSala>(move |s, _, _, _| s.bg(t.selecionado))
             .on_drop(cx.listener(move |this, a: &ArrastoSala, _, cx| this.mover_sala_para_vazio(a.id.clone(), Some(soltar.clone()), cx)))
@@ -159,10 +169,12 @@ impl Principal {
                     .items_center()
                     .gap(px(7.))
                     .min_w_0()
-                    .child(icone(if recolhido { "folder-closed" } else { "folder-open" }).flex_none().size(px(14.)).text_color(t.apagado))
+                    .child(icone(if guardados { "archive" } else if recolhido { "folder-closed" } else { "folder-open" }).flex_none().size(px(14.)).text_color(t.apagado))
                     .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).truncate().child(v.nome.clone()))
                     // recolhido: a soma dos de dentro e o ponto piscando de quem espera você
-                    .when(recolhido, |d| d.child(div().text_size(px(12.)).text_color(t.apagado).child(v.presentes().to_string())))
+                    .when(recolhido && !guardados, |d| d.child(div().text_size(px(12.)).text_color(t.apagado).child(v.presentes().to_string())))
+                    // os Guardados mostram quantos projetos guardam
+                    .when(guardados && !v.filhos.is_empty(), |d| d.child(div().debug_selector(|| "guardados-quantos".into()).text_size(px(12.)).text_color(t.apagado).child(v.filhos.len().to_string())))
                     .when(esperando, |d| {
                         d.child(
                             div()
@@ -181,7 +193,7 @@ impl Principal {
                     }),
             )
             // "Adicionar projeto aqui…": à direita, aparece com o mouse em cima
-            .child(
+            .when(!guardados, |d| d.child(
                 div()
                     .id(SharedString::from(format!("vazio-mais:{id}")))
                     .absolute()
@@ -201,7 +213,7 @@ impl Principal {
                     }))
                     .tooltip(crate::dica::dica(tr!("Adicionar projeto aqui…")))
                     .child(icone("plus").size(px(14.)).text_color(t.apagado)),
-            );
+            ));
         let corpo = if recolhido {
             None
         } else if v.filhos.is_empty() {
@@ -240,6 +252,15 @@ impl Principal {
         let recolhido = self.recolhidas.contains(vazio_id);
         let (id1, id2, id3, id4) = (vazio_id.to_string(), vazio_id.to_string(), vazio_id.to_string(), vazio_id.to_string());
         let id5 = vazio_id.to_string();
+        // os Guardados: só abrir ou recolher
+        if vazio_id == vz::GUARDADOS {
+            let itens = vec![ItemMenu::novo(if recolhido { tr!("Mostrar os projetos") } else { tr!("Recolher") }, self.agir(move |p, _, cx| {
+                p.alternar_sala(&id2);
+                cx.notify();
+            }))];
+            self.abrir_menu(x, y, itens, cx);
+            return;
+        }
         let itens = vec![
             ItemMenu::novo(tr!("Adicionar projeto aqui…"), self.agir(move |p, w, cx| p.adicionar_projeto_no_vazio(&id1, w, cx))),
             // o clone entra neste projeto vazio (`principal/clonar.rs`)
@@ -264,14 +285,21 @@ impl Principal {
             .vazios
             .iter()
             .filter(|v| atual.as_ref() != Some(&v.id))
+            .filter(|v| v.id != vz::GUARDADOS)
             .map(|v| {
                 let (sala, para) = (sala_id.to_string(), v.id.clone());
                 ItemMenu::novo(trf!("Mover para {vazio}", vazio = v.nome), self.agir(move |p, _, cx| p.mover_sala_para_vazio(sala, Some(para), cx)))
             })
             .collect();
-        if atual.is_some() {
+        // os Guardados por último (existam já ou não)
+        if atual.as_deref() != Some(vz::GUARDADOS) {
             let sala = sala_id.to_string();
-            itens.push(ItemMenu::novo(tr!("Tirar do projeto vazio"), self.agir(move |p, _, cx| p.mover_sala_para_vazio(sala, None, cx))));
+            itens.push(ItemMenu::novo(tr!("Mover para Guardados"), self.agir(move |p, _, cx| p.mover_sala_para_vazio(sala, Some(vz::GUARDADOS.into()), cx))));
+        }
+        if let Some(a) = &atual {
+            let sala = sala_id.to_string();
+            let rotulo = if a == vz::GUARDADOS { tr!("Tirar de Guardados") } else { tr!("Tirar do projeto vazio") };
+            itens.push(ItemMenu::novo(rotulo, self.agir(move |p, _, cx| p.mover_sala_para_vazio(sala, None, cx))));
         }
         if !itens.is_empty() {
             itens.insert(0, ItemMenu::Sep);
@@ -340,10 +368,17 @@ impl Principal {
     /// Põe o projeto no projeto vazio `para` (que abre) ou, com `None`, o tira (volta ao primeiro nível, ou para dentro
     /// da mãe pela pasta).
     pub(super) fn mover_sala_para_vazio(&mut self, sala_id: String, para: Option<String>, cx: &mut Context<Self>) {
+        // os Guardados nascem com o primeiro projeto posto neles, recolhidos
+        let guardar = para.as_deref() == Some(vz::GUARDADOS);
+        if guardar && !self.vazios.iter().any(|v| v.id == vz::GUARDADOS) {
+            self.vazios.push(vz::Vazio { id: vz::GUARDADOS.into(), nome: "Guardados".into(), salas: Vec::new() });
+            self.recolhidas.insert(vz::GUARDADOS.into());
+        }
         if !vz::mover_sala(&mut self.vazios, &sala_id, para.as_deref()) {
             return;
         }
-        if let Some(v) = &para {
+        // guardar esconde: os Guardados não abrem (os outros projetos vazios abrem para mostrar o que entrou)
+        if let Some(v) = para.as_ref().filter(|_| !guardar) {
             self.recolhidas.remove(v);
         }
         self.gravar_vazios(cx);

@@ -792,3 +792,18 @@ de fora.
 - Testes, na janela de teste da GPUI: a roda e a barra arrastada com o mouse (`ide/vista/testes_rolagem_arvore.rs`), o
   arquivo da última pasta aberto por link à vista na árvore, e a roda na janela inteira com o painel de baixo aberto
   (`principal/testes_ide_arvore.rs`). Não conferido com o app aberto.
+
+## Guardados no fim da barra lateral e a barra de rolagem da lista de projetos (0.2.15)
+
+- Com muitos projetos, a lista ficava cheia. `vazios::GUARDADOS`: um projeto vazio fixo ("Guardados", ícone de
+  arquivo), sempre embaixo de tudo (`vazios::itens_da_lateral` o põe no fim; enquanto não existe, `itens_da_lateral`
+  da principal mostra o cabeçalho vazio, onde se solta). Nasce no `projetos-vazios.json` com o primeiro projeto
+  arrastado para lá (ou "Mover para Guardados" no menu do projeto), recolhido, e não abre ao receber (guardar é para
+  esconder). Recolhido, mostra quantos projetos guarda e o ponto piscando de quem espera você lá dentro; o clique
+  mostra os de dentro. Não se arrasta para mudar de lugar, não se renomeia nem se remove; o menu dele só abre ou
+  recolhe. "Tirar de Guardados" no menu do projeto (ou arrastá-lo para o espaço vazio) o devolve ao primeiro nível.
+  Buscando, os guardados aparecem como os outros, com "Guardados /" no caminho.
+- A lista de projetos e agentes já rolava com a roda; agora tem a barra de rolagem à vista (`Scrollbar::vertical`,
+  modo `Hover`), que se arrasta, pelo `lateral_rolagem`.
+- Testes, na janela de teste da GPUI com o mouse (`principal/testes_guardados.rs`): arrastar para os Guardados, o
+  menu, Mover para / Tirar de, o ponto de quem espera, e a barra da lista arrastada. Não conferido com o app aberto.
