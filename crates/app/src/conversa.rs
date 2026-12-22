@@ -3546,7 +3546,8 @@ impl Conversa {
             .child(barra),
             )
             .children(self.aviso_do_ditado(t))
-            .children(self.menu.map(|qual| self.menu_rodape(qual, &est, t, cx)))
+            // a lista das tarefas some junto com a última delas
+            .children(self.menu.filter(|q| *q != "tarefas" || self.agente.as_ref().is_some_and(|a| !crate::nativo_ui::tarefas_rodando(&a.id, &self.agentes).is_empty())).map(|qual| self.menu_rodape(qual, &est, t, cx)))
             .into_any_element()
     }
 
