@@ -7,6 +7,8 @@ mod testes_arrasto;
 #[cfg(test)]
 mod testes_shells;
 #[cfg(test)]
+mod testes_ide_arvore;
+#[cfg(test)]
 mod testes_menu_abas;
 #[cfg(test)]
 mod testes_busca;

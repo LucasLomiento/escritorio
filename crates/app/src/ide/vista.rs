@@ -42,6 +42,8 @@ pub(crate) mod testes_arrasto;
 #[cfg(test)]
 mod testes_arvore;
 #[cfg(test)]
+mod testes_rolagem_arvore;
+#[cfg(test)]
 mod testes_comandos;
 #[cfg(test)]
 mod testes_git;
@@ -290,6 +292,13 @@ pub struct Ide {
     nao_guardar: bool,
     /// A rolagem da barra de abas de cada grupo e a aba até onde ela rolou por último (rola só quando a ativa muda).
     rolagem_abas: [gpui::ScrollHandle; MAX_GRUPOS],
+    /// A rolagem do painel do lado (a árvore), com a barra à vista.
+    pub(crate) rolagem_lado: gpui::ScrollHandle,
+    /// O arquivo aberto por um link, a mostrar na árvore: rola até ele quando a linha dele aparecer (as pastas até ele
+    /// carregam depois), como o "revelar" do VS Code.
+    revelar: Option<String>,
+    /// A posição da linha de `revelar` no último desenho da árvore.
+    revelar_em: std::cell::Cell<Option<usize>>,
     rolada: [Option<String>; MAX_GRUPOS],
     largura_abas: [f32; MAX_GRUPOS],
     /// A largura do grupo da esquerda (fração da área), com o editor dividido.
@@ -491,6 +500,9 @@ impl Ide {
             guarda: nao_salvos::Guarda::nova(),
             nao_guardar: false,
             rolagem_abas: Default::default(),
+            rolagem_lado: Default::default(),
+            revelar: None,
+            revelar_em: Default::default(),
             rolada: Default::default(),
             largura_abas: Default::default(),
             proporcao: grupos::PROPORCAO_PADRAO,
@@ -796,6 +808,7 @@ impl Ide {
         }
         self.selecao = HashSet::from([rel.clone()]);
         self.ancora = Some(rel.clone());
+        self.revelar = Some(rel.clone());
         if resolver_dentro(&self.raiz, &rel).is_some_and(|p| p.is_dir()) {
             self.abertas.insert(rel.clone());
             self.carregar_pasta(&rel, cx);

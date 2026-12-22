@@ -778,3 +778,17 @@ de fora.
   e "Agora não" (esconde o aviso desta sessão). A sessão no modo terminal não mostra o aviso.
 - Testes: a data do executável (`o_claude_mudou_depois_da_sessao_pela_data_do_executavel`) e, na janela de teste da
   GPUI, o aviso que aparece e some (`conversa/testes_claude_novo.rs`). Não conferido com o app aberto.
+
+## A árvore de arquivos com a barra de rolagem e o arquivo aberto revelado (0.2.14)
+
+- A árvore (e o Histórico, no mesmo painel) rolava só com a roda, sem nada que mostrasse que havia mais embaixo. Agora
+  tem a barra de rolagem do gpui-kit (`Scrollbar::vertical`, modo `Hover`: aparece com o mouse em cima ou rolando), que
+  também se arrasta, pelo `Ide::rolagem_lado` (`ScrollHandle`) do painel do lado. O Buscar e o Alterações têm a
+  rolagem deles e ficam como estavam.
+- Abrir um arquivo por um link (da conversa, do terminal, `Ide::abrir_caminho`) já abria as pastas até ele e o
+  selecionava, mas a árvore não rolava: um arquivo fundo ficava selecionado fora da vista. Agora o pedido fica em
+  `Ide::revelar` até a linha dele aparecer (as pastas carregam depois) e a árvore rola só o necessário para mostrá-la
+  (`scroll_to_item`), como o "revelar" do VS Code. Depois disso, rolar à mão não volta para ele.
+- Testes, na janela de teste da GPUI: a roda e a barra arrastada com o mouse (`ide/vista/testes_rolagem_arvore.rs`), o
+  arquivo da última pasta aberto por link à vista na árvore, e a roda na janela inteira com o painel de baixo aberto
+  (`principal/testes_ide_arvore.rs`). Não conferido com o app aberto.
