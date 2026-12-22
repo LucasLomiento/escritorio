@@ -209,7 +209,7 @@ impl Conversa {
     // ---------------------------------------------------------------- reabrir
 
     /// Fecha e abre a sessão de novo (a conversa é a mesma) e acompanha a nova. No meio de um turno, espera.
-    fn abrir_de_novo(&mut self, f: impl FnOnce(&sessoes::Sessoes, &str) -> Result<PtyInfo, sessoes::Erro> + Send + 'static, cx: &mut Context<Self>) {
+    pub(in crate::conversa) fn abrir_de_novo(&mut self, f: impl FnOnce(&sessoes::Sessoes, &str) -> Result<PtyInfo, sessoes::Erro> + Send + 'static, cx: &mut Context<Self>) {
         let Some((id, s)) = self.nativa() else { return };
         cx.notify();
         if self.ocupada() {

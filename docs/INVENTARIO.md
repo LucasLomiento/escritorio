@@ -766,3 +766,15 @@ de fora.
   (antes, o texto passava de uma sessão para a outra). As imagens coladas não entram no rascunho.
 - Testes (`conversa/testes_fila.rs`): a mensagem na fila depois da conversa largada, o rascunho que volta e o que foi
   mandado que não volta. Não conferido com o app aberto.
+
+## Aviso de Claude Code atualizado (0.2.13)
+
+- Uma sessão aberta antes de o Claude Code ser atualizado (`npm install -g`, `claude update`) continua com a versão de
+  antes, e os modelos novos não aparecem no seletor dela (foi o caso do Opus 5.6, que veio no Claude Code 2.1.354).
+- `Sessoes::claude_mudou_depois`: a data do executável do Claude Code em uso é de depois da abertura da sessão (com 2 s
+  de folga). Só lê a data do arquivo, a cada 15 s, com a conversa à vista.
+- `app/src/conversa/claude_novo.rs`: na conversa nativa, em cima da caixa, "O Claude Code foi atualizado depois que esta
+  sessão abriu…", com "Reabrir agora" (`Sessoes::reabrir`: a mesma conversa, com a versão nova; espera o turno acabar)
+  e "Agora não" (esconde o aviso desta sessão). A sessão no modo terminal não mostra o aviso.
+- Testes: a data do executável (`o_claude_mudou_depois_da_sessao_pela_data_do_executavel`) e, na janela de teste da
+  GPUI, o aviso que aparece e some (`conversa/testes_claude_novo.rs`). Não conferido com o app aberto.
