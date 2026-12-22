@@ -1303,3 +1303,19 @@ fn resposta_de_pergunta_nao_entra_no_diario() {
     d.saida(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": "escritorio-pergunta-1", "response": {"mcpServers": [{"name": "x", "config": {"headers": {"Authorization": "segredo"}}}]}}}).to_string());
     assert_eq!(d.linhas(), antes);
 }
+
+/// O Claude Code atualizado depois que a sessão abriu: a data do executável é de depois da abertura (com 2 s de folga);
+/// sem o arquivo, nada a dizer.
+#[test]
+fn o_claude_mudou_depois_da_sessao_pela_data_do_executavel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("claude.exe");
+    std::fs::write(&bin, b"x").unwrap();
+    let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    assert!(crate::gerente::claude_mudou(&bin, agora - 60_000), "atualizado um minuto depois da sessão");
+    assert!(!crate::gerente::claude_mudou(&bin, agora), "a sessão abriu junto (dentro da folga)");
+    assert!(!crate::gerente::claude_mudou(&bin, agora + 60_000), "a sessão abriu depois");
+    assert!(!crate::gerente::claude_mudou(&tmp.path().join("nao-existe.exe"), 0));
+    let s = Sessoes::novo(Config::novo(bin.clone(), Vec::new()));
+    assert!(s.claude_mudou_depois(agora - 60_000));
+}

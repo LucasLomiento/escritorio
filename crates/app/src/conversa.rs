@@ -36,6 +36,8 @@ mod avisos;
 mod fila;
 #[cfg(test)]
 mod testes_fila;
+#[cfg(test)]
+mod testes_claude_novo;
 // Enter ou Ctrl+Enter para enviar (a preferência)
 mod enviar_tecla;
 // a sugestão de próximo pedido na caixa vazia (o `prompt_suggestion` do Claude Code) e o Tab que a aceita
@@ -45,6 +47,7 @@ mod testes_proximo_pedido;
 // Ctrl+Alt+↑/↓ entre os seus prompts e o foco na caixa (os atalhos da conversa)
 mod navegar;
 mod shells;
+mod claude_novo;
 // o caminho de uma edição ou leitura abre na IDE (o diff, ou o arquivo na linha)
 mod abrir_ferramenta;
 #[cfg(test)]
@@ -651,6 +654,8 @@ pub struct Conversa {
     nasceu: std::time::Instant,
     /// A conversa passou a mostrar outra sessão: a caixa troca para o rascunho dela no próximo desenho.
     trocar_rascunho: bool,
+    /// O Claude Code atualizado depois que a sessão abriu (`conversa/claude_novo.rs`).
+    claude_novo: claude_novo::ClaudeNovo,
     /// As abas da barra (os terminais da sala); com uma só, a barra mostra só o nome.
     abas: Vec<AbaDaSala>,
     // ---- o lugar e o painel embaixo da IDE
@@ -1082,6 +1087,7 @@ impl Conversa {
             pasta_nova: None,
             nasceu: std::time::Instant::now(),
             trocar_rascunho: false,
+            claude_novo: Default::default(),
             abas: Vec::new(),
             lugar: Lugar::Janela,
             painel: Vec::new(),
@@ -3373,6 +3379,7 @@ impl Conversa {
         });
         let fila: Vec<String> = est.fila.iter().map(|f| if f.imagens > 0 { format!("{} {}", f.texto, trn!(f.imagens, "[{n} imagem]", "[{n} imagens]")) } else { f.texto.clone() }).collect();
         let fila_local = self.fila_local_el(t, c, cx);
+        let claude_novo = self.aviso_claude_novo(t, cx);
         let microfone = (!fim).then(|| self.microfone(t, cx));
         let cartao_ditado = self.cartao_ditado(t, cx);
         let painel = self.painel_el(t, c, cx);
@@ -3392,6 +3399,7 @@ impl Conversa {
             .children(cartao_ditado)
             .children(self.erro.clone().or(est.erro.clone()).map(|e| div().px(px(16.)).pt(px(6.)).text_color(t.erro).child(e)))
             .children(avisos::el(est.aviso.as_ref(), t, c))
+            .children(claude_novo)
             .children(self.aviso.clone().map(|a| {
                 let d = div().px(px(16.)).pt(px(6.)).flex().flex_wrap().items_center().gap(px(8.)).text_color(t.st_esperando).child(a);
                 if !self.aviso_do_terminal {

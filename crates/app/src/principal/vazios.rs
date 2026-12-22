@@ -37,6 +37,11 @@ impl Principal {
         // na ordem escolhida arrastando (`snap_na_ordem`; as conversas, `ordem_lateral`)
         let mut itens = vz::itens_da_lateral(&self.snap_na_ordem(snap), filtro, Self::casa(snap).as_deref(), &self.soltas_pela_pasta(snap), &self.vazios);
         crate::ordem_lateral::aplicar(&mut itens, &self.ordem_agentes);
+        // os Guardados ficam sempre embaixo (vazios até o primeiro projeto ser arrastado para lá); buscando, não
+        let filtrando = !filtro.consulta.trim().is_empty() || !filtro.contas_ocultas.is_empty();
+        if !filtrando && !self.vazios.iter().any(|v| v.id == vz::GUARDADOS) {
+            itens.push(ItemLateral::Vazio(VazioArvore { id: vz::GUARDADOS.into(), nome: vz::nome_visivel(vz::GUARDADOS, ""), filhos: Vec::new() }));
+        }
         itens
     }
 
@@ -231,15 +236,134 @@ impl Principal {
         div().flex().flex_col().child(cabecalho).children(corpo).into_any_element()
     }
 
+    /// Os Guardados recolhidos. Antes de existirem (no arquivo), recolhidos é o normal e estar em `recolhidas` quer dizer
+    /// que o usuário os abriu; depois, como os outros projetos vazios.
+    pub(super) fn guardados_recolhidos(&self) -> bool {
+        let existem = self.vazios.iter().any(|v| v.id == vz::GUARDADOS);
+        self.recolhidas.contains(vz::GUARDADOS) == existem
+    }
+
+    /// Os Guardados, fixos embaixo da barra lateral como as seções do VS Code (Estrutura do Código, Linha do Tempo): o
+    /// cabeçalho com a seta (o clique abre ou recolhe; soltar um projeto arrastado o guarda) e, abertos, os projetos de
+    /// dentro, rolando à parte, em até metade da altura.
+    pub(super) fn painel_guardados(&self, v: &VazioArvore, snap: &OfficeSnapshot, agora: i64, cx: &mut Context<Self>) -> AnyElement {
+        let t = Tema::global(cx).clone();
+        let recolhido = self.guardados_recolhidos();
+        let esperando = recolhido && v.alguem_esperando();
+        let g = vz::GUARDADOS;
+        let cabecalho = div()
+            .id(SharedString::from(format!("vazio:{g}")))
+            .debug_selector(move || format!("vazio:{g}"))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .h(px(28.))
+            .pl(px(8.))
+            .pr(px(10.))
+            .border_t_1()
+            .border_color(t.linha)
+            .hover(|d| d.bg(t.hover))
+            .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                if ev.click_count() < 2 {
+                    this.alternar_sala(vz::GUARDADOS);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                this.menu_do_vazio(vz::GUARDADOS, f32::from(e.position.x), f32::from(e.position.y), cx);
+            }))
+            .drag_over::<ArrastoSala>(move |s, _, _, _| s.bg(t.selecionado))
+            .on_drop(cx.listener(|this, a: &ArrastoSala, _, cx| this.mover_sala_para_vazio(a.id.clone(), Some(vz::GUARDADOS.into()), cx)))
+            .tooltip(crate::dica::dica(tr!("Arraste projetos para cá para escondê-los")))
+            .child(icone(if recolhido { "chevron-right" } else { "chevron-down" }).flex_none().size(px(14.)).text_color(t.apagado))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(v.nome.clone()))
+            .when(esperando, |d| {
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("vazio-espera:{g}")))
+                        .debug_selector(move || format!("vazio-espera:{g}"))
+                        .flex_none()
+                        .size(px(7.))
+                        .rounded_full()
+                        .bg(t.st_esperando)
+                        .with_animation(SharedString::from(format!("espera-vazio:{g}")), Animation::new(Duration::from_millis(1400)).repeat(), |d, delta| {
+                            let x = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+                            d.opacity(0.35 + 0.65 * x)
+                        }),
+                )
+            })
+            // quantos projetos estão guardados
+            .when(!v.filhos.is_empty(), |d| d.child(div().debug_selector(|| "guardados-quantos".into()).flex_none().text_size(px(12.)).text_color(t.apagado).child(v.filhos.len().to_string())));
+        let corpo = (!recolhido).then(|| {
+            let dentro: AnyElement = if v.filhos.is_empty() {
+                div()
+                    .debug_selector(move || format!("vazio-sem:{g}"))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(t.apagado)
+                    .child(tr!("Arraste projetos para cá para escondê-los"))
+                    .into_any_element()
+            } else {
+                let filhos: Vec<AnyElement> = v.filhos.iter().map(|f| self.sala(f, snap, agora, cx)).collect();
+                div().debug_selector(move || format!("vazio-dentro:{g}")).flex().flex_col().gap(px(6.)).children(filhos).into_any_element()
+            };
+            div()
+                .relative()
+                .flex_shrink(1.)
+                .min_h_0()
+                .child(
+                    div()
+                        .id("guardados-lista")
+                        .debug_selector(|| "guardados-lista".into())
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.guardados_rolagem)
+                        .px(px(6.))
+                        .pt(px(2.))
+                        .pb(px(6.))
+                        .drag_over::<ArrastoSala>(move |s, _, _, _| s.bg(t.selecionado))
+                        .on_drop(cx.listener(|this, a: &ArrastoSala, _, cx| this.mover_sala_para_vazio(a.id.clone(), Some(vz::GUARDADOS.into()), cx)))
+                        .child(dentro),
+                )
+                .child(div().absolute().inset_0().child(
+                    gpui_kit::component::scroll::Scrollbar::vertical(&self.guardados_rolagem)
+                        .id("guardados-barra")
+                        .mode(gpui_kit::component::scroll::ScrollbarMode::Hover)
+                        .viewport_from_layout(),
+                ))
+        });
+        div()
+            .debug_selector(|| "guardados".into())
+            .flex_none()
+            .flex()
+            .flex_col()
+            .max_h(gpui::relative(0.5))
+            .child(cabecalho)
+            .children(corpo)
+            .into_any_element()
+    }
+
     /// Botão direito (ou clique) num projeto vazio: Adicionar projeto aqui…, Clonar repositório aqui…, Recolher,
     /// Renomear…, Remover.
     pub(super) fn menu_do_vazio(&mut self, vazio_id: &str, x: f32, y: f32, cx: &mut Context<Self>) {
-        if !self.vazios.iter().any(|v| v.id == vazio_id) {
+        if vazio_id != vz::GUARDADOS && !self.vazios.iter().any(|v| v.id == vazio_id) {
             return;
         }
-        let recolhido = self.recolhidas.contains(vazio_id);
+        let recolhido = if vazio_id == vz::GUARDADOS { self.guardados_recolhidos() } else { self.recolhidas.contains(vazio_id) };
         let (id1, id2, id3, id4) = (vazio_id.to_string(), vazio_id.to_string(), vazio_id.to_string(), vazio_id.to_string());
         let id5 = vazio_id.to_string();
+        // os Guardados: só abrir ou recolher
+        if vazio_id == vz::GUARDADOS {
+            let itens = vec![ItemMenu::novo(if recolhido { tr!("Mostrar os projetos") } else { tr!("Recolher") }, self.agir(move |p, _, cx| {
+                p.alternar_sala(&id2);
+                cx.notify();
+            }))];
+            self.abrir_menu(x, y, itens, cx);
+            return;
+        }
         let itens = vec![
             ItemMenu::novo(tr!("Adicionar projeto aqui…"), self.agir(move |p, w, cx| p.adicionar_projeto_no_vazio(&id1, w, cx))),
             // o clone entra neste projeto vazio (`principal/clonar.rs`)
@@ -264,14 +388,21 @@ impl Principal {
             .vazios
             .iter()
             .filter(|v| atual.as_ref() != Some(&v.id))
+            .filter(|v| v.id != vz::GUARDADOS)
             .map(|v| {
                 let (sala, para) = (sala_id.to_string(), v.id.clone());
                 ItemMenu::novo(trf!("Mover para {vazio}", vazio = v.nome), self.agir(move |p, _, cx| p.mover_sala_para_vazio(sala, Some(para), cx)))
             })
             .collect();
-        if atual.is_some() {
+        // os Guardados por último (existam já ou não)
+        if atual.as_deref() != Some(vz::GUARDADOS) {
             let sala = sala_id.to_string();
-            itens.push(ItemMenu::novo(tr!("Tirar do projeto vazio"), self.agir(move |p, _, cx| p.mover_sala_para_vazio(sala, None, cx))));
+            itens.push(ItemMenu::novo(tr!("Mover para Guardados"), self.agir(move |p, _, cx| p.mover_sala_para_vazio(sala, Some(vz::GUARDADOS.into()), cx))));
+        }
+        if let Some(a) = &atual {
+            let sala = sala_id.to_string();
+            let rotulo = if a == vz::GUARDADOS { tr!("Tirar de Guardados") } else { tr!("Tirar do projeto vazio") };
+            itens.push(ItemMenu::novo(rotulo, self.agir(move |p, _, cx| p.mover_sala_para_vazio(sala, None, cx))));
         }
         if !itens.is_empty() {
             itens.insert(0, ItemMenu::Sep);
@@ -340,10 +471,23 @@ impl Principal {
     /// Põe o projeto no projeto vazio `para` (que abre) ou, com `None`, o tira (volta ao primeiro nível, ou para dentro
     /// da mãe pela pasta).
     pub(super) fn mover_sala_para_vazio(&mut self, sala_id: String, para: Option<String>, cx: &mut Context<Self>) {
+        // os Guardados nascem com o primeiro projeto posto neles, recolhidos
+        let guardar = para.as_deref() == Some(vz::GUARDADOS);
+        if guardar && !self.vazios.iter().any(|v| v.id == vz::GUARDADOS) {
+            // como estavam à vista: recolhidos (o normal) ou abertos, se o usuário abriu antes de existirem
+            let recolhidos = self.guardados_recolhidos();
+            self.vazios.push(vz::Vazio { id: vz::GUARDADOS.into(), nome: "Guardados".into(), salas: Vec::new() });
+            if recolhidos {
+                self.recolhidas.insert(vz::GUARDADOS.into());
+            } else {
+                self.recolhidas.remove(vz::GUARDADOS);
+            }
+        }
         if !vz::mover_sala(&mut self.vazios, &sala_id, para.as_deref()) {
             return;
         }
-        if let Some(v) = &para {
+        // guardar esconde: os Guardados não abrem (os outros projetos vazios abrem para mostrar o que entrou)
+        if let Some(v) = para.as_ref().filter(|_| !guardar) {
             self.recolhidas.remove(v);
         }
         self.gravar_vazios(cx);

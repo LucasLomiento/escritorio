@@ -416,6 +416,13 @@ pub fn e_executavel(p: &Path) -> bool {
     p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com"))
 }
 
+/// A data de `bin` (ou do que ele aponta, num link) é de depois de `desde`, com 2 s de folga (o relógio do arquivo e o
+/// da sessão)?
+pub(crate) fn claude_mudou(bin: &Path, desde: Ms) -> bool {
+    let quando = std::fs::metadata(bin).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    quando.is_some_and(|d| d.as_millis() as Ms > desde + 2_000)
+}
+
 impl Sessoes {
     pub fn novo(cfg: Config) -> Sessoes {
         let eventos = Eventos::novo();
@@ -687,6 +694,13 @@ impl Sessoes {
     /// O executável do Claude Code em uso.
     fn claude_bin(&self) -> PathBuf {
         trava(&self.int.claude_bin).clone()
+    }
+
+    /// O executável do Claude Code mudou (atualizado ou reinstalado: `npm install -g`, `claude update`) depois de
+    /// `desde`? Uma sessão aberta antes continua com a versão de antes (os modelos novos, por exemplo, não aparecem
+    /// nela) até abrir de novo. Lê só a data do arquivo.
+    pub fn claude_mudou_depois(&self, desde: Ms) -> bool {
+        claude_mudou(&self.claude_bin(), desde)
     }
 
     /// O executável do Claude Code; se o de agora não roda, procura de novo ([`Config::achar_claude`]) e fica com o

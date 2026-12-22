@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 pub const ARQUIVO: &str = "projetos-vazios.json";
 /// O nome mais comprido (o mesmo do nome de um projeto).
 pub const NOME_MAX: usize = 40;
+/// O grupo fixo no fim da barra lateral ("Guardados"), para esconder projetos: criado quando o primeiro projeto é
+/// arrastado para lá, recolhido; não se renomeia, não se remove e não muda de lugar.
+pub const GUARDADOS: &str = "guardados";
 const CHAVE: &str = "projetosVazios";
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -102,6 +105,11 @@ pub fn renomear(vazios: &mut [Vazio], id: &str, nome: &str) -> bool {
 }
 
 /// Tira o projeto vazio da lista; os de dentro voltam ao primeiro nível (nada é apagado). Devolve o que saiu.
+/// O nome que aparece: o dos Guardados no idioma ativo; o dos outros, o que o usuário deu.
+pub fn nome_visivel(id: &str, nome: &str) -> String {
+    if id == GUARDADOS { traducao::tr!("Guardados").to_string() } else { nome.to_string() }
+}
+
 pub fn remover(vazios: &mut Vec<Vazio>, id: &str) -> Option<Vazio> {
     let i = vazios.iter().position(|v| v.id == id)?;
     Some(vazios.remove(i))
@@ -218,7 +226,7 @@ pub fn itens_da_lateral(snap: &OfficeSnapshot, filtro: &Filtro, casa: Option<&st
                     topo = m;
                 }
                 if let Some(v) = vazio_membro(vazios, topo) {
-                    s.acima.insert(0, v.nome.clone());
+                    s.acima.insert(0, nome_visivel(&v.id, &v.nome));
                 }
                 ItemLateral::Sala(s)
             })
@@ -232,9 +240,13 @@ pub fn itens_da_lateral(snap: &OfficeSnapshot, filtro: &Filtro, casa: Option<&st
             None => fora.push(ItemLateral::Sala(s)),
         }
     }
-    let mut r: Vec<ItemLateral> =
-        vazios.iter().map(|v| ItemLateral::Vazio(VazioArvore { id: v.id.clone(), nome: v.nome.clone(), filhos: dentro.remove(v.id.as_str()).unwrap_or_default() })).collect();
+    let mut arvore_de = |v: &Vazio| ItemLateral::Vazio(VazioArvore { id: v.id.clone(), nome: nome_visivel(&v.id, &v.nome), filhos: dentro.remove(v.id.as_str()).unwrap_or_default() });
+    let mut r: Vec<ItemLateral> = vazios.iter().filter(|v| v.id != GUARDADOS).map(&mut arvore_de).collect();
     r.extend(fora);
+    // os Guardados embaixo de tudo
+    if let Some(g) = vazios.iter().find(|v| v.id == GUARDADOS) {
+        r.push(arvore_de(g));
+    }
     r
 }
 

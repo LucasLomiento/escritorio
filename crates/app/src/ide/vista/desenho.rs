@@ -186,6 +186,11 @@ impl Ide {
         let raiz = self.pasta_foco();
         self.desenhar_pasta(&raiz, 0, &mud, &pastas_mudadas, t, cx, &mut linhas, &mut ordem);
         self.ordem = ordem;
+        // o arquivo aberto por um link já tem a linha dele: a árvore rola até ela (só o necessário para que apareça)
+        if let Some(i) = self.revelar_em.take() {
+            self.rolagem_lado.scroll_to_item(i);
+            self.revelar = None;
+        }
         linhas
     }
 
@@ -202,6 +207,9 @@ impl Ide {
         let ativo = self.ativa().and_then(|i| self.abas.get(i)).filter(|a| a.diff.is_none()).map(|a| a.caminho.clone());
         for e in lista.clone() {
             let aberta = e.tipo == Tipo::Pasta && self.abertas.contains(&e.caminho);
+            if self.revelar.as_deref() == Some(e.caminho.as_str()) {
+                self.revelar_em.set(Some(out.len()));
+            }
             ordem.push(e.caminho.clone());
             if let Some(campo) = self.edicao.as_ref().filter(|x| x.tipo == TipoEdicao::Renomear && x.caminho.as_deref() == Some(e.caminho.as_str())).map(|x| x.campo.clone()) {
                 out.push(self.linha_campo(campo, nivel, t));
@@ -1138,10 +1146,10 @@ impl Render for Ide {
                     .flex_1()
                     .min_h_0()
                     .child(self.lado_com_alca(
-                        div()
+                        div().relative().size_full().child(div()
                             .id("ide-lado")
                             .size_full()
-                            .when(!em_busca && !em_git, |d| d.overflow_y_scroll().pt(px(4.)).pb(px(24.)))
+                            .when(!em_busca && !em_git, |d| d.overflow_y_scroll().track_scroll(&self.rolagem_lado).pt(px(4.)).pb(px(24.)))
                             .when(em_busca || em_git, |d| d.flex().flex_col())
                             .bg(t.painel)
                             .border_r_1()
@@ -1154,7 +1162,16 @@ impl Render for Ide {
                                     .on_drop(cx.listener(|this, a: &crate::ide::ArrastoArquivo, window, cx| this.soltar_na_arvore(a, window, cx)))
                                     .when(raiz_na_zona, |d| d.bg(t.painel.blend(t.foco.opacity(0.10))))
                             })
-                            .children(lado),
+                            .children(lado))
+                            // a barra de rolagem à vista (aparece com o mouse em cima ou rolando), que também se arrasta
+                            .when(!em_busca && !em_git, |d| d.child(
+                                div().absolute().inset_0().child(
+                                    gpui_kit::component::scroll::Scrollbar::vertical(&self.rolagem_lado)
+                                        .id("ide-lado-barra")
+                                        .mode(gpui_kit::component::scroll::ScrollbarMode::Hover)
+                                        .viewport_from_layout(),
+                                ),
+                            )),
                         &t,
                         cx,
                     ))

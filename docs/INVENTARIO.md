@@ -766,3 +766,58 @@ de fora.
   (antes, o texto passava de uma sessão para a outra). As imagens coladas não entram no rascunho.
 - Testes (`conversa/testes_fila.rs`): a mensagem na fila depois da conversa largada, o rascunho que volta e o que foi
   mandado que não volta. Não conferido com o app aberto.
+
+## Aviso de Claude Code atualizado (0.2.13)
+
+- Uma sessão aberta antes de o Claude Code ser atualizado (`npm install -g`, `claude update`) continua com a versão de
+  antes, e os modelos novos não aparecem no seletor dela (foi o caso do Opus 5.6, que veio no Claude Code 2.1.354).
+- `Sessoes::claude_mudou_depois`: a data do executável do Claude Code em uso é de depois da abertura da sessão (com 2 s
+  de folga). Só lê a data do arquivo, a cada 15 s, com a conversa à vista.
+- `app/src/conversa/claude_novo.rs`: na conversa nativa, em cima da caixa, "O Claude Code foi atualizado depois que esta
+  sessão abriu…", com "Reabrir agora" (`Sessoes::reabrir`: a mesma conversa, com a versão nova; espera o turno acabar)
+  e "Agora não" (esconde o aviso desta sessão). A sessão no modo terminal não mostra o aviso.
+- Testes: a data do executável (`o_claude_mudou_depois_da_sessao_pela_data_do_executavel`) e, na janela de teste da
+  GPUI, o aviso que aparece e some (`conversa/testes_claude_novo.rs`). Não conferido com o app aberto.
+
+## A árvore de arquivos com a barra de rolagem e o arquivo aberto revelado (0.2.14)
+
+- A árvore (e o Histórico, no mesmo painel) rolava só com a roda, sem nada que mostrasse que havia mais embaixo. Agora
+  tem a barra de rolagem do gpui-kit (`Scrollbar::vertical`, modo `Hover`: aparece com o mouse em cima ou rolando), que
+  também se arrasta, pelo `Ide::rolagem_lado` (`ScrollHandle`) do painel do lado. O Buscar e o Alterações têm a
+  rolagem deles e ficam como estavam.
+- Abrir um arquivo por um link (da conversa, do terminal, `Ide::abrir_caminho`) já abria as pastas até ele e o
+  selecionava, mas a árvore não rolava: um arquivo fundo ficava selecionado fora da vista. Agora o pedido fica em
+  `Ide::revelar` até a linha dele aparecer (as pastas carregam depois) e a árvore rola só o necessário para mostrá-la
+  (`scroll_to_item`), como o "revelar" do VS Code. Depois disso, rolar à mão não volta para ele.
+- Testes, na janela de teste da GPUI: a roda e a barra arrastada com o mouse (`ide/vista/testes_rolagem_arvore.rs`), o
+  arquivo da última pasta aberto por link à vista na árvore, e a roda na janela inteira com o painel de baixo aberto
+  (`principal/testes_ide_arvore.rs`). Não conferido com o app aberto.
+
+## Guardados no fim da barra lateral e a barra de rolagem da lista de projetos (0.2.15)
+
+- Com muitos projetos, a lista ficava cheia. `vazios::GUARDADOS`: um projeto vazio fixo ("Guardados", ícone de
+  arquivo), sempre embaixo de tudo (`vazios::itens_da_lateral` o põe no fim; enquanto não existe, `itens_da_lateral`
+  da principal mostra o cabeçalho vazio, onde se solta). Nasce no `projetos-vazios.json` com o primeiro projeto
+  arrastado para lá (ou "Mover para Guardados" no menu do projeto), recolhido, e não abre ao receber (guardar é para
+  esconder). Recolhido, mostra quantos projetos guarda e o ponto piscando de quem espera você lá dentro; o clique
+  mostra os de dentro. Não se arrasta para mudar de lugar, não se renomeia nem se remove; o menu dele só abre ou
+  recolhe. "Tirar de Guardados" no menu do projeto (ou arrastá-lo para o espaço vazio) o devolve ao primeiro nível.
+  Buscando, os guardados aparecem como os outros, com "Guardados /" no caminho.
+- A lista de projetos e agentes já rolava com a roda; agora tem a barra de rolagem à vista (`Scrollbar::vertical`,
+  modo `Hover`), que se arrasta, pelo `lateral_rolagem`.
+- Testes, na janela de teste da GPUI com o mouse (`principal/testes_guardados.rs`): arrastar para os Guardados, o
+  menu, Mover para / Tirar de, o ponto de quem espera, e a barra da lista arrastada. Não conferido com o app aberto.
+
+## Guardados fixos no pé da barra lateral, como as seções do VS Code (0.2.16)
+
+- Os Guardados saíram da lista de projetos: `Principal::painel_guardados` os desenha fixos embaixo da barra lateral,
+  como Estrutura do Código e Linha do Tempo no VS Code (a borda em cima, a seta, o nome e quantos projetos guardam; o
+  ponto piscando de quem espera você, recolhidos). O clique abre ou recolhe; soltar um projeto arrastado no cabeçalho
+  (ou na lista aberta) o guarda. Abertos, ocupam no máximo metade da altura e rolam à parte, com a barra deles
+  (`guardados_rolagem`); vazios e abertos, o aviso "Arraste projetos para cá para escondê-los".
+- Antes de existirem no arquivo, os Guardados são recolhidos e estar em `recolhidas` quer dizer que o usuário os abriu
+  (`guardados_recolhidos`); ao nascerem com o primeiro projeto, ficam como estavam à vista.
+- Ir até um agente que está nos Guardados (o teclado na barra lateral) rola a lista deles, não a de cima
+  (`agentes_guardados`).
+- Testes (`principal/testes_guardados.rs`): fixos no pé com poucos projetos, o aviso vazio, e 40 projetos guardados e
+  abertos em no máximo metade da altura, rolando sem mexer na lista de cima. Não conferido com o app aberto.
