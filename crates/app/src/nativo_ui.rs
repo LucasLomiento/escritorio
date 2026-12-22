@@ -10,7 +10,7 @@ use crate::markdown;
 use crate::tema::Tema;
 use gpui::prelude::FluentBuilder;
 use gpui::{div, px, svg, AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
-use nucleo::tipos::{AgentInfo, AgentKind, AgentStatus, Ms, NativoCache, NativoEstado, NativoModelo, PermissionRequestInfo};
+use nucleo::tipos::{AgentInfo, AgentKind, AgentStatus, Ms, NativoCache, NativoEstado, NativoModelo, PermissionRequestInfo, ShellJob};
 use std::rc::Rc;
 
 /// Ordem do Shift+Tab (como no Claude Code): o `bypassPermissions` fica de fora (só pedindo no menu, onde nem está).
@@ -264,6 +264,46 @@ pub fn agentes_rodando<'a>(agente: &str, agentes: &'a [AgentInfo]) -> Vec<&'a Ag
         .collect();
     v.sort_by_key(|a| a.started_at);
     v
+}
+
+/// As tarefas em segundo plano do agente e dos subagentes dele (Bash com `run_in_background` ou mandado para o fundo, e
+/// Monitor), rodando com ele trabalhando ou parado, na ordem em que começaram: as "background tasks" da extensão do VS
+/// Code. Um job visto em dois agentes conta uma vez.
+pub fn tarefas_rodando(agente: &str, agentes: &[AgentInfo]) -> Vec<ShellJob> {
+    let mut ids = vec![agente.to_string()];
+    let mut i = 0;
+    while i < ids.len() {
+        let pai = ids[i].clone();
+        for a in agentes {
+            if a.parent_id.as_deref() == Some(pai.as_str()) && !ids.contains(&a.id) {
+                ids.push(a.id.clone());
+            }
+        }
+        i += 1;
+    }
+    let mut vistos = std::collections::HashSet::new();
+    let mut v: Vec<ShellJob> = ids
+        .iter()
+        .filter_map(|id| agentes.iter().find(|a| &a.id == id))
+        .flat_map(|a| a.shells.iter().filter(|j| j.background).cloned())
+        .filter(|j| vistos.insert(j.id.clone()))
+        .collect();
+    v.sort_by(|a, b| a.started_at.cmp(&b.started_at).then_with(|| a.id.cmp(&b.id)));
+    v
+}
+
+/// O chip das tarefas: "● 2 tarefas", ao lado do dos agentes.
+pub fn rotulo_tarefas(n: usize) -> String {
+    trn!(n, "{n} tarefa", "{n} tarefas")
+}
+
+/// Há quanto tempo a tarefa roda: "40s", "3m", "1h05".
+pub fn tempo_da_tarefa(ms: i64) -> String {
+    if ms < 60_000 {
+        format!("{}s", (ms / 1000).max(0))
+    } else {
+        duracao_curta(ms)
+    }
 }
 
 /// O chip dos agentes: "● 2 agentes"; o ponto fica amarelo com algum esperando você.

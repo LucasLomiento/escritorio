@@ -558,3 +558,8 @@
 "Instalar só aqui" = "Install only here"
 "O Claude Code foi atualizado depois que esta sessão abriu. Reabra para usar a versão nova (com os modelos novos)." = "Claude Code was updated after this session opened. Reopen it to use the new version (with the new models)."
 "Agora não" = "Not now"
+"{n} tarefa" = "{n} task"
+"{n} tarefas" = "{n} tasks"
+"Tarefas em segundo plano · clique para ver a lista" = "Background tasks · click to see the list"
+"Tarefas em segundo plano" = "Background tasks"
+"Monitor" = "Monitor"

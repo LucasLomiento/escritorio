@@ -613,6 +613,26 @@ impl Conversa {
                     .child(rotulo),
             );
         }
+        // as tarefas em segundo plano (Bash e Monitor, dele e dos subagentes): "● 2 tarefas", como o dos agentes; o
+        // clique mostra a lista
+        let tarefas = self.agente.as_ref().map(|a| nu::tarefas_rodando(&a.id, &self.agentes).len()).unwrap_or(0);
+        if tarefas > 0 && !fim {
+            let rotulo = if aperto >= 2 { tarefas.to_string() } else { nu::rotulo_tarefas(tarefas) };
+            esquerda = esquerda.child(
+                chip("nat-tarefas", t)
+                    .border_1()
+                    .border_color(t.linha)
+                    .rounded_full()
+                    .text_color(t.apagado)
+                    .tooltip(crate::dica::dica(tr!("Tarefas em segundo plano · clique para ver a lista")))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.menu = if this.menu == Some("tarefas") { None } else { Some("tarefas") };
+                        cx.notify();
+                    }))
+                    .child(ponto(t.st_shell))
+                    .child(rotulo),
+            );
+        }
         // o modelo usado de verdade e o esforço ("Opus 5.5 Alto"); o clique abre o seletor
         if (est.modelo.is_some() || est.modelo_servido.is_some() || !est.modelos.is_empty()) && aperto < 3 && !fim {
             let esforco = nu::esforco_do_chip(est).filter(|_| aperto < 2);
@@ -836,6 +856,38 @@ impl Conversa {
                             }))
                             .child(div().flex().items_center().gap(px(6.)).child(icone("power", 13., t.apagado)).child(div().text_color(t.texto).child(tr!("Desligar o Remote Control")))),
                     )
+                    .into_any_element()
+            }
+            "tarefas" => {
+                let lista = self.agente.as_ref().map(|a| nu::tarefas_rodando(&a.id, &self.agentes)).unwrap_or_default();
+                let agora = crate::escritorio::agora_ms();
+                caixa
+                    .left(px(14.))
+                    .child(div().px(px(10.)).py(px(4.)).text_size(px(11.5)).text_color(t.apagado).child(tr!("Tarefas em segundo plano")))
+                    .children(lista.into_iter().map(|j| {
+                        let monitor = j.kind == nucleo::tipos::ShellKind::Monitor;
+                        let rotulo = Some(j.label.trim().to_string()).filter(|s| !s.is_empty()).or_else(|| j.command.clone()).unwrap_or_else(|| if monitor { tr!("Monitor").into() } else { tr!("Comando").into() });
+                        // o comando inteiro embaixo, se o rótulo é a descrição dele
+                        let comando = j.command.clone().map(|c| c.trim().to_string()).filter(|c| !c.is_empty() && *c != rotulo);
+                        let tempo = nu::tempo_da_tarefa(agora - j.started_at);
+                        div()
+                            .id(SharedString::from(format!("menu:tarefa:{}", j.id)))
+                            .debug_selector(move || format!("nat-tarefa:{}", j.id))
+                            .flex()
+                            .flex_col()
+                            .px(px(10.))
+                            .py(px(5.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(icone(if monitor { "activity" } else { "terminal" }, 13., t.st_shell))
+                                    .child(div().flex_1().min_w_0().truncate().text_color(t.texto).child(rotulo))
+                                    .child(div().flex_none().text_size(px(11.5)).text_color(t.apagado).child(tempo)),
+                            )
+                            .children(comando.map(|c| div().pl(px(19.)).min_w_0().truncate().font_family("Lilex").text_size(px(11.)).text_color(t.apagado).child(c)))
+                    }))
                     .into_any_element()
             }
             "agentes" => {

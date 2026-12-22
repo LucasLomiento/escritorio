@@ -387,3 +387,47 @@ fn cartao_de_muitas_perguntas_rola_e_cabe_na_tela(cx: &mut TestAppContext) {
     }
     assert_eq!(c.read_with(vcx, |c, _| c.marcadas.1.len()), 4);
 }
+
+fn tarefa(id: &str, rotulo: &str, comando: Option<&str>, background: bool, kind: nucleo::tipos::ShellKind) -> nucleo::tipos::ShellJob {
+    nucleo::tipos::ShellJob { id: id.into(), label: rotulo.into(), command: comando.map(String::from), started_at: crate::escritorio::agora_ms() - 125_000, background, kind }
+}
+
+#[gpui::test]
+fn chip_das_tarefas_em_segundo_plano(cx: &mut TestAppContext) {
+    use nucleo::tipos::ShellKind;
+    let (c, vcx) = janela(cx, estado());
+    assert!(!tem(vcx, "nat-tarefas"), "sem tarefa, sem chip");
+    // a dele em segundo plano (a em primeiro plano não conta), o Monitor de um subagente, a que um subagente já
+    // concluído deixou rodando e a mesma tarefa vista nos dois (conta uma vez)
+    c.update(vcx, |c, _| {
+        for a in &mut c.agentes {
+            match a.id.as_str() {
+                "eu" => a.shells = vec![tarefa("t1", "npm test", Some("npm test -- --watch"), true, ShellKind::Shell), tarefa("t0", "ls", Some("ls"), false, ShellKind::Shell)],
+                "sub1" => a.shells = vec![tarefa("m1", "log do servidor", None, true, ShellKind::Monitor), tarefa("t1", "npm test", None, true, ShellKind::Shell)],
+                _ => a.shells = vec![tarefa("t2", "cargo build", None, true, ShellKind::Shell)],
+            }
+        }
+    });
+    redesenhar(vcx);
+    let ids: Vec<String> = c.read_with(vcx, |c, _| crate::nativo_ui::tarefas_rodando("eu", &c.agentes).into_iter().map(|j| j.id).collect());
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    assert!(ids.contains(&"t1".into()) && ids.contains(&"m1".into()) && ids.contains(&"t2".into()));
+    assert_eq!(crate::nativo_ui::rotulo_tarefas(3), "3 tarefas");
+    assert_eq!(crate::nativo_ui::rotulo_tarefas(1), "1 tarefa");
+    assert_eq!(crate::nativo_ui::tempo_da_tarefa(40_000), "40s");
+    // ao lado do dos agentes, antes do modelo
+    assert!(tem(vcx, "nat-tarefas"));
+    let x = |vcx: &mut VisualTestContext, s: &str| caixa(vcx, s.into()).left();
+    assert!(x(vcx, "nat-agentes") < x(vcx, "nat-tarefas") && x(vcx, "nat-tarefas") < x(vcx, "nat-modelo"));
+    // o clique mostra a lista, com cada uma
+    clicar(vcx, "nat-tarefas");
+    assert!(tem(vcx, "nat-menu:tarefas"));
+    for s in ["nat-tarefa:t1", "nat-tarefa:m1", "nat-tarefa:t2"] {
+        assert!(tem(vcx, s), "falta {s}");
+    }
+    assert!(!tem(vcx, "nat-tarefa:t0"));
+    // acabaram todas: o chip e a lista somem
+    c.update(vcx, |c, _| c.agentes.iter_mut().for_each(|a| a.shells.clear()));
+    redesenhar(vcx);
+    assert!(!tem(vcx, "nat-tarefas") && !tem(vcx, "nat-menu:tarefas"));
+}

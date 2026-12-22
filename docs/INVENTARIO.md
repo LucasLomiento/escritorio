@@ -821,3 +821,17 @@ de fora.
   (`agentes_guardados`).
 - Testes (`principal/testes_guardados.rs`): fixos no pé com poucos projetos, o aviso vazio, e 40 projetos guardados e
   abertos em no máximo metade da altura, rolando sem mexer na lista de cima. Não conferido com o app aberto.
+
+## Chip das tarefas em segundo plano na conversa (0.2.17)
+
+- Na barra da caixa da conversa nativa, ao lado do "● 2 agentes", o "● 2 tarefas" (o ponto na cor do shell), como as
+  "background tasks" da extensão do VS Code: os Bash em segundo plano (`run_in_background` ou mandados para o fundo) e
+  os Monitor do agente e dos subagentes dele (`nativo_ui::tarefas_rodando`; um job visto em dois conta uma vez; os em
+  primeiro plano não contam). Aparece com ele trabalhando ou parado (antes só se via "esperando o shell" depois do fim
+  do turno). Com a barra apertada, só o número.
+- O clique abre a lista "Tarefas em segundo plano": o ícone (terminal ou monitor), o rótulo, há quanto tempo roda e,
+  embaixo, o comando inteiro quando o rótulo é a descrição dele. A lista some com a última tarefa. Sem botão de parar:
+  quem para a tarefa é o Claude Code (TaskStop).
+- Os dados vêm do rastreador de shells do núcleo (`nucleo/src/shells.rs`), que já existia.
+- Teste na janela de teste da GPUI (`chip_das_tarefas_em_segundo_plano`): a contagem (sem a de primeiro plano, sem
+  repetir), a posição do chip, a lista com cada uma e o chip sumindo. Não conferido com o app aberto.
