@@ -807,3 +807,17 @@ de fora.
   modo `Hover`), que se arrasta, pelo `lateral_rolagem`.
 - Testes, na janela de teste da GPUI com o mouse (`principal/testes_guardados.rs`): arrastar para os Guardados, o
   menu, Mover para / Tirar de, o ponto de quem espera, e a barra da lista arrastada. Não conferido com o app aberto.
+
+## Guardados fixos no pé da barra lateral, como as seções do VS Code (0.2.16)
+
+- Os Guardados saíram da lista de projetos: `Principal::painel_guardados` os desenha fixos embaixo da barra lateral,
+  como Estrutura do Código e Linha do Tempo no VS Code (a borda em cima, a seta, o nome e quantos projetos guardam; o
+  ponto piscando de quem espera você, recolhidos). O clique abre ou recolhe; soltar um projeto arrastado no cabeçalho
+  (ou na lista aberta) o guarda. Abertos, ocupam no máximo metade da altura e rolam à parte, com a barra deles
+  (`guardados_rolagem`); vazios e abertos, o aviso "Arraste projetos para cá para escondê-los".
+- Antes de existirem no arquivo, os Guardados são recolhidos e estar em `recolhidas` quer dizer que o usuário os abriu
+  (`guardados_recolhidos`); ao nascerem com o primeiro projeto, ficam como estavam à vista.
+- Ir até um agente que está nos Guardados (o teclado na barra lateral) rola a lista deles, não a de cima
+  (`agentes_guardados`).
+- Testes (`principal/testes_guardados.rs`): fixos no pé com poucos projetos, o aviso vazio, e 40 projetos guardados e
+  abertos em no máximo metade da altura, rolando sem mexer na lista de cima. Não conferido com o app aberto.

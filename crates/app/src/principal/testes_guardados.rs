@@ -81,6 +81,15 @@ fn arrastar_para_os_guardados_esconde_o_projeto(cx: &mut TestAppContext) {
         assert!(caixa(vcx, s.into()).bottom() <= caixa(vcx, g.clone()).top(), "{s} fica em cima dos Guardados");
     }
     assert!(!tem(vcx, "guardados-quantos"));
+    // fixos no pé da barra lateral, como as seções do VS Code, mesmo com poucos projetos
+    let (gb, lat) = (caixa(vcx, "guardados".into()), caixa(vcx, "lateral".into()));
+    assert!((gb.bottom() - lat.bottom()).abs() < px(2.), "os Guardados ficam no pé: {gb:?} em {lat:?}");
+    assert!(caixa(vcx, "lista-de-salas".into()).bottom() <= gb.top());
+    // vazios e abertos: o aviso de arrastar
+    clicar(vcx, &g);
+    assert!(tem(vcx, &format!("vazio-sem:{GUARDADOS}")));
+    clicar(vcx, &g);
+    assert!(!tem(vcx, &format!("vazio-sem:{GUARDADOS}")));
 
     // arrastar a Loja para lá: some da lista, os Guardados ficam recolhidos com 1 e o arquivo guarda
     let (de, ate) = (caixa(vcx, "sala:loja".into()).center(), caixa(vcx, g.clone()).center());
@@ -116,6 +125,43 @@ fn arrastar_para_os_guardados_esconde_o_projeto(cx: &mut TestAppContext) {
     clicar(vcx, "menu:Tirar de Guardados");
     assert_eq!(guardadas(&p, vcx), ["site"]);
     assert!(caixa(vcx, "sala:loja".into()).bottom() <= caixa(vcx, g.clone()).top());
+}
+
+#[gpui::test]
+fn muitos_guardados_abertos_ocupam_ate_metade_e_rolam_a_parte(cx: &mut TestAppContext) {
+    let base = tempfile::tempdir().unwrap();
+    let mut s = snapshot(base.path(), &["ag1"]);
+    for i in 0..40 {
+        let d = base.path().join(format!("p{i:02}"));
+        std::fs::create_dir_all(&d).unwrap();
+        s.rooms.push(sala(&format!("p{i:02}"), &d, i + 1));
+    }
+    let (p, vcx) = janela(cx, s, Lugar::Embaixo);
+    let dados = tempfile::tempdir().unwrap();
+    limpar(&p, vcx, dados.path());
+    p.update(vcx, |p, cx| {
+        for i in 0..40 {
+            p.mover_sala_para_vazio(format!("p{i:02}"), Some(GUARDADOS.into()), cx);
+        }
+        p.alternar_sala(GUARDADOS);
+    });
+    redesenhar(vcx);
+    let (gb, lat) = (caixa(vcx, "guardados".into()), caixa(vcx, "lateral".into()));
+    assert!(gb.size.height <= lat.size.height / 2. + px(1.), "no máximo metade: {gb:?} em {lat:?}");
+    assert!((gb.bottom() - lat.bottom()).abs() < px(2.));
+    assert!(tem(vcx, "sala:sala"), "a lista de cima continua à vista");
+    // a lista dos Guardados rola sozinha (a de cima fica onde estava)
+    let lista = caixa(vcx, "guardados-lista".into());
+    let (antes, cima) = (caixa(vcx, "sala:p00".into()), caixa(vcx, "sala:sala".into()));
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: lista.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-300.))),
+        modifiers: Modifiers::none(),
+        ..Default::default()
+    });
+    redesenhar(vcx);
+    assert!(caixa(vcx, "sala:p00".into()).top() < antes.top() - px(150.), "os Guardados não rolaram");
+    assert_eq!(caixa(vcx, "sala:sala".into()).top(), cima.top());
 }
 
 #[gpui::test]

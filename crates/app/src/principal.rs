@@ -304,6 +304,9 @@ pub struct Principal {
     lateral_rolagem: gpui::ScrollHandle,
     /// Onde cada agente da barra lateral foi desenhado no último quadro: as setas rolam a lista até o escolhido.
     linhas_lateral: Rc<std::cell::RefCell<std::collections::HashMap<String, gpui::Bounds<gpui::Pixels>>>>,
+    /// A rolagem dos Guardados (fixos embaixo da barra lateral) e os agentes que estão neles no último quadro.
+    guardados_rolagem: gpui::ScrollHandle,
+    agentes_guardados: std::cell::RefCell<HashSet<String>>,
     rolagem_no_arrasto: f32,
     rolando_no_arrasto: bool,
     feed_visto: std::cell::Cell<usize>,
@@ -345,6 +348,11 @@ pub struct Principal {
     #[cfg(test)]
     sessoes_pedidas_no_teste: Vec<outras_ias_ui::PedidoDeSessao>,
     _subs: Vec<Subscription>,
+}
+
+/// Os ids dos agentes de uma sala da barra lateral e dos subprojetos dela.
+fn agentes_da_arvore(s: &modelo::SalaArvore) -> Vec<String> {
+    s.grupo.agentes.iter().map(|a| a.id.clone()).chain(s.filhos.iter().flat_map(agentes_da_arvore)).collect()
 }
 
 impl Principal {
@@ -513,6 +521,8 @@ impl Principal {
             feed_rolagem: gpui::ScrollHandle::new(),
             lateral_rolagem: gpui::ScrollHandle::new(),
             linhas_lateral: Rc::default(),
+            guardados_rolagem: gpui::ScrollHandle::new(),
+            agentes_guardados: Default::default(),
             rolagem_no_arrasto: 0.,
             rolando_no_arrasto: false,
             feed_visto: std::cell::Cell::new(0),
@@ -958,9 +968,17 @@ impl Principal {
         let t = Tema::global(cx).clone();
         let filtro = modelo::Filtro { consulta: self.consulta.clone(), ..Default::default() };
         // os subprojetos (as salas com a pasta dentro da de outra) ficam dentro dela; os projetos vazios em cima
-        let itens = self.itens_da_lateral(snap, &filtro);
+        let mut itens = self.itens_da_lateral(snap, &filtro);
         *self.maes_lateral.borrow_mut() = std::rc::Rc::new(crate::ordem_lateral::maes(&itens));
+        // os Guardados saem da lista: ficam fixos embaixo (`painel_guardados`)
+        let guardados = itens
+            .iter()
+            .position(|i| matches!(i, crate::vazios::ItemLateral::Vazio(v) if v.id == crate::vazios::GUARDADOS))
+            .map(|i| itens.remove(i))
+            .and_then(|i| if let crate::vazios::ItemLateral::Vazio(v) = i { Some(v) } else { None });
+        *self.agentes_guardados.borrow_mut() = guardados.as_ref().map(|v| v.filhos.iter().flat_map(agentes_da_arvore).collect()).unwrap_or_default();
         let salas: Vec<AnyElement> = itens.iter().map(|i| self.item_da_lateral(i, snap, agora, cx)).collect();
+        let guardados = guardados.map(|v| self.painel_guardados(&v, snap, agora, cx));
         div()
             .flex()
             .flex_col()
@@ -1065,6 +1083,7 @@ impl Principal {
                     .mode(gpui_kit::component::scroll::ScrollbarMode::Hover)
                     .viewport_from_layout(),
             )))
+            .children(guardados)
             // a borda direita puxa a largura (guardada ao soltar)
             .child(self.alca_lateral(&t, cx))
     }
@@ -1072,7 +1091,8 @@ impl Principal {
     /// Rola a lista de salas o mínimo para o agente ficar à vista (com folga), pelo lugar dele no último quadro.
     fn revelar_na_lateral(&self, id: &str) {
         let Some(linha) = self.linhas_lateral.borrow().get(id).copied() else { return };
-        let r = &self.lateral_rolagem;
+        // o agente nos Guardados rola a lista deles
+        let r = if self.agentes_guardados.borrow().contains(id) { &self.guardados_rolagem } else { &self.lateral_rolagem };
         let lista = r.bounds();
         // em cima, a folga deixa à vista o nome da sala do primeiro agente dela
         let (topo, fundo) = (f32::from(lista.top()) + 44., f32::from(lista.bottom()) - 12.);
