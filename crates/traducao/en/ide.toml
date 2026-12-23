@@ -570,3 +570,16 @@
 "Recolher a saída" = "Collapse output"
 "argumento que um arquivo em lotes não recebe" = "argument that a batch file can't take"
 "O ▶ na barra das abas ({ide_run_file}) roda o arquivo aberto (Python, JavaScript, TypeScript, shell, PowerShell…), com a saída embaixo dos editores; clique nela para digitar no programa. Numa página HTML, o botão abre o navegador, e a página recarrega quando você salva. No package.json, ele lista os scripts do projeto." = "The ▶ in the tab bar ({ide_run_file}) runs the open file (Python, JavaScript, TypeScript, shell, PowerShell…), with its output below the editors; click the output to type into the program. On an HTML page, the button opens the browser, and the page reloads when you save. In package.json, it lists the project scripts."
+
+[ide/vista/localizar.rs]
+"Expressão inválida" = "Invalid expression"
+"? de {n}" = "? of {n}"
+"Selecione o trecho onde buscar e ligue de novo." = "Select the text to search in, then turn this on again."
+"Substituir (Ctrl+H)" = "Replace (Ctrl+H)"
+"Palavra inteira (Alt+W)" = "Match Whole Word (Alt+W)"
+"Expressão regular (Alt+R; grupos na troca: $1, ${nome})" = "Use Regular Expression (Alt+R; groups in the replacement: $1, ${nome})"
+"Ocorrência anterior (Shift+Enter, Shift+F3)" = "Previous Match (Shift+Enter, Shift+F3)"
+"Próxima ocorrência (Enter, F3)" = "Next Match (Enter, F3)"
+"Buscar na seleção (Alt+L)" = "Find in Selection (Alt+L)"
+"Substituir (Enter)" = "Replace (Enter)"
+"Substituir tudo (Ctrl+Alt+Enter)" = "Replace All (Ctrl+Alt+Enter)"

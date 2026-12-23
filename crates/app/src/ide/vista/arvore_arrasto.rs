@@ -6,6 +6,10 @@
 //! nela mesma, soltar onde já está não faz nada e tudo passa pela trava de escrita (`escrita.rs`): nada sai da sala.
 //! Depois de mover, as abas seguem o caminho novo (com o texto não salvo), os servidores de linguagem ficam sabendo e
 //! o git é relido.
+//!
+//! Arquivos e pastas arrastados de fora (o Explorador do Windows, o Finder, o Nautilus) chegam do mesmo jeito: a pasta
+//! embaixo do mouse fica realçada e, ao soltar, eles são copiados para ela como no Colar (nome repetido ganha um nome
+//! livre, `nome-1.ext`), como no VS Code.
 
 use super::*;
 use gpui::DragMoveEvent;
@@ -98,7 +102,14 @@ impl Ide {
         self.arrasto_arvore.no_fundo = daqui && ev.bounds.contains(&ev.event.position);
         self.arrasto_arvore.linha = None;
         let itens = ev.drag(cx).da_arvore.as_ref().map(|(_, i)| i.clone()).unwrap_or_default();
-        cx.defer_in(window, move |this, window, cx| this.decidir_alvo(&itens, window, cx));
+        cx.defer_in(window, move |this, window, cx| this.decidir_alvo(&itens, false, window, cx));
+    }
+
+    /// Arquivos de fora passando pela árvore: como o arrasto de dentro, mas sempre copiando.
+    pub(super) fn de_fora_no_fundo(&mut self, ev: &DragMoveEvent<gpui::ExternalPaths>, window: &mut Window, cx: &mut Context<Self>) {
+        self.arrasto_arvore.no_fundo = ev.bounds.contains(&ev.event.position);
+        self.arrasto_arvore.linha = None;
+        cx.defer_in(window, move |this, window, cx| this.decidir_alvo(&[], true, window, cx));
     }
 
     /// O mouse do arrasto está em cima da linha `c`: a pasta dela (ou a do arquivo) é o destino.
@@ -111,8 +122,9 @@ impl Ide {
     }
 
     /// Depois do movimento: o destino é a linha embaixo do mouse ou, no vazio, a pasta de cima; fora da árvore, nenhum.
-    /// Parado numa pasta fechada, ela abre depois de `ABRIR_PASTA_MS`.
-    fn decidir_alvo(&mut self, itens: &[String], window: &mut Window, cx: &mut Context<Self>) {
+    /// Parado numa pasta fechada, ela abre depois de `ABRIR_PASTA_MS`. `de_fora`: arquivos de fora da janela (vão
+    /// copiados para qualquer pasta da sala).
+    fn decidir_alvo(&mut self, itens: &[String], de_fora: bool, window: &mut Window, cx: &mut Context<Self>) {
         let linha = self.arrasto_arvore.linha.take();
         let (dir, fechada) = match (self.arrasto_arvore.no_fundo, linha) {
             (false, _) => (None, None),
@@ -124,7 +136,7 @@ impl Ide {
             m.control || m.alt
         };
         let alvo = dir.map(|d| {
-            let vale = conferir(&so_os_de_cima(itens), &d, copiar).is_ok() && resolver_dentro(&self.raiz, &d).is_some_and(|p| p.is_dir());
+            let vale = (de_fora || conferir(&so_os_de_cima(itens), &d, copiar).is_ok()) && resolver_dentro(&self.raiz, &d).is_some_and(|p| p.is_dir());
             (d, vale)
         });
         let e = &mut self.arrasto_arvore;
@@ -183,6 +195,16 @@ impl Ide {
         }
         let m = window.modifiers();
         self.levar(itens.clone(), dir, m.control || m.alt, cx);
+        cx.notify();
+    }
+
+    /// Soltou arquivos de fora na árvore: vão copiados para o destino marcado, como no Colar.
+    pub(super) fn soltar_de_fora(&mut self, p: &gpui::ExternalPaths, cx: &mut Context<Self>) {
+        let alvo = self.arrasto_arvore.alvo.take();
+        self.limpar_arrasto_arvore();
+        if let Some((dir, true)) = alvo {
+            self.copiar_de_fora(p.paths().to_vec(), dir, cx);
+        }
         cx.notify();
     }
 

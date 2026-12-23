@@ -235,7 +235,7 @@ impl Ide {
                 Tipo::Arquivo => icones::de_arquivo(&e.nome, 16., t.escuro).into_any_element(),
                 Tipo::Link => ico("link").flex_none().size(px(16.)).text_color(t.icone).into_any_element(),
             };
-            let (c1, c2, c3) = (e.caminho.clone(), e.caminho.clone(), e.caminho.clone());
+            let (c1, c2, c3, c4) = (e.caminho.clone(), e.caminho.clone(), e.caminho.clone(), e.caminho.clone());
             let tipo = e.tipo;
             // arrastando itens da árvore: a pasta onde cairiam e o que está dentro dela (como no VS Code)
             let na_zona = self.zona_do_arrasto().filter(|z| *z != self.pasta_foco()).is_some_and(|z| e.caminho == z || e.caminho.starts_with(&format!("{z}/")));
@@ -289,6 +289,12 @@ impl Ide {
                     .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<crate::ide::ArrastoArquivo>, _, _| {
                         if ev.bounds.contains(&ev.event.position) {
                             this.arrasto_na_linha(&c3, tipo);
+                        }
+                    }))
+                    // e arquivos de fora (o Explorador): vão copiados para lá
+                    .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, _| {
+                        if ev.bounds.contains(&ev.event.position) {
+                            this.arrasto_na_linha(&c4, tipo);
                         }
                     }))
                     .into_any_element(),
@@ -820,6 +826,8 @@ impl Ide {
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| this.menu_editor(f32::from(ev.position.x), f32::from(ev.position.y), cx)))
                 // os comandos de edição do VS Code (Ctrl+/, Alt+↑/↓, Ctrl+D…) e a seleção em coluna com o botão do meio
                 .map(|d| self.comandos_no_editor(d, ed, &a.caminho, a.diff.is_none(), cx))
+                // a busca no arquivo (Ctrl+F, Ctrl+H) como a do VS Code (`localizar.rs`)
+                .map(|d| self.localizar_no_editor(d, ed, a.diff.is_none(), cx))
                 .child(
                     Editor::new(ed)
                         .appearance(false)
@@ -837,6 +845,7 @@ impl Ide {
                 )
                 // "Mostrar autor das linhas": o autor da linha do cursor no fim dela (`git_aba/blame.rs`)
                 .children(if a.diff.is_none() { self.autor_da_linha_el(&a.caminho, ed, t, cx) } else { None })
+                .children(self.localizar_el(ed, t, cx))
                 .into_any_element(),
             Vista::Diff(st, ra, rd) => div()
                 .size_full()
@@ -1160,6 +1169,9 @@ impl Render for Ide {
                                     // arrastar itens da árvore para uma pasta dela (no vazio: a pasta de cima)
                                     .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::ide::ArrastoArquivo>, window, cx| this.arrasto_no_fundo(ev, window, cx)))
                                     .on_drop(cx.listener(|this, a: &crate::ide::ArrastoArquivo, window, cx| this.soltar_na_arvore(a, window, cx)))
+                                    // arquivos e pastas de fora (o Explorador): copiados para a pasta embaixo do mouse
+                                    .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<gpui::ExternalPaths>, window, cx| this.de_fora_no_fundo(ev, window, cx)))
+                                    .on_drop(cx.listener(|this, p: &gpui::ExternalPaths, _, cx| this.soltar_de_fora(p, cx)))
                                     .when(raiz_na_zona, |d| d.bg(t.painel.blend(t.foco.opacity(0.10))))
                             })
                             .children(lado))

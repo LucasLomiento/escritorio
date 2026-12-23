@@ -31,6 +31,7 @@ mod github_lateral;
 mod grupos;
 mod lado;
 mod lembrar;
+pub(crate) mod localizar;
 mod lsp;
 mod nao_salvos;
 mod provisoria;
@@ -45,6 +46,8 @@ mod testes_arvore;
 mod testes_rolagem_arvore;
 #[cfg(test)]
 mod testes_comandos;
+#[cfg(test)]
+mod testes_localizar;
 #[cfg(test)]
 mod testes_git;
 #[cfg(test)]
@@ -257,6 +260,8 @@ pub struct Ide {
     /// O Ctrl+D em andamento (as ocorrências já com cursor) e a seleção em coluna com o botão do meio
     /// (`comandos_editor.rs`).
     ocorrencias: Option<comandos_editor::Ocorrencias>,
+    /// A busca no arquivo (Ctrl+F, Ctrl+H).
+    localizar: Option<localizar::Localizar>,
     coluna: Option<comandos_editor::Coluna>,
     recortados: Option<Vec<String>>,
     busca: Option<Busca>,
@@ -478,6 +483,7 @@ impl Ide {
             ordem: Vec::new(),
             edicao: None,
             ocorrencias: None,
+            localizar: None,
             coluna: None,
             recortados: None,
             busca: None,
@@ -1135,7 +1141,7 @@ impl Ide {
         let lang = linguagem(&rel);
         let texto = t.clone();
         let quebra = crate::preferencias::Preferencias::global(cx).quebra_de_linha;
-        let ed = cx.new(|cx| EditorState::new(window, cx).language(lang).line_number(true).folding(true).soft_wrap(quebra).indent_guides(true).default_value(texto));
+        let ed = cx.new(|cx| EditorState::new(window, cx).language(lang).line_number(true).folding(true).soft_wrap(quebra).indent_guides(true).searchable(false).default_value(texto));
         if let Some((l, c)) = aba.ir_para.take() {
             ed.update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(l.saturating_sub(1), c.saturating_sub(1)), window, cx));
         }
@@ -1623,16 +1629,8 @@ impl Ide {
         let mut novos = Vec::new();
         match cx.read_from_clipboard().map(|i| terminal::colagem::o_que_colar(&i)) {
             Some(terminal::colagem::Colagem::Caminhos(caminhos)) => {
-                for p in caminhos {
-                    match escrita::copiar_para(&self.raiz, &p, &dir) {
-                        Ok(n) => novos.push(n),
-                        Err(e) => {
-                            let nome = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string());
-                            self.aviso(trf!("Não copiou {nome}: {e}", nome, e));
-                            break;
-                        }
-                    }
-                }
+                self.copiar_de_fora(caminhos.into_iter().collect(), dir, cx);
+                return;
             }
             Some(terminal::colagem::Colagem::Imagem(img)) => {
                 let criada = crate::colagem::para_gravar(&img).and_then(|(ext, bytes)| {
@@ -1646,6 +1644,30 @@ impl Ide {
             }
             _ => self.nota(tr!("Nada para colar: recorte itens, ou copie arquivos ou uma imagem.").into()),
         }
+        self.mostrar_chegados(novos, dir, cx);
+        cx.notify();
+    }
+
+    /// Copia arquivos e pastas de fora (os copiados no Explorador, ou os soltos na árvore) para dentro de `dir`, com
+    /// um nome livre se o nome já existe lá; para no primeiro que falhar.
+    fn copiar_de_fora(&mut self, caminhos: Vec<std::path::PathBuf>, dir: String, cx: &mut Context<Self>) {
+        let mut novos = Vec::new();
+        for p in caminhos {
+            match escrita::copiar_para(&self.raiz, &p, &dir) {
+                Ok(n) => novos.push(n),
+                Err(e) => {
+                    let nome = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string());
+                    self.aviso(trf!("Não copiou {nome}: {e}", nome, e));
+                    break;
+                }
+            }
+        }
+        self.mostrar_chegados(novos, dir, cx);
+        cx.notify();
+    }
+
+    /// O que chegou em `dir` (colado ou solto) aparece: a pasta abre e os itens ficam selecionados.
+    fn mostrar_chegados(&mut self, novos: Vec<String>, dir: String, cx: &mut Context<Self>) {
         if !novos.is_empty() {
             // a pasta abre para mostrar o que chegou, já selecionado
             if !dir.is_empty() {

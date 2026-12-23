@@ -835,3 +835,35 @@ de fora.
 - Os dados vêm do rastreador de shells do núcleo (`nucleo/src/shells.rs`), que já existia.
 - Teste na janela de teste da GPUI (`chip_das_tarefas_em_segundo_plano`): a contagem (sem a de primeiro plano, sem
   repetir), a posição do chip, a lista com cada uma e o chip sumindo. Não conferido com o app aberto.
+
+## Busca no arquivo como a do VS Code, arquivos de fora soltos na árvore e a caixa da conversa sempre à vista (0.2.18)
+
+- Busca no arquivo (`ide/vista/localizar.rs`), no lugar do painel do gpui-kit (o editor nasce com `searchable(false)`
+  e o Ctrl+F e o Ctrl+H sobem até a IDE): digitando, o editor já vai à primeira ocorrência a partir do cursor e a
+  seleciona; Enter e F3 vão à próxima, Shift+Enter e Shift+F3 à anterior, dando a volta. Aa (Alt+C), palavra inteira
+  (Alt+W), expressão regular (Alt+R, com `$1` e `${nome}` na troca; a busca do projeto, `ide/busca.rs`, faz a conta) e
+  "Buscar na seleção" (Alt+L, o trecho realçado por baixo). As ocorrências ficam realçadas no texto (a atual mais
+  forte) e marcadas na barra de rolagem, com "3 de 12" no painel ("Nenhum resultado", "Expressão inválida" com o erro
+  na dica). Substituir (Enter no campo da troca) troca a atual e vai à próxima; Substituir tudo (Ctrl+Alt+Enter) é uma
+  troca só, que um Ctrl+Z desfaz. Alt+Enter põe um cursor em cada ocorrência. Esc fecha e deixa a ocorrência
+  selecionada; o texto buscado fica para a próxima vez (F3 com o painel fechado volta a ele). Ctrl+F com texto
+  selecionado, ou com o cursor numa palavra, começa por ele; Ctrl+F com o foco no painel seleciona o campo. Numa
+  diferença (só leitura), sem o Substituir. As cores vêm do tema (`editor.findMatchBackground`,
+  `editor.findMatchHighlightBackground`, `editor.findRangeHighlightBackground`; no tema do Zed, `search.match_background`).
+  As teclas de dentro do painel são fixas (`ligar_teclas`, como as do painel do kit); o Ctrl+F e o Ctrl+H continuam nos
+  atalhos configuráveis.
+- Arquivos e pastas arrastados de fora (o Explorador) para a árvore: a pasta embaixo do mouse fica realçada (a do
+  arquivo; no vazio, a de cima; pasta fechada abre com o mouse parado) e, ao soltar, eles são copiados para ela como no
+  Colar (nome repetido ganha `nome-1.ext`), e aparecem selecionados (`arvore_arrasto.rs`, `copiar_de_fora`).
+- A conversa nativa: um pedido de permissão com um texto enorme (um comando com heredoc) crescia até tomar o painel e
+  empurrava os botões e a caixa de digitar para fora. O texto do pedido rola numa altura máxima, como o comando, e o
+  cartão inteiro encolhe e rola quando não cabe: a caixa e a barra dela ficam sempre à vista.
+- O cartão do agente dizia "pronto" com um Bash em segundo plano rodando: o núcleo confiava no "idle" do registro das
+  versões do Claude Code que gravavam "shell" e, em 30 s, descartava a tarefa. A 2.1.355 grava "idle" com a tarefa
+  rodando. Agora vale o transcript: ocioso com Bash em segundo plano sem término (`<task-notification>`, TaskStop,
+  idade de 12 h, processo novo) é "esperando o shell" em qualquer versão (`nucleo/src/watcher.rs`), com o nome e o tempo
+  da tarefa no cartão.
+- Testes: a busca pelas teclas de verdade (`testes_localizar.rs`: digitar, Enter, F3, Alt+W, Alt+C, Esc, Ctrl+H,
+  Substituir, Substituir tudo e Ctrl+Z, regex com grupos, Buscar na seleção, Alt+Enter), o arrasto de fora simulado
+  (`FileDropEvent`) na pasta, no arquivo e no vazio, o pedido enorme com a caixa dentro da janela, e o núcleo com
+  "idle" da 2.1.355 e da 2.1.292 mais a notificação encerrando. Não conferido com o app aberto.

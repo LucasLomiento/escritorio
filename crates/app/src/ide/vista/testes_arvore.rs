@@ -301,3 +301,59 @@ fn abrir_no_bambu_studio_pelo_botao_direito(cx: &mut TestAppContext) {
     assert!(rotulos_do_menu(&ide, vcx).iter().any(|r| r == bambu));
     crate::fatiador::testes::fingir(None);
 }
+
+/// Arrasta arquivos de fora da janela (como do Explorador) até `ate` e solta, olhando a tela antes de soltar.
+fn arrastar_de_fora(vcx: &mut VisualTestContext, caminhos: &[std::path::PathBuf], ate: Point<Pixels>, antes_de_soltar: impl FnOnce(&mut VisualTestContext)) {
+    let entrada = Point { x: ate.x, y: ate.y - gpui::px(60.) };
+    vcx.simulate_event(gpui::FileDropEvent::Entered { position: entrada, paths: gpui::ExternalPaths(caminhos.iter().cloned().collect()) });
+    vcx.run_until_parked();
+    for k in 1..=4 {
+        let f = k as f32 / 4.;
+        vcx.simulate_event(gpui::FileDropEvent::Pending { position: Point { x: ate.x, y: entrada.y + (ate.y - entrada.y) * f } });
+        vcx.run_until_parked();
+    }
+    redesenhar(vcx);
+    antes_de_soltar(vcx);
+    vcx.simulate_event(gpui::FileDropEvent::Submit { position: ate });
+    vcx.run_until_parked();
+    redesenhar(vcx);
+}
+
+#[test]
+fn arquivos_de_fora_soltos_na_arvore_sao_copiados() {
+    let mut cx = TestAppContext::single();
+    preparar(&mut cx);
+    let d = sala(&[("a.txt", "a\n"), ("pasta/b.txt", "b\n")], &[]);
+    // os de fora: um arquivo e uma pasta com um arquivo dentro, numa pasta que não é a do projeto
+    let fora = sala(&[("novo.txt", "novo\n"), ("docs/leia.md", "# leia\n")], &[]);
+    let (ide, vcx) = janela_com_ide(&mut cx, d.path());
+    let itens = [fora.path().join("novo.txt"), fora.path().join("docs")];
+
+    // numa pasta: ela fica realçada e os dois vão para dentro dela (a pasta abre mostrando o que chegou)
+    let pasta = caixa(vcx, "arv:pasta".into()).center();
+    arrastar_de_fora(vcx, &itens, pasta, |vcx| {
+        assert_eq!(ide.read_with(vcx, |i, _| i.zona_do_arrasto().map(str::to_string)), Some("pasta".into()));
+    });
+    assert!(ide.read_with(vcx, |i, _| i.confirmacao.is_none()), "copiar de fora não pergunta");
+    assert_eq!(ler(d.path(), "pasta/novo.txt"), "novo\n");
+    assert_eq!(ler(d.path(), "pasta/docs/leia.md"), "# leia\n");
+    assert_eq!(ler(fora.path(), "novo.txt"), "novo\n", "o original fica onde estava");
+    ide.read_with(vcx, |i, _| {
+        assert!(i.abertas.contains("pasta"));
+        assert!(i.selecao.contains("pasta/novo.txt") && i.selecao.contains("pasta/docs"));
+    });
+    assert!(ide.read_with(vcx, |i, _| i.zona_do_arrasto().is_none()), "nada fica realçado depois de soltar");
+
+    // num arquivo: vai para a pasta dele; o nome repetido ganha um nome livre, como no Colar
+    let b = caixa(vcx, "arv:pasta/b.txt".into()).center();
+    arrastar_de_fora(vcx, &itens[..1], b, |_| {});
+    assert_eq!(ler(d.path(), "pasta/novo-1.txt"), "novo\n");
+
+    // no vazio: a pasta de cima
+    let lado = caixa(vcx, "ide-lado".into());
+    let vazio = Point { x: lado.center().x, y: lado.bottom() - gpui::px(20.) };
+    arrastar_de_fora(vcx, &itens[..1], vazio, |vcx| {
+        assert_eq!(ide.read_with(vcx, |i, _| i.zona_do_arrasto().map(str::to_string)), Some(String::new()));
+    });
+    assert_eq!(ler(d.path(), "novo.txt"), "novo\n");
+}

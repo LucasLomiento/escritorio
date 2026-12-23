@@ -278,7 +278,7 @@ pub mod git_reescrever;
 pub mod icones;
 pub mod rodar;
 pub mod visor3d;
-mod vista;
+pub(crate) mod vista;
 #[cfg(test)]
 pub(crate) use vista::testes_arrasto;
 

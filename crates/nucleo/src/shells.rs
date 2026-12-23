@@ -353,16 +353,6 @@ impl ShellTracker {
         self.jobs.values().any(|j| j.background && j.kind == ShellKind::Shell && now - j.started_at < max)
     }
 
-    /// O registro (versão que grava "shell") diz que não há shell em segundo plano rodando: o que sobrou aqui
-    /// perdeu a notificação. Descarta os Bash em segundo plano (monitores não entram nessa conta do Claude Code).
-    pub fn drop_background_shells(&mut self, now: Ms) -> bool {
-        let ids: Vec<String> = self.jobs.values().filter(|j| j.background && j.kind == ShellKind::Shell).map(|j| j.tool_use_id.clone()).collect();
-        for id in &ids {
-            self.remove(id, now);
-        }
-        !ids.is_empty()
-    }
-
     /// Jobs visíveis (sem os em primeiro plano aguardando aprovação), do mais antigo para o mais novo.
     pub fn list(&self) -> Vec<TrackedShell> {
         let mut out: Vec<TrackedShell> = self.jobs.values().filter(|j| !j.held).cloned().collect();

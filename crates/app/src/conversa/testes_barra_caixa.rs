@@ -431,3 +431,18 @@ fn chip_das_tarefas_em_segundo_plano(cx: &mut TestAppContext) {
     redesenhar(vcx);
     assert!(!tem(vcx, "nat-tarefas") && !tem(vcx, "nat-menu:tarefas"));
 }
+
+#[gpui::test]
+fn pedido_com_texto_enorme_nao_empurra_a_caixa_para_fora(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, estado());
+    // um comando de 300 linhas (um heredoc), no texto do pedido e na entrada
+    let grande: String = (0..300).map(|i| format!("  \"linha {i}\": [{i}, {i}, {i}],\n")).collect();
+    let p: nucleo::tipos::PermissionRequestInfo = serde_json::from_value(serde_json::json!({"id": "big", "tool": "Bash", "title": "Bash", "text": grande, "input": grande, "nativo": true})).unwrap();
+    c.update(vcx, |c, _| c.agente.as_mut().unwrap().permission = Some(p));
+    redesenhar(vcx);
+    let fundo = 700.;
+    for s in ["ok:big", "rec:big", "recm:big", "nat-modo", "nat-enviar:Desligado"] {
+        let b = caixa(vcx, s.to_string());
+        assert!(f32::from(b.origin.y + b.size.height) <= fundo, "{s} saiu da janela: {b:?}");
+    }
+}

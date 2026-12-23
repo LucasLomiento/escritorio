@@ -48,6 +48,11 @@ pub struct CoresEditor {
     pub numero_atual: Hsla,
     pub selecao: Hsla,
     pub cursor: Hsla,
+    /// A busca no arquivo (Ctrl+F): as ocorrências, a atual e o trecho de "Buscar na seleção" (no VS Code,
+    /// `editor.findMatchHighlightBackground`, `editor.findMatchBackground` e `editor.findRangeHighlightBackground`).
+    pub achado: Hsla,
+    pub achado_atual: Hsla,
+    pub achado_escopo: Hsla,
 }
 
 /// As caixas por cima do editor (o erro e o hover ao passar o mouse, o autocompletar, as ações de código, o renomear):
@@ -347,6 +352,9 @@ pub fn montar(tema: Option<&Map<String, Value>>, escuro: bool, fontes: Fontes) -
             numero_atual: pega(&["editor.active_line_number", "text"], "#e6e9ef"),
             selecao: Hsla { a: 0.2, ..destaque },
             cursor: destaque,
+            achado: pega(&["search.match_background"], if escuro { "#ea5c0055" } else { "#ea5c0040" }),
+            achado_atual: Hsla { a: 0.45, ..destaque },
+            achado_escopo: if escuro { c("#3a3d4166") } else { c("#b4b4b44d") },
         },
         caixa,
         terminal: None,
