@@ -311,6 +311,8 @@ impl Ide {
                 ide.guardar_abas(cx);
                 // o texto não salvo, ~1,5 s depois da última tecla (`nao_salvos.rs`)
                 ide.guardar_nao_salvos(false, cx);
+                // o salvar sozinho depois de uma pausa (`salvar_sozinho.rs`)
+                ide.salvar_sozinho_na_pausa(cx);
             });
             if r.is_err() {
                 break;

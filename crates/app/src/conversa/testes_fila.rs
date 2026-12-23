@@ -203,3 +203,23 @@ fn o_que_foi_mandado_nao_volta_como_rascunho(cx: &mut TestAppContext) {
     assert_eq!(na_caixa(&c2, vcx2), "");
     assert_eq!(na_fila(&c2, vcx2), ["vai"]);
 }
+
+/// Um passo sem o estado da sessão (o escritório relê o de todas a cada segundo; a conversa pode estar mostrando outro
+/// agente) não desliga o vigia: com ele livre de novo, a mensagem vai. Antes ela ficava na fila com o rodapé já em
+/// "Aguardando o próximo prompt". A sessão de teste não existe no gerente: a entrega tentada falha e volta com o erro.
+#[gpui::test]
+fn sem_o_estado_por_um_passo_o_vigia_continua(cx: &mut TestAppContext) {
+    let (c, vcx) = janela(cx, true);
+    escrever(&c, vcx, "vai depois");
+    enter(&c, vcx, false);
+    assert_eq!(na_fila(&c, vcx), ["vai depois"]);
+    c.update(vcx, |c, _| c.estado = None);
+    vcx.executor().advance_clock(std::time::Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert!(c.read_with(vcx, |c, _| c.erro.is_none()), "sem estado, nada é mandado");
+    c.update(vcx, |c, _| c.estado = Some(NativoEstado { ocupado: false, modo: "default".into(), ..Default::default() }));
+    vcx.executor().advance_clock(std::time::Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert!(c.read_with(vcx, |c, _| c.erro.is_some()), "livre de novo, a entrega foi tentada");
+    assert_eq!(na_fila(&c, vcx), ["vai depois"]);
+}

@@ -275,6 +275,8 @@ pub mod github;
 // a aba Git: as leituras (o grafo, a busca, comparar, o histórico do arquivo, o blame) e o que reescreve
 pub mod git_grafo;
 pub mod git_reescrever;
+pub mod git_trechos;
+pub mod historico_local;
 pub mod icones;
 pub mod rodar;
 pub mod visor3d;
@@ -282,7 +284,7 @@ pub(crate) mod vista;
 #[cfg(test)]
 pub(crate) use vista::testes_arrasto;
 
-pub use vista::{agente_do_id, id_da_conversa, iniciar_linguagens, RenomearSimbolo, mudar_rigor_python, pontuar, rigor_python_do_vscode, texto_da_mencao, ArrastoAba, Fechada, Ide, PedidoConversa, DE_FORA, DE_PAINEL};
+pub use vista::{agente_do_id, id_da_conversa, iniciar_linguagens, MostrarAssinatura, RenomearSimbolo, mudar_rigor_python, pontuar, rigor_python_do_vscode, texto_da_mencao, ArrastoAba, Fechada, Ide, PedidoConversa, DE_FORA, DE_PAINEL};
 pub(crate) use vista::comandos_editor as comandos;
 pub use vista::esquecer_projeto;
 

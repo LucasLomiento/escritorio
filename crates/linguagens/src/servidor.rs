@@ -18,7 +18,8 @@ use futures_channel::mpsc::UnboundedSender;
 use futures_channel::oneshot;
 use lsp_types::{
     CodeAction, CodeActionOrCommand, CompletionItem, CompletionResponse, CompletionTextEdit, Diagnostic, DocumentChangeOperation, DocumentChanges,
-    GotoDefinitionResponse, Hover, LocationLink, OneOf, Position, Range, TextEdit, Uri, WorkspaceEdit,
+    DocumentSymbol, DocumentSymbolResponse, FormattingOptions, GotoDefinitionResponse, Hover, LocationLink, OneOf, ParameterLabel, Position, Range,
+    SignatureHelp, TextEdit, Uri, WorkspaceEdit,
 };
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -50,6 +51,9 @@ pub(crate) enum Pedido {
     PrepararRenomear { pos: Position, resp: Resposta<Renomeavel> },
     Renomear { pos: Position, nome: String, resp: Resposta<Option<WorkspaceEdit>> },
     Semantico { resp: Resposta<Option<Semanticos>> },
+    Formatar { opcoes: FormattingOptions, resp: Resposta<Vec<TextEdit>> },
+    Simbolos { resp: Resposta<Vec<DocumentSymbol>> },
+    Assinatura { pos: Position, gatilho: Option<String>, resp: Resposta<Option<SignatureHelp>> },
 }
 
 pub(crate) enum Cmd {
@@ -334,6 +338,14 @@ impl Ator {
                 .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
                 .unwrap_or_default(),
             semantico: caps.get("semanticTokensProvider").and_then(Legenda::do_servidor),
+            formatar: tem("documentFormattingProvider"),
+            simbolos: tem("documentSymbolProvider"),
+            assinatura: tem("signatureHelpProvider"),
+            gatilhos_assinatura: ["triggerCharacters", "retriggerCharacters"]
+                .iter()
+                .flat_map(|k| caps.get("signatureHelpProvider").and_then(|c| c.get(*k)).and_then(Value::as_array).cloned().unwrap_or_default())
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect(),
         };
         if let Ok(mut c) = self.caps.lock() {
             *c = novas;
@@ -563,9 +575,10 @@ impl Ator {
             | Pedido::Hover { pos, .. }
             | Pedido::Definicao { pos, .. }
             | Pedido::PrepararRenomear { pos, .. }
-            | Pedido::Renomear { pos, .. } => (d.texto.converter(*pos, Codificacao::Utf32, cod), None),
+            | Pedido::Renomear { pos, .. }
+            | Pedido::Assinatura { pos, .. } => (d.texto.converter(*pos, Codificacao::Utf32, cod), None),
             Pedido::Acoes { faixa, .. } => (Position::default(), Some(d.texto.converter_faixa(*faixa, Codificacao::Utf32, cod))),
-            Pedido::Executar { .. } | Pedido::Resolver { .. } | Pedido::Semantico { .. } => (Position::default(), None),
+            Pedido::Executar { .. } | Pedido::Resolver { .. } | Pedido::Semantico { .. } | Pedido::Formatar { .. } | Pedido::Simbolos { .. } => (Position::default(), None),
         };
         let diags_da_faixa: Vec<Diagnostic> = match faixa_srv {
             Some(f) => d.diags.iter().filter(|x| !(pos_menor(x.range.end, f.start) || pos_menor(f.end, x.range.start))).cloned().collect(),
@@ -730,6 +743,63 @@ impl Ator {
                 );
             }
             Pedido::Semantico { resp } => self.pedir_semantico(caminho, resp, true),
+            Pedido::Formatar { opcoes, resp } => {
+                let params = json!({ "textDocument": doc, "options": opcoes });
+                self.requisitar(
+                    "textDocument/formatting",
+                    params,
+                    Box::new(move |ator, r| {
+                        let r = r.map_err(|e| e.mensagem).map(|v| {
+                            let mut edits: Vec<TextEdit> = serde_json::from_value::<Option<Vec<TextEdit>>>(v).ok().flatten().unwrap_or_default();
+                            if let Some(d) = ator.docs.get(&caminho) {
+                                for e in &mut edits {
+                                    e.range = d.texto.converter_faixa(e.range, ator.cod, Codificacao::Utf32);
+                                }
+                            }
+                            edits
+                        });
+                        let _ = resp.send(r);
+                    }),
+                );
+            }
+            Pedido::Simbolos { resp } => {
+                let params = json!({ "textDocument": doc });
+                self.requisitar(
+                    "textDocument/documentSymbol",
+                    params,
+                    Box::new(move |ator, r| {
+                        let r = r.map_err(|e| e.mensagem).map(|v| {
+                            let mut lista = simbolos_da_resposta(serde_json::from_value::<Option<DocumentSymbolResponse>>(v).ok().flatten());
+                            if let Some(d) = ator.docs.get(&caminho) {
+                                converter_simbolos(&mut lista, &d.texto, ator.cod);
+                            }
+                            lista
+                        });
+                        let _ = resp.send(r);
+                    }),
+                );
+            }
+            Pedido::Assinatura { gatilho, resp, .. } => {
+                let contexto = match gatilho {
+                    Some(c) => json!({ "triggerKind": 2, "triggerCharacter": c, "isRetrigger": false }),
+                    None => json!({ "triggerKind": 1, "isRetrigger": false }),
+                };
+                let params = json!({ "textDocument": doc, "position": pos_srv, "context": contexto });
+                self.requisitar(
+                    "textDocument/signatureHelp",
+                    params,
+                    Box::new(move |ator, r| {
+                        let r = r.map_err(|e| e.mensagem).map(|v| {
+                            let mut a: Option<SignatureHelp> = serde_json::from_value(v).ok().flatten();
+                            if let Some(a) = a.as_mut() {
+                                converter_assinatura(a, ator.cod);
+                            }
+                            a
+                        });
+                        let _ = resp.send(r);
+                    }),
+                );
+            }
         }
     }
 
@@ -1022,6 +1092,58 @@ fn para_link(l: lsp_types::Location) -> LocationLink {
 /// (imports automáticos); markdown no hover; edições em vários arquivos (com criar, renomear e apagar arquivo),
 /// aplicadas em ordem e paradas no primeiro erro; renomear com `prepareRename`; realce semântico (inteiro, por diferença
 /// ou por faixa, relativo, um token por linha, sem sobreposição) com o pedido de atualizar vindo do servidor.
+/// Os símbolos do arquivo como árvore (`DocumentSymbol`): a resposta plana (`SymbolInformation`, só com o lugar) vira
+/// uma lista sem filhos.
+fn simbolos_da_resposta(r: Option<DocumentSymbolResponse>) -> Vec<DocumentSymbol> {
+    match r {
+        None => Vec::new(),
+        Some(DocumentSymbolResponse::Nested(v)) => v,
+        #[allow(deprecated)]
+        Some(DocumentSymbolResponse::Flat(v)) => v
+            .into_iter()
+            .map(|s| DocumentSymbol {
+                name: s.name,
+                detail: s.container_name,
+                kind: s.kind,
+                tags: s.tags,
+                deprecated: None,
+                range: s.location.range,
+                selection_range: s.location.range,
+                children: None,
+            })
+            .collect(),
+    }
+}
+
+fn converter_simbolos(v: &mut [DocumentSymbol], t: &Texto, de: Codificacao) {
+    if de == Codificacao::Utf32 {
+        return;
+    }
+    for s in v {
+        s.range = t.converter_faixa(s.range, de, Codificacao::Utf32);
+        s.selection_range = t.converter_faixa(s.selection_range, de, Codificacao::Utf32);
+        if let Some(f) = s.children.as_mut() {
+            converter_simbolos(f, t, de);
+        }
+    }
+}
+
+/// Os parâmetros marcados por posição no rótulo (`labelOffsetSupport`) passam a contar caracteres.
+fn converter_assinatura(a: &mut SignatureHelp, de: Codificacao) {
+    if de == Codificacao::Utf32 {
+        return;
+    }
+    for s in &mut a.signatures {
+        let t = Texto::novo(s.label.clone());
+        for p in s.parameters.iter_mut().flatten() {
+            if let ParameterLabel::LabelOffsets([i, f]) = &mut p.label {
+                *i = t.converter(Position::new(0, *i), de, Codificacao::Utf32).character;
+                *f = t.converter(Position::new(0, *f), de, Codificacao::Utf32).character;
+            }
+        }
+    }
+}
+
 fn capacidades_do_cliente() -> Value {
     json!({
         "general": { "positionEncodings": ["utf-32", "utf-16"] },
@@ -1056,6 +1178,12 @@ fn capacidades_do_cliente() -> Value {
             "hover": { "contentFormat": ["markdown", "plaintext"] },
             "definition": { "linkSupport": true },
             "rename": { "prepareSupport": true },
+            "formatting": { "dynamicRegistration": false },
+            "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
+            "signatureHelp": {
+                "contextSupport": true,
+                "signatureInformation": { "documentationFormat": ["markdown", "plaintext"], "parameterInformation": { "labelOffsetSupport": true }, "activeParameterSupport": true }
+            },
             "publishDiagnostics": { "relatedInformation": false, "versionSupport": false },
             "codeAction": {
                 "codeActionLiteralSupport": {

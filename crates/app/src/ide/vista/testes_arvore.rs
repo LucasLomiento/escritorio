@@ -357,3 +357,36 @@ fn arquivos_de_fora_soltos_na_arvore_sao_copiados() {
     });
     assert_eq!(ler(d.path(), "novo.txt"), "novo\n");
 }
+
+/// Ctrl+Z com o foco na árvore desfaz o último mover (o item volta) e a cópia (ela vai para a lixeira), um de cada vez.
+#[test]
+fn ctrl_z_na_arvore_desfaz_o_mover_e_a_copia() {
+    let mut cx = TestAppContext::single();
+    preparar(&mut cx);
+    sem_perguntar(&mut cx);
+    let d = sala(&[("a.txt", "a\n"), ("b.txt", "b\n")], &["pasta"]);
+    let (ide, vcx) = janela_com_ide(&mut cx, d.path());
+    let atalhos = d.path().join("atalhos.json");
+    vcx.update(|_, cx| crate::atalhos::iniciar_com(crate::atalhos::Atalhos::do_arquivo(atalhos), cx));
+    // copia o b (Ctrl ao soltar) e move o a para a pasta
+    arrastar_item(vcx, "b.txt", "pasta", Modifiers::control(), |_| {});
+    arrastar_item(vcx, "a.txt", "pasta", Modifiers::none(), |_| {});
+    assert!(d.path().join("pasta/a.txt").is_file() && d.path().join("pasta/b.txt").is_file() && !d.path().join("a.txt").exists());
+    let ctrl_z = |vcx: &mut VisualTestContext| {
+        ide.update_in(vcx, |i, window, cx| window.focus(&i.foco, cx));
+        vcx.simulate_keystrokes("ctrl-z");
+        redesenhar(vcx);
+    };
+    // o mover volta
+    ctrl_z(vcx);
+    assert_eq!(ler(d.path(), "a.txt"), "a\n");
+    assert!(!d.path().join("pasta/a.txt").exists());
+    // a cópia vai para a lixeira; o b de antes fica
+    ctrl_z(vcx);
+    assert!(!d.path().join("pasta/b.txt").exists());
+    assert_eq!(ler(d.path(), "b.txt"), "b\n");
+    // nada mais
+    ctrl_z(vcx);
+    assert!(ide.read_with(vcx, |i, _| i.feitos.is_empty()));
+    assert_eq!(ler(d.path(), "a.txt"), "a\n");
+}

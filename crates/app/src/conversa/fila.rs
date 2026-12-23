@@ -43,8 +43,9 @@ pub struct Segurada {
 pub struct FilaLocal {
     pub itens: Vec<Segurada>,
     seq: u64,
-    /// Quando a última saiu daqui para o Claude: a próxima espera ele aparecer trabalhando (ou `ESPERA_ENTREGA`).
-    entregue_em: Option<Instant>,
+    /// Quando a última de cada sessão saiu daqui para o Claude: a próxima dela espera ele aparecer trabalhando (ou
+    /// `ESPERA_ENTREGA`).
+    entregue_em: HashMap<String, Instant>,
     /// O vigia que entrega quando o turno acaba está rodando (até a fila esvaziar).
     vigiando: bool,
     /// De onde vêm o estado e as sessões de cada pty (a última conversa que segurou uma mensagem para ele).
@@ -126,18 +127,31 @@ impl FilaLocal {
         self.itens.iter().any(|s| s.pty == pty)
     }
 
-    /// A próxima a entregar (a primeira da fila), com a sessão dela `ociosa` agora. Depois de uma entrega, espera ele
-    /// aparecer trabalhando (o estado chega um pouco depois) antes de soltar a seguinte.
-    pub fn proxima(&mut self, ociosa: bool, agora: Instant) -> Option<Segurada> {
+    /// A próxima a entregar à sessão `pty` (a primeira dela na fila), com a sessão `ociosa` agora. Depois de uma
+    /// entrega, espera ele aparecer trabalhando (o estado chega um pouco depois) antes de soltar a seguinte. Cada
+    /// sessão anda sozinha: a de outra sessão ocupada (ou encerrada) na frente não segura esta.
+    pub fn proxima(&mut self, pty: &str, ociosa: bool, agora: Instant) -> Option<Segurada> {
         if !ociosa {
-            self.entregue_em = None;
+            self.entregue_em.remove(pty);
             return None;
         }
-        if self.entregue_em.is_some_and(|t| agora.duration_since(t) < ESPERA_ENTREGA) || self.itens.is_empty() {
+        if self.entregue_em.get(pty).is_some_and(|t| agora.duration_since(*t) < ESPERA_ENTREGA) {
             return None;
         }
-        self.entregue_em = Some(agora);
-        Some(self.itens.remove(0))
+        let i = self.itens.iter().position(|s| s.pty == pty)?;
+        self.entregue_em.insert(pty.to_string(), agora);
+        Some(self.itens.remove(i))
+    }
+
+    /// As sessões com mensagem esperando, na ordem da primeira de cada uma.
+    fn sessoes_na_fila(&self) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        for s in &self.itens {
+            if !v.contains(&s.pty) {
+                v.push(s.pty.clone());
+            }
+        }
+        v
     }
 }
 
@@ -258,6 +272,10 @@ impl Conversa {
                 .child(gpui::svg().path(SharedString::from(format!("icons/{icone}.svg"))).size(px(13.)).text_color(c.dim))
         };
         let Some(fila) = cx.try_global::<Filas>().map(|f| f.0.clone()) else { return Vec::new() };
+        // há mensagem desta sessão esperando: o vigia tem de estar ligado (ele se desligaria com a sessão encerrada)
+        if fila.borrow().tem_da(&pty) && self.estado.as_ref().is_some_and(|e| e.encerrado.is_none()) {
+            vigiar(cx);
+        }
         let fila = fila.borrow();
         fila.itens
             .iter()
@@ -295,9 +313,9 @@ fn estado_de(o: &Origem, pty: &str, cx: &App) -> Option<NativoEstado> {
     })
 }
 
-/// Liga o vigia do app: a cada passo, se o turno acabou, entrega a próxima. Para sozinho com a fila vazia ou a sessão
-/// encerrada (as mensagens ficam, com os botões). Não depende de conversa nenhuma à vista.
-fn vigiar(cx: &mut App) {
+/// Liga o vigia do app: a cada passo, se o turno acabou, entrega a próxima. Para sozinho com a fila vazia ou só com
+/// mensagens de sessões encerradas (elas ficam, com os botões). Não depende de conversa nenhuma à vista.
+pub(super) fn vigiar(cx: &mut App) {
     let fila = do_app(cx);
     if std::mem::replace(&mut fila.borrow_mut().vigiando, true) {
         return;
@@ -315,26 +333,33 @@ fn vigiar(cx: &mut App) {
     .detach();
 }
 
-/// Entrega a próxima se a sessão dela estiver livre. `false`: o vigia pode parar.
+/// Entrega a próxima de cada sessão que estiver livre. `false`: o vigia pode parar (a fila vazia, ou só com mensagens
+/// de sessões encerradas). Um passo sem o estado da sessão (o do escritório é relido a cada segundo, a conversa pode
+/// estar mostrando outro agente) não desliga o vigia: a mensagem ficaria parada com ele já livre.
 fn tentar_entregar(cx: &mut App) -> bool {
     let fila = do_app(cx);
-    let primeira = fila.borrow().itens.first().map(|s| s.pty.clone());
-    let Some(pty) = primeira else { return false };
-    let Some(origem) = fila.borrow().origens.get(&pty).cloned() else { return false };
-    let Some(est) = estado_de(&origem, &pty, cx) else { return false };
-    if est.encerrado.is_some() {
-        return false;
-    }
-    let proxima = fila.borrow_mut().proxima(ocioso(&est), Instant::now());
-    if let Some(s) = proxima {
-        let sessoes = origem.sessoes.clone().or_else(|| origem.escritorio.as_ref().and_then(|e| e.upgrade()).and_then(|e| e.read(cx).sessoes()));
-        entregar(s, sessoes, Some(origem.conversa.clone()), cx);
-        if let Some(c) = origem.conversa.upgrade() {
-            c.update(cx, |_, cx| cx.notify());
+    let ptys = fila.borrow().sessoes_na_fila();
+    let mut continua = false;
+    for pty in ptys {
+        let Some(origem) = fila.borrow().origens.get(&pty).cloned() else { continue };
+        let Some(est) = estado_de(&origem, &pty, cx) else {
+            continua = true;
+            continue;
+        };
+        if est.encerrado.is_some() {
+            continue;
+        }
+        continua = true;
+        let proxima = fila.borrow_mut().proxima(&pty, ocioso(&est), Instant::now());
+        if let Some(s) = proxima {
+            let sessoes = origem.sessoes.clone().or_else(|| origem.escritorio.as_ref().and_then(|e| e.upgrade()).and_then(|e| e.read(cx).sessoes()));
+            entregar(s, sessoes, Some(origem.conversa.clone()), cx);
+            if let Some(c) = origem.conversa.upgrade() {
+                c.update(cx, |_, cx| cx.notify());
+            }
         }
     }
-    let vazia = fila.borrow().itens.is_empty();
-    !vazia
+    continua && !fila.borrow().itens.is_empty()
 }
 
 /// Manda a mensagem ao Claude Code (à sessão dela); não indo, ela volta para a frente da fila, com o erro embaixo na
@@ -406,20 +431,37 @@ mod testes {
         f.segurar("p1", "b".into(), Vec::new());
         let t0 = Instant::now();
         // trabalhando: nada sai
-        assert!(f.proxima(false, t0).is_none());
+        assert!(f.proxima("p1", false, t0).is_none());
         // livre: sai a primeira
-        assert_eq!(f.proxima(true, t0).map(|s| s.texto), Some("a".into()));
+        assert_eq!(f.proxima("p1", true, t0).map(|s| s.texto), Some("a".into()));
         // o estado ainda não mostrou ele trabalhando: a segunda espera
-        assert!(f.proxima(true, t0 + Duration::from_secs(1)).is_none());
+        assert!(f.proxima("p1", true, t0 + Duration::from_secs(1)).is_none());
         // ele trabalhou e terminou: sai a segunda
-        assert!(f.proxima(false, t0 + Duration::from_secs(2)).is_none());
-        assert_eq!(f.proxima(true, t0 + Duration::from_secs(3)).map(|s| s.texto), Some("b".into()));
-        assert!(f.proxima(true, t0 + Duration::from_secs(60)).is_none());
+        assert!(f.proxima("p1", false, t0 + Duration::from_secs(2)).is_none());
+        assert_eq!(f.proxima("p1", true, t0 + Duration::from_secs(3)).map(|s| s.texto), Some("b".into()));
+        assert!(f.proxima("p1", true, t0 + Duration::from_secs(60)).is_none());
         // sem ver ele trabalhar (um comando local que acaba na hora), a próxima sai depois da espera
         f.segurar("p1", "c".into(), Vec::new());
-        assert!(f.proxima(true, t0 + Duration::from_secs(4)).is_none());
+        assert!(f.proxima("p1", true, t0 + Duration::from_secs(4)).is_none());
         let depois = t0 + Duration::from_secs(3) + ESPERA_ENTREGA;
-        assert_eq!(f.proxima(true, depois).map(|s| s.texto), Some("c".into()));
+        assert_eq!(f.proxima("p1", true, depois).map(|s| s.texto), Some("c".into()));
+    }
+
+    #[test]
+    fn cada_sessao_anda_sozinha() {
+        let mut f = FilaLocal::default();
+        f.segurar("p1", "da um".into(), Vec::new());
+        f.segurar("p2", "da dois".into(), Vec::new());
+        f.segurar("p1", "outra da um".into(), Vec::new());
+        assert_eq!(f.sessoes_na_fila(), ["p1", "p2"]);
+        let t0 = Instant::now();
+        // a p1 trabalhando (ou encerrada) na frente não segura a p2
+        assert!(f.proxima("p1", false, t0).is_none());
+        assert_eq!(f.proxima("p2", true, t0).map(|s| s.texto), Some("da dois".into()));
+        assert!(f.proxima("p2", true, t0).is_none());
+        // a entrega da p2 não faz a p1 esperar
+        assert_eq!(f.proxima("p1", true, t0).map(|s| s.texto), Some("da um".into()));
+        assert_eq!(f.itens.iter().map(|s| s.texto.as_str()).collect::<Vec<_>>(), ["outra da um"]);
     }
 
     #[test]

@@ -28,6 +28,8 @@ gpui::actions!(
         TodasAsOcorrencias,
         IrParaColchete,
         IrParaLinha,
+        FormatarDocumento,
+        SimbolosDoArquivo,
     ]
 );
 
@@ -522,7 +524,9 @@ impl Ide {
                 }
             }))
             .on_mouse_up(MouseButton::Middle, cx.listener(|this, _: &gpui::MouseUpEvent, _, _| this.coluna_termina()))
-            .on_action(cx.listener(|this, _: &IrParaLinha, window, cx| this.ir_para_linha(window, cx)));
+            .on_action(cx.listener(|this, _: &IrParaLinha, window, cx| this.ir_para_linha(window, cx)))
+            // a estrutura do arquivo (`estrutura.rs`)
+            .on_action(cx.listener(|this, _: &SimbolosDoArquivo, window, cx| this.simbolos_do_arquivo(window, cx)));
         macro_rules! ligar {
             ($acao:ty, $comando:expr) => {{
                 let (ed, caminho) = (e3.clone(), caminho.to_string());
@@ -543,6 +547,8 @@ impl Ide {
             ligar!(ApagarLinha, Comando::Apagar);
             ligar!(InserirLinhaAbaixo, Comando::Inserir(false));
             ligar!(InserirLinhaAcima, Comando::Inserir(true));
+            // formatar pelo servidor de linguagem (`salvar_sozinho.rs`)
+            d = d.on_action(cx.listener(|this, _: &FormatarDocumento, window, cx| this.formatar_documento(window, cx)));
         }
         d
     }

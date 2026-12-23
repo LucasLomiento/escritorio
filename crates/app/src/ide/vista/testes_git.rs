@@ -519,3 +519,40 @@ fn a_aba_do_arquivo_alterado_tem_a_cor_do_git() {
     redesenhar(vcx);
     assert!(ide.read_with(vcx, |i, _| i.abas.iter().all(|a| i.tipo_git_da_aba(a).is_none())));
 }
+
+/// Os trechos em cima do diff do arquivo: tirar um só do commit, incluir de volta e descartar um do disco (pergunta).
+#[test]
+fn trechos_tirar_incluir_e_descartar_um_so() {
+    let linhas: String = (1..=30).map(|n| format!("linha {n}\n")).collect();
+    let d = repo("trechos", &[("a.txt", &linhas)]);
+    let mudado = linhas.replace("linha 2\n", "linha dois\n").replace("linha 28\n", "linha vinte e oito\n");
+    escrever(&d, "a.txt", &mudado);
+    let mut cx = TestAppContext::single();
+    let (ide, vcx) = abrir_painel(&mut cx, &d);
+    // ao abrir a aba do git, tudo entra no commit
+    assert_eq!(g(&d, &["diff", "--cached", "--name-only"]), "a.txt");
+    ide.update(vcx, |i, cx| i.abrir_diff_ou_caminho("a.txt", None, cx));
+    redesenhar(vcx);
+    redesenhar(vcx);
+    assert!(vcx.debug_bounds("ide-trechos").is_some());
+    assert!(vcx.debug_bounds("trecho-tirar:1").is_some() && vcx.debug_bounds("trecho-incluir:0").is_none());
+    // tira só o primeiro
+    clicar(vcx, "trecho-tirar:0");
+    redesenhar(vcx);
+    let preparado = g(&d, &["diff", "--cached"]);
+    assert!(preparado.contains("linha vinte e oito") && !preparado.contains("linha dois"), "{preparado}");
+    // o disco não muda
+    assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), mudado);
+    // agora um fora e um dentro
+    assert!(vcx.debug_bounds("trecho-incluir:0").is_some() && vcx.debug_bounds("trecho-tirar:0").is_some() && vcx.debug_bounds("trecho-tirar:1").is_none());
+    // descartar o de fora pergunta; o arquivo volta só nesse trecho
+    clicar(vcx, "trecho-descartar:0");
+    assert!(ide.read_with(vcx, |i, _| i.confirmacao.is_some()));
+    clicar(vcx, "conf-sim");
+    redesenhar(vcx);
+    let agora = std::fs::read_to_string(d.join("a.txt")).unwrap();
+    assert!(agora.contains("linha 2\n") && agora.contains("linha vinte e oito\n"), "{agora}");
+    // incluir de volta: com o trecho descartado, só o outro, já no commit
+    assert!(vcx.debug_bounds("trecho-incluir:0").is_none());
+    assert_eq!(g(&d, &["diff", "--name-only"]), "");
+}

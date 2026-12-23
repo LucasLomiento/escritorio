@@ -1051,6 +1051,53 @@ fn itens(
         p.guardar_nao_salvos,
         |_, cx| Preferencias::mudar(cx, |p| p.guardar_nao_salvos = !p.guardar_nao_salvos),
     ));
+    {
+        // o salvar sozinho (o `files.autoSave` do VS Code; `ide/vista/salvar_sozinho.rs`)
+        let opcoes = [("", tr!("Desligado")), ("pausa", tr!("Depois de uma pausa")), ("foco", tr!("Ao sair do editor")), ("janela", tr!("Ao sair da janela"))];
+        let atual = match p.salvar_sozinho() {
+            crate::preferencias::SalvarSozinho::Desligado => "",
+            crate::preferencias::SalvarSozinho::Pausa => "pausa",
+            crate::preferencias::SalvarSozinho::Foco => "foco",
+            crate::preferencias::SalvarSozinho::Janela => "janela",
+        };
+        v.push(Item::novo(
+            C::Editor,
+            tr!("Salvar sozinho"),
+            tr!("Como o Auto Save do VS Code: 1 s depois da última tecla, ao trocar de aba ou clicar fora do editor, ou quando a janela do app perde o foco. Um arquivo que mudou no disco enquanto havia mudança aqui espera o Ctrl+S."),
+            escolhas(t, "salvar-sozinho", &opcoes, atual, |k, cx| {
+                let k = k.to_string();
+                Preferencias::mudar(cx, move |p| p.salvar_sozinho = k)
+            }),
+        ));
+    }
+    v.push(Item::sim_nao(
+        C::Editor,
+        tr!("Formatar ao salvar"),
+        &trf!("O Ctrl+S formata o arquivo pelo servidor de linguagem dele antes de gravar (o salvar sozinho não formata). {tecla} formata quando quiser.", tecla = crate::atalhos::tecla_no_texto(cx, crate::atalhos::Acao::FormatarDocumento)),
+        p.formatar_ao_salvar,
+        |_, cx| Preferencias::mudar(cx, |p| p.formatar_ao_salvar = !p.formatar_ao_salvar),
+    ));
+    v.push(Item::sim_nao(
+        C::Editor,
+        tr!("Minimapa"),
+        tr!("O arquivo inteiro em miniatura na direita do editor, com a parte à vista marcada; clicar ou arrastar nele rola."),
+        p.minimapa,
+        |_, cx| Preferencias::mudar(cx, |p| p.minimapa = !p.minimapa),
+    ));
+    v.push(Item::sim_nao(
+        C::Editor,
+        tr!("Linhas presas no alto ao rolar"),
+        tr!("A linha da função, da classe ou do bloco em que você está fica presa no alto do editor enquanto rola (o Sticky Scroll do VS Code)."),
+        p.linhas_presas,
+        |_, cx| Preferencias::mudar(cx, |p| p.linhas_presas = !p.linhas_presas),
+    ));
+    v.push(Item::sim_nao(
+        C::Editor,
+        tr!("Histórico local dos arquivos"),
+        tr!("Guarda uma cópia de cada versão salva e de cada mudança que chega pelo disco (de um agente, do git) nos arquivos abertos, na pasta de dados do app: Histórico local… no menu do arquivo compara e restaura, mesmo sem commit. Até 50 versões por arquivo, de até 256 KB."),
+        p.historico_local,
+        |_, cx| Preferencias::mudar(cx, |p| p.historico_local = !p.historico_local),
+    ));
     v.push(Item::sim_nao(
         C::Editor,
         tr!("Perguntar antes de mover arrastando na árvore"),

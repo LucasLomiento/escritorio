@@ -10,12 +10,35 @@
 //! Arquivos e pastas arrastados de fora (o Explorador do Windows, o Finder, o Nautilus) chegam do mesmo jeito: a pasta
 //! embaixo do mouse fica realçada e, ao soltar, eles são copiados para ela como no Colar (nome repetido ganha um nome
 //! livre, `nome-1.ext`), como no VS Code.
+//!
+//! Com o mouse perto da borda de cima ou de baixo da árvore durante o arrasto, ela rola sozinha (mais rápido quanto
+//! mais perto da borda), até o arrasto acabar ou o mouse sair da faixa.
 
 use super::*;
-use gpui::DragMoveEvent;
+use gpui::{DragMoveEvent, Task};
 
 /// Quanto tempo parado em cima de uma pasta fechada até ela abrir.
 pub(super) const ABRIR_PASTA_MS: u64 = 600;
+/// A faixa perto da borda da árvore em que o arrasto faz ela rolar.
+pub(super) const BORDA_ROLAGEM: f32 = 28.;
+/// O máximo que a árvore rola a cada passo (com o mouse na borda), e o intervalo dos passos.
+const PASSO_ROLAGEM: f32 = 14.;
+const INTERVALO_ROLAGEM_MS: u64 = 16;
+
+/// Quanto a árvore rola a cada passo com o mouse em `y` (negativo: para cima), numa árvore de `topo` a `base`.
+pub(super) fn velocidade_na_borda(y: f32, topo: f32, base: f32) -> f32 {
+    if base - topo < BORDA_ROLAGEM * 3. {
+        return 0.;
+    }
+    let perto = |d: f32| (1. - d.max(0.) / BORDA_ROLAGEM).clamp(0., 1.);
+    if y < topo + BORDA_ROLAGEM {
+        -PASSO_ROLAGEM * perto(y - topo).max(0.15)
+    } else if y > base - BORDA_ROLAGEM {
+        PASSO_ROLAGEM * perto(base - y).max(0.15)
+    } else {
+        0.
+    }
+}
 
 /// O arrasto de itens da árvore em andamento.
 #[derive(Default)]
@@ -30,6 +53,9 @@ pub(super) struct Estado {
     /// A pasta fechada com o mouse parado em cima e a vez (um movimento para fora e de volta recomeça a conta).
     pairando: Option<(String, u64)>,
     vez: u64,
+    /// A velocidade da rolagem perto da borda (0: parada) e o passo que a faz.
+    velocidade: f32,
+    rolagem: Option<Task<()>>,
 }
 
 /// O que fazer com um nome que já existe no destino.
@@ -98,6 +124,7 @@ impl Ide {
     /// O arrasto passou pela árvore (o fundo recebe antes das linhas): guarda se o mouse está dentro dela e fecha a
     /// conta depois que as linhas disserem se ele está numa delas.
     pub(super) fn arrasto_no_fundo(&mut self, ev: &DragMoveEvent<crate::ide::ArrastoArquivo>, window: &mut Window, cx: &mut Context<Self>) {
+        self.rolar_perto_da_borda(ev.event.position.y, cx);
         let daqui = ev.drag(cx).da_arvore.as_ref().is_some_and(|(sala, _)| *sala == self.raiz);
         self.arrasto_arvore.no_fundo = daqui && ev.bounds.contains(&ev.event.position);
         self.arrasto_arvore.linha = None;
@@ -107,9 +134,43 @@ impl Ide {
 
     /// Arquivos de fora passando pela árvore: como o arrasto de dentro, mas sempre copiando.
     pub(super) fn de_fora_no_fundo(&mut self, ev: &DragMoveEvent<gpui::ExternalPaths>, window: &mut Window, cx: &mut Context<Self>) {
+        self.rolar_perto_da_borda(ev.event.position.y, cx);
         self.arrasto_arvore.no_fundo = ev.bounds.contains(&ev.event.position);
         self.arrasto_arvore.linha = None;
         cx.defer_in(window, move |this, window, cx| this.decidir_alvo(&[], true, window, cx));
+    }
+
+    /// O mouse do arrasto em `y`: perto da borda, a árvore rola sozinha (um passo a cada 16 ms enquanto o arrasto
+    /// durar e o mouse ficar ali).
+    fn rolar_perto_da_borda(&mut self, y: gpui::Pixels, cx: &mut Context<Self>) {
+        let b = self.rolagem_lado.bounds();
+        self.arrasto_arvore.velocidade = velocidade_na_borda(f32::from(y), f32::from(b.top()), f32::from(b.bottom()));
+        if self.arrasto_arvore.velocidade == 0. || self.arrasto_arvore.rolagem.is_some() {
+            return;
+        }
+        self.arrasto_arvore.rolagem = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(INTERVALO_ROLAGEM_MS)).await;
+            let seguir = this
+                .update(cx, |ide: &mut Ide, cx| {
+                    let v = ide.arrasto_arvore.velocidade;
+                    if v == 0. || !cx.has_active_drag() {
+                        ide.arrasto_arvore.rolagem = None;
+                        return false;
+                    }
+                    let h = &ide.rolagem_lado;
+                    let (o, max) = (h.offset(), h.max_offset());
+                    let y = (o.y - px(v)).clamp(-max.y, px(0.));
+                    if y != o.y {
+                        h.set_offset(point(o.x, y));
+                        cx.notify();
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            if !seguir {
+                break;
+            }
+        }));
     }
 
     /// O mouse do arrasto está em cima da linha `c`: a pasta dela (ou a do arquivo) é o destino.
@@ -314,6 +375,8 @@ impl Ide {
             // as abas, o texto não salvo guardado, a seleção e as pastas abertas seguem o caminho novo
             self.depois_de_mover(&pares, cx);
         }
+        // o Ctrl+Z na árvore desfaz (`desfazer_arvore.rs`)
+        self.lembrar_feito(if copiar { super::desfazer_arvore::Feito::Criados(pares.iter().map(|(_, p)| p.clone()).collect()) } else { super::desfazer_arvore::Feito::Movidos(pares.clone()) });
         lsp::avisar_movidos(&self.raiz, &pares, copiar, cx);
         // a pasta de destino abre para mostrar o que chegou, já selecionado
         if !dir.is_empty() {
@@ -347,6 +410,18 @@ impl Ide {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn rola_perto_da_borda_mais_rapido_na_beira() {
+        assert_eq!(velocidade_na_borda(300., 100., 600.), 0.);
+        assert!(velocidade_na_borda(101., 100., 600.) < velocidade_na_borda(120., 100., 600.));
+        assert!(velocidade_na_borda(120., 100., 600.) < 0.);
+        assert!(velocidade_na_borda(599., 100., 600.) > velocidade_na_borda(580., 100., 600.));
+        // fora da árvore (o mouse passou da borda) rola no máximo
+        assert_eq!(velocidade_na_borda(50., 100., 600.), -PASSO_ROLAGEM);
+        // árvore baixa demais: não rola
+        assert_eq!(velocidade_na_borda(101., 100., 150.), 0.);
+    }
 
     fn v(x: &[&str]) -> Vec<String> {
         x.iter().map(|s| s.to_string()).collect()

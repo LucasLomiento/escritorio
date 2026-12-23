@@ -817,10 +817,23 @@ impl Ide {
                     .child(crate::markdown::render(&texto, &c.md))
                     .into_any_element()
             }
+            // a trilha em cima, o editor com as linhas presas no alto e o minimapa na direita (`estrutura.rs`)
             Vista::Editor(ed) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .when(a.diff.is_none(), |d| d.child(self.trilha_el(ed, &a.caminho, t, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(div()
                 .id("ide-editor")
                 .relative()
-                .size_full()
+                .flex_1()
+                .min_w_0()
+                .h_full()
                 .font_family(SharedString::from(t.fontes.editor.clone()))
                 .text_size(px(t.fontes.editor_tamanho))
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| this.menu_editor(f32::from(ev.position.x), f32::from(ev.position.y), cx)))
@@ -846,6 +859,10 @@ impl Ide {
                 // "Mostrar autor das linhas": o autor da linha do cursor no fim dela (`git_aba/blame.rs`)
                 .children(if a.diff.is_none() { self.autor_da_linha_el(&a.caminho, ed, t, cx) } else { None })
                 .children(self.localizar_el(ed, t, cx))
+                .children(self.linhas_presas_el(ed, &a.caminho, t, cx))
+                .children(super::lsp::estrutura::assinatura_el(t, cx)))
+                        .children(self.minimapa_el(ed, t, cx)),
+                )
                 .into_any_element(),
             Vista::Diff(st, ra, rd) => div()
                 .size_full()
@@ -866,6 +883,8 @@ impl Ide {
                             .child(div().flex_1().child(rd.clone())),
                     )
                 })
+                // os trechos, para incluir no commit um a um (`git_trechos_ui.rs`)
+                .children(self.trechos_el(a, t, cx))
                 .child(
                     div()
                         .flex_1()
@@ -932,7 +951,10 @@ impl Ide {
     fn busca_el(&self, t: &Tema, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (campo, sel) = self.busca.as_ref().map(|b| (b.campo.clone(), b.sel))?;
         let achados = self.achados(cx);
-        let carregando = !self.arquivos.is_some();
+        let q_busca = campo.read(cx).value().trim().to_string();
+        // "@": os símbolos do arquivo aberto (`estrutura.rs`), no lugar dos arquivos
+        let simbolos = q_busca.starts_with('@').then(|| self.lista_de_simbolos(&q_busca, sel, t, cx));
+        let carregando = !self.arquivos.is_some() && simbolos.is_none();
         let mud = self.mudancas();
         Some(
             div()
@@ -974,7 +996,8 @@ impl Ide {
                                 .overflow_y_scroll()
                                 .p(px(4.))
                                 .when(carregando, |d| d.child(div().px(px(14.)).py(px(12.)).text_color(t.apagado).child("…")))
-                                .when(!carregando && achados.is_empty(), |d| {
+                                .when_some(simbolos, |d, s| d.children(s))
+                                .when(!carregando && achados.is_empty() && !q_busca.starts_with('@'), |d| {
                                     // ":42" (o Ctrl+G): ir para a linha no editor ativo
                                     let q = campo.read(cx).value().trim().to_string();
                                     let aviso = if q.starts_with(':') {
@@ -1219,6 +1242,7 @@ impl Render for Ide {
                     }),
             ))
             .children(self.busca_el(&t, cx))
+            .children(self.historico_local_el(&t, cx))
             .children(lsp::renomear_el(&t, cx))
             .children(cartao::el(&t, window, cx))
             .children(self.git_extra_el(&t, cx))

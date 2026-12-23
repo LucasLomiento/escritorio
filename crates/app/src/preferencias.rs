@@ -82,6 +82,40 @@ pub struct Preferencias {
     /// Codex CLI do usuário, pelas ferramentas do servidor MCP do app; ver `outras_ias` e o crate `ponte-ias`).
     /// Desligadas por padrão. Valem para as sessões abertas depois.
     pub outras_ias: OutrasIas,
+    /// Salvar sozinho na IDE (o `files.autoSave` do VS Code): vazio = desligado (o padrão), "pausa" (1 s depois da
+    /// última tecla), "foco" (ao trocar de aba ou o editor perder o foco) ou "janela" (a janela do app perder o foco).
+    pub salvar_sozinho: String,
+    /// Formatar o arquivo pelo servidor de linguagem ao salvar com Ctrl+S (o `editor.formatOnSave`; o salvar sozinho
+    /// depois de uma pausa não formata, como no VS Code). Desligado por padrão.
+    pub formatar_ao_salvar: bool,
+    /// O minimapa na direita do editor (o `editor.minimap.enabled`). Ligado por padrão.
+    pub minimapa: bool,
+    /// As linhas do bloco atual presas no alto do editor ao rolar (o `editor.stickyScroll.enabled`). Ligado por padrão.
+    pub linhas_presas: bool,
+    /// Uma cópia de cada versão salva (e das mudanças que chegam pelo disco) dos arquivos abertos na IDE (a "Linha do
+    /// tempo" do VS Code; `ide::historico_local`). Ligado por padrão.
+    pub historico_local: bool,
+}
+
+impl Preferencias {
+    /// O modo do salvar sozinho (`salvar_sozinho`).
+    pub fn salvar_sozinho(&self) -> SalvarSozinho {
+        match self.salvar_sozinho.as_str() {
+            "pausa" => SalvarSozinho::Pausa,
+            "foco" => SalvarSozinho::Foco,
+            "janela" => SalvarSozinho::Janela,
+            _ => SalvarSozinho::Desligado,
+        }
+    }
+}
+
+/// Quando a IDE salva sozinha.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SalvarSozinho {
+    Desligado,
+    Pausa,
+    Foco,
+    Janela,
 }
 
 /// Uma das outras IAs nas Configurações.
@@ -314,7 +348,7 @@ impl OutrasIas {
 impl Default for Preferencias {
     fn default() -> Self {
         // os avisos ligados de saída: o sino e a notificação de "precisa de você" são o que traz você de volta
-        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), modelo_inicial: String::new(), esforco_inicial: String::new(), chrome: None, pasta_atualizacoes: String::new(), consultar_github: true, tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, estilo_agentes: "pessoas".into(), icones_arquivos: "zed".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default() }
+        Preferencias { mostrar_uso: false, quebra_de_linha: true, guardar_nao_salvos: true, notificacoes: true, sons: true, volume: 60, idioma: "auto".into(), editor: String::new(), editor_comando: String::new(), terminal_embaixo: true, lugar_conversa: String::new(), controle_remoto: false, abrir_sessoes: "terminal".into(), modo_inicial: String::new(), modelo_inicial: String::new(), esforco_inicial: String::new(), chrome: None, pasta_atualizacoes: String::new(), consultar_github: true, tema: String::new(), rigor_python: String::new(), confirmar_arrastar: true, estilo_agentes: "pessoas".into(), icones_arquivos: "zed".into(), enviar_com_ctrl_enter: false, sugestoes_de_pedido: true, outras_ias: OutrasIas::default(), salvar_sozinho: String::new(), formatar_ao_salvar: false, minimapa: true, linhas_presas: true, historico_local: true }
     }
 }
 
