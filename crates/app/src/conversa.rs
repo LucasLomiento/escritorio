@@ -3361,8 +3361,13 @@ impl Conversa {
                     let _ = f.update(cx, |this: &mut Conversa, cx| this.escolher(pid, escolha, window, cx));
                 }),
             );
-            // Esc no campo do motivo ou do "Outro": desiste (antes de o campo ver a tecla)
+            // Esc no campo do motivo ou do "Outro": desiste (antes de o campo ver a tecla). O cartão rola e encolhe
+            // quando não cabe: a caixa e a barra dela ficam sempre à vista
             div()
+                .id("nat-cartao")
+                .debug_selector(|| "nat-cartao".into())
+                .min_h_0()
+                .overflow_y_scroll()
                 .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                     if e.keystroke.key != "escape" {
                         return;
@@ -3389,6 +3394,7 @@ impl Conversa {
             .relative()
             .flex()
             .flex_col()
+            .min_h_0()
             // arquivos soltos aqui: imagens viram anexos; o resto, @caminho
             .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| s.bg(veu))
             .on_drop(cx.listener(|this, p: &gpui::ExternalPaths, window, cx| this.soltar(p.paths(), window, cx)))
@@ -4714,7 +4720,8 @@ impl Render for Conversa {
                 div().into_any_element()
             } else if self.nativa().is_some() {
                 let pe = self.pe_nativo(&t, &c, window, cx);
-                div().flex().flex_col().bg(t.tinta(0.02)).child(div().font_family(SharedString::from(t.fontes.ui.clone())).child(self.status_nativo(&t, &c))).child(pe).into_any_element()
+                // o rodapé encolhe até a caixa (o cartão de um pedido grande rola) em vez de sair do painel
+                div().flex().flex_col().min_h_0().bg(t.tinta(0.02)).child(div().font_family(SharedString::from(t.fontes.ui.clone())).child(self.status_nativo(&t, &c))).child(pe).into_any_element()
             } else if let Some(h) = &self.sessao_historico {
                 let texto = texto_encerrada(h.fim.max(0), crate::escritorio::agora_ms());
                 mono_sistema(div())

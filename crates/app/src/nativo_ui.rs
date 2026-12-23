@@ -846,7 +846,8 @@ pub fn cartao(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c: &CoresT
     let direita = p.subagent.clone().map(|s| trf!("pedido do subagente {nome}", nome = s)).or_else(|| (p.queued > 0).then(|| trf!("+{n} na fila", n = p.queued)));
     let corpo = corpo
         .when(!args.is_empty(), |d| d.child(div().min_w_0().truncate().font_family(t.fontes.editor.clone()).text_size(px(12.5)).text_color(c.args).child(args)))
-        .when(!p.text.trim().is_empty(), |d| d.child(div().text_color(c.dim).child(p.text.clone())))
+        // o texto do pedido também rola (um comando enorme, como um heredoc, empurrava os botões e a caixa para fora)
+        .when(!p.text.trim().is_empty(), |d| d.child(div().id(SharedString::from(format!("txt:{id}"))).max_h(px(160.)).overflow_y_scroll().text_color(c.dim).child(p.text.clone())))
         .when_some(p.input.clone().filter(|i| !i.trim().is_empty()), |d, i| {
             d.child(
                 div()

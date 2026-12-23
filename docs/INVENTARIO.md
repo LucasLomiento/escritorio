@@ -835,3 +835,76 @@ de fora.
 - Os dados vêm do rastreador de shells do núcleo (`nucleo/src/shells.rs`), que já existia.
 - Teste na janela de teste da GPUI (`chip_das_tarefas_em_segundo_plano`): a contagem (sem a de primeiro plano, sem
   repetir), a posição do chip, a lista com cada uma e o chip sumindo. Não conferido com o app aberto.
+
+## Busca no arquivo como a do VS Code, arquivos de fora soltos na árvore e a caixa da conversa sempre à vista (0.2.18)
+
+- Busca no arquivo (`ide/vista/localizar.rs`), no lugar do painel do gpui-kit (o editor nasce com `searchable(false)`
+  e o Ctrl+F e o Ctrl+H sobem até a IDE): digitando, o editor já vai à primeira ocorrência a partir do cursor e a
+  seleciona; Enter e F3 vão à próxima, Shift+Enter e Shift+F3 à anterior, dando a volta. Aa (Alt+C), palavra inteira
+  (Alt+W), expressão regular (Alt+R, com `$1` e `${nome}` na troca; a busca do projeto, `ide/busca.rs`, faz a conta) e
+  "Buscar na seleção" (Alt+L, o trecho realçado por baixo). As ocorrências ficam realçadas no texto (a atual mais
+  forte) e marcadas na barra de rolagem, com "3 de 12" no painel ("Nenhum resultado", "Expressão inválida" com o erro
+  na dica). Substituir (Enter no campo da troca) troca a atual e vai à próxima; Substituir tudo (Ctrl+Alt+Enter) é uma
+  troca só, que um Ctrl+Z desfaz. Alt+Enter põe um cursor em cada ocorrência. Esc fecha e deixa a ocorrência
+  selecionada; o texto buscado fica para a próxima vez (F3 com o painel fechado volta a ele). Ctrl+F com texto
+  selecionado, ou com o cursor numa palavra, começa por ele; Ctrl+F com o foco no painel seleciona o campo. Numa
+  diferença (só leitura), sem o Substituir. As cores vêm do tema (`editor.findMatchBackground`,
+  `editor.findMatchHighlightBackground`, `editor.findRangeHighlightBackground`; no tema do Zed, `search.match_background`).
+  As teclas de dentro do painel são fixas (`ligar_teclas`, como as do painel do kit); o Ctrl+F e o Ctrl+H continuam nos
+  atalhos configuráveis.
+- Arquivos e pastas arrastados de fora (o Explorador) para a árvore: a pasta embaixo do mouse fica realçada (a do
+  arquivo; no vazio, a de cima; pasta fechada abre com o mouse parado) e, ao soltar, eles são copiados para ela como no
+  Colar (nome repetido ganha `nome-1.ext`), e aparecem selecionados (`arvore_arrasto.rs`, `copiar_de_fora`).
+- A conversa nativa: um pedido de permissão com um texto enorme (um comando com heredoc) crescia até tomar o painel e
+  empurrava os botões e a caixa de digitar para fora. O texto do pedido rola numa altura máxima, como o comando, e o
+  cartão inteiro encolhe e rola quando não cabe: a caixa e a barra dela ficam sempre à vista.
+- O cartão do agente dizia "pronto" com um Bash em segundo plano rodando: o núcleo confiava no "idle" do registro das
+  versões do Claude Code que gravavam "shell" e, em 30 s, descartava a tarefa. A 2.1.355 grava "idle" com a tarefa
+  rodando. Agora vale o transcript: ocioso com Bash em segundo plano sem término (`<task-notification>`, TaskStop,
+  idade de 12 h, processo novo) é "esperando o shell" em qualquer versão (`nucleo/src/watcher.rs`), com o nome e o tempo
+  da tarefa no cartão.
+- Testes: a busca pelas teclas de verdade (`testes_localizar.rs`: digitar, Enter, F3, Alt+W, Alt+C, Esc, Ctrl+H,
+  Substituir, Substituir tudo e Ctrl+Z, regex com grupos, Buscar na seleção, Alt+Enter), o arrasto de fora simulado
+  (`FileDropEvent`) na pasta, no arquivo e no vazio, o pedido enorme com a caixa dentro da janela, e o núcleo com
+  "idle" da 2.1.355 e da 2.1.292 mais a notificação encerrando. Não conferido com o app aberto.
+
+## Salvar sozinho, formatar, símbolos, trilha, histórico local, trechos do git e mais do VS Code na IDE (0.2.19)
+
+- Salvar sozinho (Configurações > Editor, desligado por padrão), com os modos do `files.autoSave` do VS Code: depois de
+  uma pausa (1 s sem digitar), ao sair do editor (trocar de aba, clicar fora) ou ao sair da janela do app
+  (`ide/vista/salvar_sozinho.rs`). A aba em conflito com o disco, a que recuperou texto não salvo sobre um arquivo que
+  mudou e a de um arquivo que sumiu esperam o Ctrl+S.
+- Formatar o arquivo (Shift+Alt+F, o menu do editor) pelo servidor de linguagem (`textDocument/formatting`, com o recuo
+  do próprio arquivo) e "Formatar ao salvar" (desligado por padrão): o Ctrl+S formata e grava; se o servidor demorar
+  1,5 s, grava sem formatar. Sem servidor que formate, um aviso.
+- Ir para um símbolo do arquivo (Ctrl+Shift+O, ou "@" na busca rápida do Ctrl+P): a lista do servidor de linguagem
+  (`textDocument/documentSymbol`, hierárquica), com o tipo e a classe de cada um, filtrada pelo nome; nos arquivos
+  Markdown sem servidor, os títulos. A trilha em cima do editor (o caminho do arquivo, que revela a pasta na árvore, e
+  os símbolos em volta do cursor, que levam a eles) e as linhas presas no alto ao rolar (a função, a classe ou o bloco
+  em que se está, como o Sticky Scroll; pelos símbolos ou pelas dobras do editor), desligáveis.
+- Os parâmetros da função (signature help): abrem sozinhos ao digitar "(" ou "," (os caracteres que o servidor pede) e
+  com Ctrl+Shift+Space, com o parâmetro atual destacado; Esc, sair da linha ou tirar o foco fecham.
+- Minimapa na direita do editor (o arquivo em miniatura, até 50.000 linhas, com a parte à vista marcada; clicar ou
+  arrastar rola), desligável.
+- Histórico local (Configurações > Editor, ligado): cada versão salva na IDE e cada mudança que chega pelo disco num
+  arquivo aberto (de um agente, do git) é guardada na pasta de dados do app (`historico-local`, até 50 versões de até
+  256 KB por arquivo; as salvas em menos de 10 s se juntam; a primeira guarda também o que o disco tinha antes).
+  "Histórico local…" no menu do arquivo (árvore, editor, aba) lista as versões: clicar compara com o de agora numa aba
+  de diferença; "Restaurar" põe o texto no editor (um Ctrl+Z desfaz) e salva. Renomear e mover levam o histórico junto.
+  Só os arquivos abertos na IDE entram.
+- Os trechos do git em cima da diferença de um arquivo alterado (`ide/git_trechos.rs`): incluir no commit, tirar do
+  commit e descartar (pergunta antes) um trecho só, pelo `git apply` do usuário, como o "Stage/Unstage/Revert Selected
+  Ranges" do VS Code.
+- Ctrl+Z com o foco na árvore desfaz o último mover, renomear, colar, copiar arrastando, soltar de fora ou arquivo e
+  pasta novos (até 30 passos): o que mudou de lugar volta, o que foi criado vai para a lixeira. O que foi para a
+  lixeira não volta daqui (um aviso diz para restaurar pela lixeira do sistema); sem refazer.
+- Arrastando na árvore, perto da borda de cima ou de baixo, ela rola sozinha (mais rápido na beira).
+- A fila do Office na conversa: a mensagem mandada com o Claude trabalhando podia ficar parada com o rodapé já em
+  "Aguardando o próximo prompt". O vigia que entrega se desligava num passo sem o estado da sessão e só olhava a
+  primeira mensagem da fila (de qualquer sessão). Agora cada sessão anda sozinha, um passo sem estado não desliga o
+  vigia e a conversa religa o vigia ao mostrar uma mensagem esperando (`conversa/fila.rs`).
+- Testes: o protocolo novo com o servidor falso (`linguagens`), e na janela de teste o salvar sozinho (pausa, ao sair
+  do editor, desligado), o histórico local (salvar, comparar, restaurar, Esc), o Ctrl+Shift+O com os títulos do
+  Markdown e a trilha, o minimapa e as linhas presas (ligados e desligados), o Ctrl+Z da árvore (mover e cópia), os
+  trechos (tirar, descartar) num repositório de teste e a fila com um passo sem estado. Formatar e os parâmetros da
+  função só pelo servidor falso. Não conferido com o app aberto.

@@ -22,6 +22,8 @@
 //! Tudo o que fala com o servidor roda fora da thread da interface: os provedores devolvem tarefas que só esperam a
 //! resposta, e os eventos (diagnósticos, estado, edições pedidas) chegam por um canal lido numa tarefa da GPUI.
 
+pub(crate) mod estrutura;
+
 use super::snippet_ativo::SnippetAtivo;
 use super::Ide;
 use crate::tema::Tema;
@@ -161,6 +163,8 @@ pub fn iniciar(cx: &mut App) {
     .detach();
     // as teclas (F12, Ctrl+Space, Ctrl+K Ctrl+I, F2) ficam no registro dos atalhos (`crate::atalhos`), que as liga
     cx.on_action(|_: &RenomearSimbolo, cx| pedir_renomear(cx));
+    // Ctrl+Shift+Espaço: a ajuda da assinatura (como no VS Code; a tecla fica no registro dos atalhos)
+    cx.on_action(|_: &estrutura::MostrarAssinatura, cx| estrutura::mostrar_assinatura(cx));
     // Tab e Shift+Tab entre os campos do snippet (antes do recuo do editor), Esc sai do modo snippet
     cx.intercept_keystrokes(tecla_do_snippet).detach();
     // o tema mudou (ou o realce semântico foi ligado/desligado nele): pinta de novo com as cores novas
@@ -235,7 +239,13 @@ fn tratar(ev: Evento, cx: &mut App) {
             }
             match estado {
                 // ficou pronto (iniciou, voltou depois de cair, terminou de indexar): pede o realce de novo
-                Estado::Pronto if antes != Some(Estado::Pronto) => semantico_em_todos(Some(&chave), true, cx),
+                Estado::Pronto if antes != Some(Estado::Pronto) => {
+                    semantico_em_todos(Some(&chave), true, cx);
+                    // e os símbolos (a trilha, o Ctrl+Shift+O)
+                    for p in provedores_de(&chave, cx) {
+                        p.pedir_simbolos(Duration::ZERO, true, cx);
+                    }
+                }
                 // fora do ar: o realce dele some
                 Estado::Indisponivel(_) | Estado::Parado => {
                     for p in provedores_de(&chave, cx) {
@@ -337,6 +347,7 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
         editor: ed.downgrade(),
         semantico: RefCell::new(EstadoSemantico::default()),
         snippet: RefCell::new(None),
+        simbolos: RefCell::new(Default::default()),
     });
 
     // ir para a definição em outro arquivo: abre na IDE (fora da sala, só avisa)
@@ -374,6 +385,9 @@ pub(super) fn ligar(raiz: &Path, rel: &str, ed: &Entity<EditorState>, texto: &st
     let colecao = ed.update(cx, |e, cx| e.create_decorations_collection(Vec::new(), cx));
     prov.semantico.borrow_mut().colecao = Some(colecao);
     prov.pedir_semantico(Duration::ZERO, true, cx);
+    // os símbolos do arquivo e a ajuda da assinatura (`estrutura`)
+    prov.pedir_simbolos(Duration::ZERO, true, cx);
+    estrutura::ligar_assinatura(ed, &prov, cx);
 
     // o que se digita vai ao servidor depois de uma pausa (e antes de qualquer pedido, se ainda não foi)
     let fraco = Rc::downgrade(&prov);
@@ -645,6 +659,10 @@ fn aplicar_no_editor(ed: &Entity<EditorState>, edicoes: &[TextEdit], window: &mu
 /// ativo, nada muda.
 fn tecla_do_snippet(ev: &gpui::KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let (k, m) = (&ev.keystroke, &ev.keystroke.modifiers);
+    // o Esc fecha a ajuda da assinatura (e segue para o editor)
+    if k.key == "escape" && estrutura::assinatura_aberta(cx) {
+        estrutura::fechar_assinatura(cx);
+    }
     if m.control || m.alt || m.platform || m.function {
         return;
     }
@@ -963,6 +981,8 @@ struct Provedor {
     semantico: RefCell<EstadoSemantico>,
     /// O snippet inserido pelo autocompletar enquanto o Tab anda pelos campos dele.
     snippet: RefCell<Option<SnippetAtivo>>,
+    /// Os símbolos do arquivo (`estrutura`).
+    simbolos: RefCell<estrutura::EstadoSimbolos>,
 }
 
 /// O realce semântico de um editor.

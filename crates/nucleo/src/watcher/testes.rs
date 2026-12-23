@@ -861,32 +861,29 @@ fn cli_antiga_idle_mais_bash_em_segundo_plano_e_shell_killshell_encerra_como_int
 }
 
 #[test]
-fn versao_que_grava_shell_idle_e_a_palavra_final_e_depois_de_30_s_limpa_o_job() {
+fn idle_com_bash_em_segundo_plano_sem_termino_e_esperando_o_shell_em_qualquer_versao() {
+    // a 2.1.355 grava "idle" com a tarefa rodando (a 2.1.292 gravava "shell"): vale o transcript
     let mut c = Ctx::new(None);
     let t0 = c.now();
-    write_lines(&c.transcript("sess-v"), &background_turn(t0 - 5_000, "toolu_v", "bperdido", suite()));
-    c.open_session(725, "sess-v", json!({ "status": "idle", "version": "2.1.292" }));
+    write_lines(&c.transcript("sess-v"), &background_turn(t0 - 5_000, "toolu_v", "bregen", suite()));
+    write_lines(&c.transcript("sess-w"), &background_turn(t0 - 5_000, "w2", "bw2", suite()));
+    c.open_session(725, "sess-v", json!({ "status": "idle", "version": "2.1.355" }));
+    c.open_session(727, "sess-w", json!({ "status": "idle", "version": "2.1.292" }));
     c.boot();
     let id = ".claude:725";
-    assert_eq!(c.agent(id).unwrap().status, AgentStatus::Idle);
+    assert_eq!(c.agent(id).unwrap().status, AgentStatus::Shell);
+    assert_eq!(c.agent(".claude:727").unwrap().status, AgentStatus::Shell);
+    // continua esperando enquanto a tarefa roda (o "idle" não a apaga)
+    c.advance(5 * 60_000);
+    c.poll();
+    assert_eq!(c.agent(id).unwrap().status, AgentStatus::Shell);
     assert_eq!(c.agent(id).unwrap().shells.len(), 1);
-    c.advance(31_000);
+    // a notificação encerra
+    let now = c.now();
+    append_lines(&c.transcript("sess-v"), &[l::shell_notification(Via::Queue, "bregen", Some("toolu_v"), "completed", Some("x (exit code 0)"), at(now))]);
     c.poll();
     assert!(c.agent(id).unwrap().shells.is_empty());
-    assert!(!c.agent(id).unwrap().recent.iter().any(|x| x.tool.as_deref() == Some("ShellDone")));
-}
-
-#[test]
-fn aprende_a_versao_uma_sessao_mais_antiga_gravando_shell_passa_a_valer() {
-    let mut c = Ctx::new(None);
-    let t0 = c.now();
-    write_lines(&c.transcript("sess-w1"), &background_turn(t0 - 5_000, "w1", "bw1", suite()));
-    write_lines(&c.transcript("sess-w2"), &background_turn(t0 - 5_000, "w2", "bw2", suite()));
-    c.open_session(726, "sess-w1", json!({ "status": "shell", "version": "2.1.250" }));
-    c.open_session(727, "sess-w2", json!({ "status": "idle", "version": "2.1.260" }));
-    c.boot();
-    assert_eq!(c.agent(".claude:726").unwrap().status, AgentStatus::Shell);
-    assert_eq!(c.agent(".claude:727").unwrap().status, AgentStatus::Idle);
+    assert_eq!(c.agent(id).unwrap().status, AgentStatus::Idle);
 }
 
 #[test]

@@ -12,8 +12,10 @@ pub(crate) mod comandos_editor;
 mod conversa_aba;
 mod desenho;
 // o clique numa edição da conversa abre o diff do arquivo (ou o arquivo)
+mod desfazer_arvore;
 mod diff_pela_conversa;
 mod espelho;
+mod estrutura;
 mod fechadas;
 // a aba Git (o grafo, comparar branches, o histórico do arquivo, o blame, juntar e reescrever)
 mod git_aba;
@@ -25,17 +27,21 @@ mod git_remotos_ui;
 mod git_selecao;
 mod git_tags;
 mod git_trocar;
+mod git_trechos_ui;
 // o GitHub pelo gh do usuário: a aba (pull requests e issues) e o que fica no painel do git
 mod github_aba;
 mod github_lateral;
 mod grupos;
+mod historico_local;
 mod lado;
 mod lembrar;
+pub(crate) mod localizar;
 mod lsp;
 mod nao_salvos;
 mod provisoria;
 // o ▶ (rodar o arquivo) e a página no navegador: os botões, os menus e o painel da saída
 mod rodar;
+mod salvar_sozinho;
 mod snippet_ativo;
 #[cfg(test)]
 pub(crate) mod testes_arrasto;
@@ -46,14 +52,20 @@ mod testes_rolagem_arvore;
 #[cfg(test)]
 mod testes_comandos;
 #[cfg(test)]
+mod testes_localizar;
+#[cfg(test)]
 mod testes_git;
 #[cfg(test)]
 mod testes_git_mais;
+#[cfg(test)]
+mod testes_novidades;
 
 pub use conversa_aba::{agente_do_id, id_da_conversa, AoConversa, NovaConversa, PedidoConversa, DE_FORA, DE_PAINEL};
 pub use fechadas::Fechada;
 pub use lembrar::esquecer_projeto;
 pub use lsp::{iniciar as iniciar_linguagens, mudar_rigor_python, rigor_python_do_vscode, RenomearSimbolo, StatusLsp};
+pub use lsp::estrutura::MostrarAssinatura;
+pub(crate) use nao_salvos::nome_do_arquivo as nome_do_guardado;
 use grupos::{Alvo, NoGrupo, MAX_GRUPOS};
 use provisoria::Destino;
 
@@ -125,6 +137,8 @@ pub struct Aba {
     pub guardado: bool,
     /// O texto não salvo voltou ao reabrir e o arquivo tinha mudado no disco (muda o texto do aviso).
     pub recuperado: bool,
+    /// A última mudança no texto (o salvar sozinho depois de uma pausa; `salvar_sozinho.rs`).
+    pub mudou: Option<Instant>,
     _sub: Option<Subscription>,
 }
 
@@ -157,7 +171,7 @@ impl Aba {
 
     /// A aba ainda sem conteúdo (o editor, o diff... entram depois).
     fn vazia(id: String, caminho: String) -> Aba {
-        Aba { id, caminho, diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, provisoria: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, grupo: 0, editado: None, guardado: false, recuperado: false, _sub: None }
+        Aba { id, caminho, diff: None, vista: Vista::Aviso(String::new()), texto_salvo: String::new(), versao: None, previa: false, provisoria: false, sujo: false, conflito: false, tamanho: 0, ir_para: None, grupo: 0, editado: None, guardado: false, recuperado: false, mudou: None, _sub: None }
     }
 }
 
@@ -257,6 +271,8 @@ pub struct Ide {
     /// O Ctrl+D em andamento (as ocorrências já com cursor) e a seleção em coluna com o botão do meio
     /// (`comandos_editor.rs`).
     ocorrencias: Option<comandos_editor::Ocorrencias>,
+    /// A busca no arquivo (Ctrl+F, Ctrl+H).
+    localizar: Option<localizar::Localizar>,
     coluna: Option<comandos_editor::Coluna>,
     recortados: Option<Vec<String>>,
     busca: Option<Busca>,
@@ -326,6 +342,20 @@ pub struct Ide {
     reabrir_pendente: Option<Fechada>,
     /// O que está rodando mudou (`execucoes.rs`): redesenha.
     _sub_execucoes: Subscription,
+    /// A aba ativa de cada grupo no último desenho (a que saiu é salva sozinha, se pedido) e se o aviso de a janela
+    /// perder o foco já está ligado (`salvar_sozinho.rs`).
+    ativas_antes: [Option<String>; MAX_GRUPOS],
+    ativacao_ligada: bool,
+    /// As últimas operações da árvore, para o Ctrl+Z nela (`desfazer_arvore.rs`).
+    feitos: Vec<desfazer_arvore::Feito>,
+    /// A lista do histórico local aberta e a versão restaurada que entra no editor no próximo desenho
+    /// (`historico_local.rs`).
+    historico_aberto: Option<historico_local::Aberto>,
+    restaurar_pendente: Option<(usize, String)>,
+    /// Os trechos (do disco e preparados) de cada arquivo com a aba de diferença aberta e se a lista está aberta
+    /// (`git_trechos_ui.rs`).
+    trechos: HashMap<String, (crate::ide::git_trechos::Diferencas, crate::ide::git_trechos::Diferencas)>,
+    trechos_abertos: bool,
 }
 
 fn pai(c: &str) -> String {
@@ -478,6 +508,7 @@ impl Ide {
             ordem: Vec::new(),
             edicao: None,
             ocorrencias: None,
+            localizar: None,
             coluna: None,
             recortados: None,
             busca: None,
@@ -517,6 +548,13 @@ impl Ide {
             alvo_embaixo: false,
             fechadas: Vec::new(),
             reabrir_pendente: None,
+            ativas_antes: Default::default(),
+            ativacao_ligada: false,
+            feitos: Vec::new(),
+            historico_aberto: None,
+            restaurar_pendente: None,
+            trechos: HashMap::new(),
+            trechos_abertos: true,
             _sub_execucoes: cx.observe_global::<super::execucoes::Execucoes>(|_, cx| cx.notify()),
         };
         ide.carregar_pasta("", cx);
@@ -1135,7 +1173,7 @@ impl Ide {
         let lang = linguagem(&rel);
         let texto = t.clone();
         let quebra = crate::preferencias::Preferencias::global(cx).quebra_de_linha;
-        let ed = cx.new(|cx| EditorState::new(window, cx).language(lang).line_number(true).folding(true).soft_wrap(quebra).indent_guides(true).default_value(texto));
+        let ed = cx.new(|cx| EditorState::new(window, cx).language(lang).line_number(true).folding(true).soft_wrap(quebra).indent_guides(true).searchable(false).default_value(texto));
         if let Some((l, c)) = aba.ir_para.take() {
             ed.update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(l.saturating_sub(1), c.saturating_sub(1)), window, cx));
         }
@@ -1149,10 +1187,18 @@ impl Ide {
                     a.provisoria &= !a.sujo;
                     // o texto não salvo é guardado depois de uma pausa (`nao_salvos.rs`)
                     a.editado = Some(Instant::now());
+                    // e o salvar sozinho espera a pausa a partir daqui (`salvar_sozinho.rs`)
+                    a.mudou = Some(Instant::now());
                 }
                 // o mesmo arquivo aberto no outro grupo acompanha
                 this.espelhar(ed.entity_id(), window, cx);
                 cx.notify();
+            } else if let InputEvent::Blur = ev {
+                // saiu do editor: no modo "ao sair do editor", salva
+                let id = this.abas.iter().find(|a| matches!(&a.vista, Vista::Editor(e) if e.entity_id() == ed.entity_id())).map(|a| a.id.clone());
+                if let Some(id) = id {
+                    this.salvar_sozinho_ao_sair(&id, cx);
+                }
             }
         }));
         // o servidor de linguagem do arquivo, se houver (diagnósticos, autocompletar, definição…)
@@ -1179,6 +1225,11 @@ impl Ide {
     fn recarregar_uma(&mut self, i: usize, caminho: &str, window: &mut Window, cx: &mut Context<Self>) {
         match ler(&self.raiz, caminho) {
             Some(Conteudo::Texto(t)) => {
+                // o histórico local guarda o que chegou pelo disco (um agente, o git…) e o que havia antes
+                let antes = self.abas[i].texto_salvo.clone();
+                if antes != t && matches!(self.abas[i].vista, Vista::Editor(_)) {
+                    self.guardar_versao(caminho, &t, crate::ide::historico_local::Origem::Disco, Some(antes.as_str()).filter(|a| !a.is_empty()), cx);
+                }
                 let a = &mut self.abas[i];
                 if let Vista::Editor(ed) = &a.vista {
                     let pos = ed.read(cx).cursor_position();
@@ -1228,6 +1279,10 @@ impl Ide {
         let Some(a) = self.abas.get(i) else { return };
         let Some((r, orig)) = a.diff.clone() else { return };
         let (raiz, caminho, id, modo) = (self.raiz.clone(), a.caminho.clone(), a.id.clone(), self.modo_diff);
+        // o diff do disco: os trechos para incluir no commit um a um (`git_trechos_ui.rs`)
+        if r.is_none() {
+            self.carregar_trechos(&caminho, cx);
+        }
         cx.spawn(async move |this, cx| {
             let c2 = caminho.clone();
             let lados = cx.background_executor().spawn(async move { git::lados(&raiz, &c2, orig.as_deref(), r.as_deref()) }).await;
@@ -1348,10 +1403,13 @@ impl Ide {
         if !nucleo::caminhos::e_absoluto(&a.caminho) && resolver_dentro(&self.raiz, &a.caminho).is_none_or(|p| !p.is_file()) && escrita::criar(&self.raiz, &a.caminho, false).is_ok() {
             forcar = true;
         }
+        let antes = a.texto_salvo.clone();
         match escrita::salvar(&self.raiz, &a.caminho, &texto, a.versao.as_deref(), forcar) {
             Ok(Salvar::Ok { versao }) => {
                 lsp::salvo(&ed, cx);
                 let caminho = a.caminho.clone();
+                // o histórico local (`historico_local.rs`): a versão salva (e, na primeira, a de antes)
+                self.guardar_versao(&caminho, &texto, crate::ide::historico_local::Origem::Salvo, Some(antes.as_str()).filter(|a| !a.is_empty()), cx);
                 // o mesmo arquivo aberto no outro grupo fica salvo junto
                 for a in self.abas.iter_mut().filter(|a| a.diff.is_none() && a.caminho == caminho) {
                     a.versao = Some(versao.clone());
@@ -1360,6 +1418,7 @@ impl Ide {
                     a.sujo = false;
                     a.conflito = false;
                     a.recuperado = false;
+                    a.mudou = None;
                 }
                 self.esquecer_nao_salvo(&caminho);
                 self.reler_git(cx);
@@ -1371,12 +1430,6 @@ impl Ide {
             }
         }
         cx.notify();
-    }
-
-    fn salvar(&mut self, cx: &mut Context<Self>) {
-        if let Some(i) = self.ativa() {
-            self.salvar_aba(i, false, cx);
-        }
     }
 
     /// Desiste das mudanças desta aba e fica com o arquivo como está no disco.
@@ -1458,8 +1511,14 @@ impl Ide {
                 self.edicao = None;
                 // o foco volta para a árvore (F2, Delete e as setas continuam valendo)
                 window.focus(&self.foco, cx);
-                if let (TipoEdicao::Renomear, Some(de)) = (tipo, caminho) {
-                    self.depois_de_mover(&[(de, novo.clone())], cx);
+                // o Ctrl+Z na árvore desfaz (`desfazer_arvore.rs`)
+                match (tipo, caminho) {
+                    (TipoEdicao::Renomear, Some(de)) => {
+                        self.depois_de_mover(&[(de.clone(), novo.clone())], cx);
+                        self.lembrar_feito(desfazer_arvore::Feito::Movidos(vec![(de, novo.clone())]));
+                    }
+                    (TipoEdicao::Renomear, None) => {}
+                    _ => self.lembrar_feito(desfazer_arvore::Feito::Criados(vec![novo.clone()])),
                 }
                 self.carregar_pasta(&pai(&novo), cx);
                 self.selecao = HashSet::from([novo.clone()]);
@@ -1512,6 +1571,10 @@ impl Ide {
         // o texto não salvo guardado acompanha o arquivo
         for (de, para) in movidos {
             self.mover_nao_salvo(&de, &para);
+        }
+        // e o histórico local (o arquivo; uma pasta movida leva o dos arquivos abertos dela)
+        for (de, para) in pares {
+            self.mover_historico(de, para);
         }
         for id in self.ativas.iter_mut().flatten() {
             if let Some(n) = id.strip_prefix("arquivo:").and_then(troca) {
@@ -1566,6 +1629,7 @@ impl Ide {
             }
         };
         self.esquecer_itens(&foram, cx);
+        self.lembrar_feito(desfazer_arvore::Feito::Lixeira(foram.clone()));
         self.nota(if foram.len() == 1 { trf!("{nome} foi para a lixeira.", nome = nome_de(&foram[0])) } else { trf!("{n} itens foram para a lixeira.", n = foram.len()) });
         self.reler_git(cx);
     }
@@ -1623,16 +1687,8 @@ impl Ide {
         let mut novos = Vec::new();
         match cx.read_from_clipboard().map(|i| terminal::colagem::o_que_colar(&i)) {
             Some(terminal::colagem::Colagem::Caminhos(caminhos)) => {
-                for p in caminhos {
-                    match escrita::copiar_para(&self.raiz, &p, &dir) {
-                        Ok(n) => novos.push(n),
-                        Err(e) => {
-                            let nome = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string());
-                            self.aviso(trf!("Não copiou {nome}: {e}", nome, e));
-                            break;
-                        }
-                    }
-                }
+                self.copiar_de_fora(caminhos.into_iter().collect(), dir, cx);
+                return;
             }
             Some(terminal::colagem::Colagem::Imagem(img)) => {
                 let criada = crate::colagem::para_gravar(&img).and_then(|(ext, bytes)| {
@@ -1646,7 +1702,32 @@ impl Ide {
             }
             _ => self.nota(tr!("Nada para colar: recorte itens, ou copie arquivos ou uma imagem.").into()),
         }
+        self.mostrar_chegados(novos, dir, cx);
+        cx.notify();
+    }
+
+    /// Copia arquivos e pastas de fora (os copiados no Explorador, ou os soltos na árvore) para dentro de `dir`, com
+    /// um nome livre se o nome já existe lá; para no primeiro que falhar.
+    fn copiar_de_fora(&mut self, caminhos: Vec<std::path::PathBuf>, dir: String, cx: &mut Context<Self>) {
+        let mut novos = Vec::new();
+        for p in caminhos {
+            match escrita::copiar_para(&self.raiz, &p, &dir) {
+                Ok(n) => novos.push(n),
+                Err(e) => {
+                    let nome = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string());
+                    self.aviso(trf!("Não copiou {nome}: {e}", nome, e));
+                    break;
+                }
+            }
+        }
+        self.mostrar_chegados(novos, dir, cx);
+        cx.notify();
+    }
+
+    /// O que chegou em `dir` (colado ou solto) aparece: a pasta abre e os itens ficam selecionados.
+    fn mostrar_chegados(&mut self, novos: Vec<String>, dir: String, cx: &mut Context<Self>) {
         if !novos.is_empty() {
+            self.lembrar_feito(desfazer_arvore::Feito::Criados(novos.clone()));
             // a pasta abre para mostrar o que chegou, já selecionado
             if !dir.is_empty() {
                 self.abertas.insert(dir.clone());
@@ -1683,6 +1764,7 @@ impl Ide {
         }
         self.recortados = None;
         if !pares.is_empty() {
+            self.lembrar_feito(desfazer_arvore::Feito::Movidos(pares.clone()));
             self.depois_de_mover(&pares, cx);
             self.carregar_pasta(&dir, cx);
             self.selecao = pares.iter().map(|(_, p)| p.clone()).collect();
@@ -1900,8 +1982,10 @@ impl Ide {
             itens.push(ItemMenu::novo(tr!("Mostrar na pasta"), acao(Box::new(move |ide, _, _| ide.mostrar_na_pasta(&c8)))));
             itens.extend(bambu);
             itens.extend(self.itens_de_rodar(&caminhos[0], x, y, cx));
-            // o histórico e o blame do arquivo (na aba Git)
+            // o histórico local (`historico_local.rs`), o histórico e o blame do arquivo (na aba Git)
             if resolver_dentro(&self.raiz, &caminhos[0]).is_some_and(|p| p.is_file()) {
+                itens.push(ItemMenu::Sep);
+                itens.push(self.item_historico_local(&caminhos[0], cx));
                 itens.extend(self.itens_git_do_arquivo(&caminhos[0], cx));
             }
             itens.extend(self.item_github_arquivo(&caminhos[0], None, cx));
@@ -1978,6 +2062,26 @@ impl Ide {
             itens.push(ItemMenu::Sep);
             itens.push(g);
         }
+        // formatar e o histórico local (`salvar_sozinho.rs`, `historico_local.rs`)
+        itens.push(ItemMenu::Sep);
+        {
+            let f = cx.entity().downgrade();
+            itens.push(
+                ItemMenu::novo(tr!("Formatar o arquivo"), move |w, cx| {
+                    let _ = f.update(cx, |ide: &mut Ide, cx| ide.formatar_documento(w, cx));
+                })
+                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::FormatarDocumento))
+                .desativado(!lsp::estrutura::formata(ed, cx)),
+            );
+            let f = cx.entity().downgrade();
+            itens.push(
+                ItemMenu::novo(tr!("Ir para um símbolo…"), move |w, cx| {
+                    let _ = f.update(cx, |ide: &mut Ide, cx| ide.simbolos_do_arquivo(w, cx));
+                })
+                .atalho(crate::atalhos::rotulo(cx, crate::atalhos::Acao::SimbolosDoArquivo)),
+            );
+        }
+        itens.push(self.item_historico_local(&a_caminho, cx));
         // o autor das linhas, o histórico e o blame do arquivo (a aba Git)
         itens.extend(self.itens_git_do_editor(&a_caminho, cx));
         self.menu = Some(Menu::novo(x, y, itens));
@@ -1999,7 +2103,7 @@ impl Ide {
 
     fn abrir_busca(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let campo = cx.new(|cx| {
-            let c = InputState::new(window, cx).placeholder(tr!("Nome do arquivo…"));
+            let c = InputState::new(window, cx).placeholder(tr!("Nome do arquivo… (\":\" vai para a linha, \"@\" para um símbolo)"));
             c.focus(window, cx);
             c
         });
@@ -2012,6 +2116,14 @@ impl Ide {
             }
             InputEvent::PressEnter { .. } => {
                 let q = this.busca.as_ref().map(|b| b.campo.read(cx).value().trim().to_string()).unwrap_or_default();
+                // "@" (o Ctrl+Shift+O): um símbolo do arquivo aberto (`estrutura.rs`)
+                if q.starts_with('@') {
+                    let sel = this.busca.as_ref().map(|b| b.sel).unwrap_or(0);
+                    if let Some(s) = this.simbolos_achados(&q, cx).get(sel).cloned() {
+                        this.ir_ao_simbolo(&s, window, cx);
+                    }
+                    return;
+                }
                 // ":42" (o Ctrl+G): a linha no editor ativo
                 if q.starts_with(':') {
                     if let Some((l, c)) = comandos_editor::linha_e_coluna(&q) {
@@ -2056,8 +2168,8 @@ impl Ide {
     fn achados(&self, cx: &App) -> Vec<String> {
         let (Some(b), Some(arq)) = (&self.busca, &self.arquivos) else { return Vec::new() };
         let q = b.campo.read(cx).value().trim().to_string();
-        // ":42" vai para a linha (nenhum arquivo); "arquivo:42" procura o arquivo
-        if q.starts_with(':') {
+        // ":42" vai para a linha (nenhum arquivo) e "@" lista os símbolos; "arquivo:42" procura o arquivo
+        if q.starts_with(':') || q.starts_with('@') {
             return Vec::new();
         }
         let q = match q.rsplit_once(':') {
@@ -2122,7 +2234,8 @@ impl Ide {
             }
         use crate::atalhos::{bate, Acao};
         if bate(cx, Acao::Salvar, k) {
-            self.salvar(cx);
+            // com "Formatar ao salvar", formata antes (`salvar_sozinho.rs`)
+            self.salvar_com_formatar(window, cx);
             cx.stop_propagation();
         } else if bate(cx, Acao::FecharAba, k) {
             // fecha a aba ativa do grupo em foco (a da conversa fecha a conversa; com mudança sem salvar, pergunta)
@@ -2167,6 +2280,29 @@ impl Ide {
             cx.notify();
             return;
         }
+        // a lista do histórico local (antes do editor, que tem o foco e ficaria com o Esc e as setas): Esc fecha, ↑ ↓
+        // andam, Enter compara
+        if self.menu.is_none() && self.confirmacao.is_none() && let Some(h) = &self.historico_aberto {
+            match k.key.as_str() {
+                "escape" => {
+                    self.fechar_historico_local(cx);
+                    if let Some((ed, _)) = self.editor_ativo() {
+                        ed.update(cx, |e, cx| e.focus(window, cx));
+                    }
+                }
+                "down" => self.mover_historico_local(1, cx),
+                "up" => self.mover_historico_local(-1, cx),
+                "enter" => {
+                    let (c, e) = (h.caminho.clone(), h.entradas.get(h.sel).cloned());
+                    if let Some(e) = e {
+                        self.comparar_versao(&c, &e, cx);
+                    }
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
         use crate::atalhos::{bate, Acao};
         if bate(cx, Acao::DividirEditor, k) {
             self.dividir(window, cx);
@@ -2188,7 +2324,9 @@ impl Ide {
         use crate::atalhos::{bate, Acao};
         let k = &e.keystroke;
         let sel: Vec<String> = self.selecao.iter().cloned().collect();
-        if bate(cx, Acao::ArvoreRenomear, k) && sel.len() == 1 {
+        if bate(cx, Acao::ArvoreDesfazer, k) {
+            self.desfazer_na_arvore(cx);
+        } else if bate(cx, Acao::ArvoreRenomear, k) && sel.len() == 1 {
             self.iniciar_edicao(TipoEdicao::Renomear, pai(&sel[0]), Some(sel[0].clone()), window, cx);
         } else if bate(cx, Acao::ArvoreLixeira, k) && !sel.is_empty() {
             self.apagar_itens(sel, cx);
@@ -2218,6 +2356,15 @@ impl Ide {
     fn antes_de_desenhar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // as abas guardadas deste projeto, no primeiro desenho
         self.lembrar_abas(window, cx);
+        // a aba que deixou de ser a ativa e a janela que perde o foco (o salvar sozinho)
+        self.conferir_saidas(window, cx);
+        // a versão do histórico local restaurada num editor aberto; com a lista aberta, o foco na IDE (as teclas dela)
+        self.restaurar_o_pendente(window, cx);
+        if let Some(h) = self.historico_aberto.as_mut()
+            && !std::mem::replace(&mut h.focado, true)
+        {
+            window.focus(&self.foco, cx);
+        }
         // as conversas pedidas pela principal entram; a que passou a outro agente muda o id da aba
         self.sincronizar_conversas(cx);
         // os campos da aba GitHub e as abas de log que chegaram (precisam da janela)
@@ -2317,7 +2464,8 @@ impl Ide {
     }
 
     fn mover_busca(&mut self, passo: isize, cx: &mut Context<Self>) {
-        let n = self.achados(cx).len();
+        let q = self.busca.as_ref().map(|b| b.campo.read(cx).value().trim().to_string()).unwrap_or_default();
+        let n = if q.starts_with('@') { self.simbolos_achados(&q, cx).len() } else { self.achados(cx).len() };
         if let Some(b) = self.busca.as_mut() {
             b.sel = (b.sel as isize + passo).clamp(0, n.saturating_sub(1) as isize) as usize;
         }

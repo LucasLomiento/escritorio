@@ -130,6 +130,9 @@ fn servidor_falso() {
                             "hoverProvider": true,
                             "definitionProvider": true,
                             "renameProvider": { "prepareProvider": true },
+                            "documentFormattingProvider": true,
+                            "documentSymbolProvider": true,
+                            "signatureHelpProvider": { "triggerCharacters": ["("], "retriggerCharacters": [","] },
                             "executeCommandProvider": { "commands": ["aplicar"] },
                             "semanticTokensProvider": {
                                 "legend": { "tokenTypes": ["variable", "function"], "tokenModifiers": ["readonly"] },
@@ -164,6 +167,32 @@ fn servidor_falso() {
                     "textDocument/rename" => {
                         let edit = json!({ "documentChanges": [{ "textDocument": { "uri": uri, "version": null }, "edits": [{ "range": faixa_do_alvo(&texto), "newText": params["newName"] }] }] });
                         mandar(Mensagem::Resposta { id, resultado: Ok(edit) });
+                    }
+                    "textDocument/formatting" => {
+                        // troca "alvo" por "ALVO" e diz o recuo pedido no fim (coluna em UTF-16)
+                        let fim = utf16_ate(&texto, texto.len());
+                        let nota = format!("// {} {}", params["options"]["tabSize"], params["options"]["insertSpaces"]);
+                        let resp = json!([
+                            { "range": faixa_do_alvo(&texto), "newText": "ALVO" },
+                            { "range": { "start": fim, "end": fim }, "newText": nota }
+                        ]);
+                        mandar(Mensagem::Resposta { id, resultado: Ok(resp) });
+                    }
+                    "textDocument/documentSymbol" => {
+                        // "alvo" é uma função com uma variável "x" dentro (a faixa dela vai até o fim)
+                        let fim = utf16_ate(&texto, texto.len());
+                        let resp = json!([{
+                            "name": "alvo", "kind": 12, "detail": "fn()",
+                            "range": { "start": { "line": 0, "character": 0 }, "end": fim },
+                            "selectionRange": faixa_do_alvo(&texto),
+                            "children": [{ "name": "x", "kind": 13, "range": faixa_do_alvo(&texto), "selectionRange": faixa_do_alvo(&texto) }]
+                        }]);
+                        mandar(Mensagem::Resposta { id, resultado: Ok(resp) });
+                    }
+                    "textDocument/signatureHelp" => {
+                        // o segundo parâmetro marcado por posição em UTF-16 (depois de um emoji)
+                        let resp = json!({ "signatures": [{ "label": "f(😀: i32, b: i32)", "parameters": [{ "label": [2, 9] }, { "label": [11, 17] }] }], "activeSignature": 0, "activeParameter": 1 });
+                        mandar(Mensagem::Resposta { id, resultado: Ok(resp) });
                     }
                     "completionItem/resolve" => {
                         let mut item = params.clone();
@@ -374,6 +403,22 @@ fn edicoes_e_renomear_com_servidor_falso() {
     let it = resposta(doc.resolver(CompletionItem { label: "item".into(), ..Default::default() }), 10).unwrap().unwrap();
     assert_eq!(it.additional_text_edits.unwrap()[0].new_text, "import x;
 ");
+
+    // formatar: as edições em caracteres, com as opções de recuo pedidas
+    assert!(caps.formatar && caps.simbolos && caps.assinatura);
+    assert_eq!(caps.gatilhos_assinatura, vec!["(".to_string(), ",".to_string()]);
+    let opcoes = lsp_types::FormattingOptions { tab_size: 2, insert_spaces: true, ..Default::default() };
+    let edicoes = resposta(doc.formatar(opcoes), 10).unwrap().unwrap();
+    assert_eq!(edicao::aplicar_em_texto(t, &edicoes, &mut []).unwrap(), format!("{}// 2 true", t.replace("alvo", "ALVO")));
+    // os símbolos: em árvore, com as faixas em caracteres
+    let s = resposta(doc.simbolos(), 10).unwrap().unwrap();
+    assert_eq!((s[0].name.as_str(), s[0].selection_range), ("alvo", faixa));
+    assert_eq!(s[0].children.as_ref().unwrap()[0].range, faixa);
+    // a assinatura: as posições do parâmetro no rótulo passam a contar caracteres
+    let a = resposta(doc.assinatura(Position::new(0, 2), Some("(".into())), 10).unwrap().unwrap().unwrap();
+    let p = a.signatures[0].parameters.as_ref().unwrap();
+    assert_eq!(p[0].label, lsp_types::ParameterLabel::LabelOffsets([2, 8]));
+    assert_eq!(p[1].label, lsp_types::ParameterLabel::LabelOffsets([10, 16]));
 
     // arquivos mudados no disco vão ao servidor do projeto (e não travam nada)
     g.avisar_arquivos(&[(uri::normalizar(&dir.join("b.falso")), MudancaArquivo::Criado)]);

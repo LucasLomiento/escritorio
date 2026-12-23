@@ -22,7 +22,7 @@ use crate::contas::Contas;
 use crate::js::{self, re};
 use crate::log;
 use crate::modelo::office::{MainInput, Office, Opcoes, ShellDoneInput, SubInput, TranscriptSummary};
-use crate::registro::{RegistryEntry, RegistryReader, SHELL_STATUS_VERSION, compare_versions, registry_status};
+use crate::registro::{RegistryEntry, RegistryReader, registry_status};
 use crate::shells::{SHELL_FALLBACK_MAX_AGE_MS, ShellFinish, ShellRef, ShellTracker, to_shell_job};
 use crate::subagentes::{
     BOOT_RECENT_MS, IdleCheck, JournalAgent, PENDING_TOOL_TIMEOUT_MS, SubagentFile, SubagentMeta, concluded_by_idle, list_subagent_files, parse_journal,
@@ -121,8 +121,6 @@ struct Nucleo {
     scanned: bool,
     /// Quando a sessão deixou de aparecer no registro.
     missing_since: Option<Ms>,
-    /// Desde quando o registro (de uma versão que grava "shell") diz "idle".
-    idle_since: Option<Ms>,
 }
 
 struct SessionTracker {
@@ -151,8 +149,6 @@ const MAX_SET: usize = 2_000;
 const PREFIX_HISTORY: usize = 120;
 /// Tempo que uma sessão precisa ficar fora do registro para ser dada como encerrada.
 const CLOSE_AFTER_MISSING_MS: Ms = 1_500;
-/// Registro "idle" (de uma versão que grava "shell") por este tempo = nenhum shell em segundo plano rodando.
-const IDLE_CLEARS_SHELLS_MS: Ms = 30_000;
 /// Fim do transcript lido para saber se há ferramenta sem resultado.
 const PENDING_PROBE_BYTES: u64 = 256 * 1024;
 
@@ -189,8 +185,6 @@ pub struct ClaudeWatcher {
     source_info: HashMap<PathBuf, SourceInfo>,
     opts: WatcherOptions,
     now: Ms,
-    /// Menor versão do Claude Code vista gravando "shell" no registro (começa na conhecida).
-    shell_status_version: String,
     fila: Vec<LeituraDoComeco>,
     geracao: u64,
 }
@@ -201,7 +195,6 @@ struct Ciclo<'a> {
     tail_bytes: u64,
     fila: &'a mut Vec<LeituraDoComeco>,
     geracao: &'a mut u64,
-    shell_status_version: &'a mut String,
 }
 
 impl Ciclo<'_> {
@@ -219,7 +212,6 @@ impl ClaudeWatcher {
             source_info: HashMap::new(),
             opts,
             now: 0,
-            shell_status_version: SHELL_STATUS_VERSION.into(),
             fila: Vec::new(),
             geracao: 0,
         }
@@ -369,7 +361,7 @@ impl ClaudeWatcher {
 
     fn sync_session(&mut self, office: &mut Office, key: &str, account_id: &str, dir: &Path, entry: RegistryEntry, boot: bool) {
         let now = self.now;
-        let mut c = Ciclo { now, tail_bytes: self.opts.tail_bytes, fila: &mut self.fila, geracao: &mut self.geracao, shell_status_version: &mut self.shell_status_version };
+        let mut c = Ciclo { now, tail_bytes: self.opts.tail_bytes, fila: &mut self.fila, geracao: &mut self.geracao };
         if !self.sessions.contains_key(key) {
             let geracao = c.nova_geracao();
             self.sessions.insert(key.to_string(), new_tracker(key, dir, &entry, geracao));
@@ -406,33 +398,16 @@ impl ClaudeWatcher {
         t.n.shells.hold_foreground(st.status == Some(AgentStatus::Waiting), now);
         publish_shells(t, office);
         let mut status = st.status.unwrap_or_else(|| status_from_transcript(&t.n.state, now));
-        let writes_shell = writes_shell_status(c.shell_status_version, &entry);
-        if entry.status.as_deref() == Some("idle") && writes_shell {
-            // Esta versão grava "shell": "idle" garante que não há Bash em segundo plano (o que sobrou perdeu o término).
-            let desde = *t.n.idle_since.get_or_insert(now);
-            if now - desde >= IDLE_CLEARS_SHELLS_MS && t.n.shells.drop_background_shells(now) {
-                publish_shells(t, office);
-            }
-        } else {
-            t.n.idle_since = None;
-            // CLIs antigas não gravam "shell": ocioso com Bash em segundo plano sem notificação = esperando o shell.
-            if status == AgentStatus::Idle && t.n.shells.has_background_shell(now, Some(SHELL_FALLBACK_MAX_AGE_MS)) {
-                status = AgentStatus::Shell;
-            }
+        // Ocioso com Bash em segundo plano ainda sem término no transcript = esperando o shell. Não dá para confiar no
+        // "idle" do registro: a 2.1.292 gravava "shell" nesse caso, mas a 2.1.355 grava "idle" com a tarefa rodando (e as
+        // antigas nunca gravaram "shell"). O término vem da `<task-notification>`, do TaskStop ou da idade.
+        if status == AgentStatus::Idle && t.n.shells.has_background_shell(now, Some(SHELL_FALLBACK_MAX_AGE_MS)) {
+            status = AgentStatus::Shell;
         }
         office.set_status(key, status, st.waiting_for.as_deref());
         office.fill_working_activity(key);
         office.fill_shell_activity(key);
     }
-}
-
-/// A versão desta sessão grava "shell" no registro? (aprende com as sessões que já gravaram)
-fn writes_shell_status(versao_minima: &mut String, entry: &RegistryEntry) -> bool {
-    let Some(v) = entry.version.as_deref() else { return false };
-    if entry.status.as_deref() == Some("shell") && compare_versions(v, versao_minima) < 0 {
-        *versao_minima = v.to_string();
-    }
-    compare_versions(v, versao_minima) >= 0
 }
 
 fn new_tracker(key: &str, dir: &Path, entry: &RegistryEntry, geracao: u64) -> SessionTracker {
@@ -462,7 +437,6 @@ fn new_tracker(key: &str, dir: &Path, entry: &RegistryEntry, geracao: u64) -> Se
             last_sub_scan_at: 0,
             scanned: false,
             missing_since: None,
-            idle_since: None,
         },
         subs: IndexMap::new(),
     }

@@ -68,9 +68,6 @@ pub fn parse_registry_entry(raw: &str) -> Option<RegistryEntry> {
     })
 }
 
-/// Primeira versão do Claude Code sabidamente gravando "shell" no registro (ocioso com shell em segundo plano).
-/// Dela em diante, "idle" é a palavra final sobre shells: nada em segundo plano rodando.
-pub const SHELL_STATUS_VERSION: &str = "2.1.292";
 
 /// Compara versões "x.y.z" (sufixos como "-beta" são ignorados). Negativo, zero ou positivo, como no TS.
 pub fn compare_versions(a: &str, b: &str) -> i64 {

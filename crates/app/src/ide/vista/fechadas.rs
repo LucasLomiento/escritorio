@@ -148,13 +148,11 @@ impl Ide {
                 itens.extend(rodar);
             }
         }
-        // a aba de um arquivo: o histórico e o blame dele (na aba Git)
+        // a aba de um arquivo: o histórico local, o histórico e o blame dele (na aba Git)
         if let Some(c) = id_aba.strip_prefix("arquivo:") {
-            let extra = self.itens_git_do_arquivo(c, cx);
-            if !extra.is_empty() {
-                itens.push(ItemMenu::Sep);
-                itens.extend(extra);
-            }
+            itens.push(ItemMenu::Sep);
+            itens.push(self.item_historico_local(c, cx));
+            itens.extend(self.itens_git_do_arquivo(c, cx));
         }
         if let Some(r) = self.item_reabrir(cx) {
             itens.push(ItemMenu::Sep);

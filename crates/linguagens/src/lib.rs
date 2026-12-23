@@ -35,7 +35,7 @@ pub use servidores::Definicao;
 
 use futures_channel::mpsc::UnboundedSender;
 use futures_channel::oneshot;
-use lsp_types::{CodeAction, CompletionItem, CompletionResponse, Diagnostic, Hover, LocationLink, Position, Range, Uri, WorkspaceEdit};
+use lsp_types::{CodeAction, CompletionItem, CompletionResponse, Diagnostic, Hover, LocationLink, Position, Range, TextEdit, Uri, WorkspaceEdit};
 use servidor::{Ator, Cmd, Entrada, Pedido};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -156,6 +156,13 @@ pub struct Capacidades {
     pub comandos: Vec<String>,
     /// O realce semântico (`semanticTokensProvider`): a legenda e os pedidos atendidos.
     pub semantico: Option<semantico::Legenda>,
+    /// Formata o documento inteiro (`textDocument/formatting`).
+    pub formatar: bool,
+    /// Os símbolos do arquivo (`textDocument/documentSymbol`): a estrutura, o Ctrl+Shift+O, a trilha.
+    pub simbolos: bool,
+    /// A ajuda da assinatura (`textDocument/signatureHelp`) e os caracteres que a abrem ou atualizam (`(`, `,`).
+    pub assinatura: bool,
+    pub gatilhos_assinatura: Vec<String>,
 }
 
 /// A ponta do app de um servidor (a thread dele do outro lado do canal).
@@ -357,6 +364,21 @@ impl Documento {
     /// resposta, o servidor recusou ou caiu) deixa o realce de antes valendo.
     pub fn semantico(&self) -> Recebe<Option<semantico::Semanticos>> {
         self.pedir(|resp| Pedido::Semantico { resp })
+    }
+
+    /// As edições que formatam o documento inteiro (sobre o texto mandado no último [`Documento::mudar`]).
+    pub fn formatar(&self, opcoes: lsp_types::FormattingOptions) -> Recebe<Vec<TextEdit>> {
+        self.pedir(|resp| Pedido::Formatar { opcoes, resp })
+    }
+
+    /// Os símbolos do arquivo, em árvore, com as faixas em caracteres.
+    pub fn simbolos(&self) -> Recebe<Vec<lsp_types::DocumentSymbol>> {
+        self.pedir(|resp| Pedido::Simbolos { resp })
+    }
+
+    /// A assinatura da chamada em `pos` (None: fora de uma chamada). `gatilho`: o caractere digitado (`(`, `,`).
+    pub fn assinatura(&self, pos: Position, gatilho: Option<String>) -> Recebe<Option<lsp_types::SignatureHelp>> {
+        self.pedir(|resp| Pedido::Assinatura { pos, gatilho, resp })
     }
 
     /// As edições de renomear o símbolo em `pos` (None: o servidor não mandou nenhuma).

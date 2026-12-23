@@ -73,6 +73,10 @@ pub enum Acao {
     TodasAsOcorrencias,
     IrParaColchete,
     IrParaLinha,
+    FormatarDocumento,
+    SimbolosDoArquivo,
+    MostrarAssinatura,
+    ArvoreDesfazer,
     ArvoreRenomear,
     ArvoreLixeira,
     ArvoreRecortar,
@@ -279,6 +283,15 @@ mod do_editor {
     pub fn linha() -> Box<dyn Action> {
         Box::new(c::IrParaLinha)
     }
+    pub fn formatar() -> Box<dyn Action> {
+        Box::new(c::FormatarDocumento)
+    }
+    pub fn simbolos() -> Box<dyn Action> {
+        Box::new(c::SimbolosDoArquivo)
+    }
+    pub fn assinatura() -> Box<dyn Action> {
+        Box::new(crate::ide::MostrarAssinatura)
+    }
 }
 
 /// O contexto das ações do editor da IDE (o `Input` do gpui-kit no modo editor).
@@ -353,6 +366,10 @@ pub const DEFS: &[Def] = &[
     def!(TodasAsOcorrencias, "editor.select_all_matches", tm!("Um cursor em cada ocorrência"), Editor, Editor, [p("ctrl-shift-l")], do_editor::todas, NO_EDITOR, false),
     def!(IrParaColchete, "editor.jump_to_bracket", tm!("Ir para o par do colchete"), Editor, Editor, [p("ctrl-shift-\\")], do_editor::colchete, NO_EDITOR, false),
     def!(IrParaLinha, "editor.go_to_line", tm!("Ir para a linha"), Editor, Editor, [p("ctrl-g")], do_editor::linha, NO_EDITOR, false),
+    def!(SimbolosDoArquivo, "editor.go_to_symbol", tm!("Ir para um símbolo do arquivo (função, classe…)"), Editor, Editor, [p("ctrl-shift-o")], do_editor::simbolos, NO_EDITOR, false),
+    def!(FormatarDocumento, "editor.format_document", tm!("Formatar o arquivo (pelo servidor de linguagem)"), Editor, Editor, [p("alt-shift-f")], do_editor::formatar, NO_EDITOR, false),
+    def!(MostrarAssinatura, "editor.trigger_parameter_hints", tm!("Mostrar os parâmetros da função"), Editor, Editor, [p("ctrl-shift-space")], do_editor::assinatura, NO_EDITOR, false),
+    def!(ArvoreDesfazer, "tree.undo", tm!("Desfazer o último mover, renomear, colar ou mandar para a lixeira"), Arvore, Arvore, [pt("ctrl-z", "cmd")]),
     def!(ArvoreRenomear, "tree.rename", tm!("Renomear o arquivo ou a pasta"), Arvore, Arvore, [pt("f2", "shift-alt-cmd")]),
     def!(ArvoreLixeira, "tree.delete", tm!("Mandar para a lixeira"), Arvore, Arvore, [pt("delete", "shift-alt-cmd")]),
     def!(ArvoreRecortar, "tree.cut", tm!("Recortar"), Arvore, Arvore, [pt("ctrl-x", "alt-cmd")]),

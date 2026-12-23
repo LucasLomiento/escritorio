@@ -161,6 +161,8 @@ fn main() {
         terminal::registrar_teclas(cx);
         // os atalhos de teclado (os trocados em Configurações > Atalhos de teclado, de <dados>/atalhos.json)
         atalhos::iniciar(cx);
+        // as teclas do painel da busca no arquivo (F3, Alt+C, Alt+W, Alt+R, Alt+L, Ctrl+Alt+Enter, Alt+Enter)
+        ide::vista::localizar::ligar_teclas(cx);
         fontes::carregar(cx);
         let preferencias = preferencias::Preferencias::carregar();
         // os nomes das IAs cadastradas, para os cartões, a atividade e as permissões (o núcleo não lê as Configurações)
