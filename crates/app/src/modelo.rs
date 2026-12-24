@@ -281,6 +281,20 @@ fn por_chegada(a: &AgentInfo, b: &AgentInfo) -> std::cmp::Ordering {
     a.started_at.cmp(&b.started_at).then_with(|| a.id.cmp(&b.id))
 }
 
+/// O agente principal da conversa de `id`: ele mesmo ou, de um subagente, quem o chamou (o terminal é o dele).
+pub fn principal_da_conversa<'a>(id: &str, agentes: &'a [AgentInfo]) -> Option<&'a AgentInfo> {
+    let achar = |id: &str| agentes.iter().find(|a| a.id == id);
+    let mut a = achar(id)?;
+    // um `parent_id` em círculo não prende a procura
+    for _ in 0..10 {
+        if a.kind == AgentKind::Main {
+            return Some(a);
+        }
+        a = a.parent_id.as_deref().and_then(achar)?;
+    }
+    None
+}
+
 /// A pasta onde a conversa roda, sem barra final (a de onde começou, mesmo levada para outra sala; sem ela, a da sala).
 pub fn pasta_do_agente(a: &AgentInfo) -> String {
     a.cwd.as_deref().map(nucleo::modelo::salas::normalize_cwd).unwrap_or_else(|| a.room_id.clone())

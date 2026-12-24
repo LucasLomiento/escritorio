@@ -39,7 +39,8 @@ três projetos e duas contas sem trocar de janela, e sabe na hora quem está par
 - **Quem precisa de você** fica destacado, sobe na contagem da barra de cima, toca um sino e vira notificação do
   sistema; quando um agente responde, um estalo (e, com a janela em segundo plano, também uma notificação; tudo se
   desliga nas Configurações). `P` leva direto ao próximo
-  pedido.
+  pedido. Com uma janela para cada conversa, o sino e o clique na notificação levam à janela de quem chamou (no
+  Hyprland, na área de trabalho em que ela está) ou, se é uma aba de uma janela aberta, só trocam de aba.
 - **Várias contas** do Claude Code (`~/.claude`, `~/.claude-trabalho`…), cada uma com a sua cor e os cartões de uso do
   plano (limite de 5 horas e da semana) na barra de cima.
 - **Grupos dentro do projeto**, para separar conversas de trabalhos diferentes na mesma pasta, e busca por agente,
@@ -153,7 +154,8 @@ digitar do Claude.
   retomada volta com o que tinha.
 - **Barra da sessão enxuta**: à direita ficam o histórico da pasta, a busca, o botão do terminal do sistema (abre o
   terminal do seu computador na pasta da sessão, para rodar comandos sem o Claude: no Linux o da variável `TERMINAL`
-  ou o `xdg-terminal-exec`; no Windows o Windows Terminal ou o PowerShell; no macOS o Terminal) e o "⋯", com Mover
+  ou o `xdg-terminal-exec`; no Windows o Windows Terminal ou o PowerShell; no macOS o Terminal; numa janela de
+  conversa, o botão abre um terminal do próprio Office, numa aba ao lado da sessão) e o "⋯", com Mover
   para, Abrir na conversa, Bifurcar, Encerrar, mais uma janela e a janela separada. "Continuar conversa" e "Assumir
   daqui" aparecem na barra quando valem.
 - **Botão direito nas abas das sessões**, como no VS Code (no painel ou no editor): Mover para, Abrir na conversa /

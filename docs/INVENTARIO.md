@@ -908,3 +908,26 @@ de fora.
   Markdown e a trilha, o minimapa e as linhas presas (ligados e desligados), o Ctrl+Z da árvore (mover e cópia), os
   trechos (tirar, descartar) num repositório de teste e a fila com um passo sem estado. Formatar e os parâmetros da
   função só pelo servidor falso. Não conferido com o app aberto.
+
+## Uma janela para cada conversa: ir até a que chamou e o terminal numa aba ao lado (0.2.20)
+
+- O sino de uma janela de conversa trocava a conversa da própria janela pela de quem chamou. Agora atender um chamado (o
+  sino e a lista dele, o clique na notificação do sistema, o "Responder" do aviso e a tecla do próximo pedido) nunca
+  põe um projeto no lugar de outro (`janela_conversa::ir_para` e `ir_para_a_aba`, `Principal::atender`). Nesta ordem:
+  - a conversa já está numa janela: vai até ela. No Hyprland, pelo foco dele, que troca para a área de trabalho em que
+    ela está (`hypr::ir_para`); no resto do Linux, no Windows e no macOS, pela ativação do sistema (minimizada, volta);
+  - é uma das abas da janela do sino (as sessões da mesma sala): a janela só troca de aba;
+  - está dentro da principal (editor, painel, janela solta): ela aparece lá, com a principal na frente;
+  - é uma aba de outra janela aberta: vai até ela, já na aba;
+  - não está em lugar nenhum: abre numa janela nova. Na principal com o terminal separado desligado, tudo como antes.
+  - um subagente sem janela leva à de quem o chamou; e funciona com a principal fechada (o app na bandeja).
+  O clique num agente da barra lateral, as abas da sala, o histórico e Bifurcar/Continuar/Assumir não mudaram.
+- O botão do terminal na barra de uma janela de conversa abre um terminal comum na pasta da sessão, numa aba ao lado dela
+  (`conversa/shells.rs`), no lugar do terminal do sistema; clicar de novo abre outro. O "×", o botão do meio ou o `exit`
+  fecham a aba. Fechar a janela encerra os terminais dela (a sessão do Claude continua). Fechar o app, não: eles voltam
+  na próxima janela de uma conversa daquela pasta (`terminais-das-janelas.json`). Na janela principal, o botão continua
+  abrindo o do sistema.
+- Testes: `principal/testes_janelas_de_conversa.rs` (o clique no sino, na lista e na notificação, com a principal aberta
+  e fechada, a troca de aba, o subagente, as abas do terminal, o `exit`, a janela e o app fechando). Conferido no mundo de demonstração
+  num display virtual: o sino, o terminal na pasta da sessão, fechar a janela e o terminal de volta depois de reabrir o
+  app. A troca de área de trabalho no Hyprland e o Windows ainda não foram conferidos com o app aberto.

@@ -25,6 +25,10 @@ pub(super) fn criar_conversa(lugar: Lugar, escritorio: Entity<Escritorio>, eu: g
             let _ = f.update(cx, |p: &mut Principal, cx| p.abrir_agente(agente, Some(lugar), cx));
         }));
         let f = eu.clone();
+        c.ao_atender = Some(Rc::new(move |agente, cx| {
+            let _ = f.update(cx, |p: &mut Principal, cx| p.atender(agente, Some(lugar), cx));
+        }));
+        let f = eu.clone();
         c.ao_mover = Some(Rc::new(move |agente, l, cx| {
             let _ = f.update(cx, |p: &mut Principal, cx| p.mover_agente(agente, l, cx));
         }));
@@ -176,6 +180,58 @@ impl Principal {
             }
         }
         cx.notify();
+    }
+
+    /// Atende um chamado ("precisa de você": o sino, o "Responder" do aviso, a tecla do próximo pedido): vai à janela
+    /// que já mostra a conversa; com o terminal separado ligado e ela fechada, vai à aba dela numa janela aberta ou abre
+    /// uma; senão, abre como [`Self::abrir_agente`].
+    pub(super) fn atender(&mut self, id: String, preferido: Option<Lugar>, cx: &mut Context<Self>) {
+        let agentes = self.escritorio.read(cx).snapshot.agents.clone();
+        if crate::janela_conversa::ir_para(&id, &agentes, cx) || self.abrir_na_janela_dela(&id, cx) {
+            self.selecionado = Some(id);
+            cx.notify();
+            return;
+        }
+        self.abrir_agente(id, preferido, cx);
+    }
+
+    /// O sino de uma janela de conversa: a sessão que está aberta aqui dentro (no editor, no painel, na janela solta)
+    /// aparece, com esta janela na frente; a que não está aqui aparece numa das janelas de conversa.
+    pub(crate) fn atender_de_fora(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.onde_esta(&id, cx).is_none() {
+            self.mostrar_numa_janela(id, cx);
+            return;
+        }
+        self.abrir_agente(id, None, cx);
+        let esc = self.escritorio.clone();
+        crate::janela_principal::trazer(&esc, cx);
+    }
+
+    /// Com o terminal separado ligado, a conversa do agente (de um subagente, a de quem o chamou) aparece numa das
+    /// janelas de conversa. `false`: ele está desligado, ou a sessão está aberta aqui dentro.
+    pub(crate) fn abrir_na_janela_dela(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        if !self.terminal_separado {
+            return false;
+        }
+        let id = modelo::principal_da_conversa(id, &self.escritorio.read(cx).snapshot.agents).map_or_else(|| id.to_string(), |a| a.id.clone());
+        if self.onde_esta(&id, cx).is_some() {
+            return false;
+        }
+        self.mostrar_numa_janela(id, cx);
+        true
+    }
+
+    /// A conversa que nenhuma janela mostra: a janela aberta que a tem numa aba troca para ela; sem uma, abre uma janela
+    /// nova, sem mexer nas outras (a separada, se ela está fechada com o terminal separado ligado; senão, mais uma).
+    fn mostrar_numa_janela(&mut self, id: String, cx: &mut Context<Self>) {
+        let agentes = self.escritorio.read(cx).snapshot.agents.clone();
+        if crate::janela_conversa::ir_para_a_aba(&id, &agentes, cx) {
+            return;
+        }
+        let falta_a_separada = self.terminal_separado && self.separada.as_ref().is_none_or(|(_, c)| c.upgrade().is_none());
+        if !falta_a_separada || !self.mostrar_na_separada(id.clone(), cx) {
+            self.abrir_outra_janela(id, cx);
+        }
     }
 
     /// Põe a sessão do agente no lugar: numa aba do editor (da IDE aberta; sem ela, a da sala do agente; `pos`: o

@@ -26,8 +26,10 @@ impl Principal {
         cx.notify();
     }
 
-    /// O clique numa notificação do sistema: o agente dela aparece selecionado, com o painel dele (no resumo, o primeiro
-    /// que precisa de você; se o id mudou, o da mesma conta e sessão). `false`: ainda não achou (o app acabou de abrir
+    /// O clique numa notificação do sistema (o de uma conversa com janela própria aberta nem chega aqui, ver
+    /// `janela_principal`): com o terminal separado ligado, a conversa abre na janela dela; senão, o agente aparece
+    /// selecionado, com o painel dele (no resumo, o primeiro que precisa de você; se o id mudou, o da mesma conta e
+    /// sessão). `false`: ainda não achou (o app acabou de abrir
     /// pelo clique e o núcleo ainda não leu as sessões).
     pub(crate) fn abrir_pela_notificacao(&mut self, clique: &crate::notificacoes::Clique, cx: &mut Context<Self>) -> bool {
         if clique.etiqueta.is_empty() {
@@ -36,7 +38,9 @@ impl Principal {
         let id = crate::notificacoes::resolver(clique, &self.escritorio.read(cx).snapshot.agents);
         match id {
             Some(id) => {
-                self.selecionar_e_mostrar(&id, cx);
+                if !self.abrir_na_janela_dela(&id, cx) {
+                    self.selecionar_e_mostrar(&id, cx);
+                }
                 true
             }
             None => false,
@@ -222,9 +226,9 @@ impl Principal {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(id) = id_resp.clone() {
                                         this.toasts.fechar(&c3);
-                                        this.selecionado = Some(id);
+                                        this.selecionado = Some(id.clone());
                                         this.abrir_ide_do_selecionado(cx);
-                                        this.abrir_conversa(cx);
+                                        this.atender(id, None, cx);
                                         cx.notify();
                                     }
                                 }))

@@ -36,9 +36,12 @@ mod testes_vazios;
 mod testes_clonar;
 #[cfg(test)]
 mod testes_janela_fechada;
+#[cfg(test)]
+mod testes_janelas_de_conversa;
 mod avisos_ui;
 // a janela fechada e aberta de novo volta como estava
 mod como_estava;
+pub(crate) use como_estava::fechou_com_o_terminal_separado;
 // os atalhos de qualquer lugar para a conversa: o foco na caixa e a sessão nova
 mod atalhos_conversa;
 // "Clonar repositório…" no "+" da barra lateral e no menu do projeto vazio
@@ -2834,7 +2837,7 @@ impl Principal {
             if let Some(a) = esperando.get(prox) {
                 self.selecionado = Some(a.id.clone());
                 self.abrir_ide_do_selecionado(cx);
-                self.abrir_conversa(cx);
+                self.atender(a.id.clone(), None, cx);
             }
         } else if bate(cx, Acao::MoverAgente, k) {
             // mover o agente escolhido para outro projeto: o menu abre ao lado da linha dele, já com o teclado

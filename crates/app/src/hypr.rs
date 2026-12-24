@@ -219,6 +219,19 @@ pub fn focar_principal() -> bool {
     lua(&format!("hl.dispatch(hl.dsp.focus({{ window = {} }}))", lua_str(&format!("address:{endereco}"))))
 }
 
+/// Leva até a janela: o foco vai para ela (o Hyprland troca para a área de trabalho em que ela está) e, entre as
+/// flutuantes, ela fica por cima. `false`: a janela não existe mais ou o Hyprland não respondeu.
+pub fn ir_para(endereco: &str) -> bool {
+    if !json(&["-j", "clients"]).iter().any(|c| c["address"].as_str() == Some(endereco)) {
+        return false;
+    }
+    let ok = lua(&format!("hl.dispatch(hl.dsp.focus({{ window = {} }}))", lua_str(&format!("address:{endereco}"))));
+    if ok {
+        subir(endereco);
+    }
+    ok
+}
+
 /// Sobe entre as flutuantes, sem foco (pedir foco leva o cursor junto no Hyprland).
 pub fn subir(endereco: &str) {
     lua(&format!("hl.dispatch(hl.dsp.window.alter_zorder({{ mode = \"top\", window = {} }}))", lua_str(&format!("address:{endereco}"))));

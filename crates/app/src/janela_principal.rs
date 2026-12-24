@@ -68,14 +68,38 @@ pub fn ligar(escritorio: &Entity<Escritorio>, cx: &mut App) {
     .detach();
 }
 
-/// O clique numa notificação: a janela vem para a frente (ou abre de novo) e o agente aparece; se ele ainda não
-/// apareceu, tenta de novo por até 15 s (um clique mais novo toma o lugar).
+/// O clique leva à janela da própria conversa: a que já a mostra (na área de trabalho em que ela está) ou, com o
+/// terminal separado ligado, a que a tem numa aba ou uma nova. `false`: a conversa não tem janela, e quem a mostra é a
+/// principal.
+fn na_janela_da_conversa(esc: &Entity<Escritorio>, clique: &Clique, cx: &mut App) -> bool {
+    let agentes = esc.read(cx).snapshot.agents.clone();
+    let Some(id) = crate::notificacoes::resolver(clique, &agentes) else { return false };
+    if crate::janela_conversa::ir_para(&id, &agentes, cx) {
+        return true;
+    }
+    match aberta(cx) {
+        Some((_, vista)) => vista.update(cx, |p, cx| p.abrir_na_janela_dela(&id, cx)).unwrap_or(false),
+        // o app na bandeja: a aba de uma janela aberta basta, sem abrir a principal de novo
+        None => crate::principal::fechou_com_o_terminal_separado(cx) && crate::janela_conversa::ir_para_a_aba(&id, &agentes, cx),
+    }
+}
+
+/// Para onde o clique vai: `None` se a janela da conversa já resolveu; senão a principal, trazida para a frente.
+fn receber_clique(esc: &Entity<Escritorio>, clique: &Clique, cx: &mut App) -> Option<WeakEntity<Principal>> {
+    if na_janela_da_conversa(esc, clique, cx) {
+        return None;
+    }
+    trazer(esc, cx)
+}
+
+/// O clique numa notificação: a janela da conversa vem para a frente; sem uma, a principal vem (ou abre de novo) e o
+/// agente aparece; se ele ainda não apareceu, tenta de novo por até 15 s (um clique mais novo toma o lugar).
 pub(crate) fn atender_cliques(esc: Entity<Escritorio>, mut cliques: UnboundedReceiver<Clique>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut proximo = cliques.next().await;
         while let Some(mut clique) = proximo.take() {
             log::info!("clique na notificação: {clique:?}");
-            let mut vista = cx.update(|cx| trazer(&esc, cx));
+            let mut vista = cx.update(|cx| receber_clique(&esc, &clique, cx));
             for _ in 0..30 {
                 let pronto = vista.as_ref().is_none_or(|v| v.update(cx, |p: &mut Principal, cx| p.abrir_pela_notificacao(&clique, cx)).unwrap_or(true));
                 if pronto {
@@ -84,7 +108,7 @@ pub(crate) fn atender_cliques(esc: Entity<Escritorio>, mut cliques: UnboundedRec
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 if let Ok(novo) = cliques.try_recv() {
                     clique = novo;
-                    vista = cx.update(|cx| trazer(&esc, cx));
+                    vista = cx.update(|cx| receber_clique(&esc, &clique, cx));
                 }
             }
             proximo = cliques.next().await;

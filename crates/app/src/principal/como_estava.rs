@@ -14,12 +14,18 @@ struct Retrato {
     /// A sessão à vista no painel de baixo.
     painel_agente: Option<String>,
     lateral_aberta: bool,
+    terminal_separado: bool,
 }
 
 /// O retrato da última janela fechada, até a próxima abrir.
 struct Guardado(Option<Retrato>);
 
 impl gpui::Global for Guardado {}
+
+/// A principal foi fechada com o terminal separado ligado (as conversas em janelas do sistema)?
+pub(crate) fn fechou_com_o_terminal_separado(cx: &gpui::App) -> bool {
+    cx.try_global::<Guardado>().and_then(|g| g.0.as_ref()).is_some_and(|r| r.terminal_separado)
+}
 
 impl Principal {
     /// Ao fechar, guarda o que a janela mostrava (para a próxima, aberta neste mesmo app).
@@ -33,6 +39,7 @@ impl Principal {
                 painel_aberto: p.painel_aberto,
                 painel_agente: p.painel.read(cx).agente_id.clone(),
                 lateral_aberta: p.lateral_aberta,
+                terminal_separado: p.terminal_separado,
             };
             cx.set_global(Guardado(Some(r)));
         })
