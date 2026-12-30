@@ -945,6 +945,14 @@ de fora.
   resultado do Bash em segundo plano: o id da tarefa ("Command running in background with ID: …") ficava de fora, e o
   TaskStop com esse id não casava. A leitura do começo passa a guardar o resultado dos comandos em segundo plano
   ainda sem resultado (`nucleo/src/transcript.rs`).
+
+## Tarefas da ferramenta PowerShell (0.2.22)
+
+- No Windows o Claude Code também roda comandos pela ferramenta PowerShell, com o mesmo `run_in_background` e o mesmo
+  texto do id da tarefa. O Office só tratava Bash e Monitor como tarefa: os comandos do PowerShell em segundo plano
+  não entravam no chip das tarefas, e o subagente que esperava um deles não ficava "esperando o shell". Agora o
+  PowerShell é tratado como o Bash (`nucleo/src/transcript.rs`), e a atividade, a conversa e o pedido de permissão
+  mostram o comando dele (`nucleo/src/atividade.rs`, `nucleo/src/conversa.rs`, `sessoes/src/permissoes/vista.rs`).
 - Limite: no boot do app, o subagente parado há mais de 90 s esperando uma tarefa dele não entra até voltar a
   escrever.
 - Testes: o subagente que espera a tarefa dele e volta, o que saiu e volta com outra mensagem, e o TaskStop casado com

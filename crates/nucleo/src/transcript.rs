@@ -371,7 +371,8 @@ pub fn background_id_of(tur: Option<&Value>, content: Option<&Value>, tool: Opti
     {
         return Some(js::trim(v).to_string());
     }
-    if tool != Some("Bash") && tool != Some("Monitor") {
+    // a ferramenta PowerShell do Claude Code no Windows é como o Bash (run_in_background, o mesmo texto)
+    if !matches!(tool, Some("Bash" | "PowerShell" | "Monitor")) {
         return None;
     }
     // Só o começo do texto, na forma do próprio Claude Code ("Command running in background with ID: x"):
@@ -728,7 +729,7 @@ impl<'a> LineParser<'a> {
                     remember(&mut self.s.stop_requests, &id, tid.to_string(), 64);
                 }
             }
-            "Bash" | "Monitor" => {
+            "Bash" | "PowerShell" | "Monitor" => {
                 let job = describe_shell_job(&name, input_v);
                 let timeout_ms = if name == "Monitor" { campo(input, "timeout_ms").and_then(Value::as_f64).filter(|t| t.is_finite()) } else { None };
                 let shell = ShellStart {
@@ -900,7 +901,7 @@ impl<'a> LineParser<'a> {
 
         // Bash/Monitor: em segundo plano o resultado traz o id da tarefa; em primeiro plano, é o fim do comando.
         let bg_id = background_id_of(tur, campo(b, "content"), name);
-        if matches!(name, Some("Bash" | "Monitor")) || (name.is_none() && bg_id.is_some()) {
+        if matches!(name, Some("Bash" | "PowerShell" | "Monitor")) || (name.is_none() && bg_id.is_some()) {
             let task_id = bg_id.filter(|_| !is_error);
             self.out.signals.push(TranscriptSignal::ShellResult { tool_use_id: id.clone(), task_id, error: is_error });
         }
@@ -1650,6 +1651,33 @@ mod testes {
         assert_eq!(r[1].signals, [shell_result("fg", None, false)]);
         assert_eq!(r[3].signals, [shell_result("fg2", None, false)]);
         assert_eq!(r[5].signals, [shell_result("bg", Some("b7x2k9"), false)]);
+    }
+
+    /// A ferramenta PowerShell do Claude Code no Windows: em segundo plano é uma tarefa como a do Bash (o mesmo texto
+    /// com o id), e a atividade descreve o comando.
+    #[test]
+    fn powershell_em_segundo_plano_e_uma_tarefa_como_a_do_bash() {
+        let mut s = TranscriptState::default();
+        let r = feed(
+            &mut s,
+            &[
+                l::assistant(
+                    vec![l::tool("ps", "PowerShell", json!({ "command": "powershell -File testes.ps1", "description": "Testes e medidas", "run_in_background": true }))],
+                    o(),
+                ),
+                l::result("ps", "Command running in background with ID: b5z9xhz7l. Output is being written to: C:\\tmp\\b5z9xhz7l.output", o()),
+                l::assistant(vec![l::tool("ps2", "PowerShell", json!({ "command": "Get-ChildItem" }))], o()),
+                l::result("ps2", "a.txt", o()),
+            ],
+        );
+        let inicio = r[0].signals.iter().find_map(|x| match x {
+            TranscriptSignal::ShellStart(st) => Some((st.background, st.label.clone())),
+            _ => None,
+        });
+        assert_eq!(inicio, Some((true, "Testes e medidas".to_string())));
+        assert_eq!(r[1].signals, [shell_result("ps", Some("b5z9xhz7l"), false)]);
+        assert_eq!(r[3].signals, [shell_result("ps2", None, false)]);
+        assert!(r[0].activities.iter().any(|a| a.activity.text.contains("Testes e medidas")), "{:?}", r[0].activities.iter().map(|a| &a.activity.text).collect::<Vec<_>>());
     }
 
     #[test]
