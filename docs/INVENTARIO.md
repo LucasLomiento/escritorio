@@ -961,3 +961,14 @@ de fora.
   escrever.
 - Testes: o subagente que espera a tarefa dele e volta, o que saiu e volta com outra mensagem, e o TaskStop casado com
   o id do texto no começo do arquivo, todos com transcripts de teste. Não conferido com o app aberto.
+
+## Detalhe da tarefa em segundo plano e o Set-Location do PowerShell (0.2.23)
+
+- Na lista das tarefas em segundo plano (o chip "● N tarefas"), cada tarefa abre um detalhe no lugar da lista: o
+  nome e o comando inteiros (com copiar), há quanto tempo roda, de qual subagente é e o fim da saída, relido a cada
+  segundo do arquivo `.output` que o Claude Code grava (só leitura, sem as cores do terminal; o caminho vem do texto
+  do resultado, "Output is being written to: …", e só um `.output` é lido). A seta volta à lista; a tarefa que acaba
+  devolve à lista. Parar a tarefa fica com o Claude Code (`conversa/barra_caixa.rs`, `nativo_ui::fim_da_saida`;
+  o caminho em `ShellJob.output`, de `nucleo/src/transcript.rs` e `nucleo/src/shells.rs`).
+- O `Set-Location` (e `cd`, `sl`, `Push-Location`, as variáveis `$env:…`) antes do comando do PowerShell é preparação,
+  como o `cd` do Bash: o nome da tarefa e da atividade mostra o comando de verdade (`nucleo/src/atividade.rs`).

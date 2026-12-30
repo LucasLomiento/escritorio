@@ -58,6 +58,9 @@ pub struct ShellJob {
     #[serde(default)]
     pub background: bool,
     pub kind: ShellKind,
+    /// Arquivo onde o Claude Code grava a saída da tarefa em segundo plano ("Output is being written to: …").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

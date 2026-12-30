@@ -68,6 +68,8 @@ pub struct TrackedShell {
     pub timeout_ms: Option<f64>,
     /// Primeiro plano esperando aprovação: não aparece e o relógio dele não anda.
     pub held: bool,
+    /// O arquivo da saída (em segundo plano).
+    pub output: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +127,7 @@ pub fn notification_outcome(kind: ShellKind, status: Option<&str>, summary: Opti
 #[derive(Clone, Debug)]
 struct OrphanLaunch {
     task_id: Option<String>,
+    output: Option<String>,
     at: Ms,
 }
 
@@ -166,20 +169,27 @@ impl ShellTracker {
             requested_at: s.at,
             timeout_ms: s.timeout_ms,
             held: false,
+            output: None,
         };
         self.jobs.insert(s.tool_use_id.clone(), job);
         if let Some(orphan) = self.orphan_launches.shift_remove(&s.tool_use_id) {
-            self.launch(&s.tool_use_id, orphan.task_id, orphan.at);
+            self.launch(&s.tool_use_id, orphan.task_id, orphan.output, orphan.at);
         }
     }
 
     /// tool_result do Bash/Monitor. Com id de tarefa em segundo plano (ou se já era em segundo plano), o job
     /// passa a esperar a notificação; senão (primeiro plano terminou, erro, recusa) sai da lista.
     pub fn result(&mut self, tool_use_id: &str, task_id: Option<&str>, error: bool, at: Ms) {
+        self.result_com_saida(tool_use_id, task_id, error, None, at);
+    }
+
+    /// Como `result`, com o arquivo da saída da tarefa em segundo plano.
+    pub fn result_com_saida(&mut self, tool_use_id: &str, task_id: Option<&str>, error: bool, output: Option<&str>, at: Ms) {
         let task_id = task_id.filter(|t| !t.is_empty());
+        let output = output.filter(|o| !o.is_empty()).map(String::from);
         let Some(job) = self.jobs.get(tool_use_id) else {
             if task_id.is_some() && !error && !self.ended.contains_key(tool_use_id) {
-                self.orphan_launches.insert(tool_use_id.to_string(), OrphanLaunch { task_id: task_id.map(String::from), at });
+                self.orphan_launches.insert(tool_use_id.to_string(), OrphanLaunch { task_id: task_id.map(String::from), output, at });
                 if self.orphan_launches.len() > MAX_LEMBRADOS {
                     self.orphan_launches.shift_remove_index(0);
                 }
@@ -190,10 +200,10 @@ impl ShellTracker {
             self.remove(tool_use_id, at);
             return;
         }
-        self.launch(tool_use_id, task_id.map(String::from), at);
+        self.launch(tool_use_id, task_id.map(String::from), output, at);
     }
 
-    fn launch(&mut self, tool_use_id: &str, task_id: Option<String>, at: Ms) {
+    fn launch(&mut self, tool_use_id: &str, task_id: Option<String>, output: Option<String>, at: Ms) {
         if let Some(t) = &task_id
             && self.ended.contains_key(t)
         {
@@ -208,6 +218,9 @@ impl ShellTracker {
         }
         job.background = true;
         job.held = false;
+        if output.is_some() {
+            job.output = output;
+        }
         if let Some(t) = task_id {
             job.task_id = Some(t.clone());
             self.task_to_tool.insert(t, tool_use_id.to_string());
@@ -374,7 +387,7 @@ impl ShellTracker {
             }
             self.jobs.insert(j.tool_use_id.clone(), j.clone());
             if let Some(orphan) = self.orphan_launches.shift_remove(&j.tool_use_id) {
-                self.launch(&j.tool_use_id, orphan.task_id, orphan.at);
+                self.launch(&j.tool_use_id, orphan.task_id, orphan.output, orphan.at);
             } else if let Some(t) = j.task_id.as_ref().filter(|t| !t.is_empty()) {
                 self.task_to_tool.insert(t.clone(), j.tool_use_id.clone());
             }
@@ -404,6 +417,7 @@ pub fn to_shell_job(j: &TrackedShell) -> ShellJob {
         started_at: j.started_at,
         background: j.background,
         kind: j.kind,
+        output: j.output.clone(),
     }
 }
 
@@ -467,13 +481,14 @@ mod testes {
                 command: Some("vendor/bin/phpunit".into()),
                 started_at: t0,
                 background: true,
-                kind: ShellKind::Shell
+                kind: ShellKind::Shell,
+                output: None,
             }]
         );
-        // O comando começa de fato no lançamento (depois de uma eventual aprovação).
-        s.result("toolu_1", Some("bo0ov3q3l"), false, t0 + 4_000);
+        // O comando começa de fato no lançamento (depois de uma eventual aprovação); o arquivo da saída vem junto.
+        s.result_com_saida("toolu_1", Some("bo0ov3q3l"), false, Some("/tmp/tasks/bo0ov3q3l.output"), t0 + 4_000);
         let j = to_shell_job(&s.list()[0]);
-        assert_eq!((j.id.as_str(), j.started_at), ("bo0ov3q3l", t0 + 4_000));
+        assert_eq!((j.id.as_str(), j.started_at, j.output.as_deref()), ("bo0ov3q3l", t0 + 4_000, Some("/tmp/tasks/bo0ov3q3l.output")));
         assert!(s.has_background_shell(t0 + 60_000, None));
         let fin = s.notify(&task("bo0ov3q3l"), Some("completed"), Some("ok (exit code 0)"), t0 + 480_000).unwrap();
         assert_eq!((fin.outcome, fin.at, fin.job.owner.as_str(), fin.job.label.as_str()), (ShellOutcome::Ok, t0 + 480_000, "main", "Rodar a suíte completa"));

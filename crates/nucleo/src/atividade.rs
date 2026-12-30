@@ -497,6 +497,10 @@ fn stdout_target(args: &[String]) -> Option<String> {
 static IDENT: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z_]\w*$", ""));
 
 /// Segmento que não diz o que o agente está fazendo (preparação): `cd`, `X=1`, `set -e`, `sleep 2`, `echo`...
+/// Comandos do PowerShell que só preparam (como o `cd` do Bash), em minúsculas: o PowerShell não diferencia.
+const POWERSHELL_PREPARO: &[&str] =
+    &["set-location", "sl", "chdir", "push-location", "pop-location", "start-sleep", "clear-host", "cls", "write-host", "set-strictmode"];
+
 fn is_noise(words: &[String]) -> bool {
     let Some(head) = words.first() else { return true };
     if words.iter().all(|x| ASSIGN.is_match(x)) {
@@ -507,6 +511,10 @@ fn is_noise(words: &[String]) -> bool {
     }
     if (head == "echo" || head == "printf") && stdout_target(&words[1..]).is_some_and(|t| !t.is_empty()) {
         return false;
+    }
+    // PowerShell (a ferramenta do Claude Code no Windows): entrar na pasta, variáveis (`$env:PATH = "..."`) e afins
+    if em(&head.to_lowercase(), POWERSHELL_PREPARO) || (head.starts_with('$') && (head.contains('=') || words.get(1).is_some_and(|w| w == "="))) {
+        return true;
     }
     em(
         head,
@@ -840,7 +848,7 @@ fn describe_words(w: &[String], depth: u32) -> Option<ActivityDescription> {
     if em(prog, &["ls", "find", "tree", "fd", "du", "df", "eza", "exa"]) {
         return mk(K::Read, "📂", tr!("Explorando pastas"));
     }
-    if prog == "cd" || prog == "pushd" {
+    if prog == "cd" || prog == "pushd" || em(&prog.to_lowercase(), &["set-location", "sl", "chdir", "push-location"]) {
         return mk(K::Read, "📂", tr!("Mudando de pasta"));
     }
     if em(prog, &["cat", "tee", "echo", "printf"]) {
@@ -1468,6 +1476,16 @@ mod testes {
         assert_eq!(t("node scripts/shot.mjs http://x out.png"), "Executando shot.mjs");
         assert_eq!(t("tail -n 20 server.log"), "Lendo server.log");
         assert_eq!(t("tee -a log.txt"), "Escrevendo log.txt");
+    }
+
+    /// PowerShell: o `Set-Location` (e as variáveis) antes do comando é preparação, como o `cd` do Bash.
+    #[test]
+    fn powershell_entrar_na_pasta_nao_e_o_comando() {
+        assert_eq!(t("Set-Location C:\\novo\\jogo; git commit -m \"feat\""), "Fazendo commit");
+        assert_eq!(t("set-location C:\\novo; npx vitest run"), "Rodando testes");
+        assert_eq!(t("$env:PATH = \"C:\\bin;$env:PATH\"; Set-Location C:\\x; git commit -m x"), "Fazendo commit");
+        assert_eq!(t("Set-Location C:\\novo\\jogo"), "Mudando de pasta");
+        assert_ne!(describe_shell_job("PowerShell", &json!({ "command": "Set-Location C:\\x; cargo build" })).label, "Rodando Set-Location");
     }
 
     // describeCommand em português (casos reais que caíam no inglês)
