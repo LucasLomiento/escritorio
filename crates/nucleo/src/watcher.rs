@@ -864,11 +864,31 @@ fn open_sub_unsafe(c: &mut Ciclo, t: &mut SessionTracker, office: &mut Office, f
             break;
         }
     }
+    // Subagente em segundo plano (Claude Code 2.1.3xx): o "completed" vem a cada fim de turno, e ele volta quando
+    // recebe mensagem ou quando uma tarefa dele termina. Voltou a escrever depois de sair: o "concluído" não vale mais.
+    let fundo = meta.as_ref().is_some_and(|m| !m.fork && m.request_shape.as_deref() == Some("background"));
+    if fundo && mode == Modo::Regrown {
+        t.n.finished_agents.shift_remove(&file.agent_id);
+        if let Some(tu) = meta.as_ref().and_then(|m| m.tool_use_id.as_ref()) {
+            t.n.finished_tools.shift_remove(tu);
+        }
+    }
     let finished = is_finished(&mut t.n, file, meta.as_ref())
         || (mode != Modo::New && concluded_by_idle(&IdleCheck { now, last_write_at: tail.mtime_ms, ended: state.ended, pending_tool: !state.pending_tools.is_empty() }));
+    // terminou o turno com tarefa dele em segundo plano rodando: espera o shell (volta quando ela acabar)
+    let espera = fundo && finished && {
+        let mut proprios = ShellTracker::new();
+        for r in &results {
+            for sig in &r.signals {
+                apply_shell_signal(&mut proprios, &id, sig, r.at);
+            }
+        }
+        proprios.prune(now, t.n.entry.started_at);
+        proprios.tem_em_segundo_plano(&id)
+    };
     // o fork entra mesmo parado (fica na lista até a conversa principal sair); os outros já concluídos, não
     let fork = meta.as_ref().is_some_and(|m| m.fork);
-    if finished && !fork {
+    if finished && !fork && !espera {
         t.n.known.insert(file.path.clone(), tail.size);
         return Ok(());
     }
@@ -906,7 +926,9 @@ fn open_sub_unsafe(c: &mut Ciclo, t: &mut SessionTracker, office: &mut Office, f
         apply_result(&mut t.n, &forks, office, &id, r, mode == Modo::New);
     }
     apply_sub_summary(&t.subs[&file.agent_id], office);
-    if finished {
+    if espera {
+        office.set_status(&id, AgentStatus::Shell, None);
+    } else if finished {
         office.complete_sub(&id, false);
     }
     if start > 0 {
@@ -982,14 +1004,17 @@ fn pump_subs(c: &mut Ciclo, t: &mut SessionTracker, office: &mut Office) {
         }
         let sub = &t.subs[&agent_id];
         let sub_id = sub.id.clone();
+        let fork = sub.meta.as_ref().is_some_and(|m| m.fork);
+        // Em segundo plano (Claude Code 2.1.3xx): como o fork, cada fim de turno manda um "concluído" e ele volta
+        // quando recebe mensagem ou quando uma tarefa dele termina.
+        let fundo = !fork && office.get(&sub_id).is_some_and(|a| a.background);
         if office.is_sub_done(&sub_id) {
             // Fork: cada resposta dele termina com um aviso de "concluído", e ele pode receber outra mensagem depois.
-            let fork = sub.meta.as_ref().is_some_and(|m| m.fork);
             let (file, meta) = (sub.file.clone(), sub.meta.clone());
-            if fresh > 0 && (fork || !is_finished(&mut t.n, &file, meta.as_ref())) {
+            if fresh > 0 && (fork || fundo || !is_finished(&mut t.n, &file, meta.as_ref())) {
                 let since = office.get(&sub_id).map_or(now, |a| a.status_since);
                 if now - since > 3_000 {
-                    if fork {
+                    if fork || fundo {
                         let sub = &t.subs[&agent_id];
                         esquecer_conclusao(&mut t.n, sub);
                     }
@@ -998,8 +1023,21 @@ fn pump_subs(c: &mut Ciclo, t: &mut SessionTracker, office: &mut Office) {
             }
             continue;
         }
+        // Esperava o shell e voltou a escrever: trabalha de novo (o "concluído" do turno anterior não vale mais).
+        if fresh > 0 && office.get(&sub_id).is_some_and(|a| a.status == AgentStatus::Shell) {
+            let sub = &t.subs[&agent_id];
+            esquecer_conclusao(&mut t.n, sub);
+            office.set_status(&sub_id, AgentStatus::Working, None);
+        }
+        let sub = &t.subs[&agent_id];
         let (file, meta, mtime, ended, pending) = (sub.file.clone(), sub.meta.clone(), sub.tail.mtime_ms, sub.state.ended, !sub.state.pending_tools.is_empty());
         let done = is_finished(&mut t.n, &file, meta.as_ref()) || concluded_by_idle(&IdleCheck { now, last_write_at: mtime, ended, pending_tool: pending });
+        // terminou o turno com tarefa dele em segundo plano rodando: espera o shell, não concluiu
+        if done && fundo && t.n.shells.tem_em_segundo_plano(&sub_id) {
+            t.n.shells.end_foreground(Some(&sub_id), now);
+            office.set_status(&sub_id, AgentStatus::Shell, None);
+            continue;
+        }
         if done {
             office.complete_sub(&sub_id, true);
             // Concluiu: nada dele roda em primeiro plano (o que estiver em segundo plano passa para o principal).

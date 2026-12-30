@@ -1034,3 +1034,103 @@ fn shell_lancado_no_comeco_de_um_transcript_maior_que_a_janela_entra_quando_o_co
     assert_eq!(a.shells.iter().map(|j| (j.id.as_str(), j.label.as_str(), j.started_at)).collect::<Vec<_>>(), [("bcedo", "Testes de ponta a ponta", t0 + 100)]);
     assert_eq!(texto(&a), "Esperando o shell: Testes de ponta a ponta");
 }
+
+/// O subagente em segundo plano lançado como na 2.1.355 (o `toolUseResult` com `async_launched`).
+fn lancar_em_segundo_plano(c: &mut Ctx, agente: &str, tool: &str, titulo: &str) {
+    append_lines(
+        &c.transcript("sess-a"),
+        &[
+            l::assistant(vec![l::tool(tool, "Agent", json!({ "description": titulo, "subagent_type": "general-purpose", "run_in_background": true }))], o()),
+            l::result(
+                tool,
+                "Async agent launched successfully. The agent is working in the background.",
+                LineOpts { tool_use_result: Some(json!({ "isAsync": true, "status": "async_launched", "agentId": agente })), ..o() },
+            ),
+        ],
+    );
+}
+
+/// Claude Code 2.1.3xx: o subagente em segundo plano termina o turno esperando uma tarefa dele ("Aguardando a
+/// compilação"), o "completed" chega ao principal e ele volta quando a tarefa acaba. Fica esperando o shell (não
+/// concluído), volta a trabalhar e só conclui de verdade sem tarefa dele rodando.
+#[test]
+fn subagente_em_segundo_plano_espera_a_tarefa_dele_e_volta_quando_ela_acaba() {
+    let mut c = Ctx::new(None);
+    c.boot_with_session(100, "sess-a");
+    lancar_em_segundo_plano(&mut c, "b1", "toolu_b", "Efeitos novos");
+    c.sub_file(
+        "sess-a",
+        "b1",
+        json!({ "agentType": "general-purpose", "description": "Efeitos novos", "toolUseId": "toolu_b", "requestShape": "background" }),
+        &[
+            l::prompt("Faça os efeitos", ag("b1")),
+            l::assistant(vec![l::tool("w1", "Bash", json!({ "command": "cargo build", "description": "Compila", "run_in_background": true }))], LineOpts { stop: Some("tool_use"), ..ag("b1") }),
+            l::bg_launched("w1", "bw1", ag("b1")),
+            l::assistant(vec![l::text("Aguardando a compilação.")], LineOpts { stop: Some("end_turn"), ..ag("b1") }),
+        ],
+        None,
+    );
+    c.poll();
+    append_lines(&c.transcript("sess-a"), &[l::notification("toolu_b", "completed", "Aguardando a compilação.", o())]);
+    c.advance(6_000);
+    c.poll();
+    let b = c.agent("sess-a:b1").unwrap();
+    assert_eq!(b.status, AgentStatus::Shell, "esperando a tarefa dele, não concluído");
+    assert_eq!(b.shells.iter().map(|j| j.id.as_str()).collect::<Vec<_>>(), ["bw1"]);
+    // a tarefa acaba e o Claude Code acorda o subagente
+    let sub = c.transcript("sess-a").with_extension("").join("subagents").join("agent-b1.jsonl");
+    append_lines(
+        &sub,
+        &[
+            l::shell_notification(Via::Message, "bw1", Some("w1"), "completed", None, ag("b1")),
+            l::assistant(vec![l::tool("r1", "Read", json!({ "file_path": "/proj/saida.txt" }))], LineOpts { stop: Some("tool_use"), ..ag("b1") }),
+        ],
+    );
+    c.advance(1_000);
+    c.poll();
+    let b = c.agent("sess-a:b1").unwrap();
+    assert_eq!(b.status, AgentStatus::Working);
+    assert!(b.shells.is_empty());
+    // termina de verdade: sem tarefa dele rodando, conclui
+    append_lines(&sub, &[l::result("r1", "ok", ag("b1")), l::assistant(vec![l::text("Pronto.")], LineOpts { stop: Some("end_turn"), ..ag("b1") })]);
+    append_lines(&c.transcript("sess-a"), &[l::notification("toolu_b", "completed", "Pronto.", o())]);
+    c.advance(1_000);
+    c.poll();
+    c.advance(6_000);
+    c.poll();
+    assert_eq!(c.agent("sess-a:b1").unwrap().status, AgentStatus::Done);
+}
+
+/// O subagente em segundo plano que já saiu do escritório (concluído e passado o tempo de graça) volta quando recebe
+/// outra mensagem (SendMessage) e escreve de novo: o "completed" do turno anterior não o deixa de fora.
+#[test]
+fn subagente_em_segundo_plano_que_saiu_volta_ao_receber_outra_mensagem() {
+    let mut c = Ctx::new(None);
+    c.boot_with_session(100, "sess-a");
+    lancar_em_segundo_plano(&mut c, "b2", "toolu_c", "Regras do servidor");
+    let sub = c.sub_file(
+        "sess-a",
+        "b2",
+        json!({ "agentType": "general-purpose", "description": "Regras do servidor", "toolUseId": "toolu_c", "requestShape": "background" }),
+        &[l::prompt("Leia as regras", ag("b2")), l::assistant(vec![l::text("Li tudo.")], LineOpts { stop: Some("end_turn"), ..ag("b2") })],
+        None,
+    );
+    c.poll();
+    assert!(c.agent("sess-a:b2").is_some());
+    append_lines(&c.transcript("sess-a"), &[l::notification("toolu_c", "completed", "Li tudo.", o())]);
+    c.advance(1_000);
+    c.poll();
+    assert_eq!(c.agent("sess-a:b2").unwrap().status, AgentStatus::Done);
+    c.advance(crate::modelo::office::DONE_GRACE_MS + 5_000);
+    c.poll();
+    assert!(c.agent("sess-a:b2").is_none(), "saiu do escritório");
+    // outra mensagem: ele volta a trabalhar
+    append_lines(&sub, &[l::prompt("Agora confira o servidor", ag("b2")), l::assistant(vec![l::tool("g1", "Grep", json!({ "pattern": "regra" }))], LineOpts { stop: Some("tool_use"), ..ag("b2") })]);
+    c.advance(6_000);
+    set_mtime(&sub, c.now() - 500);
+    c.poll();
+    // um ciclo depois de sair da lista, a volta aparece
+    c.advance(1_000);
+    c.poll();
+    assert_eq!(c.agent("sess-a:b2").map(|a| a.status), Some(AgentStatus::Working));
+}
