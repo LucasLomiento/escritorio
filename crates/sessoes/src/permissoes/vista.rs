@@ -252,7 +252,7 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> V
     let rel = rel.as_deref();
     let corda = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
     match name {
-        "Bash" => return com(titled("Bash", s("command")), text_input(s("command"), InputKind::Command)),
+        "Bash" | "PowerShell" => return com(titled(name, s("command")), text_input(s("command"), InputKind::Command)),
         "Monitor" => return com(titled("Monitor", s("description").or_else(|| s("command"))), text_input(s("command"), InputKind::Command)),
         "Read" | "LS" => return com(titled(name, rel), json_input(input, &["file_path", "path"], cwd)),
         "Edit" => return com(titled("Edit", rel), diff_input(corda("old_string"), corda("new_string"))),

@@ -418,7 +418,7 @@ pub fn tool_view(name: &str, input: &Map<String, Value>, cwd: Option<&str>) -> T
     let txt = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
     let v = |title: String, (input, input_kind): (Option<String>, Option<InputKind>)| ToolView { title, input, input_kind, perguntas: Vec::new() };
     match name {
-        "Bash" => return v(titled("Bash", g("command")), text_input(g("command"), InputKind::Command)),
+        "Bash" | "PowerShell" => return v(titled(name, g("command")), text_input(g("command"), InputKind::Command)),
         "Monitor" => return v(titled("Monitor", g("description").or(g("command"))), text_input(g("command"), InputKind::Command)),
         "Read" | "LS" => return v(titled(name, rel), json_input(input, &["file_path", "path"], cwd)),
         "Edit" => return v(titled("Edit", rel), diff_input(txt("old_string"), txt("new_string"))),

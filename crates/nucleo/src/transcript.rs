@@ -371,7 +371,8 @@ pub fn background_id_of(tur: Option<&Value>, content: Option<&Value>, tool: Opti
     {
         return Some(js::trim(v).to_string());
     }
-    if tool != Some("Bash") && tool != Some("Monitor") {
+    // a ferramenta PowerShell do Claude Code no Windows é como o Bash (run_in_background, o mesmo texto)
+    if !matches!(tool, Some("Bash" | "PowerShell" | "Monitor")) {
         return None;
     }
     // Só o começo do texto, na forma do próprio Claude Code ("Command running in background with ID: x"):
@@ -728,7 +729,7 @@ impl<'a> LineParser<'a> {
                     remember(&mut self.s.stop_requests, &id, tid.to_string(), 64);
                 }
             }
-            "Bash" | "Monitor" => {
+            "Bash" | "PowerShell" | "Monitor" => {
                 let job = describe_shell_job(&name, input_v);
                 let timeout_ms = if name == "Monitor" { campo(input, "timeout_ms").and_then(Value::as_f64).filter(|t| t.is_finite()) } else { None };
                 let shell = ShellStart {
@@ -749,7 +750,7 @@ impl<'a> LineParser<'a> {
     fn user(&mut self) {
         let j = self.j;
         if j.get("isMeta") == Some(&Value::Bool(true)) {
-            return;
+            return self.meta_notifications();
         }
         let content = campo(j.get("message"), "content");
         let blocos = match content {
@@ -830,6 +831,22 @@ impl<'a> LineParser<'a> {
         self.push(describe_prompt(&prompt), PushOpts::default());
     }
 
+    /// Nos subagentes, a 2.1.355 grava o aviso da tarefa como linha meta (`origin.kind` "task-notification"), com um
+    /// texto do sistema antes do `<task-notification>`; uma linha pode juntar mais de um aviso.
+    fn meta_notifications(&mut self) {
+        if self.j("origin").and_then(|o| campo(Some(o), "kind")).and_then(Value::as_str) != Some("task-notification") {
+            return;
+        }
+        let texto = text_of(campo(self.j.get("message"), "content"));
+        let mut resto = texto.as_str();
+        while let Some(ini) = resto.find("<task-notification>") {
+            let aviso = &resto[ini..];
+            let fim = aviso.find("</task-notification>").map_or(aviso.len(), |f| f + "</task-notification>".len());
+            self.notification(&aviso[..fim], true);
+            resto = &aviso[fim..];
+        }
+    }
+
     fn notification(&mut self, text: &str, with_activity: bool) {
         let n = parse_task_notification(text);
         let summary = n.summary.clone();
@@ -900,7 +917,7 @@ impl<'a> LineParser<'a> {
 
         // Bash/Monitor: em segundo plano o resultado traz o id da tarefa; em primeiro plano, é o fim do comando.
         let bg_id = background_id_of(tur, campo(b, "content"), name);
-        if matches!(name, Some("Bash" | "Monitor")) || (name.is_none() && bg_id.is_some()) {
+        if matches!(name, Some("Bash" | "PowerShell" | "Monitor")) || (name.is_none() && bg_id.is_some()) {
             let task_id = bg_id.filter(|_| !is_error);
             self.out.signals.push(TranscriptSignal::ShellResult { tool_use_id: id.clone(), task_id, error: is_error });
         }
@@ -1565,6 +1582,34 @@ mod testes {
         assert_eq!(r.signals, [notif(Some("toolu_q"), None, Some("completed"), None)]);
     }
 
+    /// Subagente na 2.1.355: o aviso vem numa linha meta (`origin.kind` "task-notification") com o texto do sistema
+    /// antes, e uma linha pode juntar dois avisos. Outra linha meta que cite um aviso não conta.
+    #[test]
+    fn aviso_de_tarefa_numa_linha_meta_do_subagente() {
+        let mut s = TranscriptState::default();
+        let aviso = |id: &str| format!("<task-notification>\n<task-id>{id}</task-id>\n<tool-use-id>toolu_{id}</tool-use-id>\n<status>completed</status>\n<summary>Background command \"x\" completed (exit code 0)</summary>\n</task-notification>");
+        let linha = |origem: Option<&str>, texto: String| {
+            let mut j = json!({ "type": "user", "isMeta": true, "isSidechain": true, "message": { "role": "user", "content": texto } });
+            if let Some(o) = origem {
+                j["origin"] = json!({ "kind": o, "producer": "session-task" });
+            }
+            j.to_string()
+        };
+        let aviso_do_sistema = "[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.\n\n";
+        let ctx = ParseContext::new("p", t0());
+        let r = parse_line(&mut s, &linha(Some("task-notification"), format!("{aviso_do_sistema}{}\n\n{}", aviso("b1"), aviso("b2"))), &ctx);
+        let ids: Vec<_> = r
+            .signals
+            .iter()
+            .filter_map(|x| match x {
+                TranscriptSignal::Notification { task_id, status, .. } => Some((task_id.clone(), status.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, [(Some("b1".into()), Some("completed".into())), (Some("b2".into()), Some("completed".into()))]);
+        assert!(parse_line(&mut s, &linha(None, aviso("b3")), &ctx).signals.is_empty());
+    }
+
     #[test]
     fn parse_task_notification_campos() {
         assert_eq!(
@@ -1650,6 +1695,33 @@ mod testes {
         assert_eq!(r[1].signals, [shell_result("fg", None, false)]);
         assert_eq!(r[3].signals, [shell_result("fg2", None, false)]);
         assert_eq!(r[5].signals, [shell_result("bg", Some("b7x2k9"), false)]);
+    }
+
+    /// A ferramenta PowerShell do Claude Code no Windows: em segundo plano é uma tarefa como a do Bash (o mesmo texto
+    /// com o id), e a atividade descreve o comando.
+    #[test]
+    fn powershell_em_segundo_plano_e_uma_tarefa_como_a_do_bash() {
+        let mut s = TranscriptState::default();
+        let r = feed(
+            &mut s,
+            &[
+                l::assistant(
+                    vec![l::tool("ps", "PowerShell", json!({ "command": "powershell -File testes.ps1", "description": "Testes e medidas", "run_in_background": true }))],
+                    o(),
+                ),
+                l::result("ps", "Command running in background with ID: b5z9xhz7l. Output is being written to: C:\\tmp\\b5z9xhz7l.output", o()),
+                l::assistant(vec![l::tool("ps2", "PowerShell", json!({ "command": "Get-ChildItem" }))], o()),
+                l::result("ps2", "a.txt", o()),
+            ],
+        );
+        let inicio = r[0].signals.iter().find_map(|x| match x {
+            TranscriptSignal::ShellStart(st) => Some((st.background, st.label.clone())),
+            _ => None,
+        });
+        assert_eq!(inicio, Some((true, "Testes e medidas".to_string())));
+        assert_eq!(r[1].signals, [shell_result("ps", Some("b5z9xhz7l"), false)]);
+        assert_eq!(r[3].signals, [shell_result("ps2", None, false)]);
+        assert!(r[0].activities.iter().any(|a| a.activity.text.contains("Testes e medidas")), "{:?}", r[0].activities.iter().map(|a| &a.activity.text).collect::<Vec<_>>());
     }
 
     #[test]

@@ -1223,7 +1223,7 @@ pub fn describe_tool(name: &str, raw_input: &Value) -> ActivityDescription {
             let pasta = ou(&b, tr!("pasta"));
             make(K::Read, "📂", &trf!("Listando {pasta}", pasta), arquivo)
         }
-        "Bash" => describe_command(s("command"), Some(s("description"))),
+        "Bash" | "PowerShell" => describe_command(s("command"), Some(s("description"))),
         "BashOutput" | "TaskOutput" => make(K::Run, "📟", tr!("Conferindo saída do terminal"), None),
         "Monitor" => make(K::Run, "📟", tr!("Monitorando um processo"), Some(ou(s("description"), s("command")))),
         "KillShell" | "KillBash" | "TaskStop" => make(K::Run, "🛑", tr!("Parando um processo"), None),
