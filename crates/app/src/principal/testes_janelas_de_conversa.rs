@@ -87,6 +87,138 @@ fn no_modo_janelas(cx: &mut TestAppContext, pasta: &std::path::Path, agentes: &[
     (p, esc)
 }
 
+/// O clique num agente da barra lateral da principal.
+fn escolher(p: &Entity<Principal>, cx: &mut TestAppContext, id: &str) {
+    p.update(cx, |p, cx| p.abrir_agente(id.into(), None, cx));
+    cx.run_until_parked();
+}
+
+/// Um clique no meio da janela (na conversa).
+fn clicar_no_meio(j: &Janela, cx: &mut TestAppContext) {
+    let mut v = VisualTestContext::from_window(j.0, cx);
+    redesenhar(&mut v);
+    let meio = v.update(|w, _| w.viewport_size());
+    v.simulate_click(gpui::point(meio.width / 2., meio.height / 2.), gpui::Modifiers::none());
+    v.run_until_parked();
+}
+
+/// O foco fica na janela por este tempo (com o foco seguindo o mouse, é passar por cima dela).
+fn focar_por(j: &Janela, cx: &mut TestAppContext, ms: u64) {
+    j.0.update(cx, |_, w, _| w.activate_window()).unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+    cx.run_until_parked();
+}
+
+fn focar_a_principal(cx: &mut TestAppContext) {
+    let principal = cx.update(|cx| crate::janela_principal::aberta(cx)).unwrap().0;
+    principal.update(cx, |_, w, _| w.activate_window()).unwrap();
+    cx.run_until_parked();
+}
+
+const CINCO: [&str; 5] = ["ag1", "ag2", "ag3", "ag4", "ag5"];
+
+#[gpui::test]
+fn o_agente_escolhido_vai_para_a_ultima_janela_usada(cx: &mut TestAppContext) {
+    let pasta = pasta_com(&[]);
+    let (p, _esc) = no_modo_janelas(cx, pasta.path(), &CINCO, &["ag1", "ag2", "ag3"]);
+    let abertas = janelas(cx);
+    // o clique na segunda, e a volta à principal passando por cima da primeira
+    clicar_no_meio(&abertas[1], cx);
+    focar_por(&abertas[0], cx, 300);
+    focar_a_principal(cx);
+    cx.executor().advance_clock(std::time::Duration::from_secs(5));
+    escolher(&p, cx, "ag4");
+    assert_eq!(mostram(cx), ["ag1", "ag4", "ag3"]);
+    // continua nela enquanto nenhuma outra for usada
+    focar_a_principal(cx);
+    escolher(&p, cx, "ag5");
+    assert_eq!(mostram(cx), ["ag1", "ag5", "ag3"]);
+    // digitar também conta
+    let mut v = VisualTestContext::from_window(abertas[2].0, cx);
+    redesenhar(&mut v);
+    v.simulate_keystrokes("a");
+    focar_a_principal(cx);
+    escolher(&p, cx, "ag2");
+    assert_eq!(mostram(cx), ["ag1", "ag5", "ag2"]);
+    // e o foco parado nela, sem clique
+    focar_por(&abertas[0], cx, 1100);
+    focar_a_principal(cx);
+    escolher(&p, cx, "ag4");
+    assert_eq!(mostram(cx), ["ag4", "ag5", "ag2"]);
+}
+
+#[gpui::test]
+fn a_janela_recem_aberta_e_a_ultima_usada(cx: &mut TestAppContext) {
+    let pasta = pasta_com(&[]);
+    let (p, _esc) = no_modo_janelas(cx, pasta.path(), &CINCO, &["ag1", "ag2"]);
+    focar_a_principal(cx);
+    escolher(&p, cx, "ag3");
+    assert_eq!(mostram(cx), ["ag1", "ag3"]);
+}
+
+#[gpui::test]
+fn o_agente_que_ja_tem_janela_nao_toma_o_lugar_de_outro(cx: &mut TestAppContext) {
+    let pasta = pasta_com(&[]);
+    let (p, _esc) = no_modo_janelas(cx, pasta.path(), &CINCO, &["ag1", "ag2", "ag3"]);
+    let abertas = janelas(cx);
+    clicar_no_meio(&abertas[1], cx);
+    focar_a_principal(cx);
+    for (id, i) in [("ag3", 2), ("ag1", 0)] {
+        escolher(&p, cx, id);
+        assert_eq!(mostram(cx), ["ag1", "ag2", "ag3"]);
+        assert_eq!(na_frente(cx), Some(abertas[i].0.window_id()));
+    }
+}
+
+#[gpui::test]
+fn fechada_a_ultima_usada_vale_a_de_antes(cx: &mut TestAppContext) {
+    let pasta = pasta_com(&[]);
+    let (p, _esc) = no_modo_janelas(cx, pasta.path(), &CINCO, &["ag1", "ag2", "ag3"]);
+    let abertas = janelas(cx);
+    clicar_no_meio(&abertas[1], cx);
+    clicar_no_meio(&abertas[0], cx);
+    // só a primeira tem o botão de voltar para dentro
+    assert!(!tem(&abertas[1], cx, "separar"));
+    abertas[0].0.update(cx, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+    escolher(&p, cx, "ag4");
+    assert_eq!(mostram(cx), ["ag4", "ag3"]);
+    // sem a separada, a que recebeu a conversa fica no lugar dela
+    assert_eq!(abertas[1].1.read_with(cx, |c, _| c.fora), Some(crate::conversa::Fora::Separada));
+    assert_eq!(abertas[2].1.read_with(cx, |c, _| c.fora), Some(crate::conversa::Fora::Extra));
+    // com todas fechadas, abre uma
+    for j in &abertas[1..] {
+        j.0.update(cx, |_, w, _| w.remove_window()).unwrap();
+    }
+    cx.run_until_parked();
+    escolher(&p, cx, "ag5");
+    assert_eq!(mostram(cx), ["ag5"]);
+    assert_eq!(janelas(cx)[0].1.read_with(cx, |c, _| c.fora), Some(crate::conversa::Fora::Separada));
+}
+
+#[gpui::test]
+fn levar_para_uma_janela_separada_nao_mexe_nas_avulsas(cx: &mut TestAppContext) {
+    let pasta = pasta_com(&[]);
+    let (p, vcx) = janela(cx, snapshot(pasta.path(), &CINCO), Lugar::Embaixo);
+    abrir_agente(&p, vcx, "ag2", Some(Lugar::Embaixo));
+    p.update(vcx, |p, cx| p.abrir_outra_janela("ag1".into(), cx));
+    vcx.run_until_parked();
+    p.update(vcx, |p, cx| p.separar_conversa(Some("ag2".into()), cx));
+    vcx.run_until_parked();
+    assert_eq!(mostram(cx), ["ag1", "ag2"]);
+    // voltar para dentro continua fechando só a separada, e a conversa aparece na principal
+    let separada = janelas(cx)[1].clone();
+    separada.0.update(cx, |_, w, cx| {
+        let f = separada.1.read(cx).ao_separar.clone().unwrap();
+        f(Some("ag2".into()), w, cx);
+    }).unwrap();
+    cx.run_until_parked();
+    assert_eq!(mostram(cx), ["ag1"]);
+    assert!(!p.read_with(cx, |p, _| p.terminal_separado));
+    assert_eq!(onde(&p, &mut VisualTestContext::from_window(janelas(cx)[0].0, cx), "ag2"), Some(Lugar::Embaixo));
+}
+
 #[gpui::test]
 fn o_sino_leva_a_janela_da_conversa_e_a_dele_nao_muda(cx: &mut TestAppContext) {
     let pasta = pasta_com(&[]);

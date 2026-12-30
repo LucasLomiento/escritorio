@@ -1018,9 +1018,9 @@ pub(crate) fn tipo_de_imagem(p: &std::path::Path) -> Option<&'static str> {
 /// Em que janela do sistema a conversa mora.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fora {
-    /// A janela separada: recebe as conversas que a principal abre, até "Voltar para dentro do Escritório".
+    /// A janela separada: a primeira, com o "Voltar para dentro do Escritório", e que guarda o lugar das próximas.
     Separada,
-    /// Uma das outras janelas: abre num agente e segue sozinha.
+    /// Uma das outras janelas. A conversa que a principal abre vai para a última usada, seja ela qual for.
     Extra,
 }
 

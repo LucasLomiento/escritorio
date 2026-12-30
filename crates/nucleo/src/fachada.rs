@@ -425,6 +425,24 @@ impl Escritorio {
         Ok(())
     }
 
+    /// Uma conversa nova saiu da `origem` (a sessão): ela aparece onde a origem está, na sala para onde foi levada e no
+    /// projeto dela, e não na sala da pasta. O terminal que acabou de abrir (id `conta:pid`) ainda não tem sessão: vale
+    /// pelo id até ela aparecer.
+    pub fn herdar_lugar(&mut self, agent_id: &str, conta: &str, origem: &str) {
+        let Some(p) = &mut self.office.deps.projetos else { return };
+        let (sala, projeto) = (p.sala_da_sessao(conta, origem), p.projeto_da_sessao(conta, origem));
+        if let Some(sala) = sala {
+            if self.office.get(agent_id).is_some() {
+                let _ = self.office.mover_para_sala(agent_id, &sala);
+            } else if let Some(p) = &mut self.office.deps.projetos {
+                p.levar_para_sala(agent_id, None, None, Some(&sala));
+            }
+        }
+        if projeto.is_some() {
+            let _ = self.atribuir_projeto(agent_id, projeto.as_deref());
+        }
+    }
+
     /// As sessões dos últimos 7 dias de todas as contas (o histórico).
     pub fn sessoes_recentes(&mut self) -> Vec<crate::historico::SessaoRecente> {
         let snap = self.office.snapshot();
@@ -637,6 +655,65 @@ mod testes {
         let e = Escritorio::novo_em(config(&tmp), agora + 40_000, opts);
         assert_eq!(e.snapshot().agents.iter().find(|a| a.id == parado).map(|a| a.room_id.as_str()), Some("/p/outra"));
         assert_eq!(e.transcript_de(&parado), Some(transcript));
+    }
+
+    #[test]
+    fn a_conversa_bifurcada_aparece_no_projeto_da_origem() {
+        let tmp = PastaTemp::nova();
+        let conta = tmp.dir.join(".claude");
+        fs::create_dir_all(conta.join("sessions")).unwrap();
+        let agora = crate::js::agora_ms();
+        let sid = |n: u32| format!("6f1c2d3e-0000-4000-8000-0000000{n:05}");
+        let abrir = |pid: u32, cwd: &str| {
+            fs::write(conta.join(format!("sessions/{pid}.json")), json!({ "pid": pid, "sessionId": sid(pid), "cwd": cwd, "startedAt": agora - 60_000, "status": "busy" }).to_string()).unwrap();
+        };
+        let id = |pid: u32| format!(".claude:{pid}");
+        let opts = WatcherOptions { is_alive: Some(Arc::new(|_: i64| true)), ..WatcherOptions::default() };
+        let mut cfg = config(&tmp);
+        cfg.daqui = [4242, 4343, 5001, 5002, 5003, 5004].map(id).into();
+        abrir(4242, "/p/geral");
+        abrir(4343, "/p/portal");
+        let mut e = Escritorio::novo_em(cfg, agora, opts.clone());
+        e.poll(agora + 1_000);
+        let onde = |e: &Escritorio, pid: u32| e.snapshot().agents.iter().find(|a| a.id == id(pid)).map(|a| (a.room_id.clone(), a.project.clone())).unwrap();
+
+        // a origem está na sala da pasta: a bifurcada também
+        e.herdar_lugar(&id(5001), ".claude", &sid(4242));
+        abrir(5001, "/p/geral");
+        e.poll(agora + 2_000);
+        assert_eq!(onde(&e, 5001), ("/p/geral".into(), None));
+
+        // levada para outra sala, num grupo dela: a bifurcada nasce lá, antes ou depois de o escritório a ver
+        let grupo = e.criar_projeto("/p/portal", "Site", None).unwrap().id;
+        e.mover_para_sala(&id(4242), "/p/portal", Some(&grupo)).unwrap();
+        e.poll(agora + 3_000);
+        let la = ("/p/portal".to_string(), Some(grupo.clone()));
+        e.herdar_lugar(&id(5002), ".claude", &sid(4242));
+        abrir(5002, "/p/geral");
+        abrir(5003, "/p/geral");
+        e.poll(agora + 4_000);
+        assert_eq!(onde(&e, 5002), la);
+        assert_eq!(onde(&e, 5003).0, "/p/geral");
+        e.herdar_lugar(&id(5003), ".claude", &sid(4242));
+        e.poll(agora + 5_000);
+        assert_eq!(onde(&e, 5003), la);
+        // a bifurcada da bifurcada
+        e.herdar_lugar(&id(5004), ".claude", &sid(5002));
+        abrir(5004, "/p/geral");
+        e.poll(agora + 6_000);
+        assert_eq!(onde(&e, 5004), la);
+
+        // é dela: levada de volta, a origem não sai do lugar, e reiniciado cada uma está onde ficou
+        e.mover_para_sala(&id(5002), "/p/geral", None).unwrap();
+        e.poll(agora + 7_000);
+        e.gravar_pendentes();
+        drop(e);
+        let mut cfg = config(&tmp);
+        cfg.daqui = [4242, 5002, 5003].map(id).into();
+        let e = Escritorio::novo_em(cfg, agora + 40_000, opts);
+        assert_eq!(onde(&e, 4242), la);
+        assert_eq!(onde(&e, 5002), ("/p/geral".into(), None));
+        assert_eq!(onde(&e, 5003), la);
     }
 
     #[test]

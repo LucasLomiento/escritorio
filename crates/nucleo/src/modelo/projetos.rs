@@ -303,6 +303,11 @@ impl Projetos {
         self.salas.get(&chave(account, session_id)).cloned()
     }
 
+    /// O projeto da conversa, só pela sessão.
+    pub fn projeto_da_sessao(&self, account: &str, session_id: &str) -> Option<String> {
+        self.sessoes.get(&chave(account, session_id)).cloned()
+    }
+
     /// A conversa saiu do escritório (removida ou demitida): esquece a sala para onde foi levada.
     pub fn esquecer_sala(&mut self, agent_id: &str, account: &str, session_id: &str) {
         self.salas_agentes.remove(agent_id);

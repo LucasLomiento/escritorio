@@ -118,6 +118,12 @@ impl Banco {
     fn conta_dir(&self) -> PathBuf {
         self.tmp.path().join("conta")
     }
+    /// A conversa tem mensagens: o transcript dela existe na conta.
+    fn gravar(&self, sessao: &str) {
+        let pasta = self.conta_dir().join("projects").join("-gravadas");
+        std::fs::create_dir_all(&pasta).unwrap();
+        std::fs::write(pasta.join(format!("{sessao}.jsonl")), "{}\n").unwrap();
+    }
     fn agente(&self, p: &Falso) {
         let id = format!("acc:{}", p.pid);
         self.agentes.lock().unwrap().insert(id.clone(), AgenteRef { id, principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(self.cwd()), pai: None });
@@ -682,6 +688,8 @@ fn retomar_copiar_e_continuar_a_ultima_conversa() {
     let b = banco(|c| c.nativo = false);
     b.agentes.lock().unwrap().insert("acc:1".into(), AgenteRef { id: "acc:1".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
     b.agentes.lock().unwrap().insert(format!("{SID}:sub"), AgenteRef { id: format!("{SID}:sub"), principal: false, conta: "acc".into(), session_id: SID.into(), cwd: None, pai: Some("acc:1".into()) });
+    // a conversa gravada (o Claude Code pode tê-la guardado sob outra pasta de projects/)
+    b.gravar(SID);
     let f = b.sessoes.bifurcar("acc:1", Abrir::default()).unwrap();
     assert_eq!(b.spec(0).args, ["--resume", SID, "--fork-session"]);
     assert_eq!(f.forked_from.as_deref(), Some(SID));
@@ -689,11 +697,6 @@ fn retomar_copiar_e_continuar_a_ultima_conversa() {
     // num subagente (fork do /btw), copia a conversa principal dele
     b.sessoes.bifurcar(&format!("{SID}:sub"), Abrir { modo: Some(ModoSessao::Nativo), ..Default::default() }).unwrap();
     assert!(b.spec(1).args.windows(3).any(|w| w == ["--resume", SID, "--fork-session"]));
-    // a conversa gravada (o Claude Code pode tê-la guardado sob outra pasta de projects/)
-    let gravada = b.conta_dir().join("projects").join("-outra-pasta");
-    std::fs::create_dir_all(&gravada).unwrap();
-    std::fs::write(gravada.join(format!("{SID}.jsonl")), "{}
-").unwrap();
     let r = b.sessoes.retomar("acc:1", Abrir::default()).unwrap();
     assert_eq!(r.resumed.as_deref(), Some(SID));
     // já aberta: a mesma
@@ -712,6 +715,71 @@ fn retomar_copiar_e_continuar_a_ultima_conversa() {
     assert_eq!(c.resumed.as_deref(), Some(outra));
     b.vivas.lock().unwrap().insert(outra.into());
     assert!(b.sessoes.ultima_conversa(&b.cwd(), None).unwrap().is_none());
+}
+
+#[test]
+fn bifurcar_a_bifurcada_ainda_sem_mensagens_copia_a_de_origem() {
+    let b = banco(|c| c.nativo = false);
+    let agente = |id: &str, sessao: &str| {
+        b.agentes.lock().unwrap().insert(id.into(), AgenteRef { id: id.into(), principal: true, conta: "acc".into(), session_id: sessao.into(), cwd: Some(b.cwd()), pai: None });
+    };
+    agente("acc:1", SID);
+    // nada gravado, e não saiu de outra: o `--resume` sairia com erro na hora
+    assert_eq!(b.sessoes.bifurcar("acc:1", Abrir::default()).unwrap_err().status, 409);
+    assert!(b.specs.lock().unwrap().is_empty());
+    b.gravar(SID);
+    let f = b.sessoes.bifurcar("acc:1", Abrir::default()).unwrap();
+    // a bifurcada tem id próprio, mas o Claude Code só a grava na primeira mensagem
+    agente(&f.agent_id, OUTRA);
+    let g = b.sessoes.bifurcar(&f.agent_id, Abrir::default()).unwrap();
+    assert_eq!(b.spec(1).args, ["--resume", SID, "--fork-session"]);
+    assert_eq!(g.forked_from.as_deref(), Some(SID));
+    // trocada de modo, continua com o contexto (e não vira uma conversa em branco)
+    let c = b.sessoes.trocar_modo(&f.id, Abrir::default()).unwrap();
+    assert!(b.spec(2).args.windows(3).any(|w| w == ["--resume", SID, "--fork-session"]), "{:?}", b.spec(2).args);
+    assert_eq!((c.nativo, c.forked_from.as_deref()), (true, Some(SID)));
+    // com mensagens, vale ela mesma
+    b.gravar(OUTRA);
+    agente(&g.agent_id, OUTRA);
+    b.sessoes.bifurcar(&g.agent_id, Abrir::default()).unwrap();
+    assert_eq!(b.spec(3).args, ["--resume", OUTRA, "--fork-session"]);
+    let r = b.sessoes.trocar_modo(&g.id, Abrir::default()).unwrap();
+    assert_eq!((r.resumed.as_deref(), r.forked_from), (Some(OUTRA), None));
+}
+
+#[test]
+fn a_conversa_que_sai_de_outra_avisa_de_qual() {
+    let avisos: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let a2 = avisos.clone();
+    let b = banco(|c| {
+        c.nativo = false;
+        c.ao_derivar = Some(Arc::new(move |p, origem| a2.lock().unwrap().push((p.agent_id.clone(), origem.to_string()))));
+    });
+    let tomar = || std::mem::take(&mut *avisos.lock().unwrap());
+    let agente = |id: &str, sessao: &str| {
+        b.agentes.lock().unwrap().insert(id.into(), AgenteRef { id: id.into(), principal: true, conta: "acc".into(), session_id: sessao.into(), cwd: Some(b.cwd()), pai: None });
+    };
+    agente("acc:1", SID);
+    // a nova não sai de nenhuma
+    b.sessoes.criar(nova(&b)).unwrap();
+    assert!(tomar().is_empty());
+    // sem mensagens, continuar abre outra conversa no lugar dela
+    let r = b.sessoes.retomar("acc:1", Abrir::default()).unwrap();
+    assert_eq!(tomar(), [(r.agent_id, SID.to_string())]);
+    b.gravar(SID);
+    let f = b.sessoes.bifurcar("acc:1", Abrir::default()).unwrap();
+    assert_eq!(tomar(), [(f.agent_id.clone(), SID.to_string())]);
+    let n = b.sessoes.bifurcar("acc:1", Abrir { modo: Some(ModoSessao::Nativo), ..Default::default() }).unwrap();
+    assert_eq!(tomar(), [(n.agent_id, SID.to_string())]);
+    let h = b.sessoes.bifurcar_sessao(&b.cwd(), None, SID, Abrir::default()).unwrap();
+    assert_eq!(tomar(), [(h.agent_id, SID.to_string())]);
+    // da bifurcada ainda sem mensagens: o lugar é o dela, mesmo com o contexto vindo da primeira
+    agente(&f.agent_id, OUTRA);
+    let g = b.sessoes.bifurcar(&f.agent_id, Abrir::default()).unwrap();
+    assert_eq!(tomar(), [(g.agent_id, OUTRA.to_string())]);
+    // a mesma conversa retomada é ela mesma
+    b.sessoes.retomar("acc:1", Abrir::default()).unwrap();
+    assert!(tomar().is_empty());
 }
 
 #[test]
@@ -812,10 +880,11 @@ fn remote_control_so_com_o_nome_dado_pelo_usuario_e_o_projeto_no_nome_provisorio
     assert_eq!(b.spec(2).args, ["--remote-control=Carrinho", "-n", "Carrinho"]);
     // ligado nas Configurações: retomar, bifurcar e continuar levam, com o nome do agente; o pedido pode desligar
     padrao.store(true, Ordering::SeqCst);
+    b.gravar(SID);
     b.sessoes.bifurcar("acc:1", Abrir::default()).unwrap();
     assert_eq!(b.spec(3).args, ["--remote-control=Ana (acc:1)", "--resume", SID, "--fork-session"]);
     b.sessoes.retomar("acc:1", Abrir::default()).unwrap();
-    assert_eq!(b.spec(4).args, ["--remote-control=Ana (acc:1)"]);
+    assert_eq!(b.spec(4).args, ["--remote-control=Ana (acc:1)", "--resume", SID]);
     b.sessoes.criar(NovaSessao { controle_remoto: Some(false), ..nova(&b) }).unwrap();
     assert!(b.spec(5).args.is_empty());
     // a conversa nativa (`-p`, stream-json): sem o argumento, pelo pedido `remote_control` logo depois do initialize;
@@ -1121,6 +1190,7 @@ fn remote_control_desligado_na_conversa_ganha_da_preferencia_e_o_modelo_padrao_a
 fn bifurcar_herda_da_conversa_de_origem() {
     let b = banco(|c| c.nativo = false);
     b.agentes.lock().unwrap().insert("acc:1".into(), AgenteRef { id: "acc:1".into(), principal: true, conta: "acc".into(), session_id: SID.into(), cwd: Some(b.cwd()), pai: None });
+    b.gravar(SID);
     // a origem lembrada (pela conversa nativa dela)
     let a = b.sessoes.criar(NovaSessao { modo: Some(ModoSessao::Nativo), ..nova(&b) }).unwrap();
     b.proc(0).out(init());

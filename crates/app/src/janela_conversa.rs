@@ -1,15 +1,16 @@
 //! A conversa numa janela do sistema (port de `client/src/ui/separado.ts` e `janela-terminal.ts`): a janela separada
-//! (liga pelo botão da barra e fica valendo até "Voltar para dentro do Escritório": as próximas conversas também abrem
-//! lá) e as outras janelas (cada uma abre num agente e segue sozinha). Só a conversa, ocupando a janela toda; a barra
-//! de cima move a janela. No Hyprland, flutua e volta ao último lugar (`hypr.rs`).
+//! (liga pelo botão da barra e fica valendo até "Voltar para dentro do Escritório") e as outras janelas (cada uma abre
+//! num agente). A conversa escolhida na principal vai para a última janela usada ([`da_vez`]); as outras continuam como
+//! estão. Só a conversa, ocupando a janela toda; a barra de cima move a janela. No Hyprland, flutua e volta ao último lugar (`hypr.rs`).
 
 use crate::conversa::{Conversa, Fora};
 use crate::escritorio::Escritorio;
 use crate::principal::Principal;
 use crate::tema::Tema;
 use gpui::{
-    div, px, size, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
-    SharedString, Styled, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    canvas, div, px, size, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent,
+    ParentElement, Render, SharedString, Styled, Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowId,
+    WindowOptions,
 };
 use gpui_kit::component::WindowExt as _;
 use nucleo::tipos::AgentInfo;
@@ -19,6 +20,8 @@ use nucleo::tipos::AgentInfo;
 #[derive(Default)]
 struct Janelas {
     abertas: Vec<(AnyWindowHandle, WeakEntity<Conversa>)>,
+    /// Da usada há mais tempo à última (ver [`em_uso`]).
+    uso: Vec<WindowId>,
     /// Os terminais comuns das janelas (`None`: ainda não lidos do disco) e a janela em que cada um está.
     shells: Option<Vec<ShellDeJanela>>,
     donos: std::collections::HashMap<String, WeakEntity<Conversa>>,
@@ -119,6 +122,39 @@ pub fn abertas(cx: &App) -> Vec<(AnyWindowHandle, Entity<Conversa>)> {
     j.abertas.iter().filter(|(h, _)| vivas.iter().any(|v| v.window_id() == h.window_id())).filter_map(|(h, c)| Some((*h, c.upgrade()?))).collect()
 }
 
+/// Quanto tempo o foco fica numa janela até ela contar como usada, sem clique nem tecla: com o foco seguindo o mouse (o
+/// padrão do Hyprland), só passar por cima dela a caminho da principal também a deixa em foco.
+const TEMPO_EM_USO: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// A janela passa a ser a última usada: abriu agora, levou um clique ou uma tecla, ou ficou em foco por um tempo.
+fn em_uso(janela: WindowId, cx: &mut App) {
+    if cx.try_global::<Janelas>().is_some_and(|j| j.uso.last() == Some(&janela)) {
+        return;
+    }
+    let vivas: Vec<WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
+    let uso = &mut cx.default_global::<Janelas>().uso;
+    uso.retain(|w| *w != janela && vivas.contains(w));
+    uso.push(janela);
+}
+
+/// A janela que recebe a conversa escolhida na principal: a que já a mostra ou, sem uma, a última usada. `None`: não há
+/// janela de conversa aberta. Lê as conversas das janelas: não chamar de dentro do update de uma delas.
+pub fn da_vez(agente: &str, cx: &App) -> Option<(AnyWindowHandle, Entity<Conversa>)> {
+    let uso = &cx.try_global::<Janelas>()?.uso;
+    let vez = |h: &AnyWindowHandle| uso.iter().position(|w| *w == h.window_id());
+    abertas(cx).into_iter().max_by_key(|(h, c)| (c.read(cx).agente_id.as_deref() == Some(agente), vez(h)))
+}
+
+/// Alguma janela aberta é a separada (a do botão de voltar para dentro, que guarda o lugar)?
+pub fn tem_a_separada(cx: &App) -> bool {
+    abertas(cx).iter().any(|(_, c)| c.read(cx).fora == Some(Fora::Separada))
+}
+
+/// A principal de agora: a que abriu a janela pode ter fechado e aberto de novo (o app na bandeja).
+fn principal_de_agora(abriu: &WeakEntity<Principal>, cx: &App) -> WeakEntity<Principal> {
+    crate::janela_principal::aberta(cx).map_or_else(|| abriu.clone(), |(_, p)| p)
+}
+
 /// Leva até a janela que já mostra a conversa do agente (de um subagente sem janela, a de quem o chamou), com a sessão
 /// à vista: no Hyprland, troca para a área de trabalho em que ela está; nos outros, o sistema a traz para a frente
 /// (minimizada, volta). `false`: nenhuma janela a mostra. Lê as conversas das janelas: não chamar de dentro do update
@@ -196,9 +232,25 @@ pub struct JanelaConversa {
     /// Já está no lugar (no Hyprland): daí em diante o título mostra o agente.
     no_lugar: bool,
     titulo: String,
+    /// O foco parado nesta janela: ao fim de [`TEMPO_EM_USO`], ela é a última usada. Sair antes cancela.
+    em_foco: Option<Task<()>>,
+    _ativacao: Subscription,
 }
 
 impl JanelaConversa {
+    fn nova(conversa: Entity<Conversa>, foco: FocusHandle, no_lugar: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let ativacao = cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+            let id = window.window_handle().window_id();
+            this.em_foco = window.is_window_active().then(|| {
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(TEMPO_EM_USO).await;
+                    cx.update(|cx| em_uso(id, cx));
+                })
+            });
+        });
+        Self { conversa, foco, no_lugar, titulo: String::new(), em_foco: None, _ativacao: ativacao }
+    }
+
     fn fechar(&mut self, window: &mut Window) {
         window.remove_window();
     }
@@ -220,6 +272,22 @@ impl Render for JanelaConversa {
         let t = Tema::global(cx).clone();
         div()
             .track_focus(&self.foco)
+            // o clique em qualquer ponto (até num menu por cima) e a tecla: a janela é a última usada
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    |_, _, window, _| {
+                        window.on_mouse_event(|_: &MouseDownEvent, fase, window, cx| {
+                            if fase.capture() {
+                                em_uso(window.window_handle().window_id(), cx);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0(),
+            )
+            .capture_key_down(|_, window, cx| em_uso(window.window_handle().window_id(), cx))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
                 if k.key != "escape" || k.modifiers.control || k.modifiers.alt || k.modifiers.platform {
@@ -277,21 +345,20 @@ pub fn abrir(
             c.ao_fechar = Some(Box::new(|window, _| window.remove_window()));
             let p = principal.clone();
             c.ao_outra_janela = Some(std::rc::Rc::new(move |id, cx| {
-                let _ = p.update(cx, |p, cx| p.abrir_outra_janela(id, cx));
+                let _ = principal_de_agora(&p, cx).update(cx, |p, cx| p.abrir_outra_janela(id, cx));
             }));
             let (esc, esta, p) = (escritorio.clone(), cx.weak_entity(), principal.clone());
             c.ao_atender = Some(std::rc::Rc::new(move |id, cx| atender(&esc, id, &esta, &p, cx)));
-            if fora == Fora::Separada {
-                // "Voltar para dentro do Escritório": a principal abre ali o que esta mostrava; esta fecha
-                let p = principal.clone();
-                c.ao_separar = Some(std::rc::Rc::new(move |agente, window, cx| {
-                    window.remove_window();
-                    let p = p.clone();
-                    cx.defer(move |cx| {
-                        let _ = p.update(cx, |p, cx| p.voltar_para_dentro(agente, cx));
-                    });
-                }));
-            }
+            // "Voltar para dentro do Escritório" (o botão só aparece na separada, e outra janela pode virar ela): a
+            // principal abre ali o que esta mostrava; esta fecha
+            let p = principal.clone();
+            c.ao_separar = Some(std::rc::Rc::new(move |agente, window, cx| {
+                window.remove_window();
+                let p = p.clone();
+                cx.defer(move |cx| {
+                    let _ = principal_de_agora(&p, cx).update(cx, |p, cx| p.voltar_para_dentro(agente, cx));
+                });
+            }));
             // a janela fechada leva os terminais comuns dela (as sessões do Claude continuam)
             cx.on_release(|c: &mut Conversa, cx| c.encerrar_shells_da_janela(cx)).detach();
             c.seguir(agente.clone(), cx);
@@ -300,15 +367,16 @@ pub fn abrir(
         conversa_fraca = Some(conversa.downgrade());
         let foco = cx.focus_handle();
         window.focus(&foco, cx);
-        cx.new(|_| JanelaConversa { conversa, foco, no_lugar: !hypr, titulo: String::new() })
+        cx.new(|cx| JanelaConversa::nova(conversa, foco, !hypr, window, cx))
     })
     .ok()?;
     let conversa_fraca = conversa_fraca?;
     let abertas = &mut cx.default_global::<Janelas>().abertas;
     abertas.retain(|(_, c)| c.upgrade().is_some());
     abertas.push((handle, conversa_fraca.clone()));
+    em_uso(handle.window_id(), cx);
     if hypr {
-        // no lugar guardado; a separada ainda tem o lugar lido a cada 2 s enquanto estiver aberta
+        // no lugar guardado; a separada (ou a que virar ela) ainda tem o lugar lido a cada 2 s enquanto estiver aberta
         vista.update(cx, |_, cx| {
             cx.spawn(async move |this, cx| {
                 let endereco = cx.background_executor().spawn(async move { crate::hypr::arrumar(deslocar) }).await;
@@ -320,16 +388,13 @@ pub fn abrir(
                 let _ = this.update(cx, |j: &mut JanelaConversa, cx| {
                     j.conversa.update(cx, |c, _| c.endereco_hypr = Some(endereco.clone()));
                 });
-                if fora != Fora::Separada {
-                    return;
-                }
                 loop {
                     cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
-                    if this.update(cx, |_, _| ()).is_err() {
-                        break;
+                    let Ok(separada) = this.update(cx, |j, cx| j.conversa.read(cx).fora == Some(Fora::Separada)) else { break };
+                    if separada {
+                        let e = endereco.clone();
+                        cx.background_executor().spawn(async move { crate::hypr::guardar_lugar(&e) }).await;
                     }
-                    let e = endereco.clone();
-                    cx.background_executor().spawn(async move { crate::hypr::guardar_lugar(&e) }).await;
                 }
             })
             .detach();

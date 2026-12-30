@@ -383,23 +383,14 @@ impl Principal {
         .detach();
     }
 
-    /// Bifurcar: conversa nova com o contexto desta (no mesmo projeto da original), mostrada na janela da conversa.
+    /// Bifurcar: conversa nova com o contexto desta (no mesmo projeto da original, ver `ao_derivar` no `escritorio`),
+    /// mostrada na janela da conversa.
     pub(super) fn bifurcar(&mut self, agente_id: String, cx: &mut Context<Self>) {
-        let (s, projeto) = {
-            let e = self.escritorio.read(cx);
-            (e.sessoes(), e.snapshot.agents.iter().find(|a| a.id == agente_id).and_then(|a| a.project.clone()))
-        };
-        let Some(s) = s else { return };
+        let Some(s) = self.escritorio.read(cx).sessoes() else { return };
         cx.spawn(async move |this, cx| {
             let r = cx.background_executor().spawn(async move { s.bifurcar(&agente_id, sessoes::Abrir::default()) }).await;
             let _ = this.update(cx, |p: &mut Principal, cx| match r {
                 Ok(pty) => {
-                    if let Some(pr) = projeto {
-                        let novo = pty.agent_id.clone();
-                        p.escritorio.read(cx).no_nucleo(move |n| {
-                            let _ = n.atribuir_projeto(&novo, Some(&pr));
-                        });
-                    }
                     p.selecionado = Some(pty.agent_id.clone());
                     p.abrir_conversa(cx);
                     cx.notify();

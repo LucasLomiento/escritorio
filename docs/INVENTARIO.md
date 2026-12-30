@@ -972,3 +972,28 @@ de fora.
   o caminho em `ShellJob.output`, de `nucleo/src/transcript.rs` e `nucleo/src/shells.rs`).
 - O `Set-Location` (e `cd`, `sl`, `Push-Location`, as variáveis `$env:…`) antes do comando do PowerShell é preparação,
   como o `cd` do Bash: o nome da tarefa e da atividade mostra o comando de verdade (`nucleo/src/atividade.rs`).
+
+## Bifurcar no projeto da conversa (0.2.24)
+
+- A conversa levada para outro projeto continua rodando na pasta onde começou, e a bifurcada dela abria no projeto dessa
+  pasta. Agora toda conversa que sai de outra (Bifurcar na barra, na aba, na barra lateral e no histórico da pasta; voltar a
+  uma mensagem; continuar, reabrir ou trocar de modo uma ainda sem mensagens) aparece no projeto e no grupo da origem
+  (`sessoes::Config::ao_derivar`, `nucleo::Escritorio::herdar_lugar`). A pasta não muda. Depois, cada uma se move sozinha.
+- O Claude Code só grava a bifurcada na primeira mensagem dela. Bifurcar uma ainda vazia pedia uma conversa que não existia:
+  o Claude saía com erro e a janela ficava numa sessão morta. Agora copia a de onde ela saiu, e trocar o modo dela também
+  (antes, virava uma conversa em branco). Sem nada para copiar, o aviso diz que a conversa ainda não tem mensagens.
+- Testes: `sessoes/src/testes.rs` (a bifurcada vazia, de qual cada uma sai) e `nucleo/src/fachada.rs` (o projeto e o grupo,
+  antes e depois de o escritório ver a sessão, e ao reabrir). Conferido no mundo de demonstração, na janela da conversa.
+
+## O agente escolhido vai para a última janela usada (0.2.24)
+
+- Com o terminal em janela separada, o clique num agente da barra lateral trocava sempre a primeira janela aberta. Agora a
+  conversa vai para a última janela usada (`janela_conversa::da_vez`); as outras continuam como estão. Usada: a que acabou de
+  abrir, levou um clique ou uma tecla, ou ficou em foco por 1 s. O tempo é porque, com o foco seguindo o mouse (o padrão do
+  Hyprland), passar por cima de uma janela a caminho da principal também a deixa em foco.
+- O agente que já está numa das janelas: ela vem para a frente, e nenhuma outra muda (antes, a primeira passava a mostrar a
+  mesma conversa). Fechada a última usada, vale a de antes; com todas fechadas, abre uma.
+- Fechada a separada, a que recebe a próxima conversa fica no lugar dela (o "Voltar para dentro do Office" e o lugar
+  guardado). Esse botão e "Abrir em outra janela" valem também depois de a principal fechar e abrir de novo.
+- O sino e as notificações não mudaram. Testes em `principal/testes_janelas_de_conversa.rs`. Conferido no mundo de
+  demonstração com três janelas, num display virtual (sem o Hyprland).

@@ -228,7 +228,7 @@ pub struct Principal {
     solta_aberta: bool,
     /// Terminal em janela separada ligado (as conversas abrem lá até "Voltar para dentro do Escritório").
     terminal_separado: bool,
-    /// A janela separada (se aberta) e as outras janelas de conversa.
+    /// A janela que recebeu a última conversa aberta por aqui (se ainda aberta) e as outras janelas de conversa.
     separada: Option<(gpui::AnyWindowHandle, gpui::WeakEntity<crate::conversa::Conversa>)>,
     extras: Vec<gpui::AnyWindowHandle>,
     /// O projeto escolhido pelo nome na barra lateral (sala, projeto): o cabeçalho dele fica marcado.
@@ -2178,17 +2178,26 @@ impl Principal {
         cx.notify();
     }
 
-    /// Mostra o agente na janela separada (abre a janela se precisar); `false` se não deu para abrir.
-    fn mostrar_na_separada(&mut self, id: String, cx: &mut Context<Self>) -> bool {
-        if let Some((h, c)) = self.separada.clone()
-            && let Some(c) = c.upgrade() {
-                let endereco = c.update(cx, |c, cx| {
-                    c.seguir(id.clone(), cx);
-                    c.endereco_hypr.clone()
-                });
-                crate::janela_conversa::trazer(h, endereco, cx);
-                return true;
+    /// Mostra o agente nas janelas de conversa: na que já o mostra ou, sem uma, na última usada (as outras continuam como
+    /// estão); com todas fechadas, abre a separada. `false` se não deu para abrir.
+    fn mostrar_na_janela_da_vez(&mut self, id: String, cx: &mut Context<Self>) -> bool {
+        let Some((janela, conversa)) = crate::janela_conversa::da_vez(&id, cx) else { return self.abrir_a_separada(id, cx) };
+        // com a separada fechada, a que recebe a conversa fica no lugar dela (com o botão de voltar para dentro)
+        let vira_a_separada = !crate::janela_conversa::tem_a_separada(cx);
+        let endereco = conversa.update(cx, |c, cx| {
+            if vira_a_separada {
+                c.fora = Some(crate::conversa::Fora::Separada);
             }
+            c.seguir(id, cx);
+            c.endereco_hypr.clone()
+        });
+        self.separada = Some((janela, conversa.downgrade()));
+        crate::janela_conversa::trazer(janela, endereco, cx);
+        true
+    }
+
+    /// Abre a janela separada, já no agente; `false` se não deu para abrir.
+    fn abrir_a_separada(&mut self, id: String, cx: &mut Context<Self>) -> bool {
         let fraca = cx.entity().downgrade();
         match crate::janela_conversa::abrir(self.escritorio.clone(), id, crate::conversa::Fora::Separada, 0., fraca, cx) {
             Some(j) => {

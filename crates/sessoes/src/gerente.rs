@@ -125,6 +125,11 @@ type Fn0<T> = Arc<dyn Fn() -> T + Send + Sync>;
 /// Acha um agente do Escritório pelo id.
 pub type BuscaAgente = Arc<dyn Fn(&str) -> Option<AgenteRef> + Send + Sync>;
 
+/// Uma conversa nova saiu de outra (bifurcada, voltada a uma mensagem, ou aberta no lugar de uma que não tinha
+/// mensagens): o terminal dela, que acabou de abrir, e a sessão de origem. O Escritório a mostra no projeto da origem, que
+/// pode não ser o da pasta. Chamado na thread de quem abriu.
+pub type AoDerivar = Arc<dyn Fn(&PtyInfo, &str) + Send + Sync>;
+
 /// Os argumentos a mais do `claude` de uma sessão, pela pasta dela.
 pub type ArgsClaude = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
 
@@ -220,6 +225,8 @@ pub struct Config {
     /// As sessões de outras IAs (o programa interativo da IA no lugar do Claude Code; ver [`outras_ias`]): o programa
     /// de cada tipo, pronto para abrir, perguntado a cada abertura e ao restaurar (`None` = não está pronta).
     pub programa_de_outra_ia: Option<ProgramaDeOutraIaFn>,
+    /// Uma conversa nova saiu de outra (ver [`AoDerivar`]).
+    pub ao_derivar: Option<AoDerivar>,
     /// O arquivo onde ficam as sessões de outras IAs abertas (o tipo, a pasta e a conta), para voltarem novas depois de
     /// o computador reiniciar ([`Sessoes::restaurar_outras_ias`]). `None` = não guarda.
     pub outras_ias_guardadas: Option<PathBuf>,
@@ -269,6 +276,7 @@ impl Config {
             agora: None,
             programa_de_outra_ia: None,
             outras_ias_guardadas: None,
+            ao_derivar: None,
         }
     }
 }
@@ -303,6 +311,8 @@ struct Pty {
     /// quando a pessoa mexeu nele por último (teclas, tamanho).
     saida_em: Ms,
     entrada_em: Ms,
+    /// Bifurcada só até uma mensagem ([`Abertura::ate`]): a de origem tem mais do que ela.
+    cortada: bool,
 }
 
 #[derive(Default)]
@@ -345,6 +355,8 @@ struct Abertura {
     origem: Option<String>,
     /// A conversa volta só até aqui (o id da última entrada que fica; só na nativa).
     ate: Option<String>,
+    /// A sessão nova sai desta, e aparece onde ela está ([`Config::ao_derivar`]). Sem ela, vale a pasta.
+    lugar_de: Option<String>,
 }
 
 /// "Assumir" em andamento: pedidos repetidos do mesmo agente esperam o primeiro e recebem o mesmo resultado.
@@ -635,7 +647,8 @@ impl Sessoes {
         if !conversa_gravada(&plano.conta.dir, sessao) {
             return Err(Erro::novo(404, tr!("conversa não encontrada nesta conta")));
         }
-        self.abrir(plano, Abertura { resume: Some(sessao.to_string()), fork: true, nativo: self.nativo_para(a.modo), ..Default::default() })
+        let sessao = Some(sessao.to_string());
+        self.abrir(plano, Abertura { resume: sessao.clone(), fork: true, nativo: self.nativo_para(a.modo), lugar_de: sessao, ..Default::default() })
     }
 
     /// A sessão do Claude aberta aqui (e ainda rodando) que retomou a conversa.
@@ -664,11 +677,13 @@ impl Sessoes {
         }
         let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
         let resume = conversa_gravada(&plano.conta.dir, &ag.session_id).then(|| ag.session_id.clone());
-        self.abrir(plano, Abertura { resume, nativo: self.nativo_para(a.modo), agente: Some(ag.id), origem: Some(ag.session_id), ..Default::default() })
+        let lugar_de = resume.is_none().then(|| ag.session_id.clone());
+        self.abrir(plano, Abertura { resume, nativo: self.nativo_para(a.modo), agente: Some(ag.id), origem: Some(ag.session_id), lugar_de, ..Default::default() })
     }
 
     /// Conversa separada a partir da de um agente (`claude --resume <sessão> --fork-session`), na mesma pasta e conta,
-    /// com todo o contexto, sem mexer na original. Num subagente (fork do /btw), copia a conversa principal dele.
+    /// com todo o contexto, sem mexer na original. Num subagente (fork do /btw), copia a conversa principal dele. O Claude
+    /// Code só grava a bifurcada na primeira mensagem dela: bifurcar uma ainda sem mensagens copia a de onde ela saiu.
     pub fn bifurcar(&self, agente: &str, a: Abrir) -> Result<PtyInfo, Erro> {
         let mut ag = self.agente(agente);
         if let Some(sub) = ag.as_ref().filter(|x| !x.principal) {
@@ -680,7 +695,18 @@ impl Sessoes {
             return Err(Erro::novo(409, tr!("sessão sem id válido para copiar")));
         }
         let (plano, _vaga) = self.planejar(&cwd, Some(&ag.conta), a.cols, a.rows)?;
-        self.abrir(plano, Abertura { resume: Some(ag.session_id), fork: true, nativo: self.nativo_para(a.modo), agente: Some(ag.id), ..Default::default() })
+        let gravada = |s: &String| conversa_gravada(&plano.conta.dir, s);
+        let resume = Some(ag.session_id.clone())
+            .filter(gravada)
+            .or_else(|| self.bifurcada_de(&ag.id).filter(gravada))
+            .ok_or_else(|| Erro::novo(409, tr!("a conversa ainda não tem mensagens para copiar")))?;
+        self.abrir(plano, Abertura { resume: Some(resume), fork: true, nativo: self.nativo_para(a.modo), agente: Some(ag.id), lugar_de: Some(ag.session_id), ..Default::default() })
+    }
+
+    /// A sessão de onde a do agente, aberta aqui, foi bifurcada inteira.
+    fn bifurcada_de(&self, agente: &str) -> Option<String> {
+        let ptys: Vec<Arc<Mutex<Pty>>> = trava(&self.int.lista).ptys.iter().map(|(_, p)| p.clone()).collect();
+        ptys.iter().map(|p| trava(p)).find(|p| p.info.agent_id == agente && !p.info.shell && !p.cortada).and_then(|p| p.info.forked_from.clone())
     }
 
     fn nativo_para(&self, modo: Option<ModoSessao>) -> bool {
@@ -844,9 +870,15 @@ impl Sessoes {
     }
 
     fn abrir(&self, plano: Plano, p: Abertura) -> Result<PtyInfo, Erro> {
-        if p.nativo {
-            return self.abrir_nativa(plano, p);
+        let lugar_de = p.lugar_de.clone();
+        let info = if p.nativo { self.abrir_nativa(plano, p) } else { self.abrir_no_terminal(plano, p) }?;
+        if let (Some(f), Some(origem)) = (&self.int.cfg.ao_derivar, lugar_de) {
+            f(&info, &origem);
         }
+        Ok(info)
+    }
+
+    fn abrir_no_terminal(&self, plano: Plano, p: Abertura) -> Result<PtyInfo, Erro> {
         let mut env = self.ambiente(&plano.conta);
         self.prefixo_remoto(&mut env, &plano.cwd);
         let ajustes = self.ajustes_da_abertura(&plano, &p);
@@ -982,6 +1014,7 @@ impl Sessoes {
         let pty = self.inserir_nativa(info.clone(), proc, ajustes);
         {
             let mut g = trava(&pty);
+            g.cortada = p.ate.is_some();
             if let Some(n) = g.nativa.as_mut() {
                 n.iniciar();
                 if remoto {
@@ -1021,7 +1054,7 @@ impl Sessoes {
     }
 
     fn inserir_terminal(&self, info: PtyInfo, proc: Arc<dyn Processo>, cols: u16, rows: u16) -> Arc<Mutex<Pty>> {
-        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: Some(Tela::nova(cols, rows)), assinantes: Vec::new(), nativa: None, abertura: None, visto: None, saida_em: 0, entrada_em: 0 }));
+        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: Some(Tela::nova(cols, rows)), assinantes: Vec::new(), nativa: None, abertura: None, visto: None, saida_em: 0, entrada_em: 0, cortada: false }));
         trava(&self.int.lista).ptys.push((info.id.clone(), pty.clone()));
         // terminal guardado: o guardião guarda o PtyInfo para reconectar com o mesmo id
         proc.registrar(&info);
@@ -1041,7 +1074,7 @@ impl Sessoes {
             self.int.memoria.clone(),
             abertura,
         );
-        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: None, assinantes: Vec::new(), nativa: Some(nativa), abertura: None, visto: None, saida_em: 0, entrada_em: 0 }));
+        let pty = Arc::new(Mutex::new(Pty { info: info.clone(), proc: proc.clone(), tela: None, assinantes: Vec::new(), nativa: Some(nativa), abertura: None, visto: None, saida_em: 0, entrada_em: 0, cortada: false }));
         trava(&self.int.lista).ptys.push((info.id.clone(), pty.clone()));
         proc.registrar(&info);
         self.ligar(&pty, &proc);
@@ -1301,7 +1334,8 @@ impl Sessoes {
 
     /// Troca a sessão de modo, continuando a mesma conversa: da nativa para o Claude Code de verdade num terminal (para o
     /// que só existe lá) ou de volta. Encerra o processo atual, espera ele sair e retoma (`--resume`) no outro modo. Antes
-    /// da primeira mensagem não há conversa gravada para retomar: abre uma sessão nova na mesma pasta.
+    /// da primeira mensagem não há conversa gravada para retomar: abre uma sessão nova na mesma pasta (uma bifurcada, outra
+    /// bifurcada da mesma origem).
     pub fn trocar_modo(&self, id: &str, a: Abrir) -> Result<PtyInfo, Erro> {
         self.encerrar_e_abrir(id, a, true)
     }
@@ -1353,7 +1387,7 @@ impl Sessoes {
         let sessao = self.sessao_do_pty(id)?;
         let info = trava(&*self.rodando(id)?).info.clone();
         let (plano, _vaga) = self.planejar(&info.cwd, Some(&info.account), None, None)?;
-        let base = Abertura { nativo: true, agente: Some(info.agent_id.clone()), ..Default::default() };
+        let base = Abertura { nativo: true, agente: Some(info.agent_id.clone()), lugar_de: Some(sessao.clone()), ..Default::default() };
         let a = match crate::ultima::antes_da_mensagem(&plano.conta.dir, &sessao, mensagem) {
             crate::ultima::Antes::Fica(ate) => Abertura { resume: Some(sessao), fork: true, ate: Some(ate), ..base },
             crate::ultima::Antes::Nada => Abertura { origem: Some(sessao), ..base },
@@ -1386,12 +1420,12 @@ impl Sessoes {
         if trava(&pty).info.outra_ia.is_some() {
             return Err(Erro::novo(409, tr!("a sessão de outra IA só abre no terminal")));
         }
-        let (nativo, sessao, info) = {
+        let (nativo, sessao, info, cortada) = {
             let p = trava(&pty);
             // trocando de modo, a nativa vai para o terminal e a do terminal fica nativa
             let nativo = p.nativa.is_some() != trocar;
             let sessao = p.nativa.as_ref().and_then(|n| n.leitor.session_id.clone());
-            (nativo, sessao, p.info.clone())
+            (nativo, sessao, p.info.clone(), p.cortada)
         };
         let sessao = sessao.or_else(|| self.agente(&info.agent_id).map(|a| a.session_id)).or(info.resumed.clone());
         let sessao = sessao.filter(|s| e_id_de_sessao(s)).ok_or_else(|| Erro::novo(409, tr!("a sessão ainda não tem id para abrir de novo")))?;
@@ -1410,7 +1444,12 @@ impl Sessoes {
         let gravada = conversa_gravada(&plano.conta.dir, &sessao);
         // sem nada gravado nem lembrado, valem os ajustes iniciais das Configurações, como em toda sessão nova
         let origem = (!gravada && self.int.memoria.ler(&sessao).is_some()).then(|| sessao.clone());
-        self.abrir(plano, Abertura { resume: gravada.then(|| sessao.clone()), origem, from: Some(info.agent_id.clone()), nativo, agente: Some(info.agent_id.clone()), ..Default::default() }).map_err(falhou)
+        let lugar_de = (!gravada).then(|| sessao.clone());
+        // a bifurcada ainda sem mensagens não está gravada: bifurca de novo a de onde ela saiu, com o mesmo contexto
+        let de_novo = info.forked_from.clone().filter(|s| !gravada && !cortada && conversa_gravada(&plano.conta.dir, s));
+        let fork = de_novo.is_some();
+        let resume = de_novo.or_else(|| gravada.then(|| sessao.clone()));
+        self.abrir(plano, Abertura { resume, fork, origem, from: Some(info.agent_id.clone()), nativo, agente: Some(info.agent_id.clone()), lugar_de, ..Default::default() }).map_err(falhou)
     }
 
     // ------------------------------------------------------------------ permissões

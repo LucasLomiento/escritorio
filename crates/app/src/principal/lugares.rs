@@ -149,8 +149,8 @@ impl Principal {
         self.abrir_sessao_na_sala(sala, false, Some((sessoes::ModoSessao::Terminal, Lugar::Embaixo)), cx);
     }
 
-    /// Abre a sessão do agente: onde ela já está (vindo para a frente); senão, com o terminal separado ligado, na
-    /// janela separada; senão no lugar `preferido` (o da conversa de onde veio o pedido) ou, sem ele, no das
+    /// Abre a sessão do agente: onde ela já está (vindo para a frente); senão, com o terminal separado ligado, na última
+    /// janela de conversa usada; senão no lugar `preferido` (o da conversa de onde veio o pedido) ou, sem ele, no das
     /// Configurações. O agente fica selecionado na barra lateral.
     pub(crate) fn abrir_agente(&mut self, id: String, preferido: Option<Lugar>, cx: &mut Context<Self>) {
         self.selecionado = Some(id.clone());
@@ -172,7 +172,7 @@ impl Principal {
             }
             Some(Lugar::Janela) => self.solta.update(cx, |c, cx| c.pedir_foco(cx)),
             None => {
-                if self.terminal_separado && self.mostrar_na_separada(id.clone(), cx) {
+                if self.terminal_separado && self.mostrar_na_janela_da_vez(id.clone(), cx) {
                     return;
                 }
                 let l = preferido.unwrap_or_else(|| crate::preferencias::Preferencias::global(cx).lugar());
@@ -228,8 +228,8 @@ impl Principal {
         if crate::janela_conversa::ir_para_a_aba(&id, &agentes, cx) {
             return;
         }
-        let falta_a_separada = self.terminal_separado && self.separada.as_ref().is_none_or(|(_, c)| c.upgrade().is_none());
-        if !falta_a_separada || !self.mostrar_na_separada(id.clone(), cx) {
+        let falta_a_separada = self.terminal_separado && !crate::janela_conversa::tem_a_separada(cx);
+        if !falta_a_separada || !self.abrir_a_separada(id.clone(), cx) {
             self.abrir_outra_janela(id, cx);
         }
     }
@@ -536,11 +536,13 @@ impl Principal {
 
     /// Botão da barra: leva a sessão para a janela separada (e as próximas também abrem lá).
     pub(super) fn separar_conversa(&mut self, agente: Option<String>, cx: &mut Context<Self>) {
-        self.terminal_separado = true;
+        let ja_ligado = std::mem::replace(&mut self.terminal_separado, true);
         self.gravar_interface();
         if let Some(id) = agente {
             self.tirar(&id, cx);
-            if !self.mostrar_na_separada(id.clone(), cx) {
+            // desligado até aqui, as janelas abertas são avulsas: a separada é mais uma, sem mexer nelas
+            let abriu = if ja_ligado { self.mostrar_na_janela_da_vez(id.clone(), cx) } else { self.abrir_a_separada(id.clone(), cx) };
+            if !abriu {
                 // sem janela: continua aqui dentro
                 self.terminal_separado = false;
                 self.gravar_interface();

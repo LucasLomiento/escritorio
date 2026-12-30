@@ -132,8 +132,8 @@ impl Escritorio {
             ultima = ler_ultima_tela(&dados);
             let snap = Arc::new(Mutex::new(ultima.clone().unwrap_or_default()));
             portinha = crate::plugins::abrir(snap.clone());
-            let sessoes = criar_sessoes(&casa, &dados, snap.clone(), portinha.as_ref().map(|p| p.porta));
             let nucleo = NucleoAoVivo::novo();
+            let sessoes = criar_sessoes(&casa, &dados, snap.clone(), nucleo.clone(), portinha.as_ref().map(|p| p.porta));
             let n2 = nucleo.clone();
             std::thread::Builder::new()
                 .name("nucleo".into())
@@ -329,7 +329,7 @@ pub fn claude_bin() -> PathBuf {
 }
 
 /// As sessões vivas (guardiões em `$XDG_RUNTIME_DIR/escritorio-rs`), ligadas ao snapshot do núcleo para achar agentes.
-fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, porta_plugins: Option<u16>) -> sessoes::Sessoes {
+fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, nucleo: Arc<NucleoAoVivo>, porta_plugins: Option<u16>) -> sessoes::Sessoes {
     let padrao = casa.join(".claude");
     let contas_de = {
         let snap = snap.clone();
@@ -394,6 +394,12 @@ fn criar_sessoes(casa: &Path, dados: &Path, snap: Arc<Mutex<OfficeSnapshot>>, po
             cwd,
             pai: a.parent_id.clone(),
         })
+    }));
+    // a conversa que sai de outra (Bifurcar) aparece no projeto dela, mesmo se a pasta é de outro
+    cfg.ao_derivar = Some(Arc::new(move |p: &nucleo::tipos::PtyInfo, origem: &str| {
+        if let Ok(mut n) = nucleo.lock() {
+            n.herdar_lugar(&p.agent_id, &p.account, origem);
+        }
     }));
     let s2 = snap;
     cfg.sessoes_vivas = Some(Arc::new(move || {
