@@ -750,7 +750,7 @@ fn background_turn(at_: Ms, id: &str, task_id: &str, input: Value) -> Vec<String
 }
 
 fn sj(id: &str, label: &str, command: &str, started_at: Ms, background: bool) -> ShellJob {
-    ShellJob { id: id.into(), label: label.into(), command: Some(command.into()), started_at, background, kind: ShellKind::Shell }
+    ShellJob { id: id.into(), label: label.into(), command: Some(command.into()), started_at, background, kind: ShellKind::Shell, output: None }
 }
 
 #[test]
@@ -761,7 +761,8 @@ fn registro_shell_fica_esperando_com_o_job_balao_e_aviso_a_fila_encerra_com_shel
     c.open_session(700, "sess-s", json!({ "status": "busy" }));
     c.boot();
     let id = ".claude:700";
-    assert_eq!(c.agent(id).unwrap().shells, [sj("bo0ov3q3l", "Rodar a suíte completa", "vendor/bin/phpunit --group cms", t0 - 9_500, true)]);
+    let com_saida = ShellJob { output: Some("/tmp/tasks/bo0ov3q3l.output".into()), ..sj("bo0ov3q3l", "Rodar a suíte completa", "vendor/bin/phpunit --group cms", t0 - 9_500, true) };
+    assert_eq!(c.agent(id).unwrap().shells, [com_saida]);
 
     c.open_session(700, "sess-s", json!({ "status": "shell" }));
     c.poll();

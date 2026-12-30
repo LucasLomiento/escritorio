@@ -389,7 +389,7 @@ fn cartao_de_muitas_perguntas_rola_e_cabe_na_tela(cx: &mut TestAppContext) {
 }
 
 fn tarefa(id: &str, rotulo: &str, comando: Option<&str>, background: bool, kind: nucleo::tipos::ShellKind) -> nucleo::tipos::ShellJob {
-    nucleo::tipos::ShellJob { id: id.into(), label: rotulo.into(), command: comando.map(String::from), started_at: crate::escritorio::agora_ms() - 125_000, background, kind }
+    nucleo::tipos::ShellJob { id: id.into(), label: rotulo.into(), command: comando.map(String::from), started_at: crate::escritorio::agora_ms() - 125_000, background, kind, output: None }
 }
 
 #[gpui::test]
@@ -430,6 +430,44 @@ fn chip_das_tarefas_em_segundo_plano(cx: &mut TestAppContext) {
     c.update(vcx, |c, _| c.agentes.iter_mut().for_each(|a| a.shells.clear()));
     redesenhar(vcx);
     assert!(!tem(vcx, "nat-tarefas") && !tem(vcx, "nat-menu:tarefas"));
+}
+
+/// Clicar numa tarefa da lista abre o detalhe: o comando inteiro (com copiar) e o fim da saída, lido do arquivo
+/// `.output` que o Claude Code grava; a seta volta à lista, e a tarefa que acaba devolve à lista.
+#[gpui::test]
+fn tarefa_da_lista_abre_o_detalhe_com_o_comando_e_a_saida(cx: &mut TestAppContext) {
+    use nucleo::tipos::ShellKind;
+    let pasta = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/teste/detalhe-da-tarefa");
+    std::fs::create_dir_all(&pasta).unwrap();
+    let arq = pasta.join("b9.output");
+    std::fs::write(&arq, "compilando\n\x1b[32mok\x1b[0m: 12 testes\n").unwrap();
+    let (c, vcx) = janela(cx, estado());
+    let longo = "Migração, tela e ensaio da versão seguinte com todos os testes de tela do grupo, terceira vez";
+    let cmd = "powershell -ExecutionPolicy Bypass -File C:\\novo\\testes\\rodar-pela-fila.ps1 -Grupo tela -Repetir 3";
+    c.update(vcx, |c, _| {
+        for a in &mut c.agentes {
+            if a.id == "sub1" {
+                a.shells = vec![nucleo::tipos::ShellJob { output: Some(arq.to_string_lossy().into()), ..tarefa("b9", longo, Some(cmd), true, ShellKind::Shell) }];
+            }
+        }
+    });
+    redesenhar(vcx);
+    clicar(vcx, "nat-tarefas");
+    clicar(vcx, "nat-tarefa:b9");
+    assert!(tem(vcx, "nat-tarefa-saida") && !tem(vcx, "nat-tarefa:b9"), "abre o detalhe no lugar da lista");
+    let saida = c.read_with(vcx, |c, _| c.barra.saida.borrow().as_ref().and_then(|(_, _, s)| s.clone()));
+    assert_eq!(saida.as_deref(), Some("compilando\nok: 12 testes"));
+    clicar(vcx, "nat-tarefa-copiar");
+    assert_eq!(vcx.read_from_clipboard().and_then(|i| i.text()).as_deref(), Some(cmd));
+    // a seta volta à lista
+    clicar(vcx, "nat-tarefa-voltar");
+    assert!(tem(vcx, "nat-tarefa:b9") && !tem(vcx, "nat-tarefa-saida"));
+    // aberta de novo, a tarefa acaba: volta à lista (e o chip some com ela)
+    clicar(vcx, "nat-tarefa:b9");
+    assert!(tem(vcx, "nat-tarefa-saida"));
+    c.update(vcx, |c, _| c.agentes.iter_mut().for_each(|a| a.shells.clear()));
+    redesenhar(vcx);
+    assert!(!tem(vcx, "nat-tarefa-saida"));
 }
 
 #[gpui::test]

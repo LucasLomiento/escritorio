@@ -128,7 +128,7 @@ pub enum TranscriptSignal {
     /// Bash (primeiro ou segundo plano) ou Monitor chamado.
     ShellStart(ShellStart),
     /// tool_result de um Bash/Monitor: `task_id` = id da tarefa em segundo plano, quando houver.
-    ShellResult { tool_use_id: String, task_id: Option<String>, error: bool },
+    ShellResult { tool_use_id: String, task_id: Option<String>, error: bool, output: Option<String> },
     /// Fim de turno ou interrupção: nenhum comando em primeiro plano segue rodando.
     TurnEnd,
 }
@@ -357,6 +357,14 @@ pub fn parse_task_notification(text: &str) -> TaskNotification {
 static MONITOR_ID: LazyLock<Regex> =
     LazyLock::new(|| re(r#"^(?:Monitor|Started|Watching|Task)\b[^"]{0,80}?\b(?:task|monitor)?\s*id\b[':\s]*([A-Za-z0-9_-]{4,})"#, "i"));
 static BASH_BG_ID: LazyLock<Regex> = LazyLock::new(|| re(r#"^Command\b[^"]{0,60}?\bbackground\w*\b[^"]{0,60}?\bID:\s*([A-Za-z0-9_-]{4,})"#, "i"));
+
+static ARQUIVO_DA_SAIDA: LazyLock<Regex> = LazyLock::new(|| re(r"Output is being written to:\s*(\S[^\r\n]*?\.output)\b", ""));
+
+/// O arquivo da saída de uma tarefa em segundo plano, no texto do resultado ("… Output is being written to: x.output").
+/// Só um arquivo `.output`: é o que o app lê para mostrar o fim da saída.
+pub fn arquivo_da_saida(texto: &str) -> Option<String> {
+    ARQUIVO_DA_SAIDA.captures(js::corta16(texto, 2_000)).map(|c| js::trim(&c[1]).to_string())
+}
 
 /// Id da tarefa em segundo plano no tool_result de um Bash/Monitor: `toolUseResult.backgroundTaskId`
 /// ("Command running in background with ID: bo0ov3q3l..." no texto) ou campos equivalentes.
@@ -919,7 +927,8 @@ impl<'a> LineParser<'a> {
         let bg_id = background_id_of(tur, campo(b, "content"), name);
         if matches!(name, Some("Bash" | "PowerShell" | "Monitor")) || (name.is_none() && bg_id.is_some()) {
             let task_id = bg_id.filter(|_| !is_error);
-            self.out.signals.push(TranscriptSignal::ShellResult { tool_use_id: id.clone(), task_id, error: is_error });
+            let output = task_id.as_ref().and_then(|_| arquivo_da_saida(&text_of(campo(b, "content"))));
+            self.out.signals.push(TranscriptSignal::ShellResult { tool_use_id: id.clone(), task_id, error: is_error, output });
         }
         // (No TS, aqui também saem os eventos do GitHub do resultado; ver o cabeçalho.)
     }
@@ -1269,6 +1278,13 @@ mod testes {
         TaskItem { id: id.into(), title: title.into(), status, active_form: active_form.map(Into::into) }
     }
 
+    fn saida(mut sinal: TranscriptSignal, arquivo: &str) -> TranscriptSignal {
+        if let TranscriptSignal::ShellResult { output, .. } = &mut sinal {
+            *output = Some(arquivo.into());
+        }
+        sinal
+    }
+
     fn notif(tool_use_id: Option<&str>, task_id: Option<&str>, status: Option<&str>, summary: Option<&str>) -> TranscriptSignal {
         TranscriptSignal::Notification {
             tool_use_id: tool_use_id.map(Into::into),
@@ -1279,7 +1295,7 @@ mod testes {
     }
 
     fn shell_result(tool_use_id: &str, task_id: Option<&str>, error: bool) -> TranscriptSignal {
-        TranscriptSignal::ShellResult { tool_use_id: tool_use_id.into(), task_id: task_id.map(Into::into), error }
+        TranscriptSignal::ShellResult { tool_use_id: tool_use_id.into(), task_id: task_id.map(Into::into), error, output: None }
     }
 
     fn so_shell_start(r: &LineResult) -> &ShellStart {
@@ -1658,7 +1674,7 @@ mod testes {
                 timeout_ms: None,
             })]
         );
-        assert_eq!(r[1].signals, [shell_result("toolu_bg", Some("bo0ov3q3l"), false)]);
+        assert_eq!(r[1].signals, [saida(shell_result("toolu_bg", Some("bo0ov3q3l"), false), "/tmp/tasks/bo0ov3q3l.output")]);
         assert_eq!(r[1].at, t0 + 500);
         assert!(r[2].activities.is_empty());
         assert_eq!(r[2].at, t0 + 60_000);
@@ -1719,7 +1735,10 @@ mod testes {
             _ => None,
         });
         assert_eq!(inicio, Some((true, "Testes e medidas".to_string())));
-        assert_eq!(r[1].signals, [shell_result("ps", Some("b5z9xhz7l"), false)]);
+        assert_eq!(
+            r[1].signals,
+            [TranscriptSignal::ShellResult { tool_use_id: "ps".into(), task_id: Some("b5z9xhz7l".into()), error: false, output: Some("C:\\tmp\\b5z9xhz7l.output".into()) }]
+        );
         assert_eq!(r[3].signals, [shell_result("ps2", None, false)]);
         assert!(r[0].activities.iter().any(|a| a.activity.text.contains("Testes e medidas")), "{:?}", r[0].activities.iter().map(|a| &a.activity.text).collect::<Vec<_>>());
     }
@@ -1756,7 +1775,7 @@ mod testes {
     fn lancamento_cujo_tool_use_ficou_antes_da_janela_ainda_sinaliza() {
         let mut s = TranscriptState::default();
         let r = feed(&mut s, &[l::bg_launched("toolu_antes", "bantes1", o())]);
-        assert_eq!(r[0].signals, [shell_result("toolu_antes", Some("bantes1"), false)]);
+        assert_eq!(r[0].signals, [saida(shell_result("toolu_antes", Some("bantes1"), false), "/tmp/tasks/bantes1.output")]);
     }
 
     #[test]
@@ -1807,7 +1826,7 @@ mod testes {
         for e in &prefix.shell_events {
             match &e.signal {
                 TranscriptSignal::ShellStart(s) => shells.start("sub", s),
-                TranscriptSignal::ShellResult { tool_use_id, task_id, error } => shells.result(tool_use_id, task_id.as_deref(), *error, e.at),
+                TranscriptSignal::ShellResult { tool_use_id, task_id, error, .. } => shells.result(tool_use_id, task_id.as_deref(), *error, e.at),
                 TranscriptSignal::Stopped { task_id } => {
                     shells.stop(task_id, e.at);
                 }

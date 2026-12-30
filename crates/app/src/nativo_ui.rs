@@ -306,6 +306,35 @@ pub fn tempo_da_tarefa(ms: i64) -> String {
     }
 }
 
+/// O fim da saída de uma tarefa em segundo plano (o arquivo `.output` que o Claude Code grava): as últimas `linhas`
+/// linhas, sem as cores do terminal e só com o último estado de uma linha redesenhada (`\r`). Lê só os últimos 32 KB.
+/// None se não é um `.output` ou não dá para ler; vazio se ainda não saiu nada.
+pub fn fim_da_saida(caminho: &str, linhas: usize) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    if !caminho.ends_with(".output") {
+        return None;
+    }
+    let mut f = std::fs::File::open(caminho).ok()?;
+    let tamanho = f.metadata().ok()?.len();
+    let ini = tamanho.saturating_sub(32 * 1024);
+    f.seek(SeekFrom::Start(ini)).ok()?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).ok()?;
+    let texto = String::from_utf8_lossy(&bytes);
+    let cores = regex::Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?").expect("regex fixa");
+    let texto = cores.replace_all(&texto, "");
+    let mut todas: Vec<&str> = texto.lines().map(|l| l.trim_end_matches('\r').rsplit('\r').next().unwrap_or("")).collect();
+    // começou no meio de uma linha: ela sai
+    if ini > 0 && !todas.is_empty() {
+        todas.remove(0);
+    }
+    while todas.last().is_some_and(|l| l.trim().is_empty()) {
+        todas.pop();
+    }
+    let de = todas.len().saturating_sub(linhas);
+    Some(todas[de..].join("\n"))
+}
+
 /// O chip dos agentes: "● 2 agentes"; o ponto fica amarelo com algum esperando você.
 pub fn rotulo_agentes(n: usize) -> String {
     trn!(n, "{n} agente", "{n} agentes")
@@ -1001,6 +1030,24 @@ fn cartao_de_perguntas(p: &PermissionRequestInfo, e: EstadoDoCartao, t: &Tema, c
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn fim_da_saida_ultimas_linhas_sem_cores_e_so_o_ultimo_estado_da_linha() {
+        let pasta = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/teste/fim-da-saida");
+        std::fs::create_dir_all(&pasta).unwrap();
+        let arq = pasta.join("b1.output");
+        std::fs::write(&arq, "um\ndois\n\x1b[32mtrês\x1b[0m\r\nbaixando 10%\rbaixando 100%\n\n").unwrap();
+        let c = arq.to_string_lossy().to_string();
+        assert_eq!(fim_da_saida(&c, 3).as_deref(), Some("dois\ntrês\nbaixando 100%"));
+        assert_eq!(fim_da_saida(&c, 10).as_deref(), Some("um\ndois\ntrês\nbaixando 100%"));
+        std::fs::write(&arq, "").unwrap();
+        assert_eq!(fim_da_saida(&c, 3).as_deref(), Some(""));
+        // só o arquivo de saída do Claude Code
+        let outro = pasta.join("b1.txt");
+        std::fs::write(&outro, "x").unwrap();
+        assert_eq!(fim_da_saida(&outro.to_string_lossy(), 3), None);
+        assert_eq!(fim_da_saida(&pasta.join("nao-existe.output").to_string_lossy(), 3), None);
+    }
 
     fn pedido_de_teste(v: serde_json::Value) -> PermissionRequestInfo {
         serde_json::from_value(v).unwrap()

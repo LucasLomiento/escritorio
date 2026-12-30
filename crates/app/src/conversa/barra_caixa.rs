@@ -9,8 +9,9 @@
 use super::*;
 use crate::ditado::{self, EstadoMic, Falta, Gravacao, Whisper};
 use crate::nativo_ui as nu;
-use gpui::{canvas, percentage, Animation, MouseButton, PathBuilder, Pixels, Point, Transformation};
-use std::cell::Cell;
+use gpui::{canvas, percentage, Animation, Div, MouseButton, PathBuilder, Pixels, Point, Transformation};
+use nucleo::tipos::ShellJob;
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 /// Segurar o microfone (ou o Ctrl+D) mais que isto grava só enquanto segura; menos é um clique: começa, e o próximo
@@ -40,6 +41,11 @@ pub(crate) struct Barra {
     pub(super) msg: Option<(String, bool)>,
     /// O comando que acabou de ser copiado no cartão (o botão mostra o ✓).
     copiado: Option<String>,
+    /// A tarefa aberta no detalhe da lista das tarefas (o id).
+    pub(super) tarefa: Option<String>,
+    /// O fim da saída da tarefa aberta, lido do arquivo: o id, quando foi lido e o texto (None: não dá para ler).
+    pub(super) saida: RefCell<Option<(String, Instant, Option<String>)>>,
+    rolagem_saida: gpui::ScrollHandle,
     /// A vez da gravação: o relógio de uma gravação que acabou para sozinho.
     vez: u64,
 }
@@ -627,6 +633,7 @@ impl Conversa {
                     .tooltip(crate::dica::dica(tr!("Tarefas em segundo plano · clique para ver a lista")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.menu = if this.menu == Some("tarefas") { None } else { Some("tarefas") };
+                        this.barra.tarefa = None;
                         cx.notify();
                     }))
                     .child(ponto(t.st_shell))
@@ -793,6 +800,165 @@ impl Conversa {
         cx.notify();
     }
 
+    /// Abre uma tarefa da lista: o detalhe se atualiza a cada segundo (o tempo e o fim da saída) enquanto está aberto.
+    pub(super) fn abrir_tarefa(&mut self, id: String, cx: &mut Context<Self>) {
+        self.barra.tarefa = Some(id.clone());
+        self.barra.saida.replace(None);
+        self.barra.rolagem_saida = gpui::ScrollHandle::new();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(1_000)).await;
+            let seguir = this
+                .update(cx, |c: &mut Conversa, cx| {
+                    let aberta = c.menu == Some("tarefas") && c.barra.tarefa.as_deref() == Some(id.as_str());
+                    if aberta {
+                        cx.notify();
+                    }
+                    aberta
+                })
+                .unwrap_or(false);
+            if !seguir {
+                break;
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// O fim da saída da tarefa, relido do arquivo no máximo uma vez por segundo; se mudou, a rolagem vai para o fim.
+    fn saida_da_tarefa(&self, j: &ShellJob) -> Option<String> {
+        let mut guardada = self.barra.saida.borrow_mut();
+        if let Some((id, quando, texto)) = guardada.as_ref()
+            && *id == j.id
+            && quando.elapsed() < Duration::from_millis(900)
+        {
+            return texto.clone();
+        }
+        let novo = j.output.as_deref().and_then(|c| nu::fim_da_saida(c, 60));
+        let mudou = guardada.as_ref().is_none_or(|(id, _, texto)| *id != j.id || *texto != novo);
+        *guardada = Some((j.id.clone(), Instant::now(), novo.clone()));
+        if mudou {
+            self.barra.rolagem_saida.scroll_to_bottom();
+        }
+        novo
+    }
+
+    /// O detalhe de uma tarefa em segundo plano: o nome e o comando inteiros (com copiar), há quanto tempo roda, de
+    /// qual subagente é e o fim da saída. Parar a tarefa fica com o Claude Code (o app não encerra o que não abriu).
+    fn detalhe_da_tarefa(&self, j: ShellJob, caixa: Div, agora: i64, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
+        let monitor = j.kind == nucleo::tipos::ShellKind::Monitor;
+        let rotulo = Some(j.label.trim().to_string()).filter(|s| !s.is_empty()).or_else(|| j.command.clone()).unwrap_or_else(|| if monitor { tr!("Monitor").into() } else { tr!("Comando").into() });
+        let comando = j.command.clone().map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+        let mono = SharedString::from(t.fontes.editor.clone());
+        // de qual subagente (a do próprio agente não diz nada)
+        let principal = self.agente.as_ref().map(|a| a.id.clone());
+        let dono = self
+            .agentes
+            .iter()
+            .find(|a| a.shells.iter().any(|s| s.id == j.id))
+            .filter(|a| Some(&a.id) != principal.as_ref())
+            .map(|a| a.title.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| if a.role.is_empty() { a.name.clone() } else { a.role.clone() }));
+        let mut estado = trf!("Rodando há {tempo}", tempo = nu::tempo_da_tarefa(agora - j.started_at));
+        if let Some(d) = dono {
+            estado = format!("{estado} · {}", trf!("de {agente}", agente = d));
+        }
+        let saida = self.saida_da_tarefa(&j);
+        let titulo_secao = |s: &str| div().px(px(10.)).pt(px(8.)).pb(px(3.)).text_size(px(11.5)).text_color(t.apagado).child(s.to_string());
+        let quadro = || div().mx(px(6.)).px(px(8.)).py(px(6.)).rounded(px(5.)).bg(gpui::rgba(0x0000004d)).border_1().border_color(t.linha);
+        caixa
+            .left(px(14.))
+            .w(px(440.))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(6.))
+                    .px(px(6.))
+                    .pt(px(4.))
+                    .child(
+                        div()
+                            .id("nat-tarefa-voltar")
+                            .debug_selector(|| "nat-tarefa-voltar".into())
+                            .flex_none()
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .hover(|d| d.bg(t.hover))
+                            .tooltip(crate::dica::dica(tr!("Voltar à lista")))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.barra.tarefa = None;
+                                cx.notify();
+                            }))
+                            .child(icone("chevron-left", 14., t.apagado)),
+                    )
+                    .child(div().flex_none().pt(px(4.)).child(icone(if monitor { "activity" } else { "terminal" }, 13., t.st_shell)))
+                    .child(div().flex_1().min_w_0().pt(px(2.)).font_weight(FontWeight::SEMIBOLD).text_color(t.texto).child(rotulo)),
+            )
+            .child(div().pl(px(53.)).pr(px(10.)).text_size(px(11.5)).text_color(t.apagado).child(estado))
+            .children(comando.map(|c| {
+                let copiado = self.barra.copiado.as_deref() == Some(c.as_str());
+                let c2 = c.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(titulo_secao(tr!("Comando")).flex_1())
+                            .child(
+                                div()
+                                    .id("nat-tarefa-copiar")
+                                    .debug_selector(|| "nat-tarefa-copiar".into())
+                                    .mr(px(6.))
+                                    .mt(px(4.))
+                                    .size(px(20.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(4.))
+                                    .hover(|d| d.bg(t.hover))
+                                    .tooltip(crate::dica::dica(if copiado { tr!("Copiado") } else { tr!("Copiar o comando") }))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(c2.clone()));
+                                        this.barra.copiado = Some(c2.clone());
+                                        cx.notify();
+                                    }))
+                                    .child(icone(if copiado { "check" } else { "copy" }, 12., if copiado { t.sucesso } else { t.apagado })),
+                            ),
+                    )
+                    .child(
+                        quadro()
+                            .id("nat-tarefa-comando")
+                            .max_h(px(120.))
+                            .overflow_y_scroll()
+                            .font_family(mono.clone())
+                            .text_size(px(11.5))
+                            .text_color(t.texto)
+                            .child(c),
+                    )
+            }))
+            .child(titulo_secao(tr!("Saída")))
+            .child(
+                quadro()
+                    .id("nat-tarefa-saida")
+                    .mb(px(6.))
+                    .max_h(px(220.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.barra.rolagem_saida)
+                    .font_family(mono)
+                    .text_size(px(11.))
+                    .debug_selector(|| "nat-tarefa-saida".into())
+                    .map(|d| match saida {
+                        Some(s) if !s.is_empty() => d.text_color(t.texto).children(s.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() })).collect::<Vec<_>>()),
+                        Some(_) => d.text_color(t.apagado).child(tr!("Ainda sem saída")),
+                        None => d.text_color(t.apagado).child(tr!("A saída desta tarefa não aparece aqui")),
+                    }),
+            )
+            .into_any_element()
+    }
+
     /// O menu de modo, de modelo (com o esforço) ou dos subagentes, por cima da barra (abre para cima).
     pub(super) fn menu_rodape(&self, qual: &'static str, est: &NativoEstado, t: &Tema, cx: &mut Context<Self>) -> AnyElement {
         let item = |id: String, atual: bool| div().id(SharedString::from(id)).flex().flex_col().px(px(10.)).py(px(5.)).rounded(px(5.)).when(atual, |d| d.bg(t.selecionado)).hover(|d| d.bg(t.hover));
@@ -861,6 +1027,10 @@ impl Conversa {
             "tarefas" => {
                 let lista = self.agente.as_ref().map(|a| nu::tarefas_rodando(&a.id, &self.agentes)).unwrap_or_default();
                 let agora = crate::escritorio::agora_ms();
+                // a tarefa aberta (o nome e o comando inteiros e o fim da saída); se ela acabou, volta à lista
+                if let Some(j) = self.barra.tarefa.as_ref().and_then(|id| lista.iter().find(|j| &j.id == id)) {
+                    return self.detalhe_da_tarefa(j.clone(), caixa, agora, t, cx);
+                }
                 caixa
                     .left(px(14.))
                     .child(div().px(px(10.)).py(px(4.)).text_size(px(11.5)).text_color(t.apagado).child(tr!("Tarefas em segundo plano")))
@@ -870,13 +1040,11 @@ impl Conversa {
                         // o comando inteiro embaixo, se o rótulo é a descrição dele
                         let comando = j.command.clone().map(|c| c.trim().to_string()).filter(|c| !c.is_empty() && *c != rotulo);
                         let tempo = nu::tempo_da_tarefa(agora - j.started_at);
-                        div()
-                            .id(SharedString::from(format!("menu:tarefa:{}", j.id)))
+                        let id = j.id.clone();
+                        item(format!("menu:tarefa:{}", j.id), false)
                             .debug_selector(move || format!("nat-tarefa:{}", j.id))
-                            .flex()
-                            .flex_col()
-                            .px(px(10.))
-                            .py(px(5.))
+                            .tooltip(crate::dica::dica(tr!("Clique para ver a tarefa inteira")))
+                            .on_click(cx.listener(move |this, _, _, cx| this.abrir_tarefa(id.clone(), cx)))
                             .child(
                                 div()
                                     .flex()

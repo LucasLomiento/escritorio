@@ -64,8 +64,8 @@ fn apply_shell_signal(shells: &mut ShellTracker, owner: &str, sig: &TranscriptSi
             shells.start(owner, s);
             None
         }
-        TranscriptSignal::ShellResult { tool_use_id, task_id, error } => {
-            shells.result(tool_use_id, task_id.as_deref(), *error, at);
+        TranscriptSignal::ShellResult { tool_use_id, task_id, error, output } => {
+            shells.result_com_saida(tool_use_id, task_id.as_deref(), *error, output.as_deref(), at);
             None
         }
         TranscriptSignal::TurnEnd => {

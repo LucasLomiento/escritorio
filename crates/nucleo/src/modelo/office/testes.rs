@@ -68,7 +68,7 @@ fn textos(r: &CommitResult) -> Vec<String> {
 }
 
 fn job(id: &str, label: &str, command: Option<&str>, started_at: Ms, background: bool) -> ShellJob {
-    ShellJob { id: id.into(), label: label.into(), command: command.map(Into::into), started_at, background, kind: ShellKind::Shell }
+    ShellJob { id: id.into(), label: label.into(), command: command.map(Into::into), started_at, background, kind: ShellKind::Shell, output: None }
 }
 
 // ---------------------------------------------------------------- model.test.ts: Office

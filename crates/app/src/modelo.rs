@@ -751,7 +751,7 @@ mod testes {
 
     #[test]
     fn shell_em_primeiro_plano_so_conta_depois_de_10_s() {
-        let job = ShellJob { id: "t".into(), label: "npm test".into(), command: None, started_at: 0, background: false, kind: ShellKind::Shell };
+        let job = ShellJob { id: "t".into(), label: "npm test".into(), command: None, started_at: 0, background: false, kind: ShellKind::Shell, output: None };
         assert!(shell_wait(AgentStatus::Working, std::slice::from_ref(&job), 0, 5_000).is_none());
         let w = shell_wait(AgentStatus::Working, std::slice::from_ref(&job), 0, 12_000).unwrap();
         assert!(w.foreground);
