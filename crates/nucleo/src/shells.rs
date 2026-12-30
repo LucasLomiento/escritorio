@@ -383,6 +383,12 @@ impl ShellTracker {
         changed
     }
 
+    /// O agente `owner` tem shell em segundo plano rodando (um subagente que terminou o turno esperando por ele volta
+    /// quando ele acabar).
+    pub fn tem_em_segundo_plano(&self, owner: &str) -> bool {
+        self.jobs.values().any(|j| j.background && j.owner == owner)
+    }
+
     /// Jobs em segundo plano ainda abertos (para mesclar o começo do arquivo).
     pub fn open_background(&self) -> Vec<TrackedShell> {
         self.jobs.values().filter(|j| j.background).cloned().collect()

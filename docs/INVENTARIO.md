@@ -931,3 +931,21 @@ de fora.
   e fechada, a troca de aba, o subagente, as abas do terminal, o `exit`, a janela e o app fechando). Conferido no mundo de demonstração
   num display virtual: o sino, o terminal na pasta da sessão, fechar a janela e o terminal de volta depois de reabrir o
   app. A troca de área de trabalho no Hyprland e o Windows ainda não foram conferidos com o app aberto.
+
+## Subagentes em segundo plano que voltam e tarefas que o subagente parou (0.2.21)
+
+- O Claude Code atual (2.1.3xx) manda "completed" ao principal a cada fim de turno de um subagente em segundo plano,
+  mas ele volta quando recebe outra mensagem ou quando uma tarefa dele termina. O Office tratava esse "completed"
+  como o fim: o subagente ficava de fora para sempre, e o chip mostrava "1 agente" com o Claude falando em cinco.
+  Agora o subagente em segundo plano que termina o turno com uma tarefa dele rodando fica "esperando o shell" (conta
+  no chip dos agentes); quando volta a escrever, trabalha de novo, esteja ainda no escritório ou já tendo saído
+  (`nucleo/src/watcher.rs`). Sem tarefa dele rodando, conclui como antes.
+- O chip das tarefas mostrava por até 24 h tarefas que um subagente já tinha parado (TaskStop). O começo dos
+  transcripts dos subagentes é lido só com as linhas que importam, e a 2.1.355 não grava mais o `toolUseResult` no
+  resultado do Bash em segundo plano: o id da tarefa ("Command running in background with ID: …") ficava de fora, e o
+  TaskStop com esse id não casava. A leitura do começo passa a guardar o resultado dos comandos em segundo plano
+  ainda sem resultado (`nucleo/src/transcript.rs`).
+- Limite: no boot do app, o subagente parado há mais de 90 s esperando uma tarefa dele não entra até voltar a
+  escrever.
+- Testes: o subagente que espera a tarefa dele e volta, o que saiu e volta com outra mensagem, e o TaskStop casado com
+  o id do texto no começo do arquivo, todos com transcripts de teste. Não conferido com o app aberto.

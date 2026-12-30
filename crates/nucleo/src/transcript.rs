@@ -1046,13 +1046,21 @@ const PREFIX_MARKERS: &[&str] = &[
     "\"type\":\"fork-context-ref\"",
     // Lançamentos em segundo plano (para casar a notificação de término com o subagente/workflow).
     "\"async_launched\"",
-    // Shells em segundo plano: lançamento e término (para saber quais ainda rodam).
+    // Shells em segundo plano: lançamento e término (para saber quais ainda rodam). As versões sem `toolUseResult`
+    // (a 2.1.355) só dizem o id no texto do resultado.
     "\"backgroundTaskId\"",
+    "background with ID",
+    "moved to the background",
     "<task-notification>",
 ];
 
-fn prefix_relevant(state: &TranscriptState, line: &str) -> bool {
+/// A linha importa para o prefixo? `abertos`: os Bash/Monitor em segundo plano ainda sem resultado (o resultado traz
+/// o id da tarefa, que o TaskStop usa: sem ele, a tarefa parada pareceria rodar até sair pela idade).
+fn prefix_relevant(state: &TranscriptState, abertos: &HashSet<String>, line: &str) -> bool {
     if PREFIX_MARKERS.iter().any(|m| line.contains(m)) {
+        return true;
+    }
+    if !abertos.is_empty() && line.contains("\"tool_result\"") && abertos.iter().any(|id| line.contains(id.as_str())) {
         return true;
     }
     if (!state.pending_task_creates.is_empty() || !state.stop_requests.is_empty()) && line.contains("\"tool_result\"") {
@@ -1101,12 +1109,22 @@ pub fn scan_prefix(path: &Path, end: u64, skip_usage: HashSet<String>, opts: &Sc
     }
     let keep = opts.keep_activities;
     let ctx = ParseContext { id_prefix: opts.id_prefix.clone(), now: js::agora_ms(), activities: keep > 0 };
+    let mut abertos: HashSet<String> = HashSet::new();
     let mut toma = |state: &mut TranscriptState, line: &str| {
-        if keep == 0 && !prefix_relevant(state, line) {
+        if keep == 0 && !prefix_relevant(state, &abertos, line) {
             return;
         }
         let r = parse_line(state, line, &ctx);
         for sig in r.signals {
+            match &sig {
+                TranscriptSignal::ShellStart(s) if s.background => {
+                    abertos.insert(s.tool_use_id.clone());
+                }
+                TranscriptSignal::ShellResult { tool_use_id, .. } => {
+                    abertos.remove(tool_use_id);
+                }
+                _ => {}
+            }
             if matches!(sig, TranscriptSignal::Launched { .. }) {
                 signals.push(sig.clone());
             }
@@ -1692,6 +1710,40 @@ mod testes {
             prefix.shell_events.iter().map(|e| (tipo(&e.signal), e.at)).collect::<Vec<_>>(),
             [("shellStart", t0), ("shellResult", t0 + 1_000), ("notification", t0 + 9_000)]
         );
+    }
+
+    /// O começo do transcript de um subagente (lido só com as linhas que importam) na 2.1.355, sem `toolUseResult`: o
+    /// resultado do Bash em segundo plano só diz o id no texto. Sem essa linha, o TaskStop com o id não casava e a
+    /// tarefa parada parecia rodar até sair pela idade (24 h).
+    #[test]
+    fn scan_prefix_casa_o_task_stop_com_o_id_do_texto_do_resultado() {
+        let t0 = t0();
+        let tmp = PastaTemp::nova();
+        let file = tmp.dir.join("agent-x.jsonl");
+        let lines = [
+            l::assistant(vec![l::tool("b1", "Bash", json!({ "command": "sleep 999", "run_in_background": true }))], at(t0)),
+            l::result("b1", "Command running in background with ID: bparado. Output is being written to: /tmp/x", at(t0 + 1_000)),
+            l::assistant(vec![l::tool("b2", "Bash", json!({ "command": "cargo test", "run_in_background": true }))], at(t0 + 2_000)),
+            l::result("b2", "Command running in background with ID: brodando. Output is being written to: /tmp/y", at(t0 + 3_000)),
+            l::assistant(vec![l::tool("s1", "TaskStop", json!({ "task_id": "bparado" }))], at(t0 + 4_000)),
+            l::result("s1", r#"{"message":"Successfully stopped task: bparado (sleep 999)"}"#, at(t0 + 4_100)),
+        ];
+        let texto: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&file, &texto).unwrap();
+        let prefix = scan_prefix(&file, texto.len() as u64, HashSet::new(), &ScanOpts::default()).unwrap();
+        let mut shells = crate::shells::ShellTracker::new();
+        for e in &prefix.shell_events {
+            match &e.signal {
+                TranscriptSignal::ShellStart(s) => shells.start("sub", s),
+                TranscriptSignal::ShellResult { tool_use_id, task_id, error } => shells.result(tool_use_id, task_id.as_deref(), *error, e.at),
+                TranscriptSignal::Stopped { task_id } => {
+                    shells.stop(task_id, e.at);
+                }
+                _ => {}
+            }
+        }
+        let abertos: Vec<Option<String>> = shells.open_background().into_iter().map(|j| j.task_id).collect();
+        assert_eq!(abertos, [Some("brodando".to_string())]);
     }
 
     #[test]
