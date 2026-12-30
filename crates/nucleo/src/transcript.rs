@@ -750,7 +750,7 @@ impl<'a> LineParser<'a> {
     fn user(&mut self) {
         let j = self.j;
         if j.get("isMeta") == Some(&Value::Bool(true)) {
-            return;
+            return self.meta_notifications();
         }
         let content = campo(j.get("message"), "content");
         let blocos = match content {
@@ -829,6 +829,22 @@ impl<'a> LineParser<'a> {
         let last = truncate(&mask_secrets(js::corta16(&prompt, 1_000)), 200);
         self.meta(Meta::LastPrompt, Some(&last));
         self.push(describe_prompt(&prompt), PushOpts::default());
+    }
+
+    /// Nos subagentes, a 2.1.355 grava o aviso da tarefa como linha meta (`origin.kind` "task-notification"), com um
+    /// texto do sistema antes do `<task-notification>`; uma linha pode juntar mais de um aviso.
+    fn meta_notifications(&mut self) {
+        if self.j("origin").and_then(|o| campo(Some(o), "kind")).and_then(Value::as_str) != Some("task-notification") {
+            return;
+        }
+        let texto = text_of(campo(self.j.get("message"), "content"));
+        let mut resto = texto.as_str();
+        while let Some(ini) = resto.find("<task-notification>") {
+            let aviso = &resto[ini..];
+            let fim = aviso.find("</task-notification>").map_or(aviso.len(), |f| f + "</task-notification>".len());
+            self.notification(&aviso[..fim], true);
+            resto = &aviso[fim..];
+        }
     }
 
     fn notification(&mut self, text: &str, with_activity: bool) {
@@ -1564,6 +1580,34 @@ mod testes {
         let r = parse_line(&mut s, &line, &ParseContext::new("p", t0()));
         assert!(r.activities.is_empty());
         assert_eq!(r.signals, [notif(Some("toolu_q"), None, Some("completed"), None)]);
+    }
+
+    /// Subagente na 2.1.355: o aviso vem numa linha meta (`origin.kind` "task-notification") com o texto do sistema
+    /// antes, e uma linha pode juntar dois avisos. Outra linha meta que cite um aviso não conta.
+    #[test]
+    fn aviso_de_tarefa_numa_linha_meta_do_subagente() {
+        let mut s = TranscriptState::default();
+        let aviso = |id: &str| format!("<task-notification>\n<task-id>{id}</task-id>\n<tool-use-id>toolu_{id}</tool-use-id>\n<status>completed</status>\n<summary>Background command \"x\" completed (exit code 0)</summary>\n</task-notification>");
+        let linha = |origem: Option<&str>, texto: String| {
+            let mut j = json!({ "type": "user", "isMeta": true, "isSidechain": true, "message": { "role": "user", "content": texto } });
+            if let Some(o) = origem {
+                j["origin"] = json!({ "kind": o, "producer": "session-task" });
+            }
+            j.to_string()
+        };
+        let aviso_do_sistema = "[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.\n\n";
+        let ctx = ParseContext::new("p", t0());
+        let r = parse_line(&mut s, &linha(Some("task-notification"), format!("{aviso_do_sistema}{}\n\n{}", aviso("b1"), aviso("b2"))), &ctx);
+        let ids: Vec<_> = r
+            .signals
+            .iter()
+            .filter_map(|x| match x {
+                TranscriptSignal::Notification { task_id, status, .. } => Some((task_id.clone(), status.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, [(Some("b1".into()), Some("completed".into())), (Some("b2".into()), Some("completed".into()))]);
+        assert!(parse_line(&mut s, &linha(None, aviso("b3")), &ctx).signals.is_empty());
     }
 
     #[test]
